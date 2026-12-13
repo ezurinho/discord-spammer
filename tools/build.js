@@ -31,9 +31,10 @@ const meta = `// ==UserScript==
 // @match        https://discord.com/channels/*
 // @match        https://ptb.discord.com/channels/*
 // @match        https://canary.discord.com/channels/*
-// @run-at       document-idle
+// @run-at       document-start
 // @grant        GM.xmlHttpRequest
 // @connect      api.github.com
+// @connect      raw.githubusercontent.com
 // @homepageURL  https://github.com/ezurinho/discord-spammer
 // @supportURL   https://github.com/ezurinho/discord-spammer/issues
 // @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js
@@ -62,7 +63,9 @@ const output = compact(`${meta}
 ${banner}
 (function () {
   'use strict';
-${read('core.js')}
+  ${read('core.js')}
+${read('token.js')}
+${read('presets.js')}
 ${read('doctor.js')}
 ${read('api.js')}
 ${minifyCss(read('ui.js'))}

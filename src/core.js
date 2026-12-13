@@ -12,16 +12,22 @@
     maxLength: 2000,
     maxRepeat: 50,
     hardCap: 200,
+    rageCap: 500,
+    infiniteCap: 2000,
+    maxLegitDelay: 3600,
     minTyping: 120,
     maxTyping: 5000,
   };
 
   const MODES = ['sequence', 'shuffle', 'random'];
+  const PACES = ['legit', 'rage'];
   const THEMES = ['paper', 'night', 'mint'];
 
   const DEFAULTS = {
     messages: ['Hello chat.', 'This is a test message.', 'Dry run is on.'],
     mode: 'sequence',
+    paceMode: 'legit',
+    legitDelay: 3,
     repeat: 1,
     maxSends: 30,
     minGap: 10,
@@ -51,10 +57,29 @@
   }
 
   function parseMessages(text) {
-    const lines = String(text == null ? '' : text)
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const raw = String(text == null ? '' : text).split(/\r?\n/);
+    const lines = [];
+    let block = null;
+    for (const line of raw) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('```')) {
+        if (block) {
+          block.push(line.replace(/\s+$/, ''));
+          lines.push(block.join('\n'));
+          block = null;
+        } else {
+          block = [trimmed];
+        }
+        continue;
+      }
+      if (block) {
+        block.push(line.replace(/\s+$/, ''));
+      } else if (trimmed) {
+        lines.push(trimmed);
+      }
+    }
+    // An unclosed block still becomes one message so a paste never scatters.
+    if (block) lines.push(block.join('\n'));
     if (!lines.length) throw new Error('Add at least one message.');
     if (lines.length > LIMITS.maxMessages) {
       throw new Error('Use ' + LIMITS.maxMessages + ' messages or fewer.');
@@ -65,6 +90,11 @@
       }
     }
     return lines;
+  }
+
+  // Discord tokens have three non-empty parts separated by dots.
+  function isToken(value) {
+    return /^[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}$/.test(String(value || '').trim());
   }
 
   function stripMassMentions(text) {
@@ -83,11 +113,15 @@
     } catch (_) {
       messages = DEFAULTS.messages;
     }
+    const paceMode = PACES.includes(value.paceMode) ? value.paceMode : DEFAULTS.paceMode;
+    const cap = paceMode === 'rage' ? LIMITS.rageCap : LIMITS.hardCap;
     return {
       messages,
       mode: MODES.includes(value.mode) ? value.mode : DEFAULTS.mode,
-      repeat: trimNumber(value.repeat, 1, LIMITS.maxRepeat, DEFAULTS.repeat),
-      maxSends: trimNumber(value.maxSends, 1, LIMITS.hardCap, DEFAULTS.maxSends),
+      paceMode,
+      legitDelay: trimNumber(value.legitDelay, 1, LIMITS.maxLegitDelay, DEFAULTS.legitDelay),
+      repeat: trimNumber(value.repeat, 0, LIMITS.maxRepeat, DEFAULTS.repeat),
+      maxSends: trimNumber(value.maxSends, 1, cap, Math.min(DEFAULTS.maxSends, cap)),
       minGap: gap,
       maxGap,
       typing: value.typing !== false,
@@ -150,7 +184,10 @@
     const cfg = normalizeConfig(config);
     const rnd = typeof random === 'function' ? random : Math.random;
     const queue = [];
-    for (let cycle = 0; cycle < cfg.repeat; cycle += 1) {
+    const cycles = cfg.repeat === 0
+      ? Math.max(1, Math.ceil(cfg.maxSends / Math.max(1, cfg.messages.length)))
+      : cfg.repeat;
+    for (let cycle = 0; cycle < cycles; cycle += 1) {
       let order;
       if (cfg.mode === 'shuffle') order = shuffled(cfg.messages, rnd);
       else if (cfg.mode === 'random') {
@@ -158,7 +195,7 @@
       } else order = cfg.messages.slice();
       for (const text of order) {
         queue.push({ text: stripMassMentions(text), cycle, slot: queue.length });
-        if (queue.length >= Math.min(cfg.maxSends, LIMITS.hardCap)) return queue;
+        if (queue.length >= cfg.maxSends) return queue;
       }
     }
     return queue;
@@ -166,21 +203,31 @@
 
   function nextGap(config, sentCount, random) {
     const cfg = normalizeConfig(config);
+    if (cfg.paceMode === 'rage') return 0;
     const rnd = typeof random === 'function' ? random : Math.random;
-    const base = cfg.minGap + rnd() * Math.max(0, cfg.maxGap - cfg.minGap);
+    const typing = cfg.typing ? cfg.typeMin + rnd() * Math.max(0, cfg.typeMax - cfg.typeMin) : 0;
     const sent = Number(sentCount) || 0;
-    const rest = cfg.breakEvery > 0 && sent > 0 && sent % cfg.breakEvery === 0 ? cfg.breakFor : 0;
-    return Math.round((base + rest) * 1000);
+    const rest = cfg.breakEvery > 0 && sent > 0 && sent % cfg.breakEvery === 0 ? cfg.breakFor * 1000 : 0;
+    return Math.round(cfg.legitDelay * 1000 + typing + rest);
   }
 
   function estimateSeconds(config, count) {
     const cfg = normalizeConfig(config);
     const sends = Math.max(0, Number(count) || 0);
     if (!sends) return 0;
-    const gap = (cfg.minGap + cfg.maxGap) / 2;
-    const typing = cfg.typing ? (cfg.typeMin + cfg.typeMax) / 2000 : 0;
+    const gap = cfg.paceMode === 'rage' ? 0 : cfg.legitDelay;
+    const typing = cfg.paceMode === 'rage' || !cfg.typing ? 0 : (cfg.typeMin + cfg.typeMax) / 2000;
     const breaks = cfg.breakEvery ? Math.floor((sends - 1) / cfg.breakEvery) * cfg.breakFor : 0;
     return Math.round((sends - 1) * (gap + typing) + breaks);
+  }
+
+  function liveRate(sentCount, startedAt, now) {
+    const sent = Math.max(0, Number(sentCount) || 0);
+    const start = Number(startedAt) || 0;
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    if (!sent || !start || end <= start) return 0;
+    const minutes = Math.max(1 / 60, (end - start) / 60000);
+    return Math.round(sent / minutes);
   }
 
   function formatDuration(totalSeconds) {
@@ -231,7 +278,7 @@
 
   function runwayPlan(config, count) {
     const cfg = normalizeConfig(config);
-    const sends = Math.min(Math.max(0, Math.round(Number(count) || 0)), cfg.maxSends, LIMITS.hardCap);
+    const sends = Math.min(Math.max(0, Math.round(Number(count) || 0)), cfg.maxSends);
     if (!sends) {
       return {
         sends: 0,
@@ -242,8 +289,8 @@
         detail: 'The runway uses the current queue and timing.',
       };
     }
-    const gap = (cfg.minGap + cfg.maxGap) / 2;
-    const typing = cfg.typing ? (cfg.typeMin + cfg.typeMax) / 2000 : 0;
+    const gap = cfg.paceMode === 'rage' ? 0 : cfg.legitDelay;
+    const typing = cfg.paceMode === 'rage' || !cfg.typing ? 0 : (cfg.typeMin + cfg.typeMax) / 2000;
     let at = cfg.startDelay;
     let breaks = 0;
     const ticks = [];
@@ -267,8 +314,10 @@
       breaks,
       totalSeconds,
       label: sends + (sends === 1 ? ' send' : ' sends') + ' · ~' + formatDuration(totalSeconds) + (breaks ? ' · ' + breaks + ' break' + (breaks === 1 ? '' : 's') : ''),
-      detail: 'Plan with ' + cfg.minGap + '–' + cfg.maxGap + 's gaps'
-        + (cfg.typing ? ' and a typing pause' : '')
+      detail: (cfg.paceMode === 'rage'
+        ? 'Rage mode sends back to back and waits only for a 429.'
+        : 'Plan with a ' + cfg.legitDelay + 's legit delay')
+        + (cfg.paceMode !== 'rage' && cfg.typing ? ' and a typing pause' : '')
         + (breaks ? '; ' + (cfg.breakEvery === 1 ? 'a break after every send' : 'a break after every ' + cfg.breakEvery + ' sends') : '')
         + '.',
     };
@@ -341,10 +390,12 @@
   return {
     LIMITS,
     MODES,
+    PACES,
     THEMES,
     DEFAULTS,
     normalizeConfig,
     parseMessages,
+    isToken,
     stripMassMentions,
     normalizeText,
     renderTemplate,
@@ -352,6 +403,7 @@
     nextGap,
     estimateSeconds,
     formatDuration,
+    liveRate,
     cadenceStats,
     runwayPlan,
     paceStats,

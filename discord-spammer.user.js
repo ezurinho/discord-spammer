@@ -1,15 +1,16 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.2.0
+// @version      1.3.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
 // @match        https://ptb.discord.com/channels/*
 // @match        https://canary.discord.com/channels/*
-// @run-at       document-idle
+// @run-at       document-start
 // @grant        GM.xmlHttpRequest
 // @connect      api.github.com
+// @connect      raw.githubusercontent.com
 // @homepageURL  https://github.com/ezurinho/discord-spammer
 // @supportURL   https://github.com/ezurinho/discord-spammer/issues
 // @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js
@@ -17,7 +18,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.2.0
+* Discord Spammer 1.3.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -36,14 +37,20 @@ maxMessages: 50,
 maxLength: 2000,
 maxRepeat: 50,
 hardCap: 200,
+rageCap: 500,
+infiniteCap: 2000,
+maxLegitDelay: 3600,
 minTyping: 120,
 maxTyping: 5000,
 };
 const MODES = ['sequence', 'shuffle', 'random'];
+const PACES = ['legit', 'rage'];
 const THEMES = ['paper', 'night', 'mint'];
 const DEFAULTS = {
 messages: ['Hello chat.', 'This is a test message.', 'Dry run is on.'],
 mode: 'sequence',
+paceMode: 'legit',
+legitDelay: 3,
 repeat: 1,
 maxSends: 30,
 minGap: 10,
@@ -70,10 +77,29 @@ if (value === '' || value == null) return fallback;
 return Math.round(clamp(value, low, high));
 }
 function parseMessages(text) {
-const lines = String(text == null ? '' : text)
-.split(/\r?\n/)
-.map((line) => line.trim())
-.filter(Boolean);
+const raw = String(text == null ? '' : text).split(/\r?\n/);
+const lines = [];
+let block = null;
+for (const line of raw) {
+const trimmed = line.trim();
+if (trimmed.startsWith('```')) {
+if (block) {
+block.push(line.replace(/\s+$/, ''));
+lines.push(block.join('\n'));
+block = null;
+} else {
+block = [trimmed];
+}
+continue;
+}
+if (block) {
+block.push(line.replace(/\s+$/, ''));
+} else if (trimmed) {
+lines.push(trimmed);
+}
+}
+// An unclosed block still becomes one message so a paste never scatters.
+if (block) lines.push(block.join('\n'));
 if (!lines.length) throw new Error('Add at least one message.');
 if (lines.length > LIMITS.maxMessages) {
 throw new Error('Use ' + LIMITS.maxMessages + ' messages or fewer.');
@@ -84,6 +110,10 @@ throw new Error('A message is longer than ' + LIMITS.maxLength + ' characters.')
 }
 }
 return lines;
+}
+// Discord tokens have three non-empty parts separated by dots.
+function isToken(value) {
+return /^[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}$/.test(String(value || '').trim());
 }
 function stripMassMentions(text) {
 return String(text).replace(/@(everyone|here)\b/gi, '@ $1');
@@ -100,11 +130,15 @@ messages = parseMessages(Array.isArray(value.messages) ? value.messages.join('\n
 } catch (_) {
 messages = DEFAULTS.messages;
 }
+const paceMode = PACES.includes(value.paceMode) ? value.paceMode : DEFAULTS.paceMode;
+const cap = paceMode === 'rage' ? LIMITS.rageCap : LIMITS.hardCap;
 return {
 messages,
 mode: MODES.includes(value.mode) ? value.mode : DEFAULTS.mode,
-repeat: trimNumber(value.repeat, 1, LIMITS.maxRepeat, DEFAULTS.repeat),
-maxSends: trimNumber(value.maxSends, 1, LIMITS.hardCap, DEFAULTS.maxSends),
+paceMode,
+legitDelay: trimNumber(value.legitDelay, 1, LIMITS.maxLegitDelay, DEFAULTS.legitDelay),
+repeat: trimNumber(value.repeat, 0, LIMITS.maxRepeat, DEFAULTS.repeat),
+maxSends: trimNumber(value.maxSends, 1, cap, Math.min(DEFAULTS.maxSends, cap)),
 minGap: gap,
 maxGap,
 typing: value.typing !== false,
@@ -162,7 +196,10 @@ function buildQueue(config, random) {
 const cfg = normalizeConfig(config);
 const rnd = typeof random === 'function' ? random : Math.random;
 const queue = [];
-for (let cycle = 0; cycle < cfg.repeat; cycle += 1) {
+const cycles = cfg.repeat === 0
+? Math.max(1, Math.ceil(cfg.maxSends / Math.max(1, cfg.messages.length)))
+: cfg.repeat;
+for (let cycle = 0; cycle < cycles; cycle += 1) {
 let order;
 if (cfg.mode === 'shuffle') order = shuffled(cfg.messages, rnd);
 else if (cfg.mode === 'random') {
@@ -170,27 +207,36 @@ order = Array.from({ length: cfg.messages.length }, () => pick(cfg.messages, rnd
 } else order = cfg.messages.slice();
 for (const text of order) {
 queue.push({ text: stripMassMentions(text), cycle, slot: queue.length });
-if (queue.length >= Math.min(cfg.maxSends, LIMITS.hardCap)) return queue;
+if (queue.length >= cfg.maxSends) return queue;
 }
 }
 return queue;
 }
 function nextGap(config, sentCount, random) {
 const cfg = normalizeConfig(config);
+if (cfg.paceMode === 'rage') return 0;
 const rnd = typeof random === 'function' ? random : Math.random;
-const base = cfg.minGap + rnd() * Math.max(0, cfg.maxGap - cfg.minGap);
+const typing = cfg.typing ? cfg.typeMin + rnd() * Math.max(0, cfg.typeMax - cfg.typeMin) : 0;
 const sent = Number(sentCount) || 0;
-const rest = cfg.breakEvery > 0 && sent > 0 && sent % cfg.breakEvery === 0 ? cfg.breakFor : 0;
-return Math.round((base + rest) * 1000);
+const rest = cfg.breakEvery > 0 && sent > 0 && sent % cfg.breakEvery === 0 ? cfg.breakFor * 1000 : 0;
+return Math.round(cfg.legitDelay * 1000 + typing + rest);
 }
 function estimateSeconds(config, count) {
 const cfg = normalizeConfig(config);
 const sends = Math.max(0, Number(count) || 0);
 if (!sends) return 0;
-const gap = (cfg.minGap + cfg.maxGap) / 2;
-const typing = cfg.typing ? (cfg.typeMin + cfg.typeMax) / 2000 : 0;
+const gap = cfg.paceMode === 'rage' ? 0 : cfg.legitDelay;
+const typing = cfg.paceMode === 'rage' || !cfg.typing ? 0 : (cfg.typeMin + cfg.typeMax) / 2000;
 const breaks = cfg.breakEvery ? Math.floor((sends - 1) / cfg.breakEvery) * cfg.breakFor : 0;
 return Math.round((sends - 1) * (gap + typing) + breaks);
+}
+function liveRate(sentCount, startedAt, now) {
+const sent = Math.max(0, Number(sentCount) || 0);
+const start = Number(startedAt) || 0;
+const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+if (!sent || !start || end <= start) return 0;
+const minutes = Math.max(1 / 60, (end - start) / 60000);
+return Math.round(sent / minutes);
 }
 function formatDuration(totalSeconds) {
 const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
@@ -238,7 +284,7 @@ detail: gaps.length
 }
 function runwayPlan(config, count) {
 const cfg = normalizeConfig(config);
-const sends = Math.min(Math.max(0, Math.round(Number(count) || 0)), cfg.maxSends, LIMITS.hardCap);
+const sends = Math.min(Math.max(0, Math.round(Number(count) || 0)), cfg.maxSends);
 if (!sends) {
 return {
 sends: 0,
@@ -249,8 +295,8 @@ label: 'Queue a message.',
 detail: 'The runway uses the current queue and timing.',
 };
 }
-const gap = (cfg.minGap + cfg.maxGap) / 2;
-const typing = cfg.typing ? (cfg.typeMin + cfg.typeMax) / 2000 : 0;
+const gap = cfg.paceMode === 'rage' ? 0 : cfg.legitDelay;
+const typing = cfg.paceMode === 'rage' || !cfg.typing ? 0 : (cfg.typeMin + cfg.typeMax) / 2000;
 let at = cfg.startDelay;
 let breaks = 0;
 const ticks = [];
@@ -274,8 +320,10 @@ ticks,
 breaks,
 totalSeconds,
 label: sends + (sends === 1 ? ' send' : ' sends') + ' · ~' + formatDuration(totalSeconds) + (breaks ? ' · ' + breaks + ' break' + (breaks === 1 ? '' : 's') : ''),
-detail: 'Plan with ' + cfg.minGap + '–' + cfg.maxGap + 's gaps'
-+ (cfg.typing ? ' and a typing pause' : '')
+detail: (cfg.paceMode === 'rage'
+? 'Rage mode sends back to back and waits only for a 429.'
+: 'Plan with a ' + cfg.legitDelay + 's legit delay')
++ (cfg.paceMode !== 'rage' && cfg.typing ? ' and a typing pause' : '')
 + (breaks ? '; ' + (cfg.breakEvery === 1 ? 'a break after every send' : 'a break after every ' + cfg.breakEvery + ' sends') : '')
 + '.',
 };
@@ -342,10 +390,12 @@ return /(^|\.)discord\.com$/i.test(String(host || ''));
 return {
 LIMITS,
 MODES,
+PACES,
 THEMES,
 DEFAULTS,
 normalizeConfig,
 parseMessages,
+isToken,
 stripMassMentions,
 normalizeText,
 renderTemplate,
@@ -353,6 +403,7 @@ buildQueue,
 nextGap,
 estimateSeconds,
 formatDuration,
+liveRate,
 cadenceStats,
 runwayPlan,
 paceStats,
@@ -362,6 +413,268 @@ channelFromPath,
 isDiscordHost,
 shuffled,
 };
+});
+(function (root, factory) {
+const api = factory();
+if (typeof module === 'object' && module.exports) module.exports = api;
+root.DS_TOKEN = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+'use strict';
+const STORE = 'ds.token.v1';
+function isToken(value) {
+return /^[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}$/.test(String(value == null ? '' : value).trim());
+}
+function storageOf(win) {
+try {
+return win && win.localStorage ? win.localStorage : null;
+} catch (_) {
+return null;
+}
+}
+function read(win) {
+const store = storageOf(win);
+if (!store) return null;
+try {
+const raw = store.getItem(STORE);
+if (!raw) return null;
+let value = raw;
+try {
+value = JSON.parse(raw);
+} catch (_) {
+value = raw;
+}
+if (typeof value === 'string') return isToken(value) ? { token: value, at: '' } : null;
+if (!value || !isToken(value.token)) return null;
+return { token: String(value.token), at: value.at ? String(value.at) : '' };
+} catch (_) {
+return null;
+}
+}
+function save(win, value, options) {
+const token = parseToken(value);
+if (!token) return null;
+const store = storageOf(win);
+if (!store) return null;
+const previous = read(win);
+if (previous && !(options && options.force)) return previous;
+const entry = { token, at: new Date().toISOString() };
+try {
+store.setItem(STORE, JSON.stringify(entry));
+return entry;
+} catch (_) {
+return null;
+}
+}
+function clear(win) {
+const store = storageOf(win);
+if (!store) return;
+try {
+store.removeItem(STORE);
+} catch (_) {
+/* Storage is optional. */
+}
+}
+function unquote(raw) {
+let text = String(raw == null ? '' : raw).trim();
+if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+text = text.slice(1, -1).trim();
+}
+return text;
+}
+// Reads a raw localStorage value. A quoted token and a JSON map of user ids
+// to tokens are both accepted. The result is never printed.
+function parseToken(raw) {
+let text = unquote(raw);
+if (!text) return '';
+if (isToken(text)) return text;
+try {
+const parsed = JSON.parse(text);
+if (typeof parsed === 'string' && isToken(parsed)) return parsed;
+if (parsed && typeof parsed === 'object') {
+const values = Object.values(parsed).map((value) => unquote(value)).filter(isToken);
+const unique = Array.from(new Set(values));
+if (unique.length === 1) return unique[0];
+}
+} catch (_) {
+/* Not JSON: the caller gets no token. */
+}
+return '';
+}
+function headerValue(headers) {
+if (!headers) return '';
+try {
+if (typeof headers.get === 'function') return String(headers.get('authorization') || '');
+if (Array.isArray(headers)) {
+for (const pair of headers) {
+if (Array.isArray(pair) && String(pair[0]).toLowerCase() === 'authorization') return String(pair[1] || '');
+}
+}
+if (typeof headers === 'object') {
+for (const key of Object.keys(headers)) {
+if (key.toLowerCase() === 'authorization') return String(headers[key] || '');
+}
+}
+} catch (_) {
+return '';
+}
+return '';
+}
+function fromFetch(input, init) {
+const fromInit = headerValue(init && init.headers);
+if (fromInit) return fromInit;
+return headerValue(input && input.headers);
+}
+function saveFromHeader(win, value) {
+if (!isToken(unquote(value))) return null;
+return save(win, value, { force: false });
+}
+// Hooks run at document-start. A failure here must never break Discord.
+function install(win) {
+if (!win || win.__dsTokenHook) return;
+win.__dsTokenHook = true;
+try {
+const nativeFetch = win.fetch;
+if (typeof nativeFetch === 'function') {
+win.fetch = function (input, init) {
+try {
+saveFromHeader(win, fromFetch(input, init));
+} catch (_) {
+/* Capture is optional. */
+}
+return nativeFetch.apply(this, arguments);
+};
+}
+} catch (_) {
+/* A locked fetch leaves the iframe fallback. */
+}
+try {
+const proto = win.XMLHttpRequest && win.XMLHttpRequest.prototype;
+const nativeHeader = proto && proto.setRequestHeader;
+if (typeof nativeHeader === 'function') {
+proto.setRequestHeader = function (name, value) {
+try {
+if (String(name).toLowerCase() === 'authorization') saveFromHeader(win, value);
+} catch (_) {
+/* Capture is optional. */
+}
+return nativeHeader.apply(this, arguments);
+};
+}
+} catch (_) {
+/* A locked XHR leaves the iframe fallback. */
+}
+}
+function readStorage(store, key) {
+try {
+return store ? store.getItem(key) : '';
+} catch (_) {
+return '';
+}
+}
+// Discord sometimes hides its own localStorage from the page. A same-origin
+// iframe is the backup path: read .token and .tokens from its window.
+function detect(doc, win, options) {
+const documentRef = doc || (win && win.document) || (typeof document !== 'undefined' ? document : null);
+if (!documentRef || !documentRef.createElement || !documentRef.documentElement) return null;
+let frame = null;
+try {
+frame = documentRef.createElement('iframe');
+if (frame.style) frame.style.display = 'none';
+if (typeof frame.setAttribute === 'function') frame.setAttribute('aria-hidden', 'true');
+frame.src = 'about:blank';
+documentRef.documentElement.appendChild(frame);
+const frameWindow = frame.contentWindow || (frame.contentDocument && frame.contentDocument.defaultView);
+if (!frameWindow) return null;
+const store = frameWindow.localStorage;
+const direct = parseToken(readStorage(store, 'token'));
+const tokens = parseToken(readStorage(store, 'tokens'));
+const found = direct || tokens;
+return found ? save(win || frameWindow, found, { force: !(options && options.keepFirst) }) : null;
+} catch (_) {
+return null;
+} finally {
+if (frame && frame.parentNode) {
+try {
+frame.parentNode.removeChild(frame);
+} catch (_) {
+/* The frame is harmless if removal fails. */
+}
+}
+}
+}
+function redact(text, token) {
+let out = String(text == null ? '' : text);
+if (token) out = out.split(String(token)).join('[token hidden]');
+return out;
+}
+return { STORE, isToken, parseToken, headerValue, fromFetch, read, save, clear, install, detect, redact };
+});
+// This runs before Discord draws the page. The UI loads much later.
+if (typeof window !== 'undefined' && window.document) {
+try {
+globalThis.DS_TOKEN.install(window);
+} catch (_) {
+/* The iframe fallback still works. */
+}
+}
+(function (root, factory) {
+const api = factory();
+if (typeof module === 'object' && module.exports) module.exports = api;
+root.DS_PRESETS = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+'use strict';
+// Short pieces in the style of messletters.com/es/text-art (Decorations,
+// Love, Various, Symbols) and messletters.com/es/big-text (block letters).
+// No kaomoji, no color emoji, and every line is 40 columns or fewer.
+const PRESETS = [
+{ id: 'div-dot', name: 'dot line', category: 'Dividers', text: '.·:*¨¨* ≈☆≈ *¨¨*:·.' },
+{ id: 'div-music', name: 'music line', category: 'Dividers', text: '.•♫•♬••♬•♫•.' },
+{ id: 'div-spark', name: 'spark line', category: 'Dividers', text: '*°:⋆ₓₒ    ₓₒ⋆:°*' },
+{ id: 'div-wave', name: 'wave line', category: 'Dividers', text: '.・゜゜・    ・゜゜・.' },
+{ id: 'div-dash', name: 'dash line', category: 'Dividers', text: '⋆ ---––——––--- ⋆' },
+{ id: 'div-cross', name: 'cross line', category: 'Dividers', text: '✧∭✧∭✧∰✧∭✧∭✧' },
+{ id: 'div-thin', name: 'thin line', category: 'Dividers', text: '•·.·´¯`·.·••·.·´¯`·.·•' },
+{ id: 'div-long', name: 'long line', category: 'Dividers', text: '»»-------------¤-------------««' },
+{ id: 'div-star', name: 'star line', category: 'Dividers', text: '»»————-　★　————-««' },
+{ id: 'div-heavy', name: 'heavy line', category: 'Dividers', text: '━━━━━━❰･❉･❱━━━━' },
+{ id: 'frame-round', name: 'round frame', category: 'Frames', block: true, text: '╭────╮\n\n╰────╯' },
+{ id: 'frame-double', name: 'double frame', category: 'Frames', block: true, text: '╔══════════╗\n\n╚══════════╝' },
+{ id: 'frame-cut', name: 'cut frame', category: 'Frames', block: true, text: '┍━━━━━✁━━━━━┑\n\n┕━━━━━✃━━━━━┙' },
+{ id: 'frame-star', name: 'star frame', category: 'Frames', block: true, text: '┍━━━━━★━━━━━┑\n\n┕━━━━━★━━━━━┙' },
+{ id: 'frame-heart', name: 'heart frame', category: 'Frames', block: true, text: '╭── ♡ ──╮\n\n╰── ♡ ──╯' },
+{ id: 'frame-small', name: 'small frame', category: 'Frames', block: true, text: '┏━━━━━━┓\n\n┗━━━━━━┛' },
+{ id: 'frame-brackets', name: 'bracket frame', category: 'Frames', block: true, text: '「 ──────── 」\n\n「 ──────── 」' },
+{ id: 'frame-slant', name: 'slant frame', category: 'Frames', block: true, text: '╱                       ╲\n\n╲                       ╱' },
+{ id: 'star-row', name: 'star row', category: 'Stars', text: '☆ ★ ✮ ★ ☆ ☆ ★ ✮ ★ ☆' },
+{ id: 'star-glow', name: 'glow stars', category: 'Stars', text: '✧･ﾟ: *✧･ﾟ:*  *:･ﾟ✧*:･ﾟ✧' },
+{ id: 'star-soft', name: 'soft stars', category: 'Stars', text: '⋆｡°✩ ⋆｡°✩ ⋆｡°✩' },
+{ id: 'star-arc', name: 'arc stars', category: 'Stars', text: '☆⌒★⌒☆⌒★⌒☆⌒★⌒☆' },
+{ id: 'star-pair', name: 'star pair', category: 'Stars', text: '*ੈ✩‧₊˚༺☆༻*ੈ✩‧₊˚' },
+{ id: 'arrow-feather', name: 'feather arrow', category: 'Arrows', text: '➳➳➳➳➳┄┄※┄┄➳➳➳➳➳' },
+{ id: 'arrow-wide', name: 'wide arrow', category: 'Arrows', text: '»»————-　➤　————-««' },
+{ id: 'arrow-dash', name: 'dash arrow', category: 'Arrows', text: '⇢ ⇢ ⇢ ⇢ ⇢ ⇢ ⇢ ⇢' },
+{ id: 'arrow-turn', name: 'turn arrow', category: 'Arrows', text: '↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳' },
+{ id: 'space-dot', name: 'dot spacer', category: 'Spacers', text: '· • —– ٠ ✤ ٠ —– • ·' },
+{ id: 'space-mid', name: 'mid spacer', category: 'Spacers', text: '• · • · • · • · • · •' },
+{ id: 'space-wave', name: 'wave spacer', category: 'Spacers', text: '⌁  ⌁  ⌁  ⌁  ⌁  ⌁  ⌁' },
+{ id: 'text-ezur', name: 'EZUR block', category: 'Text', block: true, text: '█████  █████  █   █  ████\n█         █   █   █  █   █\n████      █   █   █  ████\n█        █    █   █  █  █\n█████  █████   ███   █   █' },
+{ id: 'text-gg', name: 'GG block', category: 'Text', block: true, text: '████   ████\n█      █\n█  ██  █ ██\n█   █  █   █\n████   ████' },
+{ id: 'text-made', name: 'made by', category: 'Text', text: 'm a d e   b y   e z u r' },
+{ id: 'text-ezur-star', name: 'EZUR star', category: 'Text', text: '☆ EZUR ☆' },
+{ id: 'text-bracket', name: 'bracket line', category: 'Text', text: '﹤⳾ ⳾ ⳾﹡⊹﹡⳾ ⳾ ⳾ ⳾﹥' },
+{ id: 'text-sign', name: 'sign line', category: 'Text', text: '«-(¯·v´¯)-« EZUR »-(¯·v´¯)-»' },
+];
+function list() {
+return PRESETS.map((item) => ({ ...item, payload: payload(item) }));
+}
+function payload(item) {
+return item.block ? '```\n' + item.text + '\n```' : item.text;
+}
+function byId(id) {
+const found = PRESETS.find((item) => item.id === id);
+return found ? { ...found, payload: payload(found) } : null;
+}
+return { PRESETS: list(), byId };
 });
 (function (root, factory) {
 const api = factory();
@@ -401,6 +714,69 @@ const match = pattern.exec(ua);
 if (match) return name + ' ' + match[1].split('.')[0];
 }
 return ua ? 'Unknown browser' : 'Not reported';
+}
+function metaValue(source, name) {
+const match = new RegExp('^//\\s*@' + name + '\\s+(.+)$', 'm').exec(String(source || ''));
+return match ? match[1].trim() : '';
+}
+// The script header is the source of truth for the Update button.
+function parseUpdateMeta(source, current) {
+const version = metaValue(source, 'version').replace(/^v/i, '');
+const updateURL = metaValue(source, 'updateURL');
+const downloadURL = metaValue(source, 'downloadURL');
+return {
+version,
+updateURL,
+downloadURL,
+newer: Boolean(version) && compareVersions(current, version) < 0,
+};
+}
+function updateText(url, opts) {
+const options = opts || {};
+const GM = options.GM || (typeof globalThis !== 'undefined' ? globalThis.GM : null);
+const fetchImpl = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (GM && typeof GM.xmlHttpRequest === 'function') {
+return new Promise((resolve, reject) => {
+GM.xmlHttpRequest({
+method: 'GET',
+url,
+timeout: Number(options.timeoutMs) || 4000,
+onload(response) {
+if (response.status < 200 || response.status >= 300) {
+reject(new Error('Update check returned ' + response.status + '.'));
+return;
+}
+resolve(String(response.responseText || ''));
+},
+onerror() { reject(new Error('Update check failed.')); },
+ontimeout() { reject(new Error('Update check timed out.')); },
+});
+});
+}
+if (!fetchImpl) return Promise.reject(new Error('fetch is not available.'));
+return fetchImpl(url, { cache: 'no-store' }).then(async (response) => {
+if (!response.ok) throw new Error('Update check returned ' + response.status + '.');
+return response.text();
+});
+}
+async function readUpdate(source, current, options) {
+const opts = options || {};
+const local = parseUpdateMeta(source, current);
+const url = opts.updateURL || local.updateURL;
+if (!url) return { ok: false, error: 'The script has no @updateURL.', local };
+try {
+const remote = parseUpdateMeta(await updateText(url, opts), current);
+return {
+ok: true,
+url,
+local,
+latest: remote.version,
+newer: remote.newer,
+downloadURL: remote.downloadURL || url,
+};
+} catch (error) {
+return { ok: false, error: error && error.message ? error.message : 'Update check failed.', local, url };
+}
 }
 function latestFromJson(data) {
 if (!data || !data.tag_name) throw new Error('GitHub returned no tag');
@@ -594,6 +970,9 @@ checkedAt: new Date().toISOString(),
 }
 return {
 compareVersions,
+metaValue,
+parseUpdateMeta,
+readUpdate,
 browserLabel,
 explainError,
 buildReport,
@@ -788,13 +1167,16 @@ const DS_UI = (function () {
 const C = globalThis.DS_CORE;
 const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
-const VERSION = '1.2.0';
+const TOKEN = globalThis.DS_TOKEN;
+const PRESETS = globalThis.DS_PRESETS;
+const VERSION = '1.3.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
 const STORE_CADENCE = 'ds.cadence.v1';
 const STORE_LATEST = 'ds.latest.v1';
 const STORE_ERROR = 'ds.lastError.v1';
+const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
 const LATEST_TTL = 6 * 60 * 60 * 1000;
 let options = null;
 let host = null;
@@ -823,6 +1205,9 @@ let visibilityHeld = false;
 let apiState = { channelId: '', token: '' };
 let apiChannel = null;
 let runViaApi = false;
+let detectedToken = null;
+let runStartedAt = 0;
+let updateUrl = '';
 function sleep(ms) {
 return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -918,9 +1303,12 @@ refs.doctorButton.disabled = false;
 refs.doctorButton.textContent = 'Run check';
 doctorBusy = false;
 }
+function safeText(text) {
+return TOKEN ? TOKEN.redact(text, apiState.token) : String(text == null ? '' : text);
+}
 function rememberError(message) {
 lastError = {
-message: String(message || 'Unknown error'),
+message: safeText(message || 'Unknown error'),
 cause: DOCTOR ? DOCTOR.explainError(message) : '',
 at: new Date().toISOString(),
 };
@@ -1032,18 +1420,79 @@ token: String(field('apiToken').value || '').trim(),
 }
 function loadApi() {
 const saved = loadJson(STORE_API, null);
+detectedToken = TOKEN ? TOKEN.read(window) : null;
 apiState = {
 channelId: saved && saved.channelId ? String(saved.channelId) : '',
-token: saved && saved.token ? String(saved.token) : '',
+token: saved && saved.token
+? String(saved.token)
+: detectedToken
+? detectedToken.token
+: '',
 };
 }
 function saveApi() {
 saveJson(STORE_API, { channelId: apiState.channelId, token: apiState.token });
 }
+function tokenTime(entry) {
+if (!entry || !entry.at) return 'now';
+const date = new Date(entry.at);
+return Number.isNaN(date.getTime()) ? 'now' : date.toTimeString().slice(0, 5);
+}
+function paintToken() {
+if (!refs.tokenState) return;
+const hasToken = Boolean(apiState.token);
+if (!hasToken) {
+refs.tokenState.textContent = 'No token detected. Paste one by hand or press Detect again.';
+refs.tokenState.className = 'token-state';
+return;
+}
+if (detectedToken && detectedToken.token === apiState.token) {
+refs.tokenState.textContent = 'Token detected at ' + tokenTime(detectedToken) + ' · saved in this browser';
+refs.tokenState.className = 'token-state ok';
+return;
+}
+refs.tokenState.textContent = TOKEN && TOKEN.isToken(apiState.token)
+? 'Manual token saved. Press Detect again to try the browser copy.'
+: 'The token must have three parts separated by dots.';
+refs.tokenState.className = 'token-state' + (TOKEN && TOKEN.isToken(apiState.token) ? '' : ' bad');
+}
+function syncDetected(force) {
+if (!TOKEN || !field('apiToken')) return;
+const found = TOKEN.read(window);
+if (!found) {
+paintToken();
+return;
+}
+detectedToken = found;
+if (force || !apiState.token) {
+apiState.token = found.token;
+field('apiToken').value = found.token;
+saveApi();
+}
+paintApi();
+}
+function detectToken() {
+if (!TOKEN) return;
+const found = TOKEN.detect(document, window, { keepFirst: false });
+if (!found) {
+detectedToken = TOKEN.read(window);
+paintToken();
+setNotice('No token found. Paste one by hand.');
+return;
+}
+detectedToken = found;
+apiState.token = found.token;
+field('apiToken').value = found.token;
+saveApi();
+paintApi();
+setNotice('Token detected at ' + tokenTime(found) + '.');
+logEntry('info', 'Token detected. The value stays hidden.');
+}
 function fillApi() {
 field('apiChannel').value = apiState.channelId;
 field('apiToken').value = apiState.token;
-paintApi();
+syncDetected(false);
+paintTokenAndApi();
 }
 function apiTarget() {
 return API.target({ channelId: apiState.channelId, name: apiChannel && apiChannel.name });
@@ -1067,6 +1516,10 @@ node.className = 'api-name';
 node.textContent = !hasId || !hasToken
 ? 'Add a channel ID and a token.'
 : 'Not checked. Press Check channel to read its name.';
+}
+function paintTokenAndApi() {
+paintToken();
+paintApi();
 }
 async function checkChannel() {
 readApiFields();
@@ -1114,6 +1567,8 @@ localStorage.removeItem(STORE_API);
 } catch (_) {
 /* Storage is optional. */
 }
+if (TOKEN) TOKEN.clear(window);
+detectedToken = null;
 apiState = { channelId: '', token: '' };
 apiChannel = null;
 field('apiChannel').value = '';
@@ -1122,7 +1577,7 @@ field('apiToken').type = 'password';
 const button = shell.querySelector('[data-act="showToken"]');
 button.textContent = 'Show';
 button.setAttribute('aria-pressed', 'false');
-paintApi();
+paintTokenAndApi();
 setNotice('Saved token and channel cleared.');
 logEntry('info', 'Saved token and channel cleared.');
 }
@@ -1161,7 +1616,7 @@ return '';
 }
 function markup() {
 return `
-<style>:host{all:initial}*{box-sizing:border-box}.shell{width:386px;max-width:calc(100vw - 28px);max-height:calc(100vh - 8px);overflow-x:hidden;overflow-y:auto;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:14px;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.4;color-scheme:light;animation:ds-in .28s cubic-bezier(.2,.8,.2,1) both}.shell[data-theme="night"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-theme="mint"]{color-scheme:light;--paper:#e5f0e9;--card:#f8fdf9;--soft:#d6e8dd;--ink:#17251d;--muted:#5e7467;--line:#c4d9ca;--line-strong:#9fbeac;--accent:#1f6b49;--on-accent:#f7fff9;--warn:#9b5c1a;--bad:#993b31;--track:#c8ddd0}.shell{--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#656b62;--line:#d9d3c5;--line-strong:#bdb6a6;--accent:#2f6b4f;--on-accent:#f8fff9;--warn:#9e5d22;--bad:#a13e34;--track:#ded9cc}.shell[data-minimized="true"] .content{display:none}.shell[data-minimized="true"] .bar{border-bottom:0}.bar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:10px;padding:11px 11px 11px 13px;background:var(--card);border-bottom:1px solid var(--line);cursor:grab;user-select:none}.bar:active{cursor:grabbing}.brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.logo{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);border-radius:8px}.logo svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.name{font-weight:800;font-size:12px;letter-spacing:.09em;white-space:nowrap}.name em{font-style:normal;color:var(--muted);font-weight:600;letter-spacing:0}.sub{color:var(--muted);font-size:10px;letter-spacing:.04em}.mini{display:none;margin-left:6px;color:var(--muted);font:600 11px ui-monospace,monospace}.shell[data-minimized="true"] .mini{display:inline}.top-actions{display:flex;gap:4px}.icon{width:29px;height:29px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center}.icon:hover{border-color:var(--line);color:var(--ink);background:var(--soft)}.content{padding:12px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.status-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 11px 9px}.status-line{display:flex;align-items:center;gap:6px;min-width:0}.dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--muted)}.dot.running{background:var(--accent);animation:ds-pulse 1.3s ease-in-out infinite}.dot.paused{background:var(--warn)}.dot.done{background:var(--accent)}.dot.error{background:var(--bad)}.state{font-size:10px;font-weight:800;letter-spacing:.12em}.tag{font-size:9px;font-weight:800;letter-spacing:.08em;padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--muted)}.tag.live{color:var(--bad);border-color:var(--bad)}.chan{margin-left:auto;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44%}.count-row{display:flex;align-items:baseline;gap:6px;margin-top:7px}.count{font:800 32px/1 ui-monospace,"SFMono-Regular",Consolas,monospace;letter-spacing:-.05em}.of{color:var(--muted);font:600 12px ui-monospace,monospace}.eta{margin-left:auto;color:var(--muted);font-size:10px;text-align:right;max-width:45%}.track{height:4px;background:var(--track);border-radius:2px;margin:8px 0 9px;overflow:hidden}.track i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s ease}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.metrics div{border-left:2px solid var(--line);padding-left:7px}.metrics span{display:block;font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.metrics b{display:block;font:700 12px ui-monospace,monospace;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.transport{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:6px;margin:9px 0 7px}.cadence{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px 5px;margin:0 0 9px}.cadence-head{display:flex;align-items:baseline;gap:7px}.cadence-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.cadence-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.cadence-bars{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:4px;border-bottom:1px solid var(--line);padding-bottom:2px}.cadence-bars i{flex:1;min-width:3px;background:var(--accent);border-radius:1px 1px 0 0}.cadence-bars i.empty{background:var(--track);height:3px}.cadence-bars.hot i{background:var(--bad)}.cadence-axis{display:flex;align-items:baseline;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.cadence-axis b{margin-left:auto;font-weight:600}.runway{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:7px 8px 6px;margin:0 0 9px}.runway-head{display:flex;align-items:baseline;gap:7px}.runway-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.runway-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.runway-track{position:relative;height:25px;margin:6px 1px 2px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(90deg,transparent 0,transparent 24px,var(--line) 24px,var(--line) 25px)}.runway-tick{position:absolute;bottom:2px;width:2px;height:11px;background:var(--accent);border-radius:1px 1px 0 0}.runway-tick.break{height:18px;width:3px;background:var(--warn)}.runway-track.empty{background:none}.runway-track.empty::after{content:"No sends planned";position:absolute;left:0;bottom:5px;color:var(--muted);font:9px ui-monospace,monospace}.runway-axis{display:flex;justify-content:space-between;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.runway-detail{color:var(--muted);font-size:9px;line-height:1.35;margin:4px 0 0}.btn{min-height:33px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:700 11px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}.btn svg{width:12px;height:12px;fill:currentColor}.btn:hover:not(:disabled){background:var(--soft)}.btn:disabled{opacity:.4;cursor:default}.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.btn.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.notice{border:1px solid var(--warn);border-left-width:3px;color:var(--ink);background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:11px}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}.api-box{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px;margin-bottom:10px}.api-head{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:6px}.token-row{display:flex;gap:4px;margin-top:4px}.token-row input{flex:1;min-width:0;margin-top:0}.token-row button,.api-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;font:600 10px "Segoe UI",system-ui,sans-serif;padding:5px 7px;cursor:pointer}.token-row button:hover,.api-actions button:hover{background:var(--soft)}.api-actions{display:flex;gap:5px;margin:2px 0 6px}.api-name{margin:0;font-size:10px;color:var(--muted)}.api-name.ok{color:var(--accent)}.api-name.bad{color:var(--bad)}.api-note{margin:5px 0 0;font-size:9px;color:var(--muted)}.tabs{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line);gap:2px}.tab{width:100%;min-height:34px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:700 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:8px 4px 7px;cursor:pointer}.tab:hover{color:var(--ink);background:var(--soft)}.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}.pane{padding-top:10px}.pane[hidden]{display:none}.field{display:block;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:8px}.field>span{float:right;font-weight:500;letter-spacing:0;color:var(--muted);text-transform:none}textarea,input[type="number"],input[type="text"],input[type="password"]{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:7px 8px}textarea{resize:vertical;min-height:96px;max-height:190px}textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:29px}.meta-row{display:flex;justify-content:space-between;color:var(--muted);font:10px ui-monospace,monospace;margin:-3px 0 9px}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin-top:4px;float:none}.seg button{border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 9px "Segoe UI",system-ui,sans-serif;border-radius:5px;padding:5px 2px;cursor:pointer}.seg button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.tokens{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:1px 0 9px}.tokens>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px}.tokens button{border:1px dashed var(--line-strong);background:transparent;color:var(--muted);border-radius:4px;font:9px ui-monospace,monospace;padding:3px 5px;cursor:pointer}.tokens button:hover{color:var(--ink);border-style:solid}.preview{margin-top:4px;height:58px;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:4px 6px;font:10px/1.5 ui-monospace,monospace;color:var(--muted)}.preview p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview b{color:var(--ink);font-weight:600}.switch{display:flex;align-items:center;gap:7px;margin:2px 0 9px;cursor:pointer}.switch input{position:absolute;opacity:0;width:1px;height:1px}.switch i{width:29px;height:16px;flex:0 0 29px;border-radius:8px;background:var(--track);border:1px solid var(--line-strong);position:relative;transition:background .15s}.switch i::after{content:"";position:absolute;width:10px;height:10px;left:2px;top:2px;border-radius:50%;background:var(--muted);transition:left .15s,background .15s}.switch input:checked + i{background:var(--accent);border-color:var(--accent)}.switch input:checked + i::after{left:16px;background:var(--on-accent)}.switch input:focus-visible + i{outline:2px solid var(--accent);outline-offset:2px}.switch b{display:block;font-size:11px;color:var(--ink)}.switch small{display:block;font-size:9px;color:var(--muted)}.theme-row{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.theme-row span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto}.fineprint{color:var(--muted);font-size:9px;line-height:1.45;margin:8px 0 0;border-left:2px solid var(--line);padding-left:7px}.swatch{width:19px;height:19px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}.swatch[aria-pressed="true"]{border-color:var(--ink)}.swatch.paper{background:#f2efe6}.swatch.night{background:#171a18}.swatch.mint{background:#cfe6d8}.log-tools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:5px 7px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.log-tools button:hover{color:var(--ink);background:var(--soft)}.log{list-style:none;margin:0;padding:0;max-height:176px;overflow:auto;border-top:1px solid var(--line)}.log li{display:grid;grid-template-columns:36px 30px 1fr;gap:5px;padding:5px 1px;border-bottom:1px solid var(--line);align-items:start}.log time{color:var(--muted);font:9px ui-monospace,monospace;padding-top:1px}.log b{font-size:8px;letter-spacing:.05em;text-transform:uppercase;padding-top:2px}.log b.ok{color:var(--accent)}.log b.err{color:var(--bad)}.log b.warn{color:var(--warn)}.log p{margin:0;font-size:10px;overflow-wrap:anywhere}.log .empty{display:block;color:var(--muted);padding:10px 0;font-size:10px}.doctor-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}.doctor-head b{display:block;font-size:12px}.doctor-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.doctor-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.doctor-head button:hover:not(:disabled){background:var(--soft)}.doctor-head button:disabled{opacity:.45;cursor:default}.doctor-summary{border-left:2px solid var(--accent);padding-left:7px;color:var(--muted);font-size:10px;margin:0 0 5px}.doctor-next{color:var(--ink);font-size:9px;line-height:1.4;margin:0 0 7px}.doctor-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.doc-row{display:grid;grid-template-columns:31px minmax(0,1fr) minmax(72px,40%);gap:6px;align-items:start;padding:6px 1px;border-bottom:1px solid var(--line)}.doc-flag{font:800 8px ui-monospace,monospace;letter-spacing:.07em;border:1px solid currentColor;border-radius:3px;padding:2px 2px;text-align:center}.doc-flag.ok{color:var(--accent)}.doc-flag.warn{color:var(--warn)}.doc-flag.bad{color:var(--bad)}.doc-flag.info{color:var(--muted)}.doc-row b{display:block;font-size:10px;font-weight:700}.doc-row small{display:block;color:var(--muted);font-size:9px;line-height:1.35;margin-top:1px}.doc-value{color:var(--ink);font:600 9px/1.35 ui-monospace,monospace;overflow-wrap:anywhere;text-align:right}.doctor-foot{color:var(--muted);font-size:9px;line-height:1.4;margin:7px 0 0}footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:10px;padding-top:7px;color:var(--muted);font-size:9px}footer b{color:var(--ink);font-weight:600}footer span:last-child{margin-left:auto;font-family:ui-monospace,monospace}@keyframes ds-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes ds-pulse{0%,100%{opacity:1}50%{opacity:.35}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:10px}}@media (prefers-reduced-motion:reduce){.shell,.dot{animation:none !important}.track i,.switch i,.switch i::after{transition:none}}</style>
+<style>:host{all:initial}*{box-sizing:border-box}.shell{width:386px;max-width:calc(100vw - 28px);max-height:calc(100vh - 8px);overflow-x:hidden;overflow-y:auto;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:14px;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.4;color-scheme:light;animation:ds-in .28s cubic-bezier(.2,.8,.2,1) both}.shell[data-theme="night"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-theme="mint"]{color-scheme:light;--paper:#e5f0e9;--card:#f8fdf9;--soft:#d6e8dd;--ink:#17251d;--muted:#5e7467;--line:#c4d9ca;--line-strong:#9fbeac;--accent:#1f6b49;--on-accent:#f7fff9;--warn:#9b5c1a;--bad:#993b31;--track:#c8ddd0}.shell{--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#656b62;--line:#d9d3c5;--line-strong:#bdb6a6;--accent:#2f6b4f;--on-accent:#f8fff9;--warn:#9e5d22;--bad:#a13e34;--track:#ded9cc}.shell[data-minimized="true"] .content{display:none}.shell[data-minimized="true"] .bar{border-bottom:0}.bar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:10px;padding:11px 11px 11px 13px;background:var(--card);border-bottom:1px solid var(--line);cursor:grab;user-select:none}.bar:active{cursor:grabbing}.brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.logo{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);border-radius:8px}.logo svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.name{font-weight:800;font-size:12px;letter-spacing:.09em;white-space:nowrap}.name em{font-style:normal;color:var(--muted);font-weight:600;letter-spacing:0}.sub{color:var(--muted);font-size:10px;letter-spacing:.04em}.mini{display:none;margin-left:6px;color:var(--muted);font:600 11px ui-monospace,monospace}.shell[data-minimized="true"] .mini{display:inline}.top-actions{display:flex;gap:4px}.icon{width:29px;height:29px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center}.icon:hover{border-color:var(--line);color:var(--ink);background:var(--soft)}.content{padding:12px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.status-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 11px 9px}.status-line{display:flex;align-items:center;gap:6px;min-width:0}.dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--muted)}.dot.running{background:var(--accent);animation:ds-pulse 1.3s ease-in-out infinite}.dot.paused{background:var(--warn)}.dot.done{background:var(--accent)}.dot.error{background:var(--bad)}.state{font-size:10px;font-weight:800;letter-spacing:.12em}.tag{font-size:9px;font-weight:800;letter-spacing:.08em;padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--muted)}.tag.live{color:var(--bad);border-color:var(--bad)}.chan{margin-left:auto;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44%}.count-row{display:flex;align-items:baseline;gap:6px;margin-top:7px}.count{font:800 32px/1 ui-monospace,"SFMono-Regular",Consolas,monospace;letter-spacing:-.05em}.of{color:var(--muted);font:600 12px ui-monospace,monospace}.eta{margin-left:auto;color:var(--muted);font-size:10px;text-align:right;max-width:45%}.track{height:4px;background:var(--track);border-radius:2px;margin:8px 0 9px;overflow:hidden}.track i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s ease}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.metrics div{border-left:2px solid var(--line);padding-left:7px}.metrics span{display:block;font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.metrics b{display:block;font:700 12px ui-monospace,monospace;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.transport{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:6px;margin:9px 0 7px}.mode-row{display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}.mode-row>span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.mode-options{display:flex;gap:3px}.mode-option{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:4px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.05em;padding:4px 7px;cursor:pointer}.mode-option[aria-pressed="true"]{border-color:var(--accent);color:var(--ink);background:var(--soft)}.mode-option.rage[aria-pressed="true"]{border-color:var(--bad);color:var(--bad)}.mode-hint{margin-left:auto;color:var(--muted);font:8px ui-monospace,monospace;text-align:right}.cadence{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px 5px;margin:0 0 9px}.cadence-head{display:flex;align-items:baseline;gap:7px}.cadence-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.cadence-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.cadence-bars{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:4px;border-bottom:1px solid var(--line);padding-bottom:2px}.cadence-bars i{flex:1;min-width:3px;background:var(--accent);border-radius:1px 1px 0 0}.cadence-bars i.empty{background:var(--track);height:3px}.cadence-bars.hot i{background:var(--bad)}.cadence-axis{display:flex;align-items:baseline;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.cadence-axis b{margin-left:auto;font-weight:600}.runway{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:7px 8px 6px;margin:0 0 9px}.runway-head{display:flex;align-items:baseline;gap:7px}.runway-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.runway-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.runway-track{position:relative;height:25px;margin:6px 1px 2px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(90deg,transparent 0,transparent 24px,var(--line) 24px,var(--line) 25px)}.runway-tick{position:absolute;bottom:2px;width:2px;height:11px;background:var(--accent);border-radius:1px 1px 0 0}.runway-tick.break{height:18px;width:3px;background:var(--warn)}.runway-track.empty{background:none}.runway-track.empty::after{content:"No sends planned";position:absolute;left:0;bottom:5px;color:var(--muted);font:9px ui-monospace,monospace}.runway-axis{display:flex;justify-content:space-between;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.runway-detail{color:var(--muted);font-size:9px;line-height:1.35;margin:4px 0 0}.btn{min-height:33px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:700 11px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}.btn svg{width:12px;height:12px;fill:currentColor}.btn:hover:not(:disabled){background:var(--soft)}.btn:disabled{opacity:.4;cursor:default}.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.btn.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.notice{border:1px solid var(--warn);border-left-width:3px;color:var(--ink);background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:11px}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}.api-box{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px;margin-bottom:10px}.api-head{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:6px}.token-state{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--muted);font-size:9px;line-height:1.35}.token-state.ok{color:var(--accent)}.token-state.bad{color:var(--bad)}.token-state button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:4px;padding:3px 5px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.token-state button:hover{background:var(--soft)}.update-bar{display:flex;align-items:center;gap:7px;border:1px solid var(--accent);border-left-width:3px;background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:10px}.update-bar[hidden]{display:none}.update-bar span{min-width:0}.update-bar b{display:block;font-size:10px}.update-bar small{display:block;color:var(--muted);font-size:8px}.update-bar a{margin-left:auto;flex:0 0 auto;color:var(--on-accent);background:var(--accent);border-radius:4px;padding:4px 6px;font-weight:700;text-decoration:none}.preset-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:7px}.preset-head b{display:block;font-size:12px}.preset-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.preset-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.preset-head button:hover:not(:disabled){background:var(--soft)}.preset-head button:disabled{opacity:.4}.preset-group{margin:0 0 8px}.preset-group>span{display:block;color:var(--muted);font-size:8px;font-weight:800;letter-spacing:.1em;margin-bottom:4px}.preset-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px}.preset{min-width:0;text-align:left;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink);padding:5px 6px;cursor:pointer}.preset:hover{border-color:var(--line-strong);background:var(--soft)}.preset b{display:block;color:var(--muted);font-size:8px;font-weight:700;margin-bottom:2px}.preset code,.preset pre{display:block;margin:0;color:var(--ink);font:9px/1.35 ui-monospace,monospace;white-space:pre;overflow:hidden;text-overflow:ellipsis}.preset pre{max-height:48px}.preset-note{color:var(--muted);font-size:8px;line-height:1.4;margin:7px 0 0}.token-row{display:flex;gap:4px;margin-top:4px}.token-row input{flex:1;min-width:0;margin-top:0}.token-row button,.api-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;font:600 10px "Segoe UI",system-ui,sans-serif;padding:5px 7px;cursor:pointer}.token-row button:hover,.api-actions button:hover{background:var(--soft)}.api-actions{display:flex;gap:5px;margin:2px 0 6px}.api-name{margin:0;font-size:10px;color:var(--muted)}.api-name.ok{color:var(--accent)}.api-name.bad{color:var(--bad)}.api-note{margin:5px 0 0;font-size:9px;color:var(--muted)}.tabs{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line);gap:2px}.tab{width:100%;min-height:34px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:700 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:8px 4px 7px;cursor:pointer}.tab:hover{color:var(--ink);background:var(--soft)}.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}.pane{padding-top:10px}.pane[hidden]{display:none}.field{display:block;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:8px}.field>span{float:right;font-weight:500;letter-spacing:0;color:var(--muted);text-transform:none}textarea,input[type="number"],input[type="text"],input[type="password"]{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:7px 8px}textarea{resize:vertical;min-height:96px;max-height:190px}textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:29px}.meta-row{display:flex;justify-content:space-between;color:var(--muted);font:10px ui-monospace,monospace;margin:-3px 0 9px}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin-top:4px;float:none}.seg button{border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 9px "Segoe UI",system-ui,sans-serif;border-radius:5px;padding:5px 2px;cursor:pointer}.seg button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.tokens{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:1px 0 9px}.tokens>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px}.tokens button{border:1px dashed var(--line-strong);background:transparent;color:var(--muted);border-radius:4px;font:9px ui-monospace,monospace;padding:3px 5px;cursor:pointer}.tokens button:hover{color:var(--ink);border-style:solid}.preview{margin-top:4px;height:58px;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:4px 6px;font:10px/1.5 ui-monospace,monospace;color:var(--muted)}.preview p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview b{color:var(--ink);font-weight:600}.switch{display:flex;align-items:center;gap:7px;margin:2px 0 9px;cursor:pointer}.switch input{position:absolute;opacity:0;width:1px;height:1px}.switch i{width:29px;height:16px;flex:0 0 29px;border-radius:8px;background:var(--track);border:1px solid var(--line-strong);position:relative;transition:background .15s}.switch i::after{content:"";position:absolute;width:10px;height:10px;left:2px;top:2px;border-radius:50%;background:var(--muted);transition:left .15s,background .15s}.switch input:checked + i{background:var(--accent);border-color:var(--accent)}.switch input:checked + i::after{left:16px;background:var(--on-accent)}.switch input:focus-visible + i{outline:2px solid var(--accent);outline-offset:2px}.switch b{display:block;font-size:11px;color:var(--ink)}.switch small{display:block;font-size:9px;color:var(--muted)}.theme-row{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.theme-row span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto}.fineprint{color:var(--muted);font-size:9px;line-height:1.45;margin:8px 0 0;border-left:2px solid var(--line);padding-left:7px}.swatch{width:19px;height:19px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}.swatch[aria-pressed="true"]{border-color:var(--ink)}.swatch.paper{background:#f2efe6}.swatch.night{background:#171a18}.swatch.mint{background:#cfe6d8}.log-tools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:5px 7px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.log-tools button:hover{color:var(--ink);background:var(--soft)}.log{list-style:none;margin:0;padding:0;max-height:176px;overflow:auto;border-top:1px solid var(--line)}.log li{display:grid;grid-template-columns:36px 30px 1fr;gap:5px;padding:5px 1px;border-bottom:1px solid var(--line);align-items:start}.log time{color:var(--muted);font:9px ui-monospace,monospace;padding-top:1px}.log b{font-size:8px;letter-spacing:.05em;text-transform:uppercase;padding-top:2px}.log b.ok{color:var(--accent)}.log b.err{color:var(--bad)}.log b.warn{color:var(--warn)}.log p{margin:0;font-size:10px;overflow-wrap:anywhere}.log .empty{display:block;color:var(--muted);padding:10px 0;font-size:10px}.doctor-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}.doctor-head b{display:block;font-size:12px}.doctor-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.doctor-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.doctor-head button:hover:not(:disabled){background:var(--soft)}.doctor-head button:disabled{opacity:.45;cursor:default}.doctor-summary{border-left:2px solid var(--accent);padding-left:7px;color:var(--muted);font-size:10px;margin:0 0 5px}.doctor-next{color:var(--ink);font-size:9px;line-height:1.4;margin:0 0 7px}.doctor-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.doc-row{display:grid;grid-template-columns:31px minmax(0,1fr) minmax(72px,40%);gap:6px;align-items:start;padding:6px 1px;border-bottom:1px solid var(--line)}.doc-flag{font:800 8px ui-monospace,monospace;letter-spacing:.07em;border:1px solid currentColor;border-radius:3px;padding:2px 2px;text-align:center}.doc-flag.ok{color:var(--accent)}.doc-flag.warn{color:var(--warn)}.doc-flag.bad{color:var(--bad)}.doc-flag.info{color:var(--muted)}.doc-row b{display:block;font-size:10px;font-weight:700}.doc-row small{display:block;color:var(--muted);font-size:9px;line-height:1.35;margin-top:1px}.doc-value{color:var(--ink);font:600 9px/1.35 ui-monospace,monospace;overflow-wrap:anywhere;text-align:right}.doctor-foot{color:var(--muted);font-size:9px;line-height:1.4;margin:7px 0 0}footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:10px;padding-top:7px;color:var(--muted);font-size:9px}footer b{color:var(--ink);font-weight:600}footer span:last-child{margin-left:auto;font-family:ui-monospace,monospace}@keyframes ds-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes ds-pulse{0%,100%{opacity:1}50%{opacity:.35}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:10px}}@media (prefers-reduced-motion:reduce){.shell,.dot{animation:none !important}.track i,.switch i,.switch i::after{transition:none}}</style>
 <div class="shell" data-theme="paper" data-minimized="false">
 <header class="bar" data-drag>
 <div class="brand">
@@ -1191,9 +1646,18 @@ return `
 <span class="eta" id="eta">ready when you are</span>
 </div>
 <div class="track" id="progressTrack" role="progressbar" aria-label="Run progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="progress"></i></div>
+<div class="mode-row">
+<span>MODE</span>
+<div class="mode-options" role="group" aria-label="Send mode">
+<button class="mode-option" data-pace="legit" type="button" aria-pressed="true">LEGIT</button>
+<button class="mode-option rage" data-pace="rage" type="button" aria-pressed="false">RAGE</button>
+</div>
+<span class="mode-hint" id="modeHint">3s delay</span>
+</div>
 <div class="metrics">
 <div><span>NEXT IN</span><b id="next">—</b></div>
-<div><span>GAP</span><b id="gap">10–18s</b></div>
+<div><span>GAP</span><b id="gap">3s</b></div>
+<div><span>RATE</span><b id="rate">—</b></div>
 <div><span>LEFT</span><b id="left">0</b></div>
 </div>
 </section>
@@ -1221,9 +1685,14 @@ return `
 <p class="runway-detail" id="runwayDetail">The runway uses the current queue and timing.</p>
 </section>
 <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+<div class="update-bar" id="updateBar" hidden>
+<span><b>Update available <span id="updateVersion"></span></b><small>Open the raw script and install it again.</small></span>
+<a id="updateLink" href="#" target="_blank" rel="noopener noreferrer">Download</a>
+</div>
 <nav class="tabs" role="tablist" aria-label="Panel sections">
 <button class="tab" data-tab="compose" role="tab" aria-selected="true" tabindex="0" aria-controls="pane-compose" id="tab-compose">COMPOSE</button>
 <button class="tab" data-tab="timing" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-timing" id="tab-timing">TIMING</button>
+<button class="tab" data-tab="presets" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-presets" id="tab-presets">PRESETS</button>
 <button class="tab" data-tab="log" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-log" id="tab-log">LOG</button>
 <button class="tab" data-tab="check" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-check" id="tab-check">CHECK</button>
 </nav>
@@ -1233,11 +1702,13 @@ return `
 <div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
 <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
 <label class="field" for="apiToken">TOKEN</label>
+<p class="token-state" id="tokenState">No token detected. Paste one by hand or press Detect again.</p>
 <div class="token-row">
 <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="Your Discord token">
 <button data-act="showToken" type="button" aria-pressed="false">Show</button>
 </div>
 <div class="api-actions">
+<button data-act="detect" type="button">Detect again</button>
 <button data-act="checkChannel" type="button">Check channel</button>
 <button data-act="clearApi" type="button">Clear saved</button>
 </div>
@@ -1255,7 +1726,7 @@ return `
 <button data-mode="random" type="button">RANDOM</button>
 </div>
 </div>
-<label class="field" for="repeat">REPEAT<input id="repeat" type="number" min="1" max="50" step="1"></label>
+<label class="field" for="repeat">REPEAT <span>0 = until Stop</span><input id="repeat" type="number" min="0" max="50" step="1"></label>
 </div>
 <div class="tokens">
 <span>INSERT</span>
@@ -1266,14 +1737,14 @@ return `
 <button data-token="{pick:a|b|c}" type="button">pick</button>
 </div>
 <div class="two">
-<label class="field" for="maxSends">RUN LIMIT<input id="maxSends" type="number" min="1" max="200" step="1"></label>
+<label class="field" for="maxSends">RUN LIMIT <span id="maxHint">legit cap 200</span><input id="maxSends" type="number" min="1" max="200" step="1"></label>
 <div class="field">QUEUE PREVIEW<div class="preview" id="preview"><p>No messages yet.</p></div></div>
 </div>
 </section>
 <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
 <div class="two">
-<label class="field" for="minGap">MIN GAP (S)<input id="minGap" type="number" min="3" max="3600" step="1"></label>
-<label class="field" for="maxGap">MAX GAP (S)<input id="maxGap" type="number" min="3" max="3600" step="1"></label>
+<label class="field" for="legitDelay">LEGIT DELAY (S)<input id="legitDelay" type="number" min="1" max="3600" step="1"></label>
+<label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
 </div>
 <div class="two">
 <label class="field" for="typeMin">TYPE MIN (MS)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
@@ -1283,8 +1754,7 @@ return `
 <label class="field" for="breakEvery">BREAK EVERY<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
 <label class="field" for="breakFor">BREAK (S)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
 </div>
-<label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
-<label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Wait like a person before Enter.</small></span></label>
+<label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
 <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
 <label class="switch"><input id="holdHidden" type="checkbox"><i></i><span><b>Hold when tab hidden</b><small>Pause at the next safe point. Resume by hand.</small></span></label>
 <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
@@ -1295,7 +1765,15 @@ return `
 <button class="swatch mint" data-theme="mint" type="button" aria-label="Mint theme" title="Mint"></button>
 <button class="icon" data-act="theme" type="button" title="Next theme" aria-label="Next theme">→</button>
 </div>
-<p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. The minimum gap is 3 seconds.</p>
+<p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. Legit delay is 1 second or more. Rage sends back to back and still stops on a 429 or after 3 failures.</p>
+</section>
+<section class="pane" data-pane="presets" id="pane-presets" role="tabpanel" aria-labelledby="tab-presets" hidden>
+<div class="preset-head">
+<div><b>Block presets</b><small>Click one to add it. Multi-line pieces use a code block.</small></div>
+<button data-act="randomPresets" type="button">Send random order</button>
+</div>
+<div id="presetGrid"></div>
+<p class="preset-note">36 short pieces. No kaomoji, no color emoji. Each line is 40 columns or fewer.</p>
 </section>
 <section class="pane" data-pane="log" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden>
 <div class="log-tools">
@@ -1316,6 +1794,7 @@ return `
 <p class="doctor-next" id="doctorNext"></p>
 <ul class="doctor-list" id="doctorList"></ul>
 <p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages and never shows the token.</p>
+<p class="preset-note">Auto token: the fetch and XHR hooks save the first token. The iframe backup reads the browser copy.</p>
 </section>
 </div>
 <footer>
@@ -1342,11 +1821,11 @@ node.textContent = '';
 return;
 }
 node.hidden = false;
-node.textContent = text;
+node.textContent = safeText(text);
 node.className = 'notice' + (kind === 'bad' ? ' bad' : '');
 }
 function logEntry(kind, text) {
-log.unshift({ kind, text: String(text), at: new Date() });
+log.unshift({ kind, text: safeText(text), at: new Date() });
 if (log.length > 80) log.pop();
 paintLog();
 }
@@ -1403,8 +1882,7 @@ function readForm() {
 const numbers = {
 repeat: field('repeat').value,
 maxSends: field('maxSends').value,
-minGap: field('minGap').value,
-maxGap: field('maxGap').value,
+legitDelay: field('legitDelay').value,
 typeMin: field('typeMin').value,
 typeMax: field('typeMax').value,
 breakEvery: field('breakEvery').value,
@@ -1422,6 +1900,7 @@ const next = C.normalizeConfig({
 ...numbers,
 messages: messages.length ? messages : config.messages,
 mode: config.mode,
+paceMode: config.paceMode,
 typing: field('typing').checked,
 dryRun: field('dryRun').checked,
 holdHidden: field('holdHidden').checked,
@@ -1450,13 +1929,15 @@ count = C.buildQueue({ ...config, messages }).length;
 } catch (_) {
 count = 0;
 }
-field('queueCount').textContent = count + ' in queue';
+field('queueCount').textContent = config.repeat === 0 ? 'until Stop' : count + ' in queue';
 field('total').textContent = String(count);
 field('left').textContent = String(Math.max(0, count - sent));
-field('gap').textContent = config.minGap + '–' + config.maxGap + 's';
+field('gap').textContent = config.paceMode === 'rage' ? 'none' : config.legitDelay + 's';
 refs.mini.textContent = sent + '/' + count;
 paintRunway(count);
 paintPace();
+paintRate();
+paintMode();
 preview();
 }
 function preview() {
@@ -1487,6 +1968,7 @@ const stopped = state === 'idle' || state === 'done' || state === 'error';
 refs.start.disabled = running || paused;
 refs.pause.disabled = !running && !paused;
 refs.stop.disabled = !running && !paused;
+if (refs.randomPresets) refs.randomPresets.disabled = running || paused;
 if (paused) {
 refs.pause.innerHTML = icon('play') + ' Resume';
 } else {
@@ -1514,6 +1996,7 @@ const percent = total ? Math.min(100, Math.round((sent / total) * 100)) : 0;
 refs.sent.textContent = String(sent);
 refs.total.textContent = String(total);
 refs.left.textContent = String(Math.max(0, total - sent));
+refs.rate.textContent = rateText();
 refs.progress.style.width = percent + '%';
 refs.progressTrack.setAttribute('aria-valuenow', String(percent));
 refs.channel.textContent = apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel;
@@ -1522,6 +2005,7 @@ refs.mini.textContent = sent + '/' + (queue.length || countQueue());
 refs.eta.textContent = etaText();
 refs.next.textContent = nextText();
 paintRunway(total);
+paintMode();
 const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
 if (announce !== lastAnnounce) {
 lastAnnounce = announce;
@@ -1540,6 +2024,7 @@ function etaText() {
 if (state === 'done') return 'run complete';
 if (state === 'stopped') return 'stopped';
 if (state === 'paused') return 'paused';
+if (config.repeat === 0 && (state === 'running' || state === 'waiting')) return 'until Stop';
 if (state === 'running' || state === 'waiting') {
 const left = Math.max(0, queue.length - sent);
 return left ? '~' + C.formatDuration(C.estimateSeconds(config, left)) + ' left' : 'finishing';
@@ -1559,13 +2044,45 @@ const clock = field('clock');
 const now = new Date().toTimeString().slice(0, 5);
 if (clock && clock.textContent !== now) clock.textContent = now;
 if (state === 'running') refs.eta.textContent = etaText();
+if (state === 'running' || state === 'waiting') refs.rate.textContent = rateText();
+if (!apiState.token && TOKEN && TOKEN.read(window)) syncDetected(false);
+}
+function rateText() {
+if (state !== 'running' && state !== 'waiting') return sent ? 'last run' : '—';
+const rate = C.liveRate(sent, runStartedAt, Date.now());
+return rate ? rate + '/min' : '—';
+}
+function paintRate() {
+if (refs.rate) refs.rate.textContent = state === 'running' ? rateText() : (sent ? 'last run' : '—');
+}
+function paintMode() {
+if (!config) return;
+for (const button of shell.querySelectorAll('[data-pace]')) {
+button.setAttribute('aria-pressed', String(button.dataset.pace === config.paceMode));
+}
+if (refs.modeHint) {
+refs.modeHint.textContent = config.paceMode === 'rage'
+? 'no delay · 429 aware'
+: config.legitDelay + 's delay';
+}
+if (refs.maxHint) refs.maxHint.textContent = config.paceMode === 'rage' ? 'rage cap 500' : 'legit cap 200';
+if (refs.maxSends) refs.maxSends.max = String(config.paceMode === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap);
+}
+function setRunMode(value) {
+if (!C.PACES.includes(value) || state === 'running' || state === 'waiting' || state === 'paused') return;
+config.paceMode = value;
+const cap = value === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap;
+config.maxSends = Math.min(config.maxSends, cap);
+field('maxSends').value = String(config.maxSends);
+saveConfig();
+summary();
+paint();
 }
 function fillForm() {
 field('messages').value = config.messages.join('\n');
 field('repeat').value = String(config.repeat);
 field('maxSends').value = String(config.maxSends);
-field('minGap').value = String(config.minGap);
-field('maxGap').value = String(config.maxGap);
+field('legitDelay').value = String(config.legitDelay);
 field('typeMin').value = String(config.typeMin);
 field('typeMax').value = String(config.typeMax);
 field('breakEvery').value = String(config.breakEvery);
@@ -1577,6 +2094,7 @@ field('holdHidden').checked = config.holdHidden;
 field('sound').checked = config.sound;
 theme(config.theme);
 mode(config.mode);
+paintMode();
 summary();
 }
 function setState(next) {
@@ -1606,6 +2124,11 @@ saveConfig();
 summary();
 setNotice('');
 readApiFields();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
 const gate = API.startCheck({
 channelId: apiState.channelId,
 token: apiState.token,
@@ -1656,6 +2179,7 @@ failed = 0;
 index = 0;
 token += 1;
 nextAt = 0;
+runStartedAt = Date.now();
 setState('waiting');
 logEntry('info', 'Run started. ' + apiTarget() + ' · ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
 run(token);
@@ -1678,18 +2202,37 @@ await sleep(Math.min(200, Math.max(20, end - Date.now())));
 nextAt = 0;
 return id === token;
 }
+function appendBatch() {
+const size = Math.max(1, Math.min(config.maxSends, C.LIMITS.rageCap));
+const cycles = Math.max(1, Math.ceil(size / Math.max(1, config.messages.length)));
+const batch = C.buildQueue({ ...config, repeat: cycles, maxSends: size });
+const offset = queue.length ? queue[queue.length - 1].cycle + 1 : 0;
+for (const item of batch) {
+queue.push({ ...item, cycle: item.cycle + offset, slot: queue.length });
+}
+return batch.length > 0;
+}
 async function run(id) {
 try {
+const endless = config.repeat === 0;
 if (config.startDelay) {
 const ok = await wait(config.startDelay * 1000, id);
 if (!ok) return;
 }
 if (id !== token) return;
 setState('running');
-while (id === token && index < queue.length && sent < config.maxSends) {
+runStartedAt = Date.now();
+while (id === token && (endless || index < queue.length) && (endless ? sent < C.LIMITS.infiniteCap : sent < config.maxSends)) {
+if (index >= queue.length) {
+if (!endless || !appendBatch()) break;
+paint();
+}
 if (index > 0) {
-const ok = await wait(C.nextGap(config, index), id);
+const gap = C.nextGap(config, index);
+if (gap > 0) {
+const ok = await wait(gap, id);
 if (!ok) return;
+}
 }
 while (state === 'paused' && id === token) await sleep(150);
 if (id !== token || state !== 'running') return;
@@ -1751,7 +2294,8 @@ return;
 paint();
 }
 if (id === token) {
-if (index >= queue.length) stop();
+if (endless && sent >= C.LIMITS.infiniteCap) stop('Safety cap reached (' + C.LIMITS.infiniteCap + ' sends).');
+else if (index >= queue.length) stop();
 else if (sent >= config.maxSends) stop('Run limit reached.');
 else stop();
 }
@@ -1844,7 +2388,7 @@ setNotice('Copy failed. Select the log text instead.', 'bad');
 }
 function insertToken(value) {
 const area = field('messages');
-const start = area.selectionStart || area.value.length;
+const start = area.selectionStart == null ? area.value.length : area.selectionStart;
 const end = area.selectionEnd == null ? start : area.selectionEnd;
 area.setRangeText(value, start, end, 'end');
 area.focus();
@@ -1876,6 +2420,83 @@ else return;
 event.preventDefault();
 openTab(tabs[next].dataset.tab, true);
 }
+function paintPresets() {
+if (!refs.presetGrid || !PRESETS) return;
+refs.presetGrid.textContent = '';
+const order = ['Dividers', 'Frames', 'Stars', 'Arrows', 'Spacers', 'Text'];
+for (const category of order) {
+const items = PRESETS.PRESETS.filter((item) => item.category === category);
+if (!items.length) continue;
+const group = document.createElement('div');
+group.className = 'preset-group';
+const label = document.createElement('span');
+label.textContent = category.toUpperCase();
+const grid = document.createElement('div');
+grid.className = 'preset-grid';
+for (const item of items) {
+const button = document.createElement('button');
+button.className = 'preset';
+button.type = 'button';
+button.dataset.preset = item.id;
+button.title = 'Add ' + item.name;
+const name = document.createElement('b');
+name.textContent = item.name;
+const preview = document.createElement(item.block ? 'pre' : 'code');
+preview.textContent = item.text;
+button.append(name, preview);
+grid.appendChild(button);
+}
+group.append(label, grid);
+refs.presetGrid.appendChild(group);
+}
+}
+function insertPreset(id) {
+const item = PRESETS && PRESETS.byId(id);
+if (!item) return;
+const area = field('messages');
+const value = String(area.value || '');
+const spacer = value && !value.endsWith('\n') ? '\n' : '';
+const start = area.selectionStart == null ? value.length : area.selectionStart;
+const end = area.selectionEnd == null ? start : area.selectionEnd;
+area.setRangeText(spacer + item.payload, start, end, 'end');
+area.focus();
+commitForm();
+setNotice('Added ' + item.name + ' to the message list.');
+}
+function sendRandomPresets() {
+if (!PRESETS || state === 'running' || state === 'waiting' || state === 'paused') return;
+const items = C.shuffled(PRESETS.PRESETS, Math.random);
+config.mode = 'sequence';
+mode('sequence');
+field('messages').value = items.map((item) => item.payload).join('\n');
+field('repeat').value = '1';
+field('maxSends').value = String(items.length);
+commitForm();
+setNotice('All presets are queued in random order.');
+start();
+}
+async function checkUpdate() {
+if (!DOCTOR || !refs.updateBar) return;
+let meta = '';
+let hint = '';
+try {
+if (typeof GM_info !== 'undefined' && GM_info) {
+meta = GM_info.scriptMetaStr || (GM_info.script && GM_info.script.meta) || '';
+hint = (GM_info.script && GM_info.script.updateURL) || '';
+}
+} catch (_) {
+/* The fallback URL below is enough. */
+}
+const result = await DOCTOR.readUpdate(meta, VERSION, {
+updateURL: hint || UPDATE_URL,
+GM: globalThis.GM || null,
+});
+if (!result.ok || !result.newer) return;
+updateUrl = result.downloadURL || result.url;
+refs.updateVersion.textContent = 'v' + result.latest;
+refs.updateLink.href = updateUrl;
+refs.updateBar.hidden = false;
+}
 function bind() {
 refs.start.addEventListener('click', start);
 refs.pause.addEventListener('click', pause);
@@ -1886,6 +2507,15 @@ button.addEventListener('click', () => mode(button.dataset.mode));
 for (const button of shell.querySelectorAll('[data-token]')) {
 button.addEventListener('click', () => insertToken(button.dataset.token));
 }
+for (const button of shell.querySelectorAll('[data-pace]')) {
+button.addEventListener('click', () => setRunMode(button.dataset.pace));
+}
+refs.presetGrid.addEventListener('click', (event) => {
+const button = event.target.closest('[data-preset]');
+if (button) insertPreset(button.dataset.preset);
+});
+refs.randomPresets.addEventListener('click', sendRandomPresets);
+shell.querySelector('[data-act="detect"]').addEventListener('click', detectToken);
 for (const button of shell.querySelectorAll('.swatch')) {
 button.addEventListener('click', () => theme(button.dataset.theme));
 }
@@ -1909,12 +2539,12 @@ field('file').addEventListener('change', (event) => importConfig(event.target.fi
 field('apiChannel').addEventListener('input', () => {
 readApiFields();
 apiChannel = null;
-paintApi();
+paintTokenAndApi();
 });
 field('apiChannel').addEventListener('change', saveApi);
 field('apiToken').addEventListener('input', () => {
 readApiFields();
-paintApi();
+paintTokenAndApi();
 });
 field('apiToken').addEventListener('change', saveApi);
 shell.querySelector('[data-act="showToken"]').addEventListener('click', toggleToken);
@@ -2017,6 +2647,10 @@ eta: $('#eta'),
 next: $('#next'),
 progress: $('#progress'),
 left: $('#left'),
+rate: $('#rate'),
+modeHint: $('#modeHint'),
+maxHint: $('#maxHint'),
+maxSends: $('#maxSends'),
 mini: $('#mini'),
 log: $('#log'),
 cadenceAvg: $('#cadenceAvg'),
@@ -2037,6 +2671,12 @@ doctorNext: $('#doctorNext'),
 doctorList: $('#doctorList'),
 doctorButton: $('[data-act="doctor"]'),
 apiName: $('#apiName'),
+tokenState: $('#tokenState'),
+presetGrid: $('#presetGrid'),
+randomPresets: $('[data-act="randomPresets"]'),
+updateBar: $('#updateBar'),
+updateVersion: $('#updateVersion'),
+updateLink: $('#updateLink'),
 };
 sendTimes = loadJson(STORE_CADENCE, []).filter((time) => Number.isFinite(Number(time))).slice(-13);
 latest = loadJson(STORE_LATEST, null);
@@ -2053,6 +2693,7 @@ clampHost();
 loadApi();
 fillForm();
 fillApi();
+paintPresets();
 paint();
 paintCadence();
 paintPace();
@@ -2060,6 +2701,7 @@ bind();
 openTab('compose', false);
 logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
 setInterval(tick, 500);
+if (!options.preview) setTimeout(checkUpdate, 1500);
 clampHost();
 }
 return {

@@ -41,6 +41,73 @@
     return ua ? 'Unknown browser' : 'Not reported';
   }
 
+  function metaValue(source, name) {
+    const match = new RegExp('^//\\s*@' + name + '\\s+(.+)$', 'm').exec(String(source || ''));
+    return match ? match[1].trim() : '';
+  }
+
+  // The script header is the source of truth for the Update button.
+  function parseUpdateMeta(source, current) {
+    const version = metaValue(source, 'version').replace(/^v/i, '');
+    const updateURL = metaValue(source, 'updateURL');
+    const downloadURL = metaValue(source, 'downloadURL');
+    return {
+      version,
+      updateURL,
+      downloadURL,
+      newer: Boolean(version) && compareVersions(current, version) < 0,
+    };
+  }
+
+  function updateText(url, opts) {
+    const options = opts || {};
+    const GM = options.GM || (typeof globalThis !== 'undefined' ? globalThis.GM : null);
+    const fetchImpl = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (GM && typeof GM.xmlHttpRequest === 'function') {
+      return new Promise((resolve, reject) => {
+        GM.xmlHttpRequest({
+          method: 'GET',
+          url,
+          timeout: Number(options.timeoutMs) || 4000,
+          onload(response) {
+            if (response.status < 200 || response.status >= 300) {
+              reject(new Error('Update check returned ' + response.status + '.'));
+              return;
+            }
+            resolve(String(response.responseText || ''));
+          },
+          onerror() { reject(new Error('Update check failed.')); },
+          ontimeout() { reject(new Error('Update check timed out.')); },
+        });
+      });
+    }
+    if (!fetchImpl) return Promise.reject(new Error('fetch is not available.'));
+    return fetchImpl(url, { cache: 'no-store' }).then(async (response) => {
+      if (!response.ok) throw new Error('Update check returned ' + response.status + '.');
+      return response.text();
+    });
+  }
+
+  async function readUpdate(source, current, options) {
+    const opts = options || {};
+    const local = parseUpdateMeta(source, current);
+    const url = opts.updateURL || local.updateURL;
+    if (!url) return { ok: false, error: 'The script has no @updateURL.', local };
+    try {
+      const remote = parseUpdateMeta(await updateText(url, opts), current);
+      return {
+        ok: true,
+        url,
+        local,
+        latest: remote.version,
+        newer: remote.newer,
+        downloadURL: remote.downloadURL || url,
+      };
+    } catch (error) {
+      return { ok: false, error: error && error.message ? error.message : 'Update check failed.', local, url };
+    }
+  }
+
   function latestFromJson(data) {
     if (!data || !data.tag_name) throw new Error('GitHub returned no tag');
     return {
@@ -248,6 +315,9 @@
 
   return {
     compareVersions,
+    metaValue,
+    parseUpdateMeta,
+    readUpdate,
     browserLabel,
     explainError,
     buildReport,

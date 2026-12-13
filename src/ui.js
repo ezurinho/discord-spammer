@@ -4,13 +4,16 @@ const DS_UI = (function () {
   const C = globalThis.DS_CORE;
   const DOCTOR = globalThis.DS_DOCTOR;
   const API = globalThis.DS_API;
-  const VERSION = '1.2.0';
+  const TOKEN = globalThis.DS_TOKEN;
+  const PRESETS = globalThis.DS_PRESETS;
+  const VERSION = '1.3.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
   const STORE_CADENCE = 'ds.cadence.v1';
   const STORE_LATEST = 'ds.latest.v1';
   const STORE_ERROR = 'ds.lastError.v1';
+  const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
   const LATEST_TTL = 6 * 60 * 60 * 1000;
 
   let options = null;
@@ -40,6 +43,9 @@ const DS_UI = (function () {
   let apiState = { channelId: '', token: '' };
   let apiChannel = null;
   let runViaApi = false;
+  let detectedToken = null;
+  let runStartedAt = 0;
+  let updateUrl = '';
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -143,9 +149,13 @@ const DS_UI = (function () {
     doctorBusy = false;
   }
 
+  function safeText(text) {
+    return TOKEN ? TOKEN.redact(text, apiState.token) : String(text == null ? '' : text);
+  }
+
   function rememberError(message) {
     lastError = {
-      message: String(message || 'Unknown error'),
+      message: safeText(message || 'Unknown error'),
       cause: DOCTOR ? DOCTOR.explainError(message) : '',
       at: new Date().toISOString(),
     };
@@ -265,9 +275,14 @@ const DS_UI = (function () {
 
   function loadApi() {
     const saved = loadJson(STORE_API, null);
+    detectedToken = TOKEN ? TOKEN.read(window) : null;
     apiState = {
       channelId: saved && saved.channelId ? String(saved.channelId) : '',
-      token: saved && saved.token ? String(saved.token) : '',
+      token: saved && saved.token
+        ? String(saved.token)
+        : detectedToken
+          ? detectedToken.token
+          : '',
     };
   }
 
@@ -275,10 +290,70 @@ const DS_UI = (function () {
     saveJson(STORE_API, { channelId: apiState.channelId, token: apiState.token });
   }
 
+  function tokenTime(entry) {
+    if (!entry || !entry.at) return 'now';
+    const date = new Date(entry.at);
+    return Number.isNaN(date.getTime()) ? 'now' : date.toTimeString().slice(0, 5);
+  }
+
+  function paintToken() {
+    if (!refs.tokenState) return;
+    const hasToken = Boolean(apiState.token);
+    if (!hasToken) {
+      refs.tokenState.textContent = 'No token detected. Paste one by hand or press Detect again.';
+      refs.tokenState.className = 'token-state';
+      return;
+    }
+    if (detectedToken && detectedToken.token === apiState.token) {
+      refs.tokenState.textContent = 'Token detected at ' + tokenTime(detectedToken) + ' · saved in this browser';
+      refs.tokenState.className = 'token-state ok';
+      return;
+    }
+    refs.tokenState.textContent = TOKEN && TOKEN.isToken(apiState.token)
+      ? 'Manual token saved. Press Detect again to try the browser copy.'
+      : 'The token must have three parts separated by dots.';
+    refs.tokenState.className = 'token-state' + (TOKEN && TOKEN.isToken(apiState.token) ? '' : ' bad');
+  }
+
+  function syncDetected(force) {
+    if (!TOKEN || !field('apiToken')) return;
+    const found = TOKEN.read(window);
+    if (!found) {
+      paintToken();
+      return;
+    }
+    detectedToken = found;
+    if (force || !apiState.token) {
+      apiState.token = found.token;
+      field('apiToken').value = found.token;
+      saveApi();
+    }
+    paintApi();
+  }
+
+  function detectToken() {
+    if (!TOKEN) return;
+    const found = TOKEN.detect(document, window, { keepFirst: false });
+    if (!found) {
+      detectedToken = TOKEN.read(window);
+      paintToken();
+      setNotice('No token found. Paste one by hand.');
+      return;
+    }
+    detectedToken = found;
+    apiState.token = found.token;
+    field('apiToken').value = found.token;
+    saveApi();
+    paintApi();
+    setNotice('Token detected at ' + tokenTime(found) + '.');
+    logEntry('info', 'Token detected. The value stays hidden.');
+  }
+
   function fillApi() {
     field('apiChannel').value = apiState.channelId;
     field('apiToken').value = apiState.token;
-    paintApi();
+    syncDetected(false);
+    paintTokenAndApi();
   }
 
   function apiTarget() {
@@ -304,6 +379,11 @@ const DS_UI = (function () {
     node.textContent = !hasId || !hasToken
       ? 'Add a channel ID and a token.'
       : 'Not checked. Press Check channel to read its name.';
+  }
+
+  function paintTokenAndApi() {
+    paintToken();
+    paintApi();
   }
 
   async function checkChannel() {
@@ -354,6 +434,8 @@ const DS_UI = (function () {
     } catch (_) {
       /* Storage is optional. */
     }
+    if (TOKEN) TOKEN.clear(window);
+    detectedToken = null;
     apiState = { channelId: '', token: '' };
     apiChannel = null;
     field('apiChannel').value = '';
@@ -362,7 +444,7 @@ const DS_UI = (function () {
     const button = shell.querySelector('[data-act="showToken"]');
     button.textContent = 'Show';
     button.setAttribute('aria-pressed', 'false');
-    paintApi();
+    paintTokenAndApi();
     setNotice('Saved token and channel cleared.');
     logEntry('info', 'Saved token and channel cleared.');
   }
@@ -532,11 +614,22 @@ const DS_UI = (function () {
         .eta { margin-left: auto; color: var(--muted); font-size: 10px; text-align: right; max-width: 45%; }
         .track { height: 4px; background: var(--track); border-radius: 2px; margin: 8px 0 9px; overflow: hidden; }
         .track i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s ease; }
-        .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+        .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
         .metrics div { border-left: 2px solid var(--line); padding-left: 7px; }
         .metrics span { display: block; font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
         .metrics b { display: block; font: 700 12px ui-monospace, monospace; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .transport { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 6px; margin: 9px 0 7px; }
+        .mode-row { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--line); }
+        .mode-row > span { font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
+        .mode-options { display: flex; gap: 3px; }
+        .mode-option {
+          border: 1px solid var(--line); background: var(--card); color: var(--muted);
+          border-radius: 4px; font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .05em;
+          padding: 4px 7px; cursor: pointer;
+        }
+        .mode-option[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); background: var(--soft); }
+        .mode-option.rage[aria-pressed="true"] { border-color: var(--bad); color: var(--bad); }
+        .mode-hint { margin-left: auto; color: var(--muted); font: 8px ui-monospace, monospace; text-align: right; }
         .cadence { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 6px 8px 5px; margin: 0 0 9px; }
         .cadence-head { display: flex; align-items: baseline; gap: 7px; }
         .cadence-head span { font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
@@ -585,6 +678,51 @@ const DS_UI = (function () {
         .notice[hidden] { display: none; }
         .api-box { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 8px; margin-bottom: 10px; }
         .api-head { display: flex; justify-content: space-between; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 6px; }
+        .token-state { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--muted); font-size: 9px; line-height: 1.35; }
+        .token-state.ok { color: var(--accent); }
+        .token-state.bad { color: var(--bad); }
+        .token-state button {
+          margin-left: auto; flex: 0 0 auto; border: 1px solid var(--line); background: var(--card);
+          color: var(--ink); border-radius: 4px; padding: 3px 5px; font: 600 9px "Segoe UI", system-ui, sans-serif; cursor: pointer;
+        }
+        .token-state button:hover { background: var(--soft); }
+        .update-bar {
+          display: flex; align-items: center; gap: 7px; border: 1px solid var(--accent);
+          border-left-width: 3px; background: var(--card); border-radius: 6px; padding: 7px 8px; margin-bottom: 9px;
+          font-size: 10px;
+        }
+        .update-bar[hidden] { display: none; }
+        .update-bar span { min-width: 0; }
+        .update-bar b { display: block; font-size: 10px; }
+        .update-bar small { display: block; color: var(--muted); font-size: 8px; }
+        .update-bar a {
+          margin-left: auto; flex: 0 0 auto; color: var(--on-accent); background: var(--accent);
+          border-radius: 4px; padding: 4px 6px; font-weight: 700; text-decoration: none;
+        }
+        .preset-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 7px; }
+        .preset-head b { display: block; font-size: 12px; }
+        .preset-head small { display: block; color: var(--muted); font-size: 9px; margin-top: 1px; }
+        .preset-head button {
+          margin-left: auto; flex: 0 0 auto; border: 1px solid var(--line-strong); background: var(--card);
+          color: var(--ink); border-radius: 5px; padding: 5px 7px; font: 700 9px "Segoe UI", system-ui, sans-serif; cursor: pointer;
+        }
+        .preset-head button:hover:not(:disabled) { background: var(--soft); }
+        .preset-head button:disabled { opacity: .4; }
+        .preset-group { margin: 0 0 8px; }
+        .preset-group > span { display: block; color: var(--muted); font-size: 8px; font-weight: 800; letter-spacing: .1em; margin-bottom: 4px; }
+        .preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+        .preset {
+          min-width: 0; text-align: left; border: 1px solid var(--line); border-radius: 5px;
+          background: var(--card); color: var(--ink); padding: 5px 6px; cursor: pointer;
+        }
+        .preset:hover { border-color: var(--line-strong); background: var(--soft); }
+        .preset b { display: block; color: var(--muted); font-size: 8px; font-weight: 700; margin-bottom: 2px; }
+        .preset code, .preset pre {
+          display: block; margin: 0; color: var(--ink); font: 9px/1.35 ui-monospace, monospace;
+          white-space: pre; overflow: hidden; text-overflow: ellipsis;
+        }
+        .preset pre { max-height: 48px; }
+        .preset-note { color: var(--muted); font-size: 8px; line-height: 1.4; margin: 7px 0 0; }
         .token-row { display: flex; gap: 4px; margin-top: 4px; }
         .token-row input { flex: 1; min-width: 0; margin-top: 0; }
         .token-row button, .api-actions button {
@@ -597,7 +735,7 @@ const DS_UI = (function () {
         .api-name.ok { color: var(--accent); }
         .api-name.bad { color: var(--bad); }
         .api-note { margin: 5px 0 0; font-size: 9px; color: var(--muted); }
-        .tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); gap: 2px; }
+        .tabs { display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--line); gap: 2px; }
         .tab {
           width: 100%; min-height: 34px; border: 0; border-bottom: 2px solid transparent;
           background: transparent; color: var(--muted);
@@ -745,9 +883,18 @@ const DS_UI = (function () {
               <span class="eta" id="eta">ready when you are</span>
             </div>
             <div class="track" id="progressTrack" role="progressbar" aria-label="Run progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="progress"></i></div>
+            <div class="mode-row">
+              <span>MODE</span>
+              <div class="mode-options" role="group" aria-label="Send mode">
+                <button class="mode-option" data-pace="legit" type="button" aria-pressed="true">LEGIT</button>
+                <button class="mode-option rage" data-pace="rage" type="button" aria-pressed="false">RAGE</button>
+              </div>
+              <span class="mode-hint" id="modeHint">3s delay</span>
+            </div>
             <div class="metrics">
               <div><span>NEXT IN</span><b id="next">—</b></div>
-              <div><span>GAP</span><b id="gap">10–18s</b></div>
+              <div><span>GAP</span><b id="gap">3s</b></div>
+              <div><span>RATE</span><b id="rate">—</b></div>
               <div><span>LEFT</span><b id="left">0</b></div>
             </div>
           </section>
@@ -775,9 +922,14 @@ const DS_UI = (function () {
             <p class="runway-detail" id="runwayDetail">The runway uses the current queue and timing.</p>
           </section>
           <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+          <div class="update-bar" id="updateBar" hidden>
+            <span><b>Update available <span id="updateVersion"></span></b><small>Open the raw script and install it again.</small></span>
+            <a id="updateLink" href="#" target="_blank" rel="noopener noreferrer">Download</a>
+          </div>
           <nav class="tabs" role="tablist" aria-label="Panel sections">
             <button class="tab" data-tab="compose" role="tab" aria-selected="true" tabindex="0" aria-controls="pane-compose" id="tab-compose">COMPOSE</button>
             <button class="tab" data-tab="timing" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-timing" id="tab-timing">TIMING</button>
+            <button class="tab" data-tab="presets" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-presets" id="tab-presets">PRESETS</button>
             <button class="tab" data-tab="log" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-log" id="tab-log">LOG</button>
             <button class="tab" data-tab="check" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-check" id="tab-check">CHECK</button>
           </nav>
@@ -787,11 +939,13 @@ const DS_UI = (function () {
                 <div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
                 <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                 <label class="field" for="apiToken">TOKEN</label>
+                <p class="token-state" id="tokenState">No token detected. Paste one by hand or press Detect again.</p>
                 <div class="token-row">
                   <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="Your Discord token">
                   <button data-act="showToken" type="button" aria-pressed="false">Show</button>
                 </div>
                 <div class="api-actions">
+                  <button data-act="detect" type="button">Detect again</button>
                   <button data-act="checkChannel" type="button">Check channel</button>
                   <button data-act="clearApi" type="button">Clear saved</button>
                 </div>
@@ -809,7 +963,7 @@ const DS_UI = (function () {
                     <button data-mode="random" type="button">RANDOM</button>
                   </div>
                 </div>
-                <label class="field" for="repeat">REPEAT<input id="repeat" type="number" min="1" max="50" step="1"></label>
+                <label class="field" for="repeat">REPEAT <span>0 = until Stop</span><input id="repeat" type="number" min="0" max="50" step="1"></label>
               </div>
               <div class="tokens">
                 <span>INSERT</span>
@@ -820,14 +974,14 @@ const DS_UI = (function () {
                 <button data-token="{pick:a|b|c}" type="button">pick</button>
               </div>
               <div class="two">
-                <label class="field" for="maxSends">RUN LIMIT<input id="maxSends" type="number" min="1" max="200" step="1"></label>
+                <label class="field" for="maxSends">RUN LIMIT <span id="maxHint">legit cap 200</span><input id="maxSends" type="number" min="1" max="200" step="1"></label>
                 <div class="field">QUEUE PREVIEW<div class="preview" id="preview"><p>No messages yet.</p></div></div>
               </div>
             </section>
             <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
               <div class="two">
-                <label class="field" for="minGap">MIN GAP (S)<input id="minGap" type="number" min="3" max="3600" step="1"></label>
-                <label class="field" for="maxGap">MAX GAP (S)<input id="maxGap" type="number" min="3" max="3600" step="1"></label>
+                <label class="field" for="legitDelay">LEGIT DELAY (S)<input id="legitDelay" type="number" min="1" max="3600" step="1"></label>
+                <label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
               </div>
               <div class="two">
                 <label class="field" for="typeMin">TYPE MIN (MS)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
@@ -837,8 +991,7 @@ const DS_UI = (function () {
                 <label class="field" for="breakEvery">BREAK EVERY<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
                 <label class="field" for="breakFor">BREAK (S)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
               </div>
-              <label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
-              <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Wait like a person before Enter.</small></span></label>
+              <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
               <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
               <label class="switch"><input id="holdHidden" type="checkbox"><i></i><span><b>Hold when tab hidden</b><small>Pause at the next safe point. Resume by hand.</small></span></label>
               <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
@@ -849,7 +1002,15 @@ const DS_UI = (function () {
                 <button class="swatch mint" data-theme="mint" type="button" aria-label="Mint theme" title="Mint"></button>
                 <button class="icon" data-act="theme" type="button" title="Next theme" aria-label="Next theme">→</button>
               </div>
-              <p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. The minimum gap is 3 seconds.</p>
+              <p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. Legit delay is 1 second or more. Rage sends back to back and still stops on a 429 or after 3 failures.</p>
+            </section>
+            <section class="pane" data-pane="presets" id="pane-presets" role="tabpanel" aria-labelledby="tab-presets" hidden>
+              <div class="preset-head">
+                <div><b>Block presets</b><small>Click one to add it. Multi-line pieces use a code block.</small></div>
+                <button data-act="randomPresets" type="button">Send random order</button>
+              </div>
+              <div id="presetGrid"></div>
+              <p class="preset-note">36 short pieces. No kaomoji, no color emoji. Each line is 40 columns or fewer.</p>
             </section>
             <section class="pane" data-pane="log" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden>
               <div class="log-tools">
@@ -870,6 +1031,7 @@ const DS_UI = (function () {
               <p class="doctor-next" id="doctorNext"></p>
               <ul class="doctor-list" id="doctorList"></ul>
               <p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages and never shows the token.</p>
+            <p class="preset-note">Auto token: the fetch and XHR hooks save the first token. The iframe backup reads the browser copy.</p>
             </section>
           </div>
           <footer>
@@ -899,12 +1061,12 @@ const DS_UI = (function () {
       return;
     }
     node.hidden = false;
-    node.textContent = text;
+    node.textContent = safeText(text);
     node.className = 'notice' + (kind === 'bad' ? ' bad' : '');
   }
 
   function logEntry(kind, text) {
-    log.unshift({ kind, text: String(text), at: new Date() });
+    log.unshift({ kind, text: safeText(text), at: new Date() });
     if (log.length > 80) log.pop();
     paintLog();
   }
@@ -966,8 +1128,7 @@ const DS_UI = (function () {
     const numbers = {
       repeat: field('repeat').value,
       maxSends: field('maxSends').value,
-      minGap: field('minGap').value,
-      maxGap: field('maxGap').value,
+      legitDelay: field('legitDelay').value,
       typeMin: field('typeMin').value,
       typeMax: field('typeMax').value,
       breakEvery: field('breakEvery').value,
@@ -985,6 +1146,7 @@ const DS_UI = (function () {
       ...numbers,
       messages: messages.length ? messages : config.messages,
       mode: config.mode,
+      paceMode: config.paceMode,
       typing: field('typing').checked,
       dryRun: field('dryRun').checked,
       holdHidden: field('holdHidden').checked,
@@ -1015,13 +1177,15 @@ const DS_UI = (function () {
     } catch (_) {
       count = 0;
     }
-    field('queueCount').textContent = count + ' in queue';
+    field('queueCount').textContent = config.repeat === 0 ? 'until Stop' : count + ' in queue';
     field('total').textContent = String(count);
     field('left').textContent = String(Math.max(0, count - sent));
-    field('gap').textContent = config.minGap + '–' + config.maxGap + 's';
+    field('gap').textContent = config.paceMode === 'rage' ? 'none' : config.legitDelay + 's';
     refs.mini.textContent = sent + '/' + count;
     paintRunway(count);
     paintPace();
+    paintRate();
+    paintMode();
     preview();
   }
 
@@ -1054,6 +1218,7 @@ const DS_UI = (function () {
     refs.start.disabled = running || paused;
     refs.pause.disabled = !running && !paused;
     refs.stop.disabled = !running && !paused;
+    if (refs.randomPresets) refs.randomPresets.disabled = running || paused;
     if (paused) {
       refs.pause.innerHTML = icon('play') + ' Resume';
     } else {
@@ -1083,6 +1248,7 @@ const DS_UI = (function () {
     refs.sent.textContent = String(sent);
     refs.total.textContent = String(total);
     refs.left.textContent = String(Math.max(0, total - sent));
+    refs.rate.textContent = rateText();
     refs.progress.style.width = percent + '%';
     refs.progressTrack.setAttribute('aria-valuenow', String(percent));
     refs.channel.textContent = apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel;
@@ -1091,6 +1257,7 @@ const DS_UI = (function () {
     refs.eta.textContent = etaText();
     refs.next.textContent = nextText();
     paintRunway(total);
+    paintMode();
     const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
     if (announce !== lastAnnounce) {
       lastAnnounce = announce;
@@ -1111,6 +1278,7 @@ const DS_UI = (function () {
     if (state === 'done') return 'run complete';
     if (state === 'stopped') return 'stopped';
     if (state === 'paused') return 'paused';
+    if (config.repeat === 0 && (state === 'running' || state === 'waiting')) return 'until Stop';
     if (state === 'running' || state === 'waiting') {
       const left = Math.max(0, queue.length - sent);
       return left ? '~' + C.formatDuration(C.estimateSeconds(config, left)) + ' left' : 'finishing';
@@ -1132,14 +1300,50 @@ const DS_UI = (function () {
     const now = new Date().toTimeString().slice(0, 5);
     if (clock && clock.textContent !== now) clock.textContent = now;
     if (state === 'running') refs.eta.textContent = etaText();
+    if (state === 'running' || state === 'waiting') refs.rate.textContent = rateText();
+    if (!apiState.token && TOKEN && TOKEN.read(window)) syncDetected(false);
+  }
+
+  function rateText() {
+    if (state !== 'running' && state !== 'waiting') return sent ? 'last run' : '—';
+    const rate = C.liveRate(sent, runStartedAt, Date.now());
+    return rate ? rate + '/min' : '—';
+  }
+
+  function paintRate() {
+    if (refs.rate) refs.rate.textContent = state === 'running' ? rateText() : (sent ? 'last run' : '—');
+  }
+
+  function paintMode() {
+    if (!config) return;
+    for (const button of shell.querySelectorAll('[data-pace]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.pace === config.paceMode));
+    }
+    if (refs.modeHint) {
+      refs.modeHint.textContent = config.paceMode === 'rage'
+        ? 'no delay · 429 aware'
+        : config.legitDelay + 's delay';
+    }
+    if (refs.maxHint) refs.maxHint.textContent = config.paceMode === 'rage' ? 'rage cap 500' : 'legit cap 200';
+    if (refs.maxSends) refs.maxSends.max = String(config.paceMode === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap);
+  }
+
+  function setRunMode(value) {
+    if (!C.PACES.includes(value) || state === 'running' || state === 'waiting' || state === 'paused') return;
+    config.paceMode = value;
+    const cap = value === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap;
+    config.maxSends = Math.min(config.maxSends, cap);
+    field('maxSends').value = String(config.maxSends);
+    saveConfig();
+    summary();
+    paint();
   }
 
   function fillForm() {
     field('messages').value = config.messages.join('\n');
     field('repeat').value = String(config.repeat);
     field('maxSends').value = String(config.maxSends);
-    field('minGap').value = String(config.minGap);
-    field('maxGap').value = String(config.maxGap);
+    field('legitDelay').value = String(config.legitDelay);
     field('typeMin').value = String(config.typeMin);
     field('typeMax').value = String(config.typeMax);
     field('breakEvery').value = String(config.breakEvery);
@@ -1151,6 +1355,7 @@ const DS_UI = (function () {
     field('sound').checked = config.sound;
     theme(config.theme);
     mode(config.mode);
+    paintMode();
     summary();
   }
 
@@ -1183,6 +1388,11 @@ const DS_UI = (function () {
     summary();
     setNotice('');
     readApiFields();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
     const gate = API.startCheck({
       channelId: apiState.channelId,
       token: apiState.token,
@@ -1233,6 +1443,7 @@ const DS_UI = (function () {
     index = 0;
     token += 1;
     nextAt = 0;
+    runStartedAt = Date.now();
     setState('waiting');
     logEntry('info', 'Run started. ' + apiTarget() + ' · ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
     run(token);
@@ -1257,18 +1468,38 @@ const DS_UI = (function () {
     return id === token;
   }
 
+  function appendBatch() {
+    const size = Math.max(1, Math.min(config.maxSends, C.LIMITS.rageCap));
+    const cycles = Math.max(1, Math.ceil(size / Math.max(1, config.messages.length)));
+    const batch = C.buildQueue({ ...config, repeat: cycles, maxSends: size });
+    const offset = queue.length ? queue[queue.length - 1].cycle + 1 : 0;
+    for (const item of batch) {
+      queue.push({ ...item, cycle: item.cycle + offset, slot: queue.length });
+    }
+    return batch.length > 0;
+  }
+
   async function run(id) {
     try {
+      const endless = config.repeat === 0;
       if (config.startDelay) {
         const ok = await wait(config.startDelay * 1000, id);
         if (!ok) return;
       }
       if (id !== token) return;
       setState('running');
-      while (id === token && index < queue.length && sent < config.maxSends) {
+      runStartedAt = Date.now();
+      while (id === token && (endless || index < queue.length) && (endless ? sent < C.LIMITS.infiniteCap : sent < config.maxSends)) {
+        if (index >= queue.length) {
+          if (!endless || !appendBatch()) break;
+          paint();
+        }
         if (index > 0) {
-          const ok = await wait(C.nextGap(config, index), id);
-          if (!ok) return;
+          const gap = C.nextGap(config, index);
+          if (gap > 0) {
+            const ok = await wait(gap, id);
+            if (!ok) return;
+          }
         }
         while (state === 'paused' && id === token) await sleep(150);
         if (id !== token || state !== 'running') return;
@@ -1330,7 +1561,8 @@ const DS_UI = (function () {
         paint();
       }
       if (id === token) {
-        if (index >= queue.length) stop();
+        if (endless && sent >= C.LIMITS.infiniteCap) stop('Safety cap reached (' + C.LIMITS.infiniteCap + ' sends).');
+        else if (index >= queue.length) stop();
         else if (sent >= config.maxSends) stop('Run limit reached.');
         else stop();
       }
@@ -1430,7 +1662,7 @@ const DS_UI = (function () {
 
   function insertToken(value) {
     const area = field('messages');
-    const start = area.selectionStart || area.value.length;
+    const start = area.selectionStart == null ? area.value.length : area.selectionStart;
     const end = area.selectionEnd == null ? start : area.selectionEnd;
     area.setRangeText(value, start, end, 'end');
     area.focus();
@@ -1465,6 +1697,87 @@ const DS_UI = (function () {
     openTab(tabs[next].dataset.tab, true);
   }
 
+  function paintPresets() {
+    if (!refs.presetGrid || !PRESETS) return;
+    refs.presetGrid.textContent = '';
+    const order = ['Dividers', 'Frames', 'Stars', 'Arrows', 'Spacers', 'Text'];
+    for (const category of order) {
+      const items = PRESETS.PRESETS.filter((item) => item.category === category);
+      if (!items.length) continue;
+      const group = document.createElement('div');
+      group.className = 'preset-group';
+      const label = document.createElement('span');
+      label.textContent = category.toUpperCase();
+      const grid = document.createElement('div');
+      grid.className = 'preset-grid';
+      for (const item of items) {
+        const button = document.createElement('button');
+        button.className = 'preset';
+        button.type = 'button';
+        button.dataset.preset = item.id;
+        button.title = 'Add ' + item.name;
+        const name = document.createElement('b');
+        name.textContent = item.name;
+        const preview = document.createElement(item.block ? 'pre' : 'code');
+        preview.textContent = item.text;
+        button.append(name, preview);
+        grid.appendChild(button);
+      }
+      group.append(label, grid);
+      refs.presetGrid.appendChild(group);
+    }
+  }
+
+  function insertPreset(id) {
+    const item = PRESETS && PRESETS.byId(id);
+    if (!item) return;
+    const area = field('messages');
+    const value = String(area.value || '');
+    const spacer = value && !value.endsWith('\n') ? '\n' : '';
+    const start = area.selectionStart == null ? value.length : area.selectionStart;
+    const end = area.selectionEnd == null ? start : area.selectionEnd;
+    area.setRangeText(spacer + item.payload, start, end, 'end');
+    area.focus();
+    commitForm();
+    setNotice('Added ' + item.name + ' to the message list.');
+  }
+
+  function sendRandomPresets() {
+    if (!PRESETS || state === 'running' || state === 'waiting' || state === 'paused') return;
+    const items = C.shuffled(PRESETS.PRESETS, Math.random);
+    config.mode = 'sequence';
+    mode('sequence');
+    field('messages').value = items.map((item) => item.payload).join('\n');
+    field('repeat').value = '1';
+    field('maxSends').value = String(items.length);
+    commitForm();
+    setNotice('All presets are queued in random order.');
+    start();
+  }
+
+  async function checkUpdate() {
+    if (!DOCTOR || !refs.updateBar) return;
+    let meta = '';
+    let hint = '';
+    try {
+      if (typeof GM_info !== 'undefined' && GM_info) {
+        meta = GM_info.scriptMetaStr || (GM_info.script && GM_info.script.meta) || '';
+        hint = (GM_info.script && GM_info.script.updateURL) || '';
+      }
+    } catch (_) {
+      /* The fallback URL below is enough. */
+    }
+    const result = await DOCTOR.readUpdate(meta, VERSION, {
+      updateURL: hint || UPDATE_URL,
+      GM: globalThis.GM || null,
+    });
+    if (!result.ok || !result.newer) return;
+    updateUrl = result.downloadURL || result.url;
+    refs.updateVersion.textContent = 'v' + result.latest;
+    refs.updateLink.href = updateUrl;
+    refs.updateBar.hidden = false;
+  }
+
   function bind() {
     refs.start.addEventListener('click', start);
     refs.pause.addEventListener('click', pause);
@@ -1475,6 +1788,15 @@ const DS_UI = (function () {
     for (const button of shell.querySelectorAll('[data-token]')) {
       button.addEventListener('click', () => insertToken(button.dataset.token));
     }
+    for (const button of shell.querySelectorAll('[data-pace]')) {
+      button.addEventListener('click', () => setRunMode(button.dataset.pace));
+    }
+    refs.presetGrid.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-preset]');
+      if (button) insertPreset(button.dataset.preset);
+    });
+    refs.randomPresets.addEventListener('click', sendRandomPresets);
+    shell.querySelector('[data-act="detect"]').addEventListener('click', detectToken);
     for (const button of shell.querySelectorAll('.swatch')) {
       button.addEventListener('click', () => theme(button.dataset.theme));
     }
@@ -1498,12 +1820,12 @@ const DS_UI = (function () {
     field('apiChannel').addEventListener('input', () => {
       readApiFields();
       apiChannel = null;
-      paintApi();
+      paintTokenAndApi();
     });
     field('apiChannel').addEventListener('change', saveApi);
     field('apiToken').addEventListener('input', () => {
       readApiFields();
-      paintApi();
+      paintTokenAndApi();
     });
     field('apiToken').addEventListener('change', saveApi);
     shell.querySelector('[data-act="showToken"]').addEventListener('click', toggleToken);
@@ -1613,6 +1935,10 @@ const DS_UI = (function () {
       next: $('#next'),
       progress: $('#progress'),
       left: $('#left'),
+      rate: $('#rate'),
+      modeHint: $('#modeHint'),
+      maxHint: $('#maxHint'),
+      maxSends: $('#maxSends'),
       mini: $('#mini'),
       log: $('#log'),
       cadenceAvg: $('#cadenceAvg'),
@@ -1633,6 +1959,12 @@ const DS_UI = (function () {
       doctorList: $('#doctorList'),
       doctorButton: $('[data-act="doctor"]'),
       apiName: $('#apiName'),
+      tokenState: $('#tokenState'),
+      presetGrid: $('#presetGrid'),
+      randomPresets: $('[data-act="randomPresets"]'),
+      updateBar: $('#updateBar'),
+      updateVersion: $('#updateVersion'),
+      updateLink: $('#updateLink'),
     };
     sendTimes = loadJson(STORE_CADENCE, []).filter((time) => Number.isFinite(Number(time))).slice(-13);
     latest = loadJson(STORE_LATEST, null);
@@ -1649,6 +1981,7 @@ const DS_UI = (function () {
     loadApi();
     fillForm();
     fillApi();
+    paintPresets();
     paint();
     paintCadence();
     paintPace();
@@ -1656,6 +1989,7 @@ const DS_UI = (function () {
     openTab('compose', false);
     logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
     setInterval(tick, 500);
+    if (!options.preview) setTimeout(checkUpdate, 1500);
     clampHost();
   }
 

@@ -13,6 +13,15 @@ test('parseMessages keeps one message per line and drops empty lines', () => {
   assert.throws(() => core.parseMessages('   '), /at least one/);
 });
 
+test('parseMessages keeps a fenced multi-line preset as one message', () => {
+  const messages = core.parseMessages('one\n```\n╭────╮\n\n╰────╯\n```\ntwo');
+  assert.equal(messages.length, 3);
+  assert.equal(messages[0], 'one');
+  assert.match(messages[1], /^```\n╭────╮/);
+  assert.match(messages[1], /╰────╯\n```$/);
+  assert.equal(messages[2], 'two');
+});
+
 test('parseMessages enforces the message and length limits', () => {
   const many = Array.from({ length: 51 }, (_, i) => 'message ' + i).join('\n');
   assert.throws(() => core.parseMessages(many), /50 messages or fewer/);
@@ -37,7 +46,36 @@ test('config clamps gaps, typing time, repeat and hard cap', () => {
   assert.equal(cfg.repeat, 50);
   assert.equal(cfg.maxSends, 200);
   assert.equal(cfg.mode, 'sequence');
+  assert.equal(cfg.paceMode, 'legit');
+  assert.equal(cfg.legitDelay, 3);
   assert.equal(cfg.dryRun, true);
+});
+
+test('repeat 0 queues a batch and keeps cycling until a stop', () => {
+  const queue = core.buildQueue({ messages: ['a', 'b'], repeat: 0, maxSends: 5 });
+  assert.equal(queue.length, 5);
+  assert.deepEqual(queue.map((item) => item.text), ['a', 'b', 'a', 'b', 'a']);
+  assert.equal(queue[4].cycle, 2);
+  assert.equal(core.normalizeConfig({ repeat: 0 }).repeat, 0);
+});
+
+test('rage has no gap and a higher send cap', () => {
+  assert.equal(core.nextGap({ paceMode: 'rage', legitDelay: 3 }, 2), 0);
+  assert.equal(core.normalizeConfig({ paceMode: 'rage', maxSends: 500 }).maxSends, 500);
+  assert.equal(core.normalizeConfig({ paceMode: 'legit', maxSends: 500 }).maxSends, 200);
+});
+
+test('the live rate counts sends in real time', () => {
+  assert.equal(core.liveRate(10, 1000, 61000), 10);
+  assert.equal(core.liveRate(0, 1000, 61000), 0);
+  assert.equal(core.liveRate(3, 1000, 11000), 18);
+});
+
+test('a token needs exactly three dot-separated parts', () => {
+  assert.equal(core.isToken('aaa.bbb.ccc'), true);
+  assert.equal(core.isToken('aaa.bbb'), false);
+  assert.equal(core.isToken('aaa.bbb.ccc.ddd'), false);
+  assert.equal(core.isToken('aaa bbb.ccc'), false);
 });
 
 test('mass mentions are stripped before a message enters the queue', () => {
@@ -81,24 +119,23 @@ test('random mode is bounded by repeat and maxSends', () => {
   assert.ok(queue.every((item) => item.text === 'b'));
 });
 
-test('nextGap stays in range and adds the planned break', () => {
-  const cfg = { minGap: 5, maxGap: 9, breakEvery: 4, breakFor: 30 };
+test('legit delay is exact and adds the planned break', () => {
+  const cfg = { legitDelay: 5, typing: false, breakEvery: 4, breakFor: 30 };
   assert.equal(core.nextGap(cfg, 0, fixed(0)), 5000);
-  assert.equal(core.nextGap(cfg, 1, fixed(1)), 9000);
-  assert.equal(core.nextGap(cfg, 4, fixed(0.5)), 37000);
+  assert.equal(core.nextGap(cfg, 1, fixed(1)), 5000);
+  assert.equal(core.nextGap(cfg, 4, fixed(0.5)), 35000);
 });
 
 test('estimate and duration are stable', () => {
   const cfg = {
-    minGap: 10,
-    maxGap: 10,
-    typing: true,
+    legitDelay: 10,
+    typing: false,
     typeMin: 1000,
     typeMax: 1000,
     breakEvery: 5,
     breakFor: 60,
   };
-  assert.equal(core.estimateSeconds(cfg, 6), 115);
+  assert.equal(core.estimateSeconds(cfg, 6), 110);
   assert.equal(core.formatDuration(115), '1m 55s');
   assert.equal(core.formatDuration(3725), '1h 02m');
 });
@@ -115,7 +152,8 @@ test('userscript metadata is installable and points at this repo', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
   assert.match(source, /\/\/ @match\s+https:\/\/discord\.com\/channels\/\*/);
   assert.match(source, /\/\/ @grant\s+GM\.xmlHttpRequest/);
-  assert.match(source, /\/\/ @version\s+1\.2\.0/);
+  assert.match(source, /\/\/ @version\s+1\.3\.0/);
+  assert.match(source, /\/\/ @run-at\s+document-start/);
   assert.match(source, /@connect\s+api\.github\.com/);
   assert.match(source, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/ezurinho\/discord-spammer\/main\//);
   assert.ok(source.includes('made by ezur'));
@@ -124,8 +162,7 @@ test('userscript metadata is installable and points at this repo', () => {
 test('runway plans real sends and marks the breaks', () => {
   const plan = core.runwayPlan({
     messages: ['one'],
-    minGap: 10,
-    maxGap: 10,
+    legitDelay: 10,
     typing: false,
     breakEvery: 2,
     breakFor: 30,
@@ -167,11 +204,11 @@ test('pace flags a minute at the local soft cap', () => {
 });
 
 test('planned peak counts sends in any one minute', () => {
-  const plan = core.planPeak({ minGap: 5, maxGap: 5, typing: false, breakEvery: 0, startDelay: 0 }, 13);
+  const plan = core.planPeak({ legitDelay: 10, typing: false, breakEvery: 0, startDelay: 0 }, 13);
   assert.equal(plan.sends, 13);
-  assert.equal(plan.peak, 12);
-  assert.equal(core.planPeak({ minGap: 5, maxGap: 5 }, 0).peak, 0);
-  assert.equal(core.planPeak({ minGap: 30, maxGap: 30, typing: false }, 3).peak, 2);
+  assert.equal(plan.peak, 6);
+  assert.equal(core.planPeak({ legitDelay: 10, typing: false }, 0).peak, 0);
+  assert.equal(core.planPeak({ legitDelay: 30, typing: false }, 3).peak, 2);
 });
 
 test('hidden tab hold only applies to a run and can be disabled', () => {

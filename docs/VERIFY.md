@@ -8,7 +8,7 @@ Use a test server you own. Keep dry run on for the first checks. Do not paste a 
 2. Open any `https://discord.com/channels/` page. The target channel does not need to be open.
 3. The panel shows `DRY RUN` and the **SEND BY API** box. If it is hidden, press `Alt+Shift+S`.
 
-Pass: the panel is visible, and **Channel ID** and **Token** are empty on the first load.
+Pass: the panel is visible, the token status is **No token detected** or **Token detected**, and **Channel ID** is empty on the first load.
 
 ## 2. Start gate
 
@@ -17,22 +17,31 @@ Pass: the panel is visible, and **Channel ID** and **Token** are empty on the fi
 
 Pass: the panel stays `STANDBY`, the notice is red, and it asks for a Channel ID or a token. No run starts.
 
-## 3. Dry run
+## 3. Auto token
 
-1. Paste a valid Channel ID and a test token.
+1. Open DevTools > **Network** and click a Discord channel.
+2. Watch the token status. If the page already sent a request, the hook saved the first `authorization` header.
+3. Press **Detect again** to try the iframe copy.
+4. Press **Clear saved**, then reload. The detected token and channel ID are gone.
+
+Pass: the status shows **Token detected** with a time. The token never appears in the log, a notice, a tooltip or a saved config. An invalid value such as `one.two` is rejected and does not start a run.
+
+## 4. Dry run
+
+1. Paste a valid Channel ID. Use the detected token, or a test token with three dot-separated parts.
 2. Keep **Dry run** on. Press **Start**.
 3. Open DevTools > **Network** and filter `api/v9`.
 
 Pass: the log shows `channel … · dry run · message` for each line. The Network panel shows no request to `discord.com/api/v9`. The run ends at `DONE`.
 
-## 4. Channel name
+## 5. Channel name
 
 1. Press **Check channel**.
 2. Read the line under the fields.
 
 Pass: it shows `#name · channel ready`. If it shows `Token expired or invalid` or `No permission in that channel`, stop and fix the token or the permission. A direct message channel shows `Direct messages are blocked`. A live start with an unchecked DM channel ID also shows that message and does not send.
 
-## 5. Live send
+## 6. Live send
 
 Use a private test channel.
 
@@ -43,40 +52,50 @@ Use a private test channel.
 
 Pass: one message appears in the target channel even when another channel or a DM is open in the window. The log shows the channel, the time and `sent`. The token is not in the log. When the channel was not checked, one GET reads its type before the first send.
 
-## 6. 401 and 403
+## 7. 401 and 403
 
 1. Paste a wrong token. Press **Check channel** or start a run.
 
 Pass: the panel says `Token expired or invalid` and the log shows `401 token expired`. A token without Send Messages in that channel shows `No permission in that channel` and `403 no permission`.
 
-## 7. 429
+## 8. 429
 
 This is hard to force by hand. If a run gets a `429`:
 
 Pass: the log shows `429 · wait Ns`, the run stays active, the same message is tried after the wait, and the failed count does not grow. The next real send appears after the wait.
 
-## 8. Clear saved
+## 9. Clear saved
 
 1. Press **Clear saved**.
 
 Pass: both fields are empty, the token input is back to `password`, the channel name line asks for a channel ID and a token, and the log says the saved token and channel were cleared. A reload keeps them empty.
 
-## 9. Queue and timing
+## 10. Modes, repeat and presets
 
 1. Put three lines in **Messages** and keep dry run on.
-2. Set **Max gap** to 3 seconds.
-3. Start, pause, resume, then stop.
+2. Set **Legit** with a 1 second delay. Start, pause, resume, then stop.
+3. Set **Rage**. Start again and read **RATE** while it runs.
+4. Set **Repeat** to `0`, **Run limit** to `1`, and start. Wait for one send, then press **Stop**.
+5. Open **PRESETS**. Click a divider and the EZUR block. Press **Send random order** with dry run on.
 
-Pass: the queue respects the order and the 3 second gap. Pause holds the countdown. Stop ends the run. The run stops after 3 real failures, never on a 429 wait.
+Pass: Legit waits at least 1 second. Rage sends back to back and shows a real messages-per-minute value. Repeat 0 does not end after the first queue; only Stop ends it. A preset with several lines stays in one code block. Every preset line is 40 columns or fewer.
 
-## 10. Existing UI checks
+## 11. Update
+
+1. Read the `@version` in the installed script.
+2. Open the script header and read `@updateURL`.
+3. When a newer release exists, reload Discord.
+
+Pass: a newer version shows **Update available** with a **Download** link. The same version shows no bar. The check sends no message and never shows the token.
+
+## 12. Existing UI checks
 
 1. Press Right Arrow, End and Home on the tabs.
 2. Look at **CADENCE**, **PACE** and **RUNWAY** after two dry-run sends.
 3. Switch to another browser tab during a run.
 4. Open **CHECK** and press **Run check**.
 
-Pass: focus moves between Compose, Timing, Log and Check. The charts show real numbers. A hidden tab pauses the run. CHECK shows nine rows, including `API access` and `Send channel`, and names the first item to fix. It never shows the token.
+Pass: focus moves between Compose, Timing, Presets, Log and Check. The charts show real numbers. A hidden tab pauses the run. CHECK shows nine rows, including `API access` and `Send channel`, and names the first item to fix. It never shows the token.
 
 ## Automated check
 
@@ -84,10 +103,10 @@ Pass: focus moves between Compose, Timing, Log and Check. The charts show real n
 npm run check
 ```
 
-Pass: the build is current, the userscript parses, and all 47 tests pass. The Chromium check covers the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, the hidden hold, PACE and CHECK:
+Pass: the build is current, the userscript parses, and all 65 tests pass. The Chromium check covers the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, presets, the hidden hold, PACE and CHECK:
 
 ```sh
 npm run test:browser
 ```
 
-Checks 4, 5, 6 and 7 need a real Discord account and token. Use a test server.
+Checks 5, 6, 7 and 8 need a real Discord account and token. Use a test server. The auto token check needs a Discord page that has sent a request.

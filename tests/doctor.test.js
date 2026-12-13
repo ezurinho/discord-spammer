@@ -172,6 +172,39 @@ test('cadence reports the low, last and peak gap for the chart labels', () => {
   assert.match(stats.detail, /Low 3\.0s\. Last 8\.0s\. Peak 8\.0s\./);
 });
 
+test('the update button reads @updateURL and finds a newer version', async () => {
+  const local = [
+    '// ==UserScript==',
+    '// @version 1.3.0',
+    '// @updateURL https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js',
+    '// ==/UserScript==',
+  ].join('\n');
+  const remote = local.replace('@version 1.3.0', '@version 1.4.0');
+  const result = await doctor.readUpdate(local, '1.3.0', {
+    fetchImpl: async (url) => {
+      assert.match(url, /discord-spammer\.user\.js$/);
+      return { ok: true, text: async () => remote };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.newer, true);
+  assert.equal(result.latest, '1.4.0');
+});
+
+test('an up-to-date script does not show the update bar', async () => {
+  const local = [
+    '// ==UserScript==',
+    '// @version 1.3.0',
+    '// @updateURL https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js',
+    '// ==/UserScript==',
+  ].join('\n');
+  const result = await doctor.readUpdate(local, '1.3.0', {
+    fetchImpl: async () => ({ ok: true, text: async () => local }),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.newer, false);
+});
+
 test('the release fetch reads a real GitHub payload', async () => {
   const latest = await doctor.fetchLatest({
     fetchImpl: async () => ({

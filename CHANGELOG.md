@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0 — 2026-12-13
+
+- Add **auto token**. A document-start hook saves the first `authorization` header from `fetch` and `XMLHttpRequest`, and a same-origin iframe reads `localStorage.token` and `.tokens` as the backup.
+- Show **Token detected** with the time, add **Detect again**, and make **Clear saved** remove the detected token too. A token must have three dot-separated parts.
+- Add **Legit** and **Rage** modes. Legit uses a delay of 1 second or more, default 3. Rage has no delay, waits on a `429` without counting a failure, and shows real messages per minute.
+- Keep dry run on load, block DMs, stop after 3 failures and keep a cap. The cap is 200 in Legit and 500 in Rage.
+- Make **repeat 0** run until Stop, with a 2000-send safety cap. The field label says `0 = until Stop`.
+- Add a **PRESETS** tab with 36 short pieces from messletters categories: dividers, frames, stars, arrows, spacers and block text. Multi-line pieces use a code block, every line is 40 columns or fewer, and EZUR is a block. Add **Send random order**.
+- Add an **Update** bar that reads `@updateURL`, compares the remote version and shows a download link only when it is newer.
+- Add 18 tests: repeat 0, modes, live rate, fenced messages, token hooks, iframe quoting, JSON map, invalid token, redaction, presets and update check. 65 tests pass.
+- Update README, VERIFY, the Chromium check and the panel screenshot.
+
 ## 1.2.0 — 2026-12-13
 
 - Send by Discord API v9 with a **Channel ID** and a **token**. The target channel does not need to be open.

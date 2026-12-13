@@ -1,6 +1,6 @@
 # Discord Spammer
 
-A Tampermonkey panel for Discord Web. It sends queued messages by **Channel ID** and **token** through Discord API v9. The target channel does not need to be open in the window.
+A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 
 Dry run is on by default and returns on every page load. Dry run makes no API call. It only writes the planned message to the log.
 
@@ -8,8 +8,16 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 
 ## Features
 
+- **Auto token**: at document-start the script hooks `window.fetch` and `XMLHttpRequest.setRequestHeader`. The first `authorization` header is saved under `ds.token.v1` and never printed. A same-origin iframe reads `localStorage.token` and `.tokens` as the backup. Quoted values and a JSON map with one user ID work.
+- **Token detected** shows the time. **Detect again** reads the iframe copy, and the manual field still works. **Clear saved** removes both the detected token and the channel ID.
+- A token needs three dot-separated parts. The panel rejects anything else and never stores it.
+- **Legit** mode uses a delay from 1 to 3600 seconds, default 3. **Rage** mode has no delay and still waits on a `429`.
+- **Rage** raises the run cap from 200 to 500 sends. The run stops after 3 failures in both modes.
+- **Repeat 0** runs until you press **Stop**. A 2000-send safety cap still ends a run that nobody watches.
+- **PRESETS** tab: 36 short dividers, frames, stars, arrows, spacers and block text pieces, including `EZUR`. Multi-line pieces go in a code block. Each line is 40 columns or fewer. **Send random order** queues all of them in a random order.
+- **Update** reads `@updateURL` from the script header and compares its version. It shows **Update available** with a download link only when a newer version exists.
 - **Channel ID** and **Token** fields. The panel saves both in this browser under `ds.api.v1`, so you do not type them again.
-- **Show** and **Hide** for the token field. **Clear saved** removes the stored token and channel ID.
+- **Show** and **Hide** for the token field.
 - **Check channel** reads `GET /api/v9/channels/{id}` and shows the channel name. Use it to confirm the target before a run.
 - Sends `POST /api/v9/channels/{id}/messages` with the token in the `Authorization` header. The token is never in the URL.
 - The token is never written to the log, the panel text or the repo. The field is a password input.
@@ -17,10 +25,10 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 - `401` says **Token expired or invalid**. `403` says **No permission in that channel**.
 - The log names the channel, the time, the result and the message for each try: dry run, sent, 429, 401, 403 or other.
 - Start is blocked with a red warning when the token is empty or the Channel ID is not valid.
-- Queue up to 50 lines and repeat them up to 50 times, with a hard cap of 200 sends per run.
+- Queue up to 50 lines and repeat them up to 50 times. `0` means until Stop, with a 2000-send safety cap.
 - Three orders: in order, shuffle each pass, or pick at random.
-- Random gap between 3 seconds and 1 hour. Default is 10 to 18 seconds.
-- Typing pause from 120 ms to 5 seconds, and an optional start delay.
+- Legit delay from 1 second to 1 hour. Default is 3 seconds.
+- Optional typing pause, start delay and real messages-per-minute in the status card.
 - Long break after a set number of messages. The default is 45 seconds after every 8.
 - Templates: `{n}`, `{total}`, `{time}`, `{date}`, `{random}`, `{pick:red|blue}`.
 - Dry run, live mode, and an end sound.
@@ -30,7 +38,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 - **RUNWAY** strip: the planned sends, their breaks and the total time from the current queue and timing.
 - **HOLD** switch: a running queue pauses at the next safe point when the tab is hidden. It does not resume by itself.
 - **CHECK** tab: installed version, newer release, browser, API access, send channel, queue data, safety mode, pace and the last error.
-- Keyboard tabs: Left/Right Arrow, Home and End move between Compose, Timing, Log and Check.
+- Keyboard tabs: Left/Right Arrow, Home and End move between Compose, Timing, Presets, Log and Check.
 - Draggable panel, compact mode, and three themes: paper, night, mint.
 - Config export and import as JSON. The export does not include the token.
 - Shortcut `Alt+Shift+S` to show or hide the panel. `Alt+Shift+X` stops a run.
@@ -55,7 +63,8 @@ The script runs on `discord.com`, `ptb.discord.com`, and `canary.discord.com`. I
 
 The token is the secret string that Discord Web sends in its `Authorization` header. It is not a bot token and it is not the channel ID. It gives full access to your Discord account, so treat it as a password.
 
-- Read it from your own browser only. Open DevTools, open **Network**, pick a Discord request and read its `Authorization` header.
+- The script tries to capture it for you. If the status says **No token detected**, press **Detect again** or paste it by hand.
+- Read a manual token from your own browser only. Open DevTools, open **Network**, pick a Discord request and read its `Authorization` header.
 - Never share it, never paste it in a chat, and never put it in a file or a screenshot.
 - Discord can expire or revoke it. The panel then shows **Token expired or invalid**.
 - Automated user messages can break Discord's rules. Use a test server that you own. Do not use this to harass people, raid a server, or send ads.
@@ -64,7 +73,7 @@ The panel stores the token in this browser's `localStorage`. A script on the Dis
 
 ## Quick start
 
-1. Paste the **Channel ID** and your **Token** in **Compose**.
+1. Paste the **Channel ID** in **Compose**. Wait for **Token detected**, or paste a token by hand.
 2. Press **Check channel**. The name appears under the fields. If the API says `401` or `403`, fix the token or the permission first.
 3. Write one message per line.
 4. Keep **Dry run** on. Press **Start**. The log shows `dry run` for each try, and no API call is made.
@@ -77,8 +86,8 @@ The panel stores the token in this browser's `localStorage`. A script on the Dis
 - Start needs a valid Channel ID and a token. The panel shows a red warning and does not run without them.
 - Direct messages are blocked. A live run reads an unchecked channel type first and refuses type 1 and 3. The open page can be a DM; only the target channel ID matters.
 - `@everyone` and `@here` become `@ everyone` and `@ here` before the queue is built.
-- The gap cannot go below 3 seconds. The hard cap is 200 sends per run.
-- The run stops after 3 failed sends. A `429` wait does not count as a failure.
+- Legit delay cannot go below 1 second. The cap is 200 sends per run in Legit and 500 in Rage.
+- The run stops after 3 failed sends. A `429` wait does not count as a failure. Rage has no gap but keeps every other stop.
 - A `429` waits for the `retry_after` value from Discord before the next try.
 - The token never appears in the log, in the panel text, in an export or in the userscript.
 - The message box is no longer used, so the target channel does not need an open window.
@@ -110,7 +119,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 47 tests, no dependencies
+npm test        # 65 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel check (needs Playwright)
 ```
@@ -120,14 +129,18 @@ npm run test:browser  # real Chromium panel check (needs Playwright)
 Files:
 
 - `src/core.js`: config, queue, templates, limits, cadence, runway, pace, hidden-tab hold. Has no DOM code.
+- `src/token.js`: document-start fetch and XHR hooks, iframe backup, token sanity and redaction.
+- `src/presets.js`: 36 short text pieces with names and a code-block payload for multi-line pieces.
 - `src/api.js`: channel ID and token checks, request builder, 429/401/403 results, channel name read. The token only goes in the header.
-- `src/doctor.js`: read-only setup report and version comparison. It shows if a token is saved, never the token.
-- `src/ui.js`: shadow DOM panel, API fields, run loop, charts, doctor UI.
+- `src/doctor.js`: read-only setup report, update header parse and version comparison. It shows if a token is saved, never the token.
+- `src/ui.js`: shadow DOM panel, API fields, modes, presets, run loop, charts, update bar, doctor UI.
 - `src/boot.js`: Discord host check, panel mount, API send path.
 - `tools/build.js`: joins the files and writes the userscript.
-- `tests/core.test.js`: limits, order, template, runway, hold and metadata tests.
+- `tests/core.test.js`: limits, repeat 0, modes, rate, fenced messages, order, runway, hold and metadata tests.
 - `tests/api.test.js`: header request, 429 wait, dry-run no call, start gate, live channel check, 401/403 and channel name.
-- `tests/doctor.test.js`: saved-data doctor, release comparison, error cause and cadence.
+- `tests/doctor.test.js`: saved-data doctor, release comparison, update header, error cause and cadence.
+- `tests/token.test.js`: fetch hook, XHR hook, quoted iframe token, JSON map, invalid token and redaction.
+- `tests/presets.test.js`: count, width, code blocks and the EZUR block.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/VERIFY.md`: manual checks for a real browser.
