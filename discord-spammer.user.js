@@ -1,14 +1,15 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.0.1
+// @version      1.1.0
 // @description  Queue and send chat messages from a small panel. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
 // @match        https://ptb.discord.com/channels/*
 // @match        https://canary.discord.com/channels/*
 // @run-at       document-idle
-// @grant        none
+// @grant        GM.xmlHttpRequest
+// @connect      api.github.com
 // @homepageURL  https://github.com/ezurinho/discord-spammer
 // @supportURL   https://github.com/ezurinho/discord-spammer/issues
 // @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js
@@ -16,7 +17,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
- * Discord Spammer 1.0.1
+ * Discord Spammer 1.1.0
  * made by ezur
  * MIT. No network calls. No tokens. The page DOM only.
  */
@@ -215,6 +216,34 @@
     return rest + 's';
   }
 
+  function cadenceStats(times, limit) {
+    const max = Math.max(2, Math.min(24, Number(limit) || 12));
+    const clean = (Array.isArray(times) ? times : [])
+      .map((time) => Number(time))
+      .filter((time) => Number.isFinite(time) && time > 0)
+      .slice(-(max + 1));
+    const gaps = [];
+    for (let i = 1; i < clean.length; i += 1) {
+      const gap = clean[i] - clean[i - 1];
+      if (gap > 0) gaps.push(gap);
+    }
+    const average = gaps.length ? gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length : 0;
+    const peak = gaps.length ? Math.max(...gaps) : 0;
+    const bars = gaps.map((gap) => ({
+      ms: gap,
+      height: peak ? Math.max(3, Math.round((gap / peak) * 28)) : 3,
+    }));
+    return {
+      gaps,
+      average,
+      peak,
+      bars,
+      label: gaps.length
+        ? 'Avg ' + (average / 1000).toFixed(1) + 's · ' + gaps.length + ' gaps'
+        : 'First sends fill this chart.',
+    };
+  }
+
   function channelFromPath(pathname) {
     const parts = String(pathname || '').split('/').filter(Boolean);
     if (parts[0] !== 'channels' || parts.length < 3) return null;
@@ -239,9 +268,173 @@
     nextGap,
     estimateSeconds,
     formatDuration,
+    cadenceStats,
     channelFromPath,
     isDiscordHost,
     shuffled,
+  };
+});
+
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.DS_DOCTOR = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  function parts(value) {
+    return String(value || '')
+      .replace(/^v/i, '')
+      .split(/[.+-]/)
+      .map((part) => parseInt(part, 10))
+      .filter((part) => Number.isFinite(part));
+  }
+
+  function compareVersions(left, right) {
+    const a = parts(left);
+    const b = parts(right);
+    const size = Math.max(a.length, b.length, 3);
+    for (let i = 0; i < size; i += 1) {
+      const x = a[i] || 0;
+      const y = b[i] || 0;
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    return 0;
+  }
+
+  function browserLabel(userAgent) {
+    const ua = String(userAgent || '');
+    const rules = [
+      [/Edg\/([\d.]+)/, 'Edge'],
+      [/OPR\/([\d.]+)/, 'Opera'],
+      [/Firefox\/([\d.]+)/, 'Firefox'],
+      [/Chrome\/([\d.]+)/, 'Chrome'],
+      [/Version\/([\d.]+).*Safari/, 'Safari'],
+    ];
+    for (const [pattern, name] of rules) {
+      const match = pattern.exec(ua);
+      if (match) return name + ' ' + match[1].split('.')[0];
+    }
+    return ua ? 'Unknown browser' : 'Not reported';
+  }
+
+  function explainError(message) {
+    const text = String(message || '');
+    if (!text) return '';
+    if (/direct message/i.test(text)) return 'Open a server channel. The panel blocks DMs.';
+    if (/clear|did not send/i.test(text)) return 'Clear the draft in Discord and check the send permission.';
+    if (/message box|composer/i.test(text)) return 'Open a channel and click its message box.';
+    if (/slowmode|rate limit|too fast/i.test(text)) return 'Wait for slowmode or the rate limit, then start again.';
+    if (/channel changed|run stopped/i.test(text)) return 'Keep the same channel open for the whole run.';
+    return 'Read the log. Fix the cause, then run the check again.';
+  }
+
+  function buildReport(input) {
+    const data = input || {};
+    const version = String(data.version || '0.0.0');
+    const latest = data.latest || null;
+    const config = data.config || { messages: [], maxSends: 0, dryRun: true };
+    const channel = data.channel || { label: 'no channel', direct: false };
+    const messages = Array.isArray(config.messages) ? config.messages : [];
+    const rows = [];
+
+    rows.push({
+      key: 'version',
+      label: 'Installed script',
+      value: 'v' + version,
+      detail: data.userscript ? 'Host: ' + data.userscript : 'Version from the userscript header.',
+      state: 'ok',
+    });
+
+    if (!latest || !latest.tag) {
+      rows.push({
+        key: 'release',
+        label: 'Newer release',
+        value: 'not checked',
+        detail: latest && latest.error ? 'Last check failed: ' + latest.error : 'Press Run check to ask GitHub.',
+        state: 'warn',
+      });
+    } else {
+      const delta = compareVersions(version, latest.tag);
+      rows.push({
+        key: 'release',
+        label: 'Newer release',
+        value: delta < 0 ? latest.tag + ' available' : delta === 0 ? 'up to date' : 'local build ahead',
+        detail: delta < 0
+          ? 'Open the raw install URL to update. The setup check never writes files.'
+          : 'Latest published tag: ' + latest.tag + '.',
+        state: delta < 0 ? 'warn' : 'ok',
+      });
+    }
+
+    const browser = browserLabel(data.browser && data.browser.ua);
+    rows.push({
+      key: 'browser',
+      label: 'Browser and userscript host',
+      value: browser,
+      detail: data.userscript || 'Tampermonkey or another userscript host.',
+      state: browser === 'Not reported' ? 'warn' : 'ok',
+    });
+
+    rows.push({
+      key: 'account',
+      label: 'Discord account',
+      value: 'not stored',
+      detail: 'The panel reads the open page only. It asks for no token and saves no account.',
+      state: 'info',
+    });
+
+    rows.push({
+      key: 'channel',
+      label: 'Open channel',
+      value: channel.direct ? 'direct message' : channel.label || 'no channel',
+      detail: channel.direct
+        ? 'Direct messages are blocked by design.'
+        : channel.label && channel.label !== 'no channel'
+          ? 'The run follows this channel key and stops if it changes.'
+          : 'Open a server channel before a run.',
+      state: channel.direct || !channel.label || channel.label === 'no channel' ? 'bad' : 'ok',
+    });
+
+    rows.push({
+      key: 'messages',
+      label: 'Queue data',
+      value: messages.length ? messages.length + ' ready' : 'no messages',
+      detail: messages.length
+        ? 'Run limit ' + Number(config.maxSends || 0) + '; ' + (config.dryRun ? 'dry run is on.' : 'live send is on.')
+        : 'Add at least one message in Compose.',
+      state: messages.length ? 'ok' : 'bad',
+    });
+
+    const errorText = data.lastError && (data.lastError.message || data.lastError);
+    const cause = data.lastError && data.lastError.cause
+      ? data.lastError.cause
+      : explainError(errorText);
+    rows.push({
+      key: 'error',
+      label: 'Last error',
+      value: errorText ? String(errorText) : 'none',
+      detail: errorText ? cause : 'No error recorded in this panel session.',
+      state: errorText ? 'warn' : 'ok',
+    });
+
+    const ok = rows.filter((row) => row.state === 'ok').length;
+    const warnings = rows.filter((row) => row.state === 'warn' || row.state === 'bad').length;
+    return {
+      version,
+      rows,
+      ok,
+      warnings,
+      summary: ok + ' ok · ' + warnings + ' to review',
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  return {
+    compareVersions,
+    browserLabel,
+    explainError,
+    buildReport,
   };
 });
 
@@ -249,9 +442,14 @@
 
 const DS_UI = (function () {
   const C = globalThis.DS_CORE;
-  const VERSION = '1.0.1';
+  const DOCTOR = globalThis.DS_DOCTOR;
+  const VERSION = '1.1.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_POS = 'ds.pos.v1';
+  const STORE_CADENCE = 'ds.cadence.v1';
+  const STORE_LATEST = 'ds.latest.v1';
+  const STORE_ERROR = 'ds.lastError.v1';
+  const LATEST_TTL = 6 * 60 * 60 * 1000;
 
   let options = null;
   let host = null;
@@ -272,9 +470,185 @@ const DS_UI = (function () {
   let runKey = '';
   let lastAnnounce = '';
   let drag = null;
+  let sendTimes = [];
+  let latest = null;
+  let lastError = null;
+  let doctorBusy = false;
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function loadJson(key, fallback) {
+    try {
+      const value = JSON.parse(localStorage.getItem(key) || 'null');
+      return value == null ? fallback : value;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function saveJson(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (_) {
+      /* The panel still works without storage. */
+    }
+  }
+
+  function userscriptHost() {
+    try {
+      if (typeof GM_info !== 'undefined' && GM_info) {
+        return [GM_info.scriptHandler, GM_info.version].filter(Boolean).join(' ') || 'Userscript host';
+      }
+    } catch (_) {
+      /* GM_info is optional. */
+    }
+    return 'Tampermonkey or compatible host';
+  }
+
+  function doctorInput() {
+    return {
+      version: VERSION,
+      userscript: userscriptHost(),
+      browser: { ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' },
+      channel: { label: channelLabel, direct: channelDirect, key: channelKey },
+      config,
+      latest,
+      lastError,
+    };
+  }
+
+  function renderDoctor(report) {
+    refs.doctorSummary.textContent = report.summary + ' · checked ' + new Date(report.checkedAt).toTimeString().slice(0, 5);
+    refs.doctorList.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (const row of report.rows) {
+      const li = document.createElement('li');
+      li.className = 'doc-row';
+      const flag = document.createElement('span');
+      flag.className = 'doc-flag ' + row.state;
+      flag.textContent = row.state === 'ok' ? 'OK' : row.state === 'warn' ? 'WARN' : row.state === 'bad' ? 'BAD' : 'INFO';
+      const body = document.createElement('div');
+      const label = document.createElement('b');
+      label.textContent = row.label;
+      const detail = document.createElement('small');
+      detail.textContent = row.detail;
+      body.append(label, detail);
+      const value = document.createElement('span');
+      value.className = 'doc-value';
+      value.textContent = row.value;
+      li.append(flag, body, value);
+      frag.appendChild(li);
+    }
+    refs.doctorList.appendChild(frag);
+  }
+
+  function latestFromJson(data) {
+    if (!data || !data.tag_name) throw new Error('GitHub returned no tag');
+    return {
+      tag: data.tag_name,
+      url: data.html_url || '',
+      checkedAt: new Date().toISOString(),
+      at: Date.now(),
+    };
+  }
+
+  function fetchLatest() {
+    const url = 'https://api.github.com/repos/ezurinho/discord-spammer/releases/latest';
+    const GM = typeof globalThis.GM !== 'undefined' ? globalThis.GM : null;
+    if (GM && typeof GM.xmlHttpRequest === 'function') {
+      return new Promise((resolve, reject) => {
+        GM.xmlHttpRequest({
+          method: 'GET',
+          url,
+          headers: { accept: 'application/vnd.github+json' },
+          timeout: 4000,
+          onload(response) {
+            try {
+              if (response.status < 200 || response.status >= 300) throw new Error('GitHub returned ' + response.status);
+              resolve(latestFromJson(JSON.parse(response.responseText)));
+            } catch (error) {
+              reject(error);
+            }
+          },
+          onerror() { reject(new Error('release check failed')); },
+          ontimeout() { reject(new Error('GitHub check timed out')); },
+        });
+      });
+    }
+    if (typeof fetch !== 'function') return Promise.reject(new Error('fetch is not available'));
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+    }, 4000);
+    return fetch(url, {
+      headers: { accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error('GitHub returned ' + response.status);
+      return latestFromJson(await response.json());
+    }).catch((error) => {
+      throw new Error(error && error.message ? error.message : 'release check failed');
+    }).finally(() => clearTimeout(timer));
+  }
+
+  async function runDoctor(force) {
+    if (!DOCTOR || doctorBusy) return;
+    doctorBusy = true;
+    refs.doctorButton.disabled = true;
+    refs.doctorButton.textContent = 'Checking...';
+    const cached = loadJson(STORE_LATEST, null);
+    if (cached && cached.tag) latest = cached;
+    renderDoctor(DOCTOR.buildReport(doctorInput()));
+    const stale = !latest || !latest.at || Date.now() - latest.at > LATEST_TTL;
+    if (force || stale) {
+      try {
+        latest = await fetchLatest();
+        saveJson(STORE_LATEST, latest);
+      } catch (error) {
+        latest = { tag: '', error: error.message, checkedAt: new Date().toISOString() };
+      }
+    }
+    renderDoctor(DOCTOR.buildReport(doctorInput()));
+    refs.doctorButton.disabled = false;
+    refs.doctorButton.textContent = 'Run check';
+    doctorBusy = false;
+  }
+
+  function rememberError(message) {
+    lastError = {
+      message: String(message || 'Unknown error'),
+      cause: DOCTOR ? DOCTOR.explainError(message) : '',
+      at: new Date().toISOString(),
+    };
+    saveJson(STORE_ERROR, lastError);
+  }
+
+  function paintCadence() {
+    const stats = C.cadenceStats(sendTimes, 12);
+    refs.cadenceAvg.textContent = stats.label;
+    refs.cadenceBars.textContent = '';
+    const slots = Math.max(12, stats.bars.length);
+    const start = Math.max(0, stats.bars.length - 12);
+    for (let i = 0; i < slots; i += 1) {
+      const bar = document.createElement('i');
+      const data = stats.bars[start + i];
+      if (data) bar.style.height = data.height + 'px';
+      else bar.className = 'empty';
+      refs.cadenceBars.appendChild(bar);
+    }
+    refs.cadenceBars.setAttribute('aria-label', stats.bars.length
+      ? 'Send cadence: ' + stats.bars.length + ' gaps, average ' + (stats.average / 1000).toFixed(1) + ' seconds.'
+      : 'No send cadence yet. First sends fill this chart.');
+  }
+
+  function recordSend() {
+    sendTimes.push(Date.now());
+    if (sendTimes.length > 13) sendTimes = sendTimes.slice(-13);
+    saveJson(STORE_CADENCE, sendTimes);
+    paintCadence();
   }
 
   function loadConfig() {
@@ -474,7 +848,14 @@ const DS_UI = (function () {
         .metrics div { border-left: 2px solid var(--line); padding-left: 7px; }
         .metrics span { display: block; font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
         .metrics b { display: block; font: 700 12px ui-monospace, monospace; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .transport { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 6px; margin: 9px 0; }
+        .transport { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 6px; margin: 9px 0 7px; }
+        .cadence { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 6px 8px 5px; margin: 0 0 9px; }
+        .cadence-head { display: flex; align-items: baseline; gap: 7px; }
+        .cadence-head span { font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
+        .cadence-head b { margin-left: auto; font: 600 9px ui-monospace, monospace; color: var(--muted); }
+        .cadence-bars { display: flex; align-items: flex-end; gap: 3px; height: 30px; margin-top: 4px; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+        .cadence-bars i { flex: 1; min-width: 3px; background: var(--accent); border-radius: 1px 1px 0 0; }
+        .cadence-bars i.empty { background: var(--track); height: 3px; }
         .btn {
           min-height: 33px; border: 1px solid var(--line-strong); border-radius: 7px;
           background: var(--card); color: var(--ink); font: 700 11px "Segoe UI", system-ui, sans-serif;
@@ -574,6 +955,24 @@ const DS_UI = (function () {
         .log b.warn { color: var(--warn); }
         .log p { margin: 0; font-size: 10px; overflow-wrap: anywhere; }
         .log .empty { display: block; color: var(--muted); padding: 10px 0; font-size: 10px; }
+        .doctor-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+        .doctor-head b { display: block; font-size: 12px; }
+        .doctor-head small { display: block; color: var(--muted); font-size: 9px; margin-top: 1px; }
+        .doctor-head button { margin-left: auto; flex: 0 0 auto; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink); border-radius: 5px; padding: 5px 7px; font: 700 9px "Segoe UI", system-ui, sans-serif; cursor: pointer; }
+        .doctor-head button:hover:not(:disabled) { background: var(--soft); }
+        .doctor-head button:disabled { opacity: .45; cursor: default; }
+        .doctor-summary { border-left: 2px solid var(--accent); padding-left: 7px; color: var(--muted); font-size: 10px; margin: 0 0 7px; }
+        .doctor-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+        .doc-row { display: grid; grid-template-columns: 31px minmax(0, 1fr) minmax(72px, 40%); gap: 6px; align-items: start; padding: 6px 1px; border-bottom: 1px solid var(--line); }
+        .doc-flag { font: 800 8px ui-monospace, monospace; letter-spacing: .07em; border: 1px solid currentColor; border-radius: 3px; padding: 2px 2px; text-align: center; }
+        .doc-flag.ok { color: var(--accent); }
+        .doc-flag.warn { color: var(--warn); }
+        .doc-flag.bad { color: var(--bad); }
+        .doc-flag.info { color: var(--muted); }
+        .doc-row b { display: block; font-size: 10px; font-weight: 700; }
+        .doc-row small { display: block; color: var(--muted); font-size: 9px; line-height: 1.35; margin-top: 1px; }
+        .doc-value { color: var(--ink); font: 600 9px/1.35 ui-monospace, monospace; overflow-wrap: anywhere; text-align: right; }
+        .doctor-foot { color: var(--muted); font-size: 9px; line-height: 1.4; margin: 7px 0 0; }
         footer {
           display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line);
           margin-top: 10px; padding-top: 7px; color: var(--muted); font-size: 9px;
@@ -631,11 +1030,16 @@ const DS_UI = (function () {
             <button class="btn" data-act="pause" type="button" disabled>${icon('pause')} Pause</button>
             <button class="btn danger" data-act="stop" type="button" disabled>${icon('stop')} Stop</button>
           </div>
+          <section class="cadence" aria-label="Send cadence">
+            <div class="cadence-head"><span>CADENCE</span><b id="cadenceAvg">First sends fill this chart.</b></div>
+            <div class="cadence-bars" id="cadenceBars" role="img" aria-label="No cadence data yet"></div>
+          </section>
           <div class="notice" id="notice" hidden></div>
           <nav class="tabs" role="tablist" aria-label="Panel sections">
             <button class="tab" data-tab="compose" role="tab" aria-selected="true" aria-controls="pane-compose" id="tab-compose">COMPOSE</button>
             <button class="tab" data-tab="timing" role="tab" aria-selected="false" aria-controls="pane-timing" id="tab-timing">TIMING</button>
             <button class="tab" data-tab="log" role="tab" aria-selected="false" aria-controls="pane-log" id="tab-log">LOG</button>
+            <button class="tab" data-tab="check" role="tab" aria-selected="false" aria-controls="pane-check" id="tab-check">CHECK</button>
           </nav>
           <div class="panes">
             <section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
@@ -701,10 +1105,19 @@ const DS_UI = (function () {
               <input id="file" type="file" accept="application/json,.json" hidden>
               <ol class="log" id="log"><li class="empty">Nothing yet. The first run writes here.</li></ol>
             </section>
+            <section class="pane" data-pane="check" id="pane-check" role="tabpanel" aria-labelledby="tab-check" hidden>
+              <div class="doctor-head">
+                <div><b>Check my setup</b><small>Read-only. It writes nothing.</small></div>
+                <button data-act="doctor" type="button">Run check</button>
+              </div>
+              <p class="doctor-summary" id="doctorSummary">Press Run check.</p>
+              <ul class="doctor-list" id="doctorList"></ul>
+              <p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages and stores no account.</p>
+            </section>
           </div>
           <footer>
             <b>made by ezur</b>
-            <span>no network</span>
+            <span>no tokens</span>
             <span>Alt+Shift+S</span>
             <span id="clock">--:--</span>
           </footer>
@@ -1081,7 +1494,7 @@ const DS_UI = (function () {
           paint();
           continue;
         }
-        refs.eta.textContent = 'sending...';
+            refs.eta.textContent = 'sending...';
         let result;
         try {
           result = await options.send(text, config, runKey);
@@ -1092,10 +1505,13 @@ const DS_UI = (function () {
         if (result && result.ok) {
           index += 1;
           sent += 1;
+          recordSend();
           logEntry('ok', (result.dry ? '[dry] ' : '') + text);
         } else {
           failed += 1;
-          logEntry('err', (result && result.error) || 'Send failed.');
+          const errorText = (result && result.error) || 'Send failed.';
+          rememberError(errorText);
+          logEntry('err', errorText);
           if (failed >= 3) {
             stop('Stopped after 3 failed sends.');
             return;
@@ -1109,6 +1525,7 @@ const DS_UI = (function () {
         else stop();
       }
     } catch (error) {
+      rememberError(error.message || 'Run stopped.');
       logEntry('err', error.message || 'Run stopped.');
       token += 1;
       setState('error');
@@ -1202,6 +1619,7 @@ const DS_UI = (function () {
     for (const pane of shell.querySelectorAll('[data-pane]')) {
       pane.hidden = pane.dataset.pane !== name;
     }
+    if (name === 'check') runDoctor(false);
   }
 
   function bind() {
@@ -1231,6 +1649,7 @@ const DS_UI = (function () {
       log = [];
       paintLog();
     });
+    refs.doctorButton.addEventListener('click', () => runDoctor(true));
     field('file').addEventListener('change', (event) => importConfig(event.target.files[0]));
     for (const input of shell.querySelectorAll('input, textarea')) {
       input.addEventListener('input', commitForm);
@@ -1338,7 +1757,15 @@ const DS_UI = (function () {
       left: $('#left'),
       mini: $('#mini'),
       log: $('#log'),
+      cadenceAvg: $('#cadenceAvg'),
+      cadenceBars: $('#cadenceBars'),
+      doctorSummary: $('#doctorSummary'),
+      doctorList: $('#doctorList'),
+      doctorButton: $('[data-act="doctor"]'),
     };
+    sendTimes = loadJson(STORE_CADENCE, []).filter((time) => Number.isFinite(Number(time))).slice(-13);
+    latest = loadJson(STORE_LATEST, null);
+    lastError = loadJson(STORE_ERROR, null);
     document.documentElement.appendChild(host);
     const pos = loadPos();
     if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
@@ -1350,6 +1777,7 @@ const DS_UI = (function () {
     }
     fillForm();
     paint();
+    paintCadence();
     bind();
     logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
     setInterval(tick, 250);

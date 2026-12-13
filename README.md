@@ -16,10 +16,13 @@ Dry run is on by default and returns on every page load. The script fills the me
 - Templates: `{n}`, `{total}`, `{time}`, `{date}`, `{random}`, `{pick:red|blue}`.
 - Dry run, live mode, and an end sound.
 - Progress, next-send countdown, time left, and sent/failed counts.
+- **CADENCE** chart: the real gap between the last sends, with the average.
+- **CHECK** tab: installed version, newer release, browser, open channel, queue data, and the last error with a cause. It reads saved panel data and writes nothing.
 - Draggable panel, compact mode, and three themes: paper, night, mint.
 - Config export and import as JSON. Copy the log as text.
 - Shortcut `Alt+Shift+S` to show or hide the panel. `Alt+Shift+X` stops a run.
-- No network calls, no bot token, and no separate app. The script only touches the page DOM.
+- No bot token and no separate app. The script only touches the page DOM.
+- One optional network call: **Run check** asks GitHub for the latest release. It times out after 4 seconds and never sends chat data.
 
 ## Install
 
@@ -36,7 +39,8 @@ The script runs on `discord.com`, `ptb.discord.com`, and `canary.discord.com`. I
 2. Write one message per line in **Compose**.
 3. Keep **Dry run** on. Press **Start**. The box fills and clears; the log says `[dry]`.
 4. Open **Timing** and set the gap, typing pause, and break.
-5. Turn dry run off only in a server where you have permission and people expect the messages.
+5. Open **CHECK** and press **Run check**. It shows the installed version, release state, browser, channel, queue and last error.
+6. Turn dry run off only in a server where you have permission and people expect the messages.
 
 ## Safety rails
 
@@ -77,7 +81,7 @@ What this adds: a browser-only install, a panel that does not fight Discord CSS,
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 13 tests, no dependencies
+npm test        # 23 tests, no dependencies
 npm run check   # build check, syntax check, tests
 ```
 
@@ -85,11 +89,13 @@ npm run check   # build check, syntax check, tests
 
 Files:
 
-- `src/core.js`: config, queue, templates, limits. Has no DOM code.
-- `src/ui.js`: shadow DOM panel, controls, run loop.
+- `src/core.js`: config, queue, templates, limits, cadence. Has no DOM code.
+- `src/doctor.js`: read-only setup report and version comparison.
+- `src/ui.js`: shadow DOM panel, controls, run loop, doctor UI.
 - `src/boot.js`: Discord selectors, send path, channel watch.
 - `tools/build.js`: joins the files and writes the userscript.
-- `tests/core.test.js`: limits, order, template, and metadata tests.
+- `tests/core.test.js`: limits, order, template, cadence and metadata tests.
+- `tests/doctor.test.js`: saved-data doctor, release comparison and error cause.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

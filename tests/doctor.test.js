@@ -1,0 +1,100 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const doctor = require('../src/doctor.js');
+const core = require('../src/core.js');
+
+const saved = {
+  version: '1.1.0',
+  userscript: 'Tampermonkey 5.3.0',
+  browser: { ua: 'Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36' },
+  channel: { label: '#general', direct: false },
+  config: { messages: ['one', 'two'], maxSends: 30, dryRun: true },
+  lastError: null,
+  latest: { tag: 'v1.2.0', checkedAt: '2026-12-13T00:00:00.000Z' },
+};
+
+test('version comparison handles tags and missing parts', () => {
+  assert.equal(doctor.compareVersions('1.1.0', 'v1.2.0'), -1);
+  assert.equal(doctor.compareVersions('v1.2', '1.2.0'), 0);
+  assert.equal(doctor.compareVersions('2.0.0', '1.9.9'), 1);
+});
+
+test('browser labels are readable and never use the raw UA', () => {
+  assert.equal(doctor.browserLabel(saved.browser.ua), 'Chrome 143');
+  assert.equal(doctor.browserLabel('Firefox/128.0'), 'Firefox 128');
+  assert.equal(doctor.browserLabel(''), 'Not reported');
+});
+
+test('a newer release is a warning with an update path', () => {
+  const report = doctor.buildReport(saved);
+  const row = report.rows.find((item) => item.key === 'release');
+  assert.equal(row.state, 'warn');
+  assert.match(row.value, /v1\.2\.0 available/);
+  assert.match(row.detail, /raw install URL/);
+  assert.equal(report.warnings, 1);
+});
+
+test('the same version is up to date', () => {
+  const report = doctor.buildReport({ ...saved, latest: { tag: 'v1.1.0' } });
+  const row = report.rows.find((item) => item.key === 'release');
+  assert.equal(row.state, 'ok');
+  assert.equal(row.value, 'up to date');
+});
+
+test('an offline release check keeps the cause visible', () => {
+  const report = doctor.buildReport({ ...saved, latest: { error: 'network timeout' } });
+  const row = report.rows.find((item) => item.key === 'release');
+  assert.equal(row.state, 'warn');
+  assert.equal(row.value, 'not checked');
+  assert.match(row.detail, /network timeout/);
+});
+
+test('the doctor reads saved data only and blocks DMs', () => {
+  const report = doctor.buildReport({ ...saved, channel: { label: 'direct message', direct: true } });
+  const channel = report.rows.find((item) => item.key === 'channel');
+  const account = report.rows.find((item) => item.key === 'account');
+  assert.equal(channel.state, 'bad');
+  assert.match(channel.detail, /blocked/);
+  assert.equal(account.value, 'not stored');
+  assert.match(account.detail, /no token/);
+});
+
+test('missing messages and a last error have a cause', () => {
+  const report = doctor.buildReport({
+    ...saved,
+    config: { messages: [], maxSends: 30, dryRun: true },
+    lastError: { message: 'The message box has text. Clear it first.' },
+  });
+  const queue = report.rows.find((item) => item.key === 'messages');
+  const error = report.rows.find((item) => item.key === 'error');
+  assert.equal(queue.state, 'bad');
+  assert.match(queue.detail, /Add at least one message/);
+  assert.equal(error.state, 'warn');
+  assert.match(error.detail, /Clear the draft/);
+});
+
+test('saved report is stable and has the required rows', () => {
+  const report = doctor.buildReport(saved);
+  assert.deepEqual(report.rows.map((row) => row.key), [
+    'version', 'release', 'browser', 'account', 'channel', 'messages', 'error',
+  ]);
+  assert.match(report.summary, /ok/);
+});
+
+test('cadence ignores bad times and keeps real gaps', () => {
+  const stats = core.cadenceStats([1000, 4000, 7000, 12000, 12000, null], 12);
+  assert.deepEqual(stats.gaps, [3000, 3000, 5000]);
+  assert.equal(stats.average, 11000 / 3);
+  assert.equal(stats.bars.length, 3);
+  assert.equal(stats.bars[2].height, 28);
+  assert.match(stats.label, /Avg 3\.7s · 3 gaps/);
+});
+
+test('cadence has a calm empty state', () => {
+  const stats = core.cadenceStats([], 12);
+  assert.deepEqual(stats.bars, []);
+  assert.equal(stats.average, 0);
+  assert.equal(stats.label, 'First sends fill this chart.');
+});

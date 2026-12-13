@@ -191,6 +191,34 @@
     return rest + 's';
   }
 
+  function cadenceStats(times, limit) {
+    const max = Math.max(2, Math.min(24, Number(limit) || 12));
+    const clean = (Array.isArray(times) ? times : [])
+      .map((time) => Number(time))
+      .filter((time) => Number.isFinite(time) && time > 0)
+      .slice(-(max + 1));
+    const gaps = [];
+    for (let i = 1; i < clean.length; i += 1) {
+      const gap = clean[i] - clean[i - 1];
+      if (gap > 0) gaps.push(gap);
+    }
+    const average = gaps.length ? gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length : 0;
+    const peak = gaps.length ? Math.max(...gaps) : 0;
+    const bars = gaps.map((gap) => ({
+      ms: gap,
+      height: peak ? Math.max(3, Math.round((gap / peak) * 28)) : 3,
+    }));
+    return {
+      gaps,
+      average,
+      peak,
+      bars,
+      label: gaps.length
+        ? 'Avg ' + (average / 1000).toFixed(1) + 's · ' + gaps.length + ' gaps'
+        : 'First sends fill this chart.',
+    };
+  }
+
   function channelFromPath(pathname) {
     const parts = String(pathname || '').split('/').filter(Boolean);
     if (parts[0] !== 'channels' || parts.length < 3) return null;
@@ -215,6 +243,7 @@
     nextGap,
     estimateSeconds,
     formatDuration,
+    cadenceStats,
     channelFromPath,
     isDiscordHost,
     shuffled,

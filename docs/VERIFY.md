@@ -50,7 +50,21 @@ Use a private test channel.
 
 Pass: one message appears, the log shows `sent`, and Stop ends the run before the next send. The message box is empty at the end.
 
-## 7. Pause and channel change
+## 7. Check my setup
+
+1. Open **CHECK** and press **Run check**.
+2. Read the seven rows.
+
+Pass: installed script shows `v1.1.0`; newer release shows the latest tag or `not checked` with the error; browser, account, channel, queue and last error each show a value and a cause. The panel writes nothing and sends no message.
+
+## 8. Cadence
+
+1. Keep dry run on and send two messages with a 3 second gap.
+2. Look at **CADENCE**.
+
+Pass: two bars appear with heights in proportion to the gaps, and the label shows `Avg 3.xs · 2 gaps`. A reload keeps the last 12 gaps.
+
+## 9. Pause and channel change
 
 1. Start a run with a 10 second gap.
 2. Press **Pause**. Wait 5 seconds. Press **Resume**.
@@ -64,4 +78,4 @@ Pass: pause holds the countdown, resume sends the next line, and a channel chang
 npm run check
 ```
 
-Pass: build is current, the userscript parses, and all core tests pass. The browser send path is not covered by these tests. Checks 2 and 6 are the real send checks.
+Pass: build is current, the userscript parses, and all 23 tests pass. The browser send path and the CHECK screen are covered by the Chromium preview check. Checks 2 and 6 are the real Discord checks.
