@@ -3,7 +3,7 @@
 const DS_UI = (function () {
   const C = globalThis.DS_CORE;
   const DOCTOR = globalThis.DS_DOCTOR;
-  const VERSION = '1.1.2';
+  const VERSION = '1.1.3';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_POS = 'ds.pos.v1';
   const STORE_CADENCE = 'ds.cadence.v1';
@@ -69,8 +69,11 @@ const DS_UI = (function () {
   }
 
   function doctorInput() {
+    const pace = C.paceStats(sendTimes, Date.now());
+    pace.planPeak = C.planPeak(config, countQueue()).peak;
     return {
       version: VERSION,
+      pace,
       userscript: userscriptHost(),
       browser: { ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' },
       channel: { label: channelLabel, direct: channelDirect, key: channelKey },
@@ -184,11 +187,34 @@ const DS_UI = (function () {
       : 'No sends planned. Queue a message to preview the run.');
   }
 
+  function paintPace() {
+    if (!refs.paceBars) return;
+    const stats = C.paceStats(sendTimes, Date.now());
+    const plan = C.planPeak(config, countQueue());
+    refs.paceLabel.textContent = stats.label;
+    refs.pacePlan.textContent = plan.sends ? 'plan peak ' + plan.peak + '/min' : 'plan peak —';
+    refs.paceData.textContent = stats.detail
+      + (plan.sends ? ' The plan peaks at ' + plan.peak + ' sends in one minute.' : '');
+    refs.paceBars.textContent = '';
+    refs.paceBars.classList.toggle('hot', stats.level === 'high');
+    for (const bucket of stats.buckets) {
+      const bar = document.createElement('i');
+      if (bucket.count) {
+        bar.style.height = Math.min(28, 5 + bucket.count * 4) + 'px';
+        bar.title = bucket.count + (bucket.count === 1 ? ' send' : ' sends') + ' in 5s';
+      } else bar.className = 'empty';
+      refs.paceBars.appendChild(bar);
+    }
+    refs.paceBars.setAttribute('aria-label', 'Pace: ' + stats.label + '. ' + stats.detail
+      + (plan.sends ? ' Plan peak ' + plan.peak + ' per minute.' : ''));
+  }
+
   function recordSend() {
     sendTimes.push(Date.now());
     if (sendTimes.length > 13) sendTimes = sendTimes.slice(-13);
     saveJson(STORE_CADENCE, sendTimes);
     paintCadence();
+    paintPace();
   }
 
   function loadConfig() {
@@ -396,6 +422,7 @@ const DS_UI = (function () {
         .cadence-bars { display: flex; align-items: flex-end; gap: 3px; height: 30px; margin-top: 4px; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
         .cadence-bars i { flex: 1; min-width: 3px; background: var(--accent); border-radius: 1px 1px 0 0; }
         .cadence-bars i.empty { background: var(--track); height: 3px; }
+        .cadence-bars.hot i { background: var(--bad); }
         .cadence-axis { display: flex; align-items: baseline; gap: 6px; color: var(--muted); font: 8px ui-monospace, monospace; margin-top: 3px; }
         .cadence-axis b { margin-left: auto; font-weight: 600; }
         .runway { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 7px 8px 6px; margin: 0 0 9px; }
@@ -598,6 +625,12 @@ const DS_UI = (function () {
             <div class="cadence-bars" id="cadenceBars" role="img" aria-label="No cadence data yet"></div>
             <div class="cadence-axis"><span>oldest</span><b id="cadencePeak">peak —</b><span>now</span></div>
             <p class="sr-only" id="cadenceData"></p>
+          </section>
+          <section class="cadence pace" aria-labelledby="paceTitle">
+            <div class="cadence-head"><span id="paceTitle">PACE</span><b id="paceLabel">No sends in the last 60s.</b></div>
+            <div class="cadence-bars" id="paceBars" role="img" aria-label="No pace data yet"></div>
+            <div class="cadence-axis"><span>60s ago</span><b id="pacePlan">plan peak —</b><span>now</span></div>
+            <p class="sr-only" id="paceData"></p>
           </section>
           <section class="runway" aria-labelledby="runwayTitle">
             <div class="runway-head"><span id="runwayTitle">RUNWAY</span><b id="runwayLabel">Queue a message.</b></div>
@@ -837,6 +870,7 @@ const DS_UI = (function () {
     field('gap').textContent = config.minGap + '–' + config.maxGap + 's';
     refs.mini.textContent = sent + '/' + count;
     paintRunway(count);
+    paintPace();
     preview();
   }
 
@@ -1378,6 +1412,10 @@ const DS_UI = (function () {
       cadenceBars: $('#cadenceBars'),
       cadencePeak: $('#cadencePeak'),
       cadenceData: $('#cadenceData'),
+      paceLabel: $('#paceLabel'),
+      paceBars: $('#paceBars'),
+      pacePlan: $('#pacePlan'),
+      paceData: $('#paceData'),
       runwayLabel: $('#runwayLabel'),
       runwayTrack: $('#runwayTrack'),
       runwayEnd: $('#runwayEnd'),
@@ -1403,6 +1441,7 @@ const DS_UI = (function () {
     fillForm();
     paint();
     paintCadence();
+    paintPace();
     bind();
     openTab('compose', false);
     logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));

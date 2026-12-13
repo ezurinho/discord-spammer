@@ -17,6 +17,7 @@ Dry run is on by default and returns on every page load. The script fills the me
 - Dry run, live mode, and an end sound.
 - Progress, next-send countdown, time left, and sent/failed counts.
 - **CADENCE** chart: the real gap between the last sends, with the average, the low, the last and the peak in text.
+- **PACE** chart: the real sends in the last 60 seconds, in twelve 5-second bars, next to the planned peak minute. A local soft cap of 20 per minute turns the bars red. It is not a Discord limit.
 - **RUNWAY** strip: the planned sends, their breaks and the total time from the current queue and timing. It uses no send history.
 - **HOLD** switch: a running queue pauses at the next safe point when the tab is hidden. It does not resume by itself. The switch is on by default.
 - **CHECK** tab: installed version, newer release, browser, open channel, queue data, safety mode, and the last error with a cause. It reads saved panel data and writes nothing.
@@ -84,7 +85,7 @@ What this adds: a browser-only install, a panel that does not fight Discord CSS,
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 32 tests, no dependencies
+npm test        # 38 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel check (needs Playwright)
 ```
@@ -93,7 +94,7 @@ npm run test:browser  # real Chromium panel check (needs Playwright)
 
 Files:
 
-- `src/core.js`: config, queue, templates, limits, cadence, runway, hidden-tab hold. Has no DOM code.
+- `src/core.js`: config, queue, templates, limits, cadence, runway, pace, hidden-tab hold. Has no DOM code.
 - `src/doctor.js`: read-only setup report and version comparison.
 - `src/ui.js`: shadow DOM panel, controls, run loop, charts, doctor UI.
 - `src/boot.js`: Discord selectors, send path, channel watch.
@@ -101,6 +102,7 @@ Files:
 - `tests/core.test.js`: limits, order, template, runway, hold and metadata tests.
 - `tests/doctor.test.js`: saved-data doctor, release comparison, error cause and cadence.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
+- `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

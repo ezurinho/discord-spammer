@@ -183,6 +183,19 @@
       state: messages.length ? 'ok' : 'bad',
     });
 
+    const pace = data.pace || null;
+    rows.push({
+      key: 'pace',
+      label: 'Send pace',
+      value: pace ? pace.count + ' in 60s' : 'not measured',
+      detail: pace
+        ? (Number(pace.planPeak) > 0 ? 'Plan peak ' + Number(pace.planPeak) + ' per minute. ' : '')
+          + 'Local soft cap ' + (pace.cap || 20) + ' per minute; it is not a Discord limit. '
+          + (pace.level === 'high' ? 'Slow the queue down.' : 'Pace is under the cap.')
+        : 'Open the panel to measure the last minute.',
+      state: !pace ? 'info' : pace.level === 'high' ? 'warn' : 'ok',
+    });
+
     rows.push({
       key: 'mode',
       label: 'Safety mode',

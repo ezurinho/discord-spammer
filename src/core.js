@@ -274,6 +274,55 @@
     };
   }
 
+  function paceStats(times, now, windowMs) {
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const span = Math.max(10000, Math.min(120000, Number(windowMs) || 60000));
+    const bucketCount = 12;
+    const bucketMs = span / bucketCount;
+    const start = end - span;
+    const clean = (Array.isArray(times) ? times : [])
+      .map((time) => Number(time))
+      .filter((time) => Number.isFinite(time) && time > start && time <= end);
+    const buckets = Array.from({ length: bucketCount }, (_, index) => ({
+      from: Math.round(start + index * bucketMs),
+      count: 0,
+    }));
+    for (const time of clean) {
+      const at = Math.min(bucketCount - 1, Math.max(0, Math.floor((time - start) / bucketMs)));
+      buckets[at].count += 1;
+    }
+    const count = clean.length;
+    const peak = buckets.reduce((most, bucket) => Math.max(most, bucket.count), 0);
+    const cap = 20;
+    const level = count >= cap ? 'high' : count >= 10 ? 'warn' : 'ok';
+    return {
+      count,
+      peak,
+      buckets,
+      span,
+      cap,
+      level,
+      label: count
+        ? count + ' in the last ' + Math.round(span / 1000) + 's'
+        : 'No sends in the last ' + Math.round(span / 1000) + 's.',
+      detail: count
+        ? 'Soft cap ' + cap + ' per minute. ' + (level === 'high' ? 'Slow the queue down.' : 'Pace is under the cap.')
+        : 'The last minute is clear. The soft cap is ' + cap + ' per minute.',
+    };
+  }
+
+  function planPeak(config, count) {
+    const plan = runwayPlan(config, count);
+    const times = plan.ticks.map((tick) => tick.at);
+    let peak = 0;
+    for (let i = 0; i < times.length; i += 1) {
+      let inWindow = 0;
+      while (i + inWindow < times.length && times[i + inWindow] - times[i] < 60) inWindow += 1;
+      peak = Math.max(peak, inWindow);
+    }
+    return { peak, sends: plan.sends, totalSeconds: plan.totalSeconds };
+  }
+
   function shouldHold(config, hidden, state) {
     const cfg = config || {};
     return Boolean(hidden && cfg.holdHidden !== false && (state === 'running' || state === 'waiting'));
@@ -305,6 +354,8 @@
     formatDuration,
     cadenceStats,
     runwayPlan,
+    paceStats,
+    planPeak,
     shouldHold,
     channelFromPath,
     isDiscordHost,

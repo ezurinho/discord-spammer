@@ -32,6 +32,9 @@ const assert = require('node:assert/strict');
     { timeout: 8000 },
   );
 
+  assert.equal(await host.locator('#paceBars > i').count(), 12, 'twelve pace buckets');
+  assert.match(await text('#paceLabel'), /No sends/);
+  assert.match(await text('#pacePlan'), /plan peak 3\/min/);
   assert.equal(await host.locator('#runwayTrack > i').count(), 3, 'three runway ticks');
   assert.match(await text('#runwayLabel'), /3 sends · ~/);
   assert.match(await text('#runwayDetail'), /10–18s gaps/);
@@ -74,11 +77,14 @@ const assert = require('node:assert/strict');
   assert.equal(await text('#sent'), '2');
   assert.match(await text('#cadenceAvg'), /gaps|Avg/);
   assert.match(await text('#cadencePeak'), /peak/);
+  assert.match(await text('#paceLabel'), /2 in the last 60s/);
+  assert.match(await text('#pacePlan'), /plan peak 2\/min/);
+  assert.match(await text('#paceData'), /Soft cap 20/);
   assert.ok((await page.locator('#composer').innerText()).trim() === '', 'composer empty');
 
   await host.locator('#tab-check').click();
   await page.waitForTimeout(800);
-  assert.equal(await host.locator('#doctorList > li').count(), 8);
+  assert.equal(await host.locator('#doctorList > li').count(), 9);
   assert.ok((await text('#doctorSummary')).includes('checked'));
   assert.ok((await text('#doctorNext')).length > 0);
 
@@ -88,5 +94,5 @@ const assert = require('node:assert/strict');
   assert.ok(box.y >= 0 && box.y + box.height <= 640, 'fits 360x640');
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('browser: runway, tabs, hidden hold, cadence and setup check pass');
+  console.log('browser: runway, tabs, hidden hold, cadence, pace and setup check pass');
 })().catch((error) => { console.error(error); process.exit(1); });

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.3 — 2026-12-13
+
+- Add **PACE**: real sends in the last 60 seconds as twelve bars, next to the planned peak minute. A local soft cap of 20 per minute turns the bars red; the panel says it is not a Discord limit.
+- Add a pace row to CHECK, with the plan peak and the same local cap.
+- Cut the built userscript from 88,531 to 78,289 bytes. The build minifies the CSS and drops indentation and blank lines; the source stays readable.
+- Add tests for the pace window, the empty state, the soft cap and the planned peak. 38 tests pass.
+- Update README, VERIFY, RESEARCH-R52 and the Chromium check.
+
 ## 1.1.2 — 2026-12-13
 
 - Add **RUNWAY**: a real plan of the current queue with sends, breaks and total time.

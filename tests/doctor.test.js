@@ -6,11 +6,12 @@ const doctor = require('../src/doctor.js');
 const core = require('../src/core.js');
 
 const saved = {
-  version: '1.1.2',
+  version: '1.1.3',
   userscript: 'Tampermonkey 5.3.0',
   browser: { ua: 'Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36' },
   channel: { label: '#general', direct: false },
   config: { messages: ['one', 'two'], maxSends: 30, dryRun: true },
+  pace: { count: 4, planPeak: 6, cap: 20, level: 'ok' },
   lastError: null,
   latest: { tag: 'v1.2.0', checkedAt: '2026-12-13T00:00:00.000Z' },
 };
@@ -37,7 +38,7 @@ test('a newer release is a warning with an update path', () => {
 });
 
 test('the same version is up to date', () => {
-  const report = doctor.buildReport({ ...saved, latest: { tag: 'v1.1.2' } });
+  const report = doctor.buildReport({ ...saved, latest: { tag: 'v1.1.3' } });
   const row = report.rows.find((item) => item.key === 'release');
   assert.equal(row.state, 'ok');
   assert.equal(row.value, 'up to date');
@@ -78,10 +79,32 @@ test('missing messages and a last error have a cause', () => {
 test('saved report is stable and has the required rows', () => {
   const report = doctor.buildReport(saved);
   assert.deepEqual(report.rows.map((row) => row.key), [
-    'version', 'release', 'browser', 'account', 'channel', 'messages', 'mode', 'error',
+    'version', 'release', 'browser', 'account', 'channel', 'messages', 'pace', 'mode', 'error',
   ]);
   assert.match(report.summary, /ok/);
   assert.match(report.nextStep, /Newer release/);
+});
+
+test('a high pace is a warning with the local cap named', () => {
+  const report = doctor.buildReport({
+    ...saved,
+    latest: { tag: 'v1.1.3' },
+    pace: { count: 22, planPeak: 24, cap: 20, level: 'high' },
+  });
+  const row = report.rows.find((item) => item.key === 'pace');
+  assert.equal(row.state, 'warn');
+  assert.equal(row.value, '22 in 60s');
+  assert.match(row.detail, /Plan peak 24 per minute/);
+  assert.match(row.detail, /not a Discord limit/);
+  assert.match(report.nextStep, /Send pace/);
+});
+
+test('a panel with no pace sample says so without a warning', () => {
+  const report = doctor.buildReport({ ...saved, latest: { tag: 'v1.1.3' }, pace: null });
+  const row = report.rows.find((item) => item.key === 'pace');
+  assert.equal(row.state, 'info');
+  assert.equal(row.value, 'not measured');
+  assert.match(row.detail, /last minute/);
 });
 
 test('a live mode is a warning and becomes the next step', () => {

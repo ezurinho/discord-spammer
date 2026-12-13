@@ -115,7 +115,7 @@ test('userscript metadata is installable and points at this repo', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
   assert.match(source, /\/\/ @match\s+https:\/\/discord\.com\/channels\/\*/);
   assert.match(source, /\/\/ @grant\s+GM\.xmlHttpRequest/);
-  assert.match(source, /\/\/ @version\s+1\.1\.2/);
+  assert.match(source, /\/\/ @version\s+1\.1\.3/);
   assert.match(source, /@connect\s+api\.github\.com/);
   assert.match(source, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/ezurinho\/discord-spammer\/main\//);
   assert.ok(source.includes('made by ezur'));
@@ -137,6 +137,41 @@ test('runway plans real sends and marks the breaks', () => {
   assert.equal(plan.totalSeconds, 110);
   assert.match(plan.label, /6 sends · ~1m 50s · 2 breaks/);
   assert.equal(core.runwayPlan({ messages: ['one'] }, 0).sends, 0);
+});
+
+test('pace counts only the last minute and fills twelve buckets', () => {
+  const stats = core.paceStats([30000, 45000, 45500, 99000, 101000], 100000);
+  assert.equal(stats.buckets.length, 12);
+  assert.equal(stats.count, 3);
+  assert.equal(stats.buckets[1].count, 2);
+  assert.equal(stats.buckets[11].count, 1);
+  assert.equal(stats.peak, 2);
+  assert.equal(stats.level, 'ok');
+  assert.match(stats.label, /3 in the last 60s/);
+});
+
+test('pace excludes a send at the exact window edge and has a calm empty state', () => {
+  const stats = core.paceStats([40000], 100000);
+  assert.equal(stats.count, 0);
+  assert.equal(stats.peak, 0);
+  assert.match(stats.label, /No sends/);
+  assert.match(stats.detail, /soft cap is 20/);
+});
+
+test('pace flags a minute at the local soft cap', () => {
+  const times = Array.from({ length: 20 }, (_, index) => 99000 - index * 1000);
+  const stats = core.paceStats(times, 100000);
+  assert.equal(stats.count, 20);
+  assert.equal(stats.level, 'high');
+  assert.match(stats.detail, /Slow the queue/);
+});
+
+test('planned peak counts sends in any one minute', () => {
+  const plan = core.planPeak({ minGap: 5, maxGap: 5, typing: false, breakEvery: 0, startDelay: 0 }, 13);
+  assert.equal(plan.sends, 13);
+  assert.equal(plan.peak, 12);
+  assert.equal(core.planPeak({ minGap: 5, maxGap: 5 }, 0).peak, 0);
+  assert.equal(core.planPeak({ minGap: 30, maxGap: 30, typing: false }, 3).peak, 2);
 });
 
 test('hidden tab hold only applies to a run and can be disabled', () => {
