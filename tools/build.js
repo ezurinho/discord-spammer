@@ -17,7 +17,8 @@ const meta = `// ==UserScript==
 // @match        https://ptb.discord.com/channels/*
 // @match        https://canary.discord.com/channels/*
 // @run-at       document-idle
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @connect      raw.githubusercontent.com
 // @homepageURL  https://github.com/ezurinho/discord-spammer
 // @supportURL   https://github.com/ezurinho/discord-spammer/issues
 // @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js

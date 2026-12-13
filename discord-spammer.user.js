@@ -8,7 +8,8 @@
 // @match        https://ptb.discord.com/channels/*
 // @match        https://canary.discord.com/channels/*
 // @run-at       document-idle
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @connect      raw.githubusercontent.com
 // @homepageURL  https://github.com/ezurinho/discord-spammer
 // @supportURL   https://github.com/ezurinho/discord-spammer/issues
 // @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js
@@ -1304,7 +1305,14 @@ const DS_UI = (function () {
       updateHidden = true;
       paintUpdate();
     });
-    refs.check.addEventListener('click', () => checkUpdate(true));
+    refs.check.addEventListener('click', () => {
+      if (update && C.isNewer(update.version, VERSION)) {
+        updateHidden = false;
+        paintUpdate();
+        return;
+      }
+      checkUpdate(true);
+    });
     field('file').addEventListener('change', (event) => importConfig(event.target.files[0]));
     for (const input of shell.querySelectorAll('input, textarea')) {
       input.addEventListener('input', commitForm);
@@ -1349,18 +1357,52 @@ const DS_UI = (function () {
   function readUpdateCache() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORE_UPDATE) || 'null');
-      return saved && C.freshUpdate(saved, Date.now()) ? saved : null;
+      if (!saved || !C.freshUpdate(saved, Date.now()) || !C.parseVersion(saved.version)) return null;
+      return saved;
     } catch (_) {
       return null;
     }
   }
 
-  function saveUpdateCache(release) {
+  function saveUpdateCache(version) {
     try {
-      localStorage.setItem(STORE_UPDATE, JSON.stringify({ checkedAt: Date.now(), release }));
+      localStorage.setItem(STORE_UPDATE, JSON.stringify({ checkedAt: Date.now(), version }));
     } catch (_) {
       /* The check still works without storage. */
     }
+  }
+
+  function requestText(url) {
+    return new Promise((resolve, reject) => {
+      const gm = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : null;
+      if (gm) {
+        gm({
+          method: 'GET',
+          url,
+          timeout: 8000,
+          onload: (response) => {
+            if (response.status >= 200 && response.status < 300) resolve(response.responseText);
+            else reject(new Error('HTTP ' + response.status));
+          },
+          onerror: () => reject(new Error('network error')),
+          ontimeout: () => reject(new Error('timeout')),
+        });
+        return;
+      }
+      if (typeof fetch !== 'function') {
+        reject(new Error('no transport'));
+        return;
+      }
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = setTimeout(() => { if (controller) controller.abort(); }, 8000);
+      fetch(url, { cache: 'no-store', signal: controller ? controller.signal : undefined })
+        .then((response) => {
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          return response.text();
+        })
+        .then(resolve, reject)
+        .finally(() => clearTimeout(timer));
+    });
   }
 
   function showUpdate(release) {
@@ -1373,7 +1415,7 @@ const DS_UI = (function () {
     const cached = readUpdateCache();
     if (!force && cached) {
       updateState = 'done';
-      showUpdate(cached.release);
+      showUpdate({ version: cached.version });
       return;
     }
     if (typeof fetch !== 'function') {
@@ -1384,31 +1426,21 @@ const DS_UI = (function () {
     }
     updateState = 'checking';
     paintUpdate();
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = setTimeout(() => { if (controller) controller.abort(); }, 8000);
     try {
-      const response = await fetch(C.UPDATE_URL, {
-        cache: 'no-store',
-        signal: controller ? controller.signal : undefined,
-      });
-      if (!response || !response.ok) throw new Error('HTTP ' + (response ? response.status : '0'));
-      const version = C.versionFromScript(await response.text());
+      const version = C.versionFromScript(await requestText(C.UPDATE_URL));
       if (!version) throw new Error('The published script has no version.');
-      const release = { version };
-      saveUpdateCache(release);
+      saveUpdateCache(version);
       updateState = 'done';
-      showUpdate(release);
+      showUpdate({ version });
       if (force) {
-        logEntry('info', C.isNewer(release.version, VERSION)
-          ? 'Update v' + release.version + ' is ready.'
+        logEntry('info', C.isNewer(version, VERSION)
+          ? 'Update v' + version + ' is ready.'
           : 'The script is up to date.');
       }
     } catch (error) {
       updateState = 'error';
       paintUpdate();
       if (force) logEntry('warn', 'Update check failed: ' + (error && error.message ? error.message : 'network error'));
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -1524,8 +1556,9 @@ const DS_UI = (function () {
     paintUpdate();
     bind();
     logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
-    if (options.demoUpdate) showUpdate({ version: String(options.demoUpdate) });
+    if (options.preview && options.demoUpdate) showUpdate({ version: String(options.demoUpdate) });
     else checkUpdate(false);
+    setInterval(() => checkUpdate(false), C.UPDATE_TTL);
     setInterval(tick, 250);
     clampHost();
   }

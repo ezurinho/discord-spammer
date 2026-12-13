@@ -19,7 +19,7 @@ Dry run is on by default and returns on every page load. The script fills the me
 - Draggable panel, compact mode, and three themes: paper, night, mint.
 - Config export and import as JSON. Copy the log as text.
 - Shortcut `Alt+Shift+S` to show or hide the panel. `Alt+Shift+X` stops a run.
-- An update check against the published userscript. When the file on GitHub is newer, the panel shows an **Update** button that opens the script install page. The check runs once every 6 hours and when you press the version in the footer.
+- An update check against the published userscript. When the file on GitHub is newer, the panel shows an **Update** button that opens the script install page. The check runs once every 6 hours, when the tab is opened, and when you press the version in the footer. Tampermonkey asks once for permission to read the script from GitHub.
 - No bot token and no separate app. The only network call is the release check; messages go only to the page.
 
 ## Install

@@ -47,5 +47,6 @@ test('the built panel shows the update button and the footer check', () => {
   assert.match(source, /data-act="check"/);
   assert.ok(source.includes(core.UPDATE_URL));
   assert.ok(source.includes('raw.githubusercontent.com/ezurinho/discord-spammer/main/'));
+  assert.ok(source.includes('GM_xmlhttpRequest'));
   assert.ok(!source.includes('no network'));
 });
