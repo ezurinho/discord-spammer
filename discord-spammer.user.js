@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.1.0
+// @version      1.1.1
 // @description  Queue and send chat messages from a small panel. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -17,9 +17,9 @@
 // @license      MIT
 // ==/UserScript==
 /*
- * Discord Spammer 1.1.0
+ * Discord Spammer 1.1.1
  * made by ezur
- * MIT. No network calls. No tokens. The page DOM only.
+ * MIT. No tokens. One on-demand GitHub release check. The page DOM otherwise.
  */
 (function () {
   'use strict';
@@ -318,6 +318,60 @@
     return ua ? 'Unknown browser' : 'Not reported';
   }
 
+  function latestFromJson(data) {
+    if (!data || !data.tag_name) throw new Error('GitHub returned no tag');
+    return {
+      tag: data.tag_name,
+      url: data.html_url || '',
+      checkedAt: new Date().toISOString(),
+      at: Date.now(),
+    };
+  }
+
+  function fetchLatest(options) {
+    const opts = options || {};
+    const url = 'https://api.github.com/repos/ezurinho/discord-spammer/releases/latest';
+    const GM = opts.GM || (typeof globalThis !== 'undefined' ? globalThis.GM : null);
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    const timeoutMs = Number(opts.timeoutMs) || 4000;
+
+    if (GM && typeof GM.xmlHttpRequest === 'function') {
+      return new Promise((resolve, reject) => {
+        GM.xmlHttpRequest({
+          method: 'GET',
+          url,
+          headers: { accept: 'application/vnd.github+json' },
+          timeout: timeoutMs,
+          onload(response) {
+            try {
+              if (response.status < 200 || response.status >= 300) throw new Error('GitHub returned ' + response.status);
+              resolve(latestFromJson(JSON.parse(response.responseText)));
+            } catch (error) {
+              reject(error);
+            }
+          },
+          onerror() { reject(new Error('release check failed')); },
+          ontimeout() { reject(new Error('GitHub check timed out')); },
+        });
+      });
+    }
+    if (!fetchImpl) return Promise.reject(new Error('fetch is not available'));
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+    }, timeoutMs);
+    return fetchImpl(url, {
+      headers: { accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error('GitHub returned ' + response.status);
+      return latestFromJson(await response.json());
+    }).catch((error) => {
+      throw new Error(error && error.message ? error.message : 'release check failed');
+    }).finally(() => clearTimeout(timer));
+  }
+
   function explainError(message) {
     const text = String(message || '');
     if (!text) return '';
@@ -435,6 +489,8 @@
     browserLabel,
     explainError,
     buildReport,
+    latestFromJson,
+    fetchLatest,
   };
 });
 
@@ -443,7 +499,7 @@
 const DS_UI = (function () {
   const C = globalThis.DS_CORE;
   const DOCTOR = globalThis.DS_DOCTOR;
-  const VERSION = '1.1.0';
+  const VERSION = '1.1.1';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_POS = 'ds.pos.v1';
   const STORE_CADENCE = 'ds.cadence.v1';
@@ -544,56 +600,6 @@ const DS_UI = (function () {
     refs.doctorList.appendChild(frag);
   }
 
-  function latestFromJson(data) {
-    if (!data || !data.tag_name) throw new Error('GitHub returned no tag');
-    return {
-      tag: data.tag_name,
-      url: data.html_url || '',
-      checkedAt: new Date().toISOString(),
-      at: Date.now(),
-    };
-  }
-
-  function fetchLatest() {
-    const url = 'https://api.github.com/repos/ezurinho/discord-spammer/releases/latest';
-    const GM = typeof globalThis.GM !== 'undefined' ? globalThis.GM : null;
-    if (GM && typeof GM.xmlHttpRequest === 'function') {
-      return new Promise((resolve, reject) => {
-        GM.xmlHttpRequest({
-          method: 'GET',
-          url,
-          headers: { accept: 'application/vnd.github+json' },
-          timeout: 4000,
-          onload(response) {
-            try {
-              if (response.status < 200 || response.status >= 300) throw new Error('GitHub returned ' + response.status);
-              resolve(latestFromJson(JSON.parse(response.responseText)));
-            } catch (error) {
-              reject(error);
-            }
-          },
-          onerror() { reject(new Error('release check failed')); },
-          ontimeout() { reject(new Error('GitHub check timed out')); },
-        });
-      });
-    }
-    if (typeof fetch !== 'function') return Promise.reject(new Error('fetch is not available'));
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = setTimeout(() => {
-      if (controller) controller.abort();
-    }, 4000);
-    return fetch(url, {
-      headers: { accept: 'application/vnd.github+json' },
-      cache: 'no-store',
-      signal: controller ? controller.signal : undefined,
-    }).then(async (response) => {
-      if (!response.ok) throw new Error('GitHub returned ' + response.status);
-      return latestFromJson(await response.json());
-    }).catch((error) => {
-      throw new Error(error && error.message ? error.message : 'release check failed');
-    }).finally(() => clearTimeout(timer));
-  }
-
   async function runDoctor(force) {
     if (!DOCTOR || doctorBusy) return;
     doctorBusy = true;
@@ -605,7 +611,7 @@ const DS_UI = (function () {
     const stale = !latest || !latest.at || Date.now() - latest.at > LATEST_TTL;
     if (force || stale) {
       try {
-        latest = await fetchLatest();
+        latest = await DOCTOR.fetchLatest();
         saveJson(STORE_LATEST, latest);
       } catch (error) {
         latest = { tag: '', error: error.message, checkedAt: new Date().toISOString() };

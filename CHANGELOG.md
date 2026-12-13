@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.1 — 2026-12-13
+
+- Test the GitHub release check through fetch and Tampermonkey paths.
+- Correct the banner: one on-demand release check, no chat data.
+
 ## 1.1.0 — 2026-12-13
 
 - Add **CHECK**: a read-only setup report for installed version, newer release, browser, channel, queue and last error with a cause.

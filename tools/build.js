@@ -29,7 +29,7 @@ const meta = `// ==UserScript==
 const banner = `/*
  * Discord Spammer ${pkg.version}
  * made by ezur
- * MIT. No network calls. No tokens. The page DOM only.
+ * MIT. No tokens. One on-demand GitHub release check. The page DOM otherwise.
  */`;
 
 const output = `${meta}

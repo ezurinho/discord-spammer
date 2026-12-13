@@ -41,6 +41,60 @@
     return ua ? 'Unknown browser' : 'Not reported';
   }
 
+  function latestFromJson(data) {
+    if (!data || !data.tag_name) throw new Error('GitHub returned no tag');
+    return {
+      tag: data.tag_name,
+      url: data.html_url || '',
+      checkedAt: new Date().toISOString(),
+      at: Date.now(),
+    };
+  }
+
+  function fetchLatest(options) {
+    const opts = options || {};
+    const url = 'https://api.github.com/repos/ezurinho/discord-spammer/releases/latest';
+    const GM = opts.GM || (typeof globalThis !== 'undefined' ? globalThis.GM : null);
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    const timeoutMs = Number(opts.timeoutMs) || 4000;
+
+    if (GM && typeof GM.xmlHttpRequest === 'function') {
+      return new Promise((resolve, reject) => {
+        GM.xmlHttpRequest({
+          method: 'GET',
+          url,
+          headers: { accept: 'application/vnd.github+json' },
+          timeout: timeoutMs,
+          onload(response) {
+            try {
+              if (response.status < 200 || response.status >= 300) throw new Error('GitHub returned ' + response.status);
+              resolve(latestFromJson(JSON.parse(response.responseText)));
+            } catch (error) {
+              reject(error);
+            }
+          },
+          onerror() { reject(new Error('release check failed')); },
+          ontimeout() { reject(new Error('GitHub check timed out')); },
+        });
+      });
+    }
+    if (!fetchImpl) return Promise.reject(new Error('fetch is not available'));
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+    }, timeoutMs);
+    return fetchImpl(url, {
+      headers: { accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error('GitHub returned ' + response.status);
+      return latestFromJson(await response.json());
+    }).catch((error) => {
+      throw new Error(error && error.message ? error.message : 'release check failed');
+    }).finally(() => clearTimeout(timer));
+  }
+
   function explainError(message) {
     const text = String(message || '');
     if (!text) return '';
@@ -158,5 +212,7 @@
     browserLabel,
     explainError,
     buildReport,
+    latestFromJson,
+    fetchLatest,
   };
 });

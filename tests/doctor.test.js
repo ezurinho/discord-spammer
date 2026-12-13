@@ -6,7 +6,7 @@ const doctor = require('../src/doctor.js');
 const core = require('../src/core.js');
 
 const saved = {
-  version: '1.1.0',
+  version: '1.1.1',
   userscript: 'Tampermonkey 5.3.0',
   browser: { ua: 'Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36' },
   channel: { label: '#general', direct: false },
@@ -16,7 +16,7 @@ const saved = {
 };
 
 test('version comparison handles tags and missing parts', () => {
-  assert.equal(doctor.compareVersions('1.1.0', 'v1.2.0'), -1);
+  assert.equal(doctor.compareVersions('1.1.1', 'v1.2.0'), -1);
   assert.equal(doctor.compareVersions('v1.2', '1.2.0'), 0);
   assert.equal(doctor.compareVersions('2.0.0', '1.9.9'), 1);
 });
@@ -37,7 +37,7 @@ test('a newer release is a warning with an update path', () => {
 });
 
 test('the same version is up to date', () => {
-  const report = doctor.buildReport({ ...saved, latest: { tag: 'v1.1.0' } });
+  const report = doctor.buildReport({ ...saved, latest: { tag: 'v1.1.1' } });
   const row = report.rows.find((item) => item.key === 'release');
   assert.equal(row.state, 'ok');
   assert.equal(row.value, 'up to date');
@@ -97,4 +97,43 @@ test('cadence has a calm empty state', () => {
   assert.deepEqual(stats.bars, []);
   assert.equal(stats.average, 0);
   assert.equal(stats.label, 'First sends fill this chart.');
+});
+
+test('the release fetch reads a real GitHub payload', async () => {
+  const latest = await doctor.fetchLatest({
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({ tag_name: 'v1.1.1', html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.1.1' }),
+    }),
+  });
+  assert.equal(latest.tag, 'v1.1.1');
+  assert.match(latest.url, /v1\.1\.1/);
+  assert.ok(latest.at > 0);
+});
+
+test('a GitHub 404 keeps the status in the error', async () => {
+  await assert.rejects(
+    doctor.fetchLatest({ fetchImpl: async () => ({ ok: false, status: 404 }) }),
+    /GitHub returned 404/,
+  );
+});
+
+test('a response without a tag is rejected', async () => {
+  await assert.rejects(
+    doctor.fetchLatest({ fetchImpl: async () => ({ ok: true, json: async () => ({}) }) }),
+    /no tag/,
+  );
+});
+
+test('the Tampermonkey transport resolves and times out', async () => {
+  const okGM = {
+    xmlHttpRequest(request) {
+      request.onload({ status: 200, responseText: JSON.stringify({ tag_name: 'v1.1.1', html_url: 'https://example.test' }) });
+    },
+  };
+  const latest = await doctor.fetchLatest({ GM: okGM });
+  assert.equal(latest.tag, 'v1.1.1');
+
+  const slowGM = { xmlHttpRequest(request) { request.ontimeout(); } };
+  await assert.rejects(doctor.fetchLatest({ GM: slowGM }), /timed out/);
 });
