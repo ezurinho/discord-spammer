@@ -3,7 +3,7 @@
 const DS_UI = (function () {
   const C = globalThis.DS_CORE;
   const DOCTOR = globalThis.DS_DOCTOR;
-  const VERSION = '1.1.1';
+  const VERSION = '1.1.2';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_POS = 'ds.pos.v1';
   const STORE_CADENCE = 'ds.cadence.v1';
@@ -34,6 +34,7 @@ const DS_UI = (function () {
   let latest = null;
   let lastError = null;
   let doctorBusy = false;
+  let visibilityHeld = false;
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,6 +82,7 @@ const DS_UI = (function () {
 
   function renderDoctor(report) {
     refs.doctorSummary.textContent = report.summary + ' · checked ' + new Date(report.checkedAt).toTimeString().slice(0, 5);
+    refs.doctorNext.textContent = report.nextStep || '';
     refs.doctorList.textContent = '';
     const frag = document.createDocumentFragment();
     for (const row of report.rows) {
@@ -139,19 +141,47 @@ const DS_UI = (function () {
   function paintCadence() {
     const stats = C.cadenceStats(sendTimes, 12);
     refs.cadenceAvg.textContent = stats.label;
+    refs.cadencePeak.textContent = stats.bars.length ? 'peak ' + (stats.peak / 1000).toFixed(1) + 's' : 'peak —';
+    refs.cadenceData.textContent = stats.detail;
     refs.cadenceBars.textContent = '';
     const slots = Math.max(12, stats.bars.length);
     const start = Math.max(0, stats.bars.length - 12);
     for (let i = 0; i < slots; i += 1) {
       const bar = document.createElement('i');
       const data = stats.bars[start + i];
-      if (data) bar.style.height = data.height + 'px';
-      else bar.className = 'empty';
+      if (data) {
+        bar.style.height = data.height + 'px';
+        bar.title = data.label;
+      } else bar.className = 'empty';
       refs.cadenceBars.appendChild(bar);
     }
     refs.cadenceBars.setAttribute('aria-label', stats.bars.length
-      ? 'Send cadence: ' + stats.bars.length + ' gaps, average ' + (stats.average / 1000).toFixed(1) + ' seconds.'
+      ? 'Send cadence: ' + stats.bars.length + ' gaps, average ' + (stats.average / 1000).toFixed(1) + ' seconds. ' + stats.detail
       : 'No send cadence yet. First sends fill this chart.');
+  }
+
+  function paintRunway(count) {
+    if (!refs.runwayTrack) return;
+    const total = Number.isFinite(Number(count)) ? Math.max(0, Number(count)) : countQueue();
+    const plan = C.runwayPlan(config, total);
+    refs.runwayLabel.textContent = plan.label;
+    refs.runwayDetail.textContent = plan.detail;
+    refs.runwayEnd.textContent = plan.sends ? '~' + C.formatDuration(plan.totalSeconds) : '—';
+    refs.runwayTrack.textContent = '';
+    refs.runwayTrack.classList.toggle('empty', !plan.sends);
+    const span = Math.max(1, plan.totalSeconds);
+    for (const tick of plan.ticks) {
+      const mark = document.createElement('i');
+      mark.className = 'runway-tick' + (tick.breakBefore ? ' break' : '');
+      const left = plan.sends === 1 ? 50 : 3 + (tick.at / span) * 94;
+      mark.style.left = left + '%';
+      mark.title = 'Send ' + (tick.index + 1) + ' at ' + C.formatDuration(tick.at)
+        + (tick.breakBefore ? ', after a planned break' : '');
+      refs.runwayTrack.appendChild(mark);
+    }
+    refs.runwayTrack.setAttribute('aria-label', plan.sends
+      ? 'Planned runway: ' + plan.label + '. ' + plan.detail
+      : 'No sends planned. Queue a message to preview the run.');
   }
 
   function recordSend() {
@@ -366,6 +396,26 @@ const DS_UI = (function () {
         .cadence-bars { display: flex; align-items: flex-end; gap: 3px; height: 30px; margin-top: 4px; border-bottom: 1px solid var(--line); padding-bottom: 2px; }
         .cadence-bars i { flex: 1; min-width: 3px; background: var(--accent); border-radius: 1px 1px 0 0; }
         .cadence-bars i.empty { background: var(--track); height: 3px; }
+        .cadence-axis { display: flex; align-items: baseline; gap: 6px; color: var(--muted); font: 8px ui-monospace, monospace; margin-top: 3px; }
+        .cadence-axis b { margin-left: auto; font-weight: 600; }
+        .runway { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 7px 8px 6px; margin: 0 0 9px; }
+        .runway-head { display: flex; align-items: baseline; gap: 7px; }
+        .runway-head span { font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
+        .runway-head b { margin-left: auto; font: 600 9px ui-monospace, monospace; color: var(--ink); }
+        .runway-track {
+          position: relative; height: 25px; margin: 6px 1px 2px;
+          border-bottom: 1px solid var(--line);
+          background: repeating-linear-gradient(90deg, transparent 0, transparent 24px, var(--line) 24px, var(--line) 25px);
+        }
+        .runway-tick {
+          position: absolute; bottom: 2px; width: 2px; height: 11px;
+          background: var(--accent); border-radius: 1px 1px 0 0;
+        }
+        .runway-tick.break { height: 18px; width: 3px; background: var(--warn); }
+        .runway-track.empty { background: none; }
+        .runway-track.empty::after { content: "No sends planned"; position: absolute; left: 0; bottom: 5px; color: var(--muted); font: 9px ui-monospace, monospace; }
+        .runway-axis { display: flex; justify-content: space-between; gap: 6px; color: var(--muted); font: 8px ui-monospace, monospace; margin-top: 3px; }
+        .runway-detail { color: var(--muted); font-size: 9px; line-height: 1.35; margin: 4px 0 0; }
         .btn {
           min-height: 33px; border: 1px solid var(--line-strong); border-radius: 7px;
           background: var(--card); color: var(--ink); font: 700 11px "Segoe UI", system-ui, sans-serif;
@@ -384,12 +434,14 @@ const DS_UI = (function () {
         }
         .notice.bad { border-color: var(--bad); }
         .notice[hidden] { display: none; }
-        .tabs { display: flex; border-bottom: 1px solid var(--line); gap: 2px; }
+        .tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); gap: 2px; }
         .tab {
-          border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted);
-          font: 700 10px "Segoe UI", system-ui, sans-serif; letter-spacing: .07em;
-          padding: 8px 9px 7px; cursor: pointer;
+          width: 100%; min-height: 34px; border: 0; border-bottom: 2px solid transparent;
+          background: transparent; color: var(--muted);
+          font: 700 10px "Segoe UI", system-ui, sans-serif; letter-spacing: .06em;
+          padding: 8px 4px 7px; cursor: pointer;
         }
+        .tab:hover { color: var(--ink); background: var(--soft); }
         .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
         .pane { padding-top: 10px; }
         .pane[hidden] { display: none; }
@@ -471,7 +523,8 @@ const DS_UI = (function () {
         .doctor-head button { margin-left: auto; flex: 0 0 auto; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink); border-radius: 5px; padding: 5px 7px; font: 700 9px "Segoe UI", system-ui, sans-serif; cursor: pointer; }
         .doctor-head button:hover:not(:disabled) { background: var(--soft); }
         .doctor-head button:disabled { opacity: .45; cursor: default; }
-        .doctor-summary { border-left: 2px solid var(--accent); padding-left: 7px; color: var(--muted); font-size: 10px; margin: 0 0 7px; }
+        .doctor-summary { border-left: 2px solid var(--accent); padding-left: 7px; color: var(--muted); font-size: 10px; margin: 0 0 5px; }
+        .doctor-next { color: var(--ink); font-size: 9px; line-height: 1.4; margin: 0 0 7px; }
         .doctor-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
         .doc-row { display: grid; grid-template-columns: 31px minmax(0, 1fr) minmax(72px, 40%); gap: 6px; align-items: start; padding: 6px 1px; border-bottom: 1px solid var(--line); }
         .doc-flag { font: 800 8px ui-monospace, monospace; letter-spacing: .07em; border: 1px solid currentColor; border-radius: 3px; padding: 2px 2px; text-align: center; }
@@ -515,7 +568,7 @@ const DS_UI = (function () {
           </div>
         </header>
         <div class="content">
-          <section class="status-card">
+          <section class="status-card" aria-label="Run status">
             <span class="sr-only" id="announce" aria-live="polite"></span>
             <div class="status-line">
               <span class="dot" id="dot"></span>
@@ -528,7 +581,7 @@ const DS_UI = (function () {
               <span class="of">/ <b id="total">0</b> sent</span>
               <span class="eta" id="eta">ready when you are</span>
             </div>
-            <div class="track"><i id="progress"></i></div>
+            <div class="track" id="progressTrack" role="progressbar" aria-label="Run progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="progress"></i></div>
             <div class="metrics">
               <div><span>NEXT IN</span><b id="next">—</b></div>
               <div><span>GAP</span><b id="gap">10–18s</b></div>
@@ -543,13 +596,21 @@ const DS_UI = (function () {
           <section class="cadence" aria-label="Send cadence">
             <div class="cadence-head"><span>CADENCE</span><b id="cadenceAvg">First sends fill this chart.</b></div>
             <div class="cadence-bars" id="cadenceBars" role="img" aria-label="No cadence data yet"></div>
+            <div class="cadence-axis"><span>oldest</span><b id="cadencePeak">peak —</b><span>now</span></div>
+            <p class="sr-only" id="cadenceData"></p>
           </section>
-          <div class="notice" id="notice" hidden></div>
+          <section class="runway" aria-labelledby="runwayTitle">
+            <div class="runway-head"><span id="runwayTitle">RUNWAY</span><b id="runwayLabel">Queue a message.</b></div>
+            <div class="runway-track empty" id="runwayTrack" role="img" aria-label="No runway yet"></div>
+            <div class="runway-axis"><span>planned start</span><span id="runwayEnd">—</span></div>
+            <p class="runway-detail" id="runwayDetail">The runway uses the current queue and timing.</p>
+          </section>
+          <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
           <nav class="tabs" role="tablist" aria-label="Panel sections">
-            <button class="tab" data-tab="compose" role="tab" aria-selected="true" aria-controls="pane-compose" id="tab-compose">COMPOSE</button>
-            <button class="tab" data-tab="timing" role="tab" aria-selected="false" aria-controls="pane-timing" id="tab-timing">TIMING</button>
-            <button class="tab" data-tab="log" role="tab" aria-selected="false" aria-controls="pane-log" id="tab-log">LOG</button>
-            <button class="tab" data-tab="check" role="tab" aria-selected="false" aria-controls="pane-check" id="tab-check">CHECK</button>
+            <button class="tab" data-tab="compose" role="tab" aria-selected="true" tabindex="0" aria-controls="pane-compose" id="tab-compose">COMPOSE</button>
+            <button class="tab" data-tab="timing" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-timing" id="tab-timing">TIMING</button>
+            <button class="tab" data-tab="log" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-log" id="tab-log">LOG</button>
+            <button class="tab" data-tab="check" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-check" id="tab-check">CHECK</button>
           </nav>
           <div class="panes">
             <section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
@@ -595,6 +656,7 @@ const DS_UI = (function () {
               <label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
               <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Wait like a person before Enter.</small></span></label>
               <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Fill the message box. Do not send.</small></span></label>
+              <label class="switch"><input id="holdHidden" type="checkbox"><i></i><span><b>Hold when tab hidden</b><small>Pause at the next safe point. Resume by hand.</small></span></label>
               <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
               <div class="theme-row">
                 <span>THEME</span>
@@ -620,7 +682,8 @@ const DS_UI = (function () {
                 <div><b>Check my setup</b><small>Read-only. It writes nothing.</small></div>
                 <button data-act="doctor" type="button">Run check</button>
               </div>
-              <p class="doctor-summary" id="doctorSummary">Press Run check.</p>
+              <p class="doctor-summary" id="doctorSummary" aria-live="polite">Press Run check.</p>
+              <p class="doctor-next" id="doctorNext"></p>
               <ul class="doctor-list" id="doctorList"></ul>
               <p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages and stores no account.</p>
             </section>
@@ -740,6 +803,7 @@ const DS_UI = (function () {
       mode: config.mode,
       typing: field('typing').checked,
       dryRun: field('dryRun').checked,
+      holdHidden: field('holdHidden').checked,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -772,6 +836,7 @@ const DS_UI = (function () {
     field('left').textContent = String(Math.max(0, count - sent));
     field('gap').textContent = config.minGap + '–' + config.maxGap + 's';
     refs.mini.textContent = sent + '/' + count;
+    paintRunway(count);
     preview();
   }
 
@@ -828,16 +893,20 @@ const DS_UI = (function () {
     refs.state.textContent = LABELS[state] || state.toUpperCase();
     refs.dry.textContent = config.dryRun ? 'DRY RUN' : 'LIVE';
     refs.dry.className = 'tag' + (config.dryRun ? '' : ' live');
+    const total = queue.length || countQueue();
+    const percent = total ? Math.min(100, Math.round((sent / total) * 100)) : 0;
     refs.sent.textContent = String(sent);
-    refs.total.textContent = String(queue.length || countQueue());
-    refs.left.textContent = String(Math.max(0, (queue.length || countQueue()) - sent));
-    refs.progress.style.width = Math.min(100, queue.length ? (sent / queue.length) * 100 : 0) + '%';
+    refs.total.textContent = String(total);
+    refs.left.textContent = String(Math.max(0, total - sent));
+    refs.progress.style.width = percent + '%';
+    refs.progressTrack.setAttribute('aria-valuenow', String(percent));
     refs.channel.textContent = channelDirect ? 'DM blocked' : channelLabel;
     refs.channel.title = channelLabel;
     refs.mini.textContent = sent + '/' + (queue.length || countQueue());
     refs.eta.textContent = etaText();
     refs.next.textContent = nextText();
-    const announce = LABELS[state] + '. ' + sent + ' of ' + (queue.length || countQueue()) + ' sent.';
+    paintRunway(total);
+    const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
     if (announce !== lastAnnounce) {
       lastAnnounce = announce;
       refs.announce.textContent = announce;
@@ -872,9 +941,11 @@ const DS_UI = (function () {
   }
 
   function tick() {
-    refs.next.textContent = nextText();
+    const next = nextText();
+    if (refs.next.textContent !== next) refs.next.textContent = next;
     const clock = field('clock');
-    if (clock) clock.textContent = new Date().toTimeString().slice(0, 5);
+    const now = new Date().toTimeString().slice(0, 5);
+    if (clock && clock.textContent !== now) clock.textContent = now;
     if (state === 'running') refs.eta.textContent = etaText();
   }
 
@@ -891,6 +962,7 @@ const DS_UI = (function () {
     field('startDelay').value = String(config.startDelay);
     field('typing').checked = config.typing;
     field('dryRun').checked = config.dryRun;
+    field('holdHidden').checked = config.holdHidden;
     field('sound').checked = config.sound;
     theme(config.theme);
     mode(config.mode);
@@ -1049,8 +1121,23 @@ const DS_UI = (function () {
       setState('paused');
       logEntry('info', 'Paused.');
     } else if (state === 'paused') {
+      visibilityHeld = false;
+      if (!refs.notice.hidden && /Tab hidden|Tab is visible/.test(refs.notice.textContent)) setNotice('');
       setState('running');
       logEntry('info', 'Resumed.');
+    }
+  }
+
+  function onVisibility() {
+    if (C.shouldHold(config, document.hidden, state)) {
+      visibilityHeld = true;
+      setState('paused');
+      setNotice('Tab hidden. The run is paused. Press Resume when you return.');
+      logEntry('info', 'Paused because the tab is hidden.');
+      return;
+    }
+    if (!document.hidden && visibilityHeld && state === 'paused') {
+      setNotice('Tab is visible again. Press Resume to continue.');
     }
   }
 
@@ -1122,14 +1209,32 @@ const DS_UI = (function () {
     commitForm();
   }
 
-  function openTab(name) {
+  function openTab(name, focusTab) {
+    let active = null;
     for (const tab of shell.querySelectorAll('[data-tab]')) {
-      tab.setAttribute('aria-selected', String(tab.dataset.tab === name));
+      const selected = tab.dataset.tab === name;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected) active = tab;
     }
     for (const pane of shell.querySelectorAll('[data-pane]')) {
       pane.hidden = pane.dataset.pane !== name;
     }
+    if (focusTab && active) active.focus();
     if (name === 'check') runDoctor(false);
+  }
+
+  function moveTab(event) {
+    const tabs = Array.from(shell.querySelectorAll('[data-tab]'));
+    const at = tabs.indexOf(event.currentTarget);
+    let next = at;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (at + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (at - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    openTab(tabs[next].dataset.tab, true);
   }
 
   function bind() {
@@ -1147,6 +1252,7 @@ const DS_UI = (function () {
     }
     for (const button of shell.querySelectorAll('[data-tab]')) {
       button.addEventListener('click', () => openTab(button.dataset.tab));
+      button.addEventListener('keydown', moveTab);
     }
     for (const button of shell.querySelectorAll('[data-act="theme"]')) {
       button.addEventListener('click', cycleTheme);
@@ -1173,6 +1279,7 @@ const DS_UI = (function () {
     window.addEventListener('pointermove', onDrag);
     window.addEventListener('pointerup', endDrag);
     window.addEventListener('resize', clampHost);
+    document.addEventListener('visibilitychange', onVisibility);
     document.addEventListener('keydown', (event) => {
       if (event.altKey && event.shiftKey && event.code === 'KeyS') {
         event.preventDefault();
@@ -1269,7 +1376,15 @@ const DS_UI = (function () {
       log: $('#log'),
       cadenceAvg: $('#cadenceAvg'),
       cadenceBars: $('#cadenceBars'),
+      cadencePeak: $('#cadencePeak'),
+      cadenceData: $('#cadenceData'),
+      runwayLabel: $('#runwayLabel'),
+      runwayTrack: $('#runwayTrack'),
+      runwayEnd: $('#runwayEnd'),
+      runwayDetail: $('#runwayDetail'),
+      progressTrack: $('#progressTrack'),
       doctorSummary: $('#doctorSummary'),
+      doctorNext: $('#doctorNext'),
       doctorList: $('#doctorList'),
       doctorButton: $('[data-act="doctor"]'),
     };
@@ -1289,8 +1404,9 @@ const DS_UI = (function () {
     paint();
     paintCadence();
     bind();
+    openTab('compose', false);
     logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
-    setInterval(tick, 250);
+    setInterval(tick, 500);
     clampHost();
   }
 

@@ -115,8 +115,34 @@ test('userscript metadata is installable and points at this repo', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
   assert.match(source, /\/\/ @match\s+https:\/\/discord\.com\/channels\/\*/);
   assert.match(source, /\/\/ @grant\s+GM\.xmlHttpRequest/);
-  assert.match(source, /\/\/ @version\s+1\.1\.1/);
+  assert.match(source, /\/\/ @version\s+1\.1\.2/);
   assert.match(source, /@connect\s+api\.github\.com/);
   assert.match(source, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/ezurinho\/discord-spammer\/main\//);
   assert.ok(source.includes('made by ezur'));
+});
+
+test('runway plans real sends and marks the breaks', () => {
+  const plan = core.runwayPlan({
+    messages: ['one'],
+    minGap: 10,
+    maxGap: 10,
+    typing: false,
+    breakEvery: 2,
+    breakFor: 30,
+    startDelay: 0,
+  }, 6);
+  assert.deepEqual(plan.ticks.map((tick) => tick.at), [0, 10, 50, 60, 100, 110]);
+  assert.deepEqual(plan.ticks.map((tick) => tick.breakBefore), [false, false, true, false, true, false]);
+  assert.equal(plan.breaks, 2);
+  assert.equal(plan.totalSeconds, 110);
+  assert.match(plan.label, /6 sends · ~1m 50s · 2 breaks/);
+  assert.equal(core.runwayPlan({ messages: ['one'] }, 0).sends, 0);
+});
+
+test('hidden tab hold only applies to a run and can be disabled', () => {
+  assert.equal(core.shouldHold({ holdHidden: true }, true, 'running'), true);
+  assert.equal(core.shouldHold({ holdHidden: true }, true, 'waiting'), true);
+  assert.equal(core.shouldHold({ holdHidden: true }, false, 'running'), false);
+  assert.equal(core.shouldHold({ holdHidden: true }, true, 'idle'), false);
+  assert.equal(core.shouldHold({ holdHidden: false }, true, 'running'), false);
 });

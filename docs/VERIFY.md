@@ -53,24 +53,46 @@ Pass: one message appears, the log shows `sent`, and Stop ends the run before th
 ## 7. Check my setup
 
 1. Open **CHECK** and press **Run check**.
-2. Read the seven rows.
+2. Read the eight rows.
 
-Pass: installed script shows `v1.1.0`; newer release shows the latest tag or `not checked` with the error; browser, account, channel, queue and last error each show a value and a cause. The panel writes nothing and sends no message.
+Pass: installed script shows `v1.1.2`; newer release shows the latest tag or `not checked` with the error; browser, account, channel, queue, safety mode and last error each show a value and a cause. The next-step line names the first item to fix. The panel writes nothing and sends no message.
 
 ## 8. Cadence
 
 1. Keep dry run on and send two messages with a 3 second gap.
 2. Look at **CADENCE**.
 
-Pass: two bars appear with heights in proportion to the gaps, and the label shows `Avg 3.xs · 2 gaps`. A reload keeps the last 12 gaps.
+Pass: one bar appears with the real gap, the text shows `Avg 3.xs · 1 gap`, and the labels show `Low`, `Last` and `Peak` values. A reload keeps the last 12 gaps.
 
-## 9. Pause and channel change
+## 9. Runway
+
+1. Put three lines in **Messages**.
+2. Keep the default timing.
+3. Look at **RUNWAY**.
+
+Pass: the strip has three ticks, the label shows `3 sends · ~31s`, and the detail names the 10–18s gap range. Change the break to 1 and check that a taller amber tick marks the break.
+
+## 10. Keyboard tabs
+
+1. Press `Tab` until the Compose tab has focus.
+2. Press Right Arrow, End and Home.
+
+Pass: focus moves to Timing, Check and Compose. The selected pane changes with focus, and only the active tab is in the normal tab sequence.
+
+## 11. Hidden tab hold
+
+1. Keep dry run on. Start two messages with a 3 second gap.
+2. Switch to another tab. Wait one second, then come back.
+
+Pass: the panel shows `PAUSED`, the notice says the tab is hidden, and no message is sent in the background. It does not resume by itself. Press Resume to finish.
+
+## 12. Pause and channel change
 
 1. Start a run with a 10 second gap.
 2. Press **Pause**. Wait 5 seconds. Press **Resume**.
 3. Start again and switch to another channel.
 
-Pass: pause holds the countdown, resume sends the next line, and a channel change stops the run with a warning.
+Pass: pause holds the countdown, resume sends the next line, and a channel change stops the run with a warning. The hidden-tab hold does not start a second send.
 
 ## Automated check
 
@@ -78,4 +100,4 @@ Pass: pause holds the countdown, resume sends the next line, and a channel chang
 npm run check
 ```
 
-Pass: build is current, the userscript parses, and all 23 tests pass. The browser send path and the CHECK screen are covered by the Chromium preview check. Checks 2 and 6 are the real Discord checks.
+Pass: build is current, the userscript parses, and all 32 tests pass. The browser send path, tabs, runway and CHECK screen were checked in Chromium for 1.1.2. Checks 2 and 6 are the real Discord checks.

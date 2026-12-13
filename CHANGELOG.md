@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.2 — 2026-12-13
+
+- Add **RUNWAY**: a real plan of the current queue with sends, breaks and total time.
+- Add **HOLD**: pause at the next safe point when the tab is hidden. The switch is on by default and never auto-resumes.
+- Make the CADENCE chart accessible and useful: low, last, peak, bar titles and a full text summary.
+- Add keyboard control to the tabs: Left/Right Arrow, Home and End with a roving tab index.
+- Add the safety mode to CHECK and a next-step line for the first problem.
+- Update the browser checks, tests and VERIFY guide. 32 tests pass.
+
 ## 1.1.1 — 2026-12-13
 
 - Test the GitHub release check through fetch and Tampermonkey paths.

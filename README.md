@@ -16,8 +16,11 @@ Dry run is on by default and returns on every page load. The script fills the me
 - Templates: `{n}`, `{total}`, `{time}`, `{date}`, `{random}`, `{pick:red|blue}`.
 - Dry run, live mode, and an end sound.
 - Progress, next-send countdown, time left, and sent/failed counts.
-- **CADENCE** chart: the real gap between the last sends, with the average.
-- **CHECK** tab: installed version, newer release, browser, open channel, queue data, and the last error with a cause. It reads saved panel data and writes nothing.
+- **CADENCE** chart: the real gap between the last sends, with the average, the low, the last and the peak in text.
+- **RUNWAY** strip: the planned sends, their breaks and the total time from the current queue and timing. It uses no send history.
+- **HOLD** switch: a running queue pauses at the next safe point when the tab is hidden. It does not resume by itself. The switch is on by default.
+- **CHECK** tab: installed version, newer release, browser, open channel, queue data, safety mode, and the last error with a cause. It reads saved panel data and writes nothing.
+- Keyboard tabs: Left/Right Arrow, Home and End move between Compose, Timing, Log and Check.
 - Draggable panel, compact mode, and three themes: paper, night, mint.
 - Config export and import as JSON. Copy the log as text.
 - Shortcut `Alt+Shift+S` to show or hide the panel. `Alt+Shift+X` stops a run.
@@ -81,7 +84,7 @@ What this adds: a browser-only install, a panel that does not fight Discord CSS,
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 23 tests, no dependencies
+npm test        # 32 tests, no dependencies
 npm run check   # build check, syntax check, tests
 ```
 
@@ -89,13 +92,14 @@ npm run check   # build check, syntax check, tests
 
 Files:
 
-- `src/core.js`: config, queue, templates, limits, cadence. Has no DOM code.
+- `src/core.js`: config, queue, templates, limits, cadence, runway, hidden-tab hold. Has no DOM code.
 - `src/doctor.js`: read-only setup report and version comparison.
-- `src/ui.js`: shadow DOM panel, controls, run loop, doctor UI.
+- `src/ui.js`: shadow DOM panel, controls, run loop, charts, doctor UI.
 - `src/boot.js`: Discord selectors, send path, channel watch.
 - `tools/build.js`: joins the files and writes the userscript.
-- `tests/core.test.js`: limits, order, template, cadence and metadata tests.
-- `tests/doctor.test.js`: saved-data doctor, release comparison and error cause.
+- `tests/core.test.js`: limits, order, template, runway, hold and metadata tests.
+- `tests/doctor.test.js`: saved-data doctor, release comparison, error cause and cadence.
+- `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

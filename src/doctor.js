@@ -183,6 +183,16 @@
       state: messages.length ? 'ok' : 'bad',
     });
 
+    rows.push({
+      key: 'mode',
+      label: 'Safety mode',
+      value: config.dryRun ? 'dry run' : 'live send',
+      detail: config.dryRun
+        ? 'Messages fill the box and clear. Nothing is sent.'
+        : 'Live send is on. A run writes to the open channel.',
+      state: config.dryRun ? 'ok' : 'warn',
+    });
+
     const errorText = data.lastError && (data.lastError.message || data.lastError);
     const cause = data.lastError && data.lastError.cause
       ? data.lastError.cause
@@ -197,12 +207,14 @@
 
     const ok = rows.filter((row) => row.state === 'ok').length;
     const warnings = rows.filter((row) => row.state === 'warn' || row.state === 'bad').length;
+    const issue = rows.find((row) => row.state === 'bad') || rows.find((row) => row.state === 'warn');
     return {
       version,
       rows,
       ok,
       warnings,
       summary: ok + ' ok · ' + warnings + ' to review',
+      nextStep: issue ? issue.label + ': ' + issue.detail : 'All checks passed. Keep dry run on until the test channel is ready.',
       checkedAt: new Date().toISOString(),
     };
   }

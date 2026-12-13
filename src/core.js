@@ -33,6 +33,7 @@
     breakFor: 45,
     startDelay: 0,
     dryRun: true,
+    holdHidden: true,
     sound: false,
     theme: 'paper',
     minimized: false,
@@ -96,6 +97,7 @@
       breakFor: trimNumber(value.breakFor, 0, 3600, DEFAULTS.breakFor),
       startDelay: trimNumber(value.startDelay, 0, 3600, DEFAULTS.startDelay),
       dryRun: value.dryRun !== false,
+      holdHidden: value.holdHidden !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
       minimized: value.minimized === true,
@@ -204,19 +206,77 @@
     }
     const average = gaps.length ? gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length : 0;
     const peak = gaps.length ? Math.max(...gaps) : 0;
+    const low = gaps.length ? Math.min(...gaps) : 0;
+    const last = gaps.length ? gaps[gaps.length - 1] : 0;
     const bars = gaps.map((gap) => ({
       ms: gap,
       height: peak ? Math.max(3, Math.round((gap / peak) * 28)) : 3,
+      label: (gap / 1000).toFixed(1) + 's',
     }));
     return {
       gaps,
       average,
       peak,
+      low,
+      last,
       bars,
       label: gaps.length
-        ? 'Avg ' + (average / 1000).toFixed(1) + 's · ' + gaps.length + ' gaps'
+        ? 'Avg ' + (average / 1000).toFixed(1) + 's · ' + gaps.length + (gaps.length === 1 ? ' gap' : ' gaps')
         : 'First sends fill this chart.',
+      detail: gaps.length
+        ? 'Low ' + (low / 1000).toFixed(1) + 's. Last ' + (last / 1000).toFixed(1) + 's. Peak ' + (peak / 1000).toFixed(1) + 's.'
+        : 'No gaps recorded yet.',
     };
+  }
+
+  function runwayPlan(config, count) {
+    const cfg = normalizeConfig(config);
+    const sends = Math.min(Math.max(0, Math.round(Number(count) || 0)), cfg.maxSends, LIMITS.hardCap);
+    if (!sends) {
+      return {
+        sends: 0,
+        ticks: [],
+        breaks: 0,
+        totalSeconds: 0,
+        label: 'Queue a message.',
+        detail: 'The runway uses the current queue and timing.',
+      };
+    }
+    const gap = (cfg.minGap + cfg.maxGap) / 2;
+    const typing = cfg.typing ? (cfg.typeMin + cfg.typeMax) / 2000 : 0;
+    let at = cfg.startDelay;
+    let breaks = 0;
+    const ticks = [];
+    for (let i = 0; i < sends; i += 1) {
+      let breakBefore = false;
+      if (i > 0) {
+        at += gap;
+        if (cfg.breakEvery > 0 && i % cfg.breakEvery === 0) {
+          at += cfg.breakFor;
+          breaks += 1;
+          breakBefore = true;
+        }
+      }
+      at += typing;
+      ticks.push({ index: i, at: Math.round(at * 10) / 10, breakBefore });
+    }
+    const totalSeconds = Math.round(at);
+    return {
+      sends,
+      ticks,
+      breaks,
+      totalSeconds,
+      label: sends + (sends === 1 ? ' send' : ' sends') + ' · ~' + formatDuration(totalSeconds) + (breaks ? ' · ' + breaks + ' break' + (breaks === 1 ? '' : 's') : ''),
+      detail: 'Plan with ' + cfg.minGap + '–' + cfg.maxGap + 's gaps'
+        + (cfg.typing ? ' and a typing pause' : '')
+        + (breaks ? '; ' + (cfg.breakEvery === 1 ? 'a break after every send' : 'a break after every ' + cfg.breakEvery + ' sends') : '')
+        + '.',
+    };
+  }
+
+  function shouldHold(config, hidden, state) {
+    const cfg = config || {};
+    return Boolean(hidden && cfg.holdHidden !== false && (state === 'running' || state === 'waiting'));
   }
 
   function channelFromPath(pathname) {
@@ -244,6 +304,8 @@
     estimateSeconds,
     formatDuration,
     cadenceStats,
+    runwayPlan,
+    shouldHold,
     channelFromPath,
     isDiscordHost,
     shuffled,

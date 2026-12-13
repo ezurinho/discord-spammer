@@ -6,7 +6,7 @@ const doctor = require('../src/doctor.js');
 const core = require('../src/core.js');
 
 const saved = {
-  version: '1.1.1',
+  version: '1.1.2',
   userscript: 'Tampermonkey 5.3.0',
   browser: { ua: 'Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36' },
   channel: { label: '#general', direct: false },
@@ -37,7 +37,7 @@ test('a newer release is a warning with an update path', () => {
 });
 
 test('the same version is up to date', () => {
-  const report = doctor.buildReport({ ...saved, latest: { tag: 'v1.1.1' } });
+  const report = doctor.buildReport({ ...saved, latest: { tag: 'v1.1.2' } });
   const row = report.rows.find((item) => item.key === 'release');
   assert.equal(row.state, 'ok');
   assert.equal(row.value, 'up to date');
@@ -78,9 +78,32 @@ test('missing messages and a last error have a cause', () => {
 test('saved report is stable and has the required rows', () => {
   const report = doctor.buildReport(saved);
   assert.deepEqual(report.rows.map((row) => row.key), [
-    'version', 'release', 'browser', 'account', 'channel', 'messages', 'error',
+    'version', 'release', 'browser', 'account', 'channel', 'messages', 'mode', 'error',
   ]);
   assert.match(report.summary, /ok/);
+  assert.match(report.nextStep, /Newer release/);
+});
+
+test('a live mode is a warning and becomes the next step', () => {
+  const report = doctor.buildReport({
+    ...saved,
+    latest: { tag: 'v1.1.2' },
+    config: { messages: ['one'], maxSends: 5, dryRun: false },
+  });
+  const mode = report.rows.find((row) => row.key === 'mode');
+  assert.equal(mode.state, 'warn');
+  assert.equal(mode.value, 'live send');
+  assert.match(report.nextStep, /Live send is on/);
+});
+
+test('a clean report says all checks passed', () => {
+  const report = doctor.buildReport({
+    ...saved,
+    latest: { tag: 'v1.1.2' },
+    config: { messages: ['one'], maxSends: 5, dryRun: true },
+  });
+  assert.equal(report.warnings, 0);
+  assert.match(report.nextStep, /All checks passed/);
 });
 
 test('cadence ignores bad times and keeps real gaps', () => {
@@ -90,6 +113,7 @@ test('cadence ignores bad times and keeps real gaps', () => {
   assert.equal(stats.bars.length, 3);
   assert.equal(stats.bars[2].height, 28);
   assert.match(stats.label, /Avg 3\.7s · 3 gaps/);
+  assert.equal(core.cadenceStats([1000, 4000]).label, 'Avg 3.0s · 1 gap');
 });
 
 test('cadence has a calm empty state', () => {
@@ -97,6 +121,15 @@ test('cadence has a calm empty state', () => {
   assert.deepEqual(stats.bars, []);
   assert.equal(stats.average, 0);
   assert.equal(stats.label, 'First sends fill this chart.');
+  assert.equal(stats.detail, 'No gaps recorded yet.');
+});
+
+test('cadence reports the low, last and peak gap for the chart labels', () => {
+  const stats = core.cadenceStats([1000, 4000, 12000]);
+  assert.equal(stats.low, 3000);
+  assert.equal(stats.last, 8000);
+  assert.equal(stats.peak, 8000);
+  assert.match(stats.detail, /Low 3\.0s\. Last 8\.0s\. Peak 8\.0s\./);
 });
 
 test('the release fetch reads a real GitHub payload', async () => {
