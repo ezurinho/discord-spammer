@@ -19,6 +19,10 @@ const assert = require('node:assert/strict');
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
+  const apiCalls = [];
+  page.on('request', (request) => {
+    if (request.url().startsWith('https://discord.com/api/v9/')) apiCalls.push(request.url());
+  });
   const preview = pathToFileURL(path.join(__dirname, '..', 'preview.html')).href + '?preview=1';
   await page.goto(preview, { waitUntil: 'load' });
   await page.waitForSelector('#discord-spammer-host');
@@ -59,6 +63,12 @@ const assert = require('node:assert/strict');
   await host.locator('#typeMax').fill('120');
   await host.locator('#tab-compose').click();
   await host.locator('[data-act="start"]').click();
+  assert.equal(await state(), 'STANDBY');
+  assert.match(await text('#notice'), /token|Channel ID/i);
+  await host.locator('#apiChannel').fill('123456789012345678');
+  await host.locator('#apiToken').fill('test-token-not-real');
+  assert.equal(await host.locator('#apiToken').getAttribute('type'), 'password');
+  await host.locator('[data-act="start"]').click();
   await waitState('RUNNING');
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
@@ -81,12 +91,25 @@ const assert = require('node:assert/strict');
   assert.match(await text('#pacePlan'), /plan peak 2\/min/);
   assert.match(await text('#paceData'), /Soft cap 20/);
   assert.ok((await page.locator('#composer').innerText()).trim() === '', 'composer empty');
+  assert.equal(apiCalls.length, 0, 'dry run made no API call');
+  assert.ok(!(await text('#log')).includes('test-token-not-real'), 'token is not in the log');
+  await host.locator('[data-act="showToken"]').click();
+  assert.equal(await host.locator('#apiToken').getAttribute('type'), 'text');
+  await host.locator('[data-act="showToken"]').click();
+  assert.equal(await host.locator('#apiToken').getAttribute('type'), 'password');
 
   await host.locator('#tab-check').click();
   await page.waitForTimeout(800);
   assert.equal(await host.locator('#doctorList > li').count(), 9);
   assert.ok((await text('#doctorSummary')).includes('checked'));
   assert.ok((await text('#doctorNext')).length > 0);
+
+  await host.locator('#tab-compose').click();
+  await host.locator('[data-act="clearApi"]').click();
+  assert.equal(await host.locator('#apiChannel').inputValue(), '');
+  assert.equal(await host.locator('#apiToken').inputValue(), '');
+  assert.match(await text('#apiName'), /Add a channel ID/);
+  assert.match(await text('#log'), /cleared/);
 
   await page.setViewportSize({ width: 360, height: 640 });
   await page.waitForTimeout(200);

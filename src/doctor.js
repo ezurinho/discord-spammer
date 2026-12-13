@@ -153,24 +153,38 @@
       state: browser === 'Not reported' ? 'warn' : 'ok',
     });
 
+    const access = data.api || {};
     rows.push({
       key: 'account',
-      label: 'Discord account',
-      value: 'not stored',
-      detail: 'The panel reads the open page only. It asks for no token and saves no account.',
-      state: 'info',
+      label: 'API access',
+      value: access.direct
+        ? 'direct message'
+        : access.hasToken
+          ? (access.channelId ? 'token saved' : 'no channel ID')
+          : 'no token',
+      detail: access.direct
+        ? 'Direct messages are blocked.'
+        : access.hasToken
+          ? 'The token stays in this browser and is never logged.'
+          : 'Add a token in Compose. A run cannot start without it.',
+      state: access.direct || !access.hasToken || !access.channelId ? 'bad' : 'ok',
     });
 
+    const apiChannel = access.name
+      ? '#' + access.name
+      : access.channelId
+        ? 'channel ' + String(access.channelId).slice(-6)
+        : '';
     rows.push({
       key: 'channel',
-      label: 'Open channel',
-      value: channel.direct ? 'direct message' : channel.label || 'no channel',
-      detail: channel.direct
+      label: 'Send channel',
+      value: access.direct ? 'direct message' : apiChannel || channel.label || 'no channel',
+      detail: access.direct
         ? 'Direct messages are blocked by design.'
-        : channel.label && channel.label !== 'no channel'
-          ? 'The run follows this channel key and stops if it changes.'
-          : 'Open a server channel before a run.',
-      state: channel.direct || !channel.label || channel.label === 'no channel' ? 'bad' : 'ok',
+        : access.channelId
+          ? 'The API run sends to this channel even when it is not open.'
+          : 'Add a channel ID in Compose before a run.',
+      state: access.direct || !access.channelId ? 'bad' : 'ok',
     });
 
     rows.push({

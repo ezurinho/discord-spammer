@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.0 — 2026-12-13
+
+- Send by Discord API v9 with a **Channel ID** and a **token**. The target channel does not need to be open.
+- Save both in this browser under `ds.api.v1`, with **Show** and **Clear saved**.
+- Keep the token in the `Authorization` header only. It is never in the URL, the log, the panel text or the repo.
+- Add **Check channel**: `GET /channels/{id}` shows the name and blocks direct messages.
+- Add a red start gate for a missing token or a bad Channel ID.
+- Wait for `retry_after` on a `429` without counting it as a failure. Name `401` as token expired and `403` as no permission.
+- Log each try with channel, time, result and message.
+- Add 8 API tests: header request, 429 wait, dry-run no call, start gate, 401/403, channel name and bad ID. 46 tests pass.
+- Update README, VERIFY, the Chromium check and the CHECK report.
+
 ## 1.1.3 — 2026-12-13
 
 - Add **PACE**: real sends in the last 60 seconds as twelve bars, next to the planned peak minute. A local soft cap of 20 per minute turns the bars red; the panel says it is not a Discord limit.

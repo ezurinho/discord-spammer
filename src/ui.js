@@ -3,8 +3,10 @@
 const DS_UI = (function () {
   const C = globalThis.DS_CORE;
   const DOCTOR = globalThis.DS_DOCTOR;
-  const VERSION = '1.1.3';
+  const API = globalThis.DS_API;
+  const VERSION = '1.2.0';
   const STORE_CONFIG = 'ds.config.v1';
+  const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
   const STORE_CADENCE = 'ds.cadence.v1';
   const STORE_LATEST = 'ds.latest.v1';
@@ -35,6 +37,9 @@ const DS_UI = (function () {
   let lastError = null;
   let doctorBusy = false;
   let visibilityHeld = false;
+  let apiState = { channelId: '', token: '' };
+  let apiChannel = null;
+  let runViaApi = false;
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -77,6 +82,12 @@ const DS_UI = (function () {
       userscript: userscriptHost(),
       browser: { ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' },
       channel: { label: channelLabel, direct: channelDirect, key: channelKey },
+      api: {
+        channelId: apiState.channelId,
+        hasToken: Boolean(apiState.token),
+        name: apiChannel && apiChannel.name,
+        direct: Boolean(apiChannel && apiChannel.direct),
+      },
       config,
       latest,
       lastError,
@@ -243,6 +254,117 @@ const DS_UI = (function () {
     } catch (_) {
       /* The panel still works without storage. */
     }
+  }
+
+  function readApiFields() {
+    apiState = {
+      channelId: String(field('apiChannel').value || '').trim(),
+      token: String(field('apiToken').value || '').trim(),
+    };
+  }
+
+  function loadApi() {
+    const saved = loadJson(STORE_API, null);
+    apiState = {
+      channelId: saved && saved.channelId ? String(saved.channelId) : '',
+      token: saved && saved.token ? String(saved.token) : '',
+    };
+  }
+
+  function saveApi() {
+    saveJson(STORE_API, { channelId: apiState.channelId, token: apiState.token });
+  }
+
+  function fillApi() {
+    field('apiChannel').value = apiState.channelId;
+    field('apiToken').value = apiState.token;
+    paintApi();
+  }
+
+  function apiTarget() {
+    return API.target({ channelId: apiState.channelId, name: apiChannel && apiChannel.name });
+  }
+
+  function paintApi() {
+    const node = refs.apiName;
+    if (!node) return;
+    const hasId = Boolean(API.channelId(apiState.channelId));
+    const hasToken = Boolean(API.token(apiState.token));
+    if (apiChannel && apiChannel.direct) {
+      node.textContent = 'Direct messages are blocked.';
+      node.className = 'api-name bad';
+      return;
+    }
+    if (apiChannel && apiChannel.name) {
+      node.textContent = '#' + apiChannel.name + ' · channel ready';
+      node.className = 'api-name ok';
+      return;
+    }
+    node.className = 'api-name';
+    node.textContent = !hasId || !hasToken
+      ? 'Add a channel ID and a token.'
+      : 'Not checked. Press Check channel to read its name.';
+  }
+
+  async function checkChannel() {
+    readApiFields();
+    saveApi();
+    const gate = API.startCheck({ channelId: apiState.channelId, token: apiState.token });
+    if (!gate.ok) {
+      apiChannel = null;
+      refs.apiName.textContent = gate.message;
+      refs.apiName.className = 'api-name bad';
+      setNotice(gate.message, 'bad');
+      return;
+    }
+    refs.apiName.textContent = 'Checking...';
+    refs.apiName.className = 'api-name';
+    const info = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token });
+    if (!info.ok) {
+      apiChannel = null;
+      refs.apiName.textContent = info.error;
+      refs.apiName.className = 'api-name bad';
+      setNotice(info.error, 'bad');
+      return;
+    }
+    apiChannel = info;
+    paintApi();
+    setNotice(info.direct
+      ? 'Direct messages are blocked.'
+      : 'Channel checked: ' + (info.name ? '#' + info.name : info.id) + '.');
+    paint();
+  }
+
+  function toggleToken() {
+    const input = field('apiToken');
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    const button = shell.querySelector('[data-act="showToken"]');
+    button.textContent = show ? 'Hide' : 'Show';
+    button.setAttribute('aria-pressed', String(show));
+    input.focus();
+  }
+
+  function clearApi() {
+    if (state === 'running' || state === 'waiting' || state === 'paused') {
+      stop('Saved token cleared. Run stopped.');
+    }
+    try {
+      localStorage.removeItem(STORE_API);
+    } catch (_) {
+      /* Storage is optional. */
+    }
+    apiState = { channelId: '', token: '' };
+    apiChannel = null;
+    field('apiChannel').value = '';
+    field('apiToken').value = '';
+    field('apiToken').type = 'password';
+    const button = shell.querySelector('[data-act="showToken"]');
+    button.textContent = 'Show';
+    button.setAttribute('aria-pressed', 'false');
+    paintApi();
+    setNotice('Saved token and channel cleared.');
+    logEntry('info', 'Saved token and channel cleared.');
   }
 
   function loadPos() {
@@ -461,6 +583,20 @@ const DS_UI = (function () {
         }
         .notice.bad { border-color: var(--bad); }
         .notice[hidden] { display: none; }
+        .api-box { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 8px; margin-bottom: 10px; }
+        .api-head { display: flex; justify-content: space-between; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 6px; }
+        .token-row { display: flex; gap: 4px; margin-top: 4px; }
+        .token-row input { flex: 1; min-width: 0; margin-top: 0; }
+        .token-row button, .api-actions button {
+          border: 1px solid var(--line); background: var(--card); color: var(--ink);
+          border-radius: 5px; font: 600 10px "Segoe UI", system-ui, sans-serif; padding: 5px 7px; cursor: pointer;
+        }
+        .token-row button:hover, .api-actions button:hover { background: var(--soft); }
+        .api-actions { display: flex; gap: 5px; margin: 2px 0 6px; }
+        .api-name { margin: 0; font-size: 10px; color: var(--muted); }
+        .api-name.ok { color: var(--accent); }
+        .api-name.bad { color: var(--bad); }
+        .api-note { margin: 5px 0 0; font-size: 9px; color: var(--muted); }
         .tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); gap: 2px; }
         .tab {
           width: 100%; min-height: 34px; border: 0; border-bottom: 2px solid transparent;
@@ -474,7 +610,7 @@ const DS_UI = (function () {
         .pane[hidden] { display: none; }
         .field { display: block; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 8px; }
         .field > span { float: right; font-weight: 500; letter-spacing: 0; color: var(--muted); text-transform: none; }
-        textarea, input[type="number"] {
+        textarea, input[type="number"], input[type="text"], input[type="password"] {
           display: block; width: 100%; margin-top: 4px; border: 1px solid var(--line);
           border-radius: 6px; background: var(--card); color: var(--ink);
           font: 12px/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace; padding: 7px 8px;
@@ -647,6 +783,21 @@ const DS_UI = (function () {
           </nav>
           <div class="panes">
             <section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
+              <section class="api-box" aria-labelledby="apiTitle">
+                <div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
+                <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                <label class="field" for="apiToken">TOKEN</label>
+                <div class="token-row">
+                  <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="Your Discord token">
+                  <button data-act="showToken" type="button" aria-pressed="false">Show</button>
+                </div>
+                <div class="api-actions">
+                  <button data-act="checkChannel" type="button">Check channel</button>
+                  <button data-act="clearApi" type="button">Clear saved</button>
+                </div>
+                <p class="api-name" id="apiName" aria-live="polite">Add a channel ID and a token.</p>
+                <p class="api-note">The token stays in this browser and is never logged. Dry run makes no API call.</p>
+              </section>
               <label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
               <textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
               <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
@@ -934,7 +1085,9 @@ const DS_UI = (function () {
     refs.left.textContent = String(Math.max(0, total - sent));
     refs.progress.style.width = percent + '%';
     refs.progressTrack.setAttribute('aria-valuenow', String(percent));
-    refs.channel.textContent = channelDirect ? 'DM blocked' : channelLabel;
+    refs.channel.textContent = channelDirect
+      ? 'DM blocked'
+      : (apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel);
     refs.channel.title = channelLabel;
     refs.mini.textContent = sent + '/' + (queue.length || countQueue());
     refs.eta.textContent = etaText();
@@ -1012,6 +1165,7 @@ const DS_UI = (function () {
     if (state === 'idle' || state === 'done' || state === 'stopped') return;
     token += 1;
     nextAt = 0;
+    runViaApi = false;
     setState(reason ? 'stopped' : 'done');
     if (reason) logEntry('warn', reason);
     else logEntry('ok', 'Run complete. ' + sent + ' sent, ' + failed + ' failed.');
@@ -1034,15 +1188,21 @@ const DS_UI = (function () {
       setNotice('Direct messages are blocked. Open a server channel.', 'bad');
       return;
     }
-    if (!options.hasComposer()) {
-      setNotice('No Discord message box found. Open a channel and try again.', 'bad');
+    readApiFields();
+    const gate = API.startCheck({
+      channelId: apiState.channelId,
+      token: apiState.token,
+      channel: apiChannel,
+    });
+    if (!gate.ok) {
+      setNotice(gate.message, 'bad');
+      refs.apiName.textContent = gate.message;
+      refs.apiName.className = 'api-name bad';
       return;
     }
-    if (!channelKey) {
-      setNotice('Open a server channel first.', 'bad');
-      return;
-    }
-    runKey = channelKey;
+    saveApi();
+    runViaApi = true;
+    runKey = 'api:' + API.channelId(apiState.channelId);
     try {
       queue = C.buildQueue(config);
     } catch (error) {
@@ -1059,7 +1219,7 @@ const DS_UI = (function () {
     token += 1;
     nextAt = 0;
     setState('waiting');
-    logEntry('info', 'Run started. ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
+    logEntry('info', 'Run started. ' + apiTarget() + ' · ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
     run(token);
   }
 
@@ -1113,7 +1273,10 @@ const DS_UI = (function () {
             refs.eta.textContent = 'sending...';
         let result;
         try {
-          result = await options.send(text, config, runKey);
+          result = await options.send(text, config, runKey, {
+            channelId: apiState.channelId,
+            token: apiState.token,
+          });
         } catch (error) {
           result = { ok: false, error: error.message || 'Send failed.' };
         }
@@ -1122,12 +1285,26 @@ const DS_UI = (function () {
           index += 1;
           sent += 1;
           recordSend();
-          logEntry('ok', (result.dry ? '[dry] ' : '') + text);
+          logEntry('ok', apiTarget() + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
+        } else if (result && result.rateLimited) {
+          const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
+          logEntry('warn', apiTarget() + ' · 429 · wait ' + seconds + 's');
+          setNotice('Discord rate limit. Waiting ' + seconds + ' seconds before the next try.', 'bad');
+          paint();
+          const ok = await wait(API.retryDelayMs(result), id);
+          if (!ok) return;
+          continue;
         } else {
           failed += 1;
+          const kind = (result && result.kind) || 'other';
+          const label = kind === '401'
+            ? '401 token expired'
+            : kind === '403'
+              ? '403 no permission'
+              : 'other';
           const errorText = (result && result.error) || 'Send failed.';
           rememberError(errorText);
-          logEntry('err', errorText);
+          logEntry('err', apiTarget() + ' · ' + label + ' · ' + errorText);
           if (failed >= 3) {
             stop('Stopped after 3 failed sends.');
             return;
@@ -1301,7 +1478,22 @@ const DS_UI = (function () {
     });
     refs.doctorButton.addEventListener('click', () => runDoctor(true));
     field('file').addEventListener('change', (event) => importConfig(event.target.files[0]));
+    field('apiChannel').addEventListener('input', () => {
+      readApiFields();
+      apiChannel = null;
+      paintApi();
+    });
+    field('apiChannel').addEventListener('change', saveApi);
+    field('apiToken').addEventListener('input', () => {
+      readApiFields();
+      paintApi();
+    });
+    field('apiToken').addEventListener('change', saveApi);
+    shell.querySelector('[data-act="showToken"]').addEventListener('click', toggleToken);
+    shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
+    shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
+      if (input.id === 'apiChannel' || input.id === 'apiToken') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
       if (input.type === 'number') input.addEventListener('blur', () => {
@@ -1369,7 +1561,7 @@ const DS_UI = (function () {
   function setChannel(label, direct, key) {
     const nextLabel = label || 'no channel';
     const nextKey = key || '';
-    if (runKey && nextKey !== runKey && (state === 'running' || state === 'waiting' || state === 'paused')) {
+    if (!runViaApi && runKey && nextKey !== runKey && (state === 'running' || state === 'waiting' || state === 'paused')) {
       stop('Channel changed. Run stopped.');
     }
     channelLabel = nextLabel;
@@ -1425,6 +1617,7 @@ const DS_UI = (function () {
       doctorNext: $('#doctorNext'),
       doctorList: $('#doctorList'),
       doctorButton: $('[data-act="doctor"]'),
+      apiName: $('#apiName'),
     };
     sendTimes = loadJson(STORE_CADENCE, []).filter((time) => Number.isFinite(Number(time))).slice(-13);
     latest = loadJson(STORE_LATEST, null);
@@ -1438,7 +1631,9 @@ const DS_UI = (function () {
       host.style.bottom = 'auto';
       clampHost();
     }
+    loadApi();
     fillForm();
+    fillApi();
     paint();
     paintCadence();
     paintPace();

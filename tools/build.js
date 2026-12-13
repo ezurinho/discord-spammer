@@ -26,7 +26,7 @@ const meta = `// ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
 // @version      ${pkg.version}
-// @description  Queue and send chat messages from a small panel. Dry run is on by default.
+// @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
 // @match        https://ptb.discord.com/channels/*
@@ -44,7 +44,7 @@ const meta = `// ==UserScript==
 const banner = `/*
  * Discord Spammer ${pkg.version}
  * made by ezur
- * MIT. No tokens. One on-demand GitHub release check. The page DOM otherwise.
+ * MIT. The token stays in this browser and is never logged.
  */`;
 
 // The built file keeps one newline per source line but no indentation and no
@@ -64,6 +64,7 @@ ${banner}
   'use strict';
 ${read('core.js')}
 ${read('doctor.js')}
+${read('api.js')}
 ${minifyCss(read('ui.js'))}
 ${read('boot.js')}
 })();

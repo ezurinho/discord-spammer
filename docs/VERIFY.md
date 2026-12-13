@@ -1,108 +1,82 @@
 # Verify Discord Spammer
 
-Use a test server you own. Keep dry run on for the first checks.
+Use a test server you own. Keep dry run on for the first checks. Do not paste a real token in a screenshot or a report.
 
 ## 1. Install
 
 1. Install the userscript from the raw URL in the README.
-2. Open `https://discord.com/channels/` and pick a server channel.
-3. The panel shows `#channel` and `DRY RUN`. If it is hidden, press `Alt+Shift+S`.
+2. Open any `https://discord.com/channels/` page. The target channel does not need to be open.
+3. The panel shows `DRY RUN` and the **SEND BY API** box. If it is hidden, press `Alt+Shift+S`.
 
-Pass: the panel is visible and the channel name matches the open channel.
+Pass: the panel is visible, and **Channel ID** and **Token** are empty on the first load.
 
-## 2. Dry run
+## 2. Start gate
 
-1. Put two lines in **Messages**.
-2. Set **Max gap** to 3 seconds.
-3. Press **Start**.
-4. Watch the Discord message box.
+1. Add two messages.
+2. Press **Start** with both fields empty.
 
-Pass: the box fills with the first line, stays for the typing pause, clears, and the log shows `[dry]` entries. No message appears in the chat. The run ends at `DONE`.
+Pass: the panel stays `STANDBY`, the notice is red, and it asks for a Channel ID or a token. No run starts.
 
-## 3. Templates
+## 3. Dry run
 
-1. Set the message to `test {n}/{total} {time}`.
-2. Run two messages in dry run.
+1. Paste a valid Channel ID and a test token.
+2. Keep **Dry run** on. Press **Start**.
+3. Open DevTools > **Network** and filter `api/v9`.
 
-Pass: the box shows `test 1/2` with the current time, then `test 2/2`.
+Pass: the log shows `channel … · dry run · message` for each line. The Network panel shows no request to `discord.com/api/v9`. The run ends at `DONE`.
 
-## 4. Mentions
+## 4. Channel name
 
-1. Set the message to `hello @everyone and @here`.
-2. Run it in dry run.
+1. Press **Check channel**.
+2. Read the line under the fields.
 
-Pass: the box shows `hello @ everyone and @ here`. The panel does not create a mass mention.
+Pass: it shows `#name · channel ready`. If it shows `Token expired or invalid` or `No permission in that channel`, stop and fix the token or the permission. A direct message channel shows `Direct messages are blocked`.
 
-## 5. Direct messages
-
-1. Open a direct message at `/channels/@me/...`.
-
-Pass: the panel shows `DM blocked` and Start does not run.
-
-## 6. Live send
+## 5. Live send
 
 Use a private test channel.
 
 1. Turn dry run off. The tag changes to `LIVE`.
 2. Queue one short message.
 3. Press **Start**.
-4. Press **Stop** during the next gap, then start again.
+4. Read the log and the channel.
 
-Pass: one message appears, the log shows `sent`, and Stop ends the run before the next send. The message box is empty at the end.
+Pass: one message appears in the target channel even when another channel is open in the window. The log shows the channel, the time and `sent`. The token is not in the log.
 
-## 7. Check my setup
+## 6. 401 and 403
 
-1. Open **CHECK** and press **Run check**.
-2. Read the nine rows.
+1. Paste a wrong token. Press **Check channel** or start a run.
 
-Pass: installed script shows `v1.1.3`; newer release shows the latest tag or `not checked` with the error; browser, account, channel, queue, pace, safety mode and last error each show a value and a cause. The next-step line names the first item to fix. The panel writes nothing and sends no message.
+Pass: the panel says `Token expired or invalid` and the log shows `401 token expired`. A token without Send Messages in that channel shows `No permission in that channel` and `403 no permission`.
 
-## 8. Pace
+## 7. 429
 
-1. Keep dry run on and send two messages with a 3 second gap.
-2. Look at **PACE**.
+This is hard to force by hand. If a run gets a `429`:
 
-Pass: twelve bars appear, the label shows `2 in the last 60s`, and the plan says
-`plan peak 2/min`. The text names the local soft cap of 20 per minute and says
-it is not a Discord limit. The bars turn red only at 20 or more sends in the
-minute.
+Pass: the log shows `429 · wait Ns`, the run stays active, the same message is tried after the wait, and the failed count does not grow. The next real send appears after the wait.
 
-## 9. Cadence
+## 8. Clear saved
 
-1. Keep dry run on and send two messages with a 3 second gap.
-2. Look at **CADENCE**.
+1. Press **Clear saved**.
 
-Pass: one bar appears with the real gap, the text shows `Avg 3.xs · 1 gap`, and the labels show `Low`, `Last` and `Peak` values. A reload keeps the last 12 gaps.
+Pass: both fields are empty, the token input is back to `password`, the channel name line asks for a channel ID and a token, and the log says the saved token and channel were cleared. A reload keeps them empty.
 
-## 10. Runway
+## 9. Queue and timing
 
-1. Put three lines in **Messages**.
-2. Keep the default timing.
-3. Look at **RUNWAY**.
+1. Put three lines in **Messages** and keep dry run on.
+2. Set **Max gap** to 3 seconds.
+3. Start, pause, resume, then stop.
 
-Pass: the strip has three ticks, the label shows `3 sends · ~31s`, and the detail names the 10–18s gap range. Change the break to 1 and check that a taller amber tick marks the break.
+Pass: the queue respects the order and the 3 second gap. Pause holds the countdown. Stop ends the run. The run stops after 3 real failures, never on a 429 wait.
 
-## 11. Keyboard tabs
+## 10. Existing UI checks
 
-1. Press `Tab` until the Compose tab has focus.
-2. Press Right Arrow, End and Home.
+1. Press Right Arrow, End and Home on the tabs.
+2. Look at **CADENCE**, **PACE** and **RUNWAY** after two dry-run sends.
+3. Switch to another browser tab during a run.
+4. Open **CHECK** and press **Run check**.
 
-Pass: focus moves to Timing, Check and Compose. The selected pane changes with focus, and only the active tab is in the normal tab sequence.
-
-## 12. Hidden tab hold
-
-1. Keep dry run on. Start two messages with a 3 second gap.
-2. Switch to another tab. Wait one second, then come back.
-
-Pass: the panel shows `PAUSED`, the notice says the tab is hidden, and no message is sent in the background. It does not resume by itself. Press Resume to finish.
-
-## 13. Pause and channel change
-
-1. Start a run with a 10 second gap.
-2. Press **Pause**. Wait 5 seconds. Press **Resume**.
-3. Start again and switch to another channel.
-
-Pass: pause holds the countdown, resume sends the next line, and a channel change stops the run with a warning. The hidden-tab hold does not start a second send.
+Pass: focus moves between Compose, Timing, Log and Check. The charts show real numbers. A hidden tab pauses the run. CHECK shows nine rows, including `API access` and `Send channel`, and names the first item to fix. It never shows the token.
 
 ## Automated check
 
@@ -110,4 +84,10 @@ Pass: pause holds the countdown, resume sends the next line, and a channel chang
 npm run check
 ```
 
-Pass: build is current, the userscript parses, and all 38 tests pass. The browser send path, tabs, runway, PACE and CHECK screen were checked in Chromium for 1.1.3. `npm run test:browser` repeats that check when Playwright and Chromium are available. Checks 2 and 6 are the real Discord checks.
+Pass: the build is current, the userscript parses, and all 46 tests pass. The Chromium check covers the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, the hidden hold, PACE and CHECK:
+
+```sh
+npm run test:browser
+```
+
+Checks 4, 5, 6 and 7 need a real Discord account and token. Use a test server.

@@ -10,6 +10,7 @@ const saved = {
   userscript: 'Tampermonkey 5.3.0',
   browser: { ua: 'Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36' },
   channel: { label: '#general', direct: false },
+  api: { channelId: '123456789012345678', hasToken: true, name: 'general', direct: false },
   config: { messages: ['one', 'two'], maxSends: 30, dryRun: true },
   pace: { count: 4, planPeak: 6, cap: 20, level: 'ok' },
   lastError: null,
@@ -53,13 +54,29 @@ test('an offline release check keeps the cause visible', () => {
 });
 
 test('the doctor reads saved data only and blocks DMs', () => {
-  const report = doctor.buildReport({ ...saved, channel: { label: 'direct message', direct: true } });
+  const report = doctor.buildReport({
+    ...saved,
+    channel: { label: 'direct message', direct: true },
+    api: { channelId: '123456789012345678', hasToken: true, name: '', direct: true },
+  });
   const channel = report.rows.find((item) => item.key === 'channel');
   const account = report.rows.find((item) => item.key === 'account');
   assert.equal(channel.state, 'bad');
   assert.match(channel.detail, /blocked/);
-  assert.equal(account.value, 'not stored');
-  assert.match(account.detail, /no token/);
+  assert.equal(account.value, 'direct message');
+  assert.match(account.detail, /blocked/);
+});
+
+test('the doctor names a missing token without showing one', () => {
+  const report = doctor.buildReport({
+    ...saved,
+    api: { channelId: '123456789012345678', hasToken: false, name: '', direct: false },
+  });
+  const account = report.rows.find((item) => item.key === 'account');
+  assert.equal(account.state, 'bad');
+  assert.equal(account.value, 'no token');
+  assert.match(account.detail, /cannot start/);
+  assert.ok(!JSON.stringify(report).includes('test-token'));
 });
 
 test('missing messages and a last error have a cause', () => {
