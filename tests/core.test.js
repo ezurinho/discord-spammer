@@ -112,10 +112,11 @@ test('channel parsing blocks direct messages', () => {
 });
 
 test('userscript metadata is installable and points at this repo', () => {
+  const pkg = require('../package.json');
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
   assert.match(source, /\/\/ @match\s+https:\/\/discord\.com\/channels\/\*/);
   assert.match(source, /\/\/ @grant\s+none/);
-  assert.match(source, /\/\/ @version\s+1\.0\.1/);
+  assert.match(source, new RegExp('// @version\\s+' + pkg.version.replace(/\./g, '\\.')));
   assert.match(source, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/ezurinho\/discord-spammer\/main\//);
   assert.ok(source.includes('made by ezur'));
 });

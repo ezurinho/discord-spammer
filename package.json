@@ -1,6 +1,6 @@
 {
   "name": "discord-spammer",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
   "description": "A Tampermonkey panel that queues chat messages in the open Discord channel.",
   "license": "MIT",

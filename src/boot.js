@@ -4,6 +4,7 @@
   const C = globalThis.DS_CORE;
   const params = new URLSearchParams(location.search);
   const preview = params.has('preview');
+  const demoUpdate = preview ? params.get('update') : null;
   if (!C.isDiscordHost(location.host) && !preview) return;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -200,6 +201,7 @@
       send,
       hasComposer,
       preview,
+      demoUpdate,
     });
     updateChannel();
   }

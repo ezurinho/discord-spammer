@@ -201,6 +201,40 @@
     return /(^|\.)discord\.com$/i.test(String(host || ''));
   }
 
+  const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
+  const UPDATE_TTL = 6 * 60 * 60 * 1000;
+
+  function parseVersion(text) {
+    const raw = String(text == null ? '' : text).trim().replace(/^v/i, '');
+    if (!/^\d+(\.\d+){0,3}$/.test(raw)) return null;
+    const parts = raw.split('.').map(Number);
+    while (parts.length < 4) parts.push(0);
+    return parts;
+  }
+
+  function isNewer(latest, current) {
+    const a = parseVersion(latest);
+    const b = parseVersion(current);
+    if (!a || !b) return false;
+    for (let i = 0; i < 4; i += 1) {
+      if (a[i] !== b[i]) return a[i] > b[i];
+    }
+    return false;
+  }
+
+  function versionFromScript(text) {
+    const match = String(text == null ? '' : text).match(/^\/\/\s*@version\s+(\S+)\s*$/m);
+    if (!match) return null;
+    return parseVersion(match[1]) ? match[1] : null;
+  }
+
+  function freshUpdate(record, now, ttl) {
+    if (!record || typeof record !== 'object') return false;
+    if (!Number.isFinite(record.checkedAt)) return false;
+    const age = Number(now) - record.checkedAt;
+    return age >= 0 && age < (ttl == null ? UPDATE_TTL : ttl);
+  }
+
   return {
     LIMITS,
     MODES,
@@ -217,6 +251,12 @@
     formatDuration,
     channelFromPath,
     isDiscordHost,
+    UPDATE_URL,
+    UPDATE_TTL,
+    parseVersion,
+    isNewer,
+    versionFromScript,
+    freshUpdate,
     shuffled,
   };
 });

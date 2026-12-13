@@ -19,7 +19,8 @@ Dry run is on by default and returns on every page load. The script fills the me
 - Draggable panel, compact mode, and three themes: paper, night, mint.
 - Config export and import as JSON. Copy the log as text.
 - Shortcut `Alt+Shift+S` to show or hide the panel. `Alt+Shift+X` stops a run.
-- No network calls, no bot token, and no separate app. The script only touches the page DOM.
+- An update check against the published userscript. When the file on GitHub is newer, the panel shows an **Update** button that opens the script install page. The check runs once every 6 hours and when you press the version in the footer.
+- No bot token and no separate app. The only network call is the release check; messages go only to the page.
 
 ## Install
 

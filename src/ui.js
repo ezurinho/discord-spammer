@@ -2,9 +2,10 @@
 
 const DS_UI = (function () {
   const C = globalThis.DS_CORE;
-  const VERSION = '1.0.1';
+  const VERSION = '1.1.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_POS = 'ds.pos.v1';
+  const STORE_UPDATE = 'ds.update.v1';
 
   let options = null;
   let host = null;
@@ -25,6 +26,9 @@ const DS_UI = (function () {
   let runKey = '';
   let lastAnnounce = '';
   let drag = null;
+  let update = null;
+  let updateState = 'idle';
+  let updateHidden = false;
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -246,6 +250,22 @@ const DS_UI = (function () {
         }
         .notice.bad { border-color: var(--bad); }
         .notice[hidden] { display: none; }
+        .update {
+          display: flex; align-items: center; gap: 8px; margin-bottom: 9px;
+          border: 1px solid var(--accent); border-left-width: 3px; border-radius: 6px;
+          background: var(--card); padding: 7px 7px 7px 9px;
+        }
+        .update[hidden] { display: none; }
+        .update-text { min-width: 0; margin-right: auto; }
+        .update-text b { display: block; font-size: 11px; color: var(--ink); }
+        .update-text small { display: block; font-size: 9px; color: var(--muted); }
+        .update .btn { min-height: 27px; padding: 0 9px; }
+        .update .icon { width: 24px; height: 24px; font-size: 14px; }
+        .ver {
+          border: 0; background: transparent; color: var(--muted); padding: 0; cursor: pointer;
+          font: 9px "Segoe UI", system-ui, sans-serif; text-decoration: underline dotted;
+        }
+        .ver:hover { color: var(--ink); }
         .tabs { display: flex; border-bottom: 1px solid var(--line); gap: 2px; }
         .tab {
           border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted);
@@ -379,6 +399,14 @@ const DS_UI = (function () {
               <div><span>LEFT</span><b id="left">0</b></div>
             </div>
           </section>
+          <div class="update" id="update" hidden>
+            <div class="update-text">
+              <b id="update-title">Update available</b>
+              <small id="update-note"></small>
+            </div>
+            <button class="btn primary" data-act="update" type="button">Update</button>
+            <button class="icon" data-act="later" type="button" title="Later" aria-label="Hide until the next page load">×</button>
+          </div>
           <div class="transport">
             <button class="btn primary" data-act="start" type="button">${icon('play')} Start</button>
             <button class="btn" data-act="pause" type="button" disabled>${icon('pause')} Pause</button>
@@ -457,7 +485,7 @@ const DS_UI = (function () {
           </div>
           <footer>
             <b>made by ezur</b>
-            <span>no network</span>
+            <button class="ver" data-act="check" type="button" title="Check for updates">v${VERSION} · check</button>
             <span>Alt+Shift+S</span>
             <span id="clock">--:--</span>
           </footer>
@@ -984,6 +1012,12 @@ const DS_UI = (function () {
       log = [];
       paintLog();
     });
+    refs.updateBtn.addEventListener('click', installUpdate);
+    shell.querySelector('[data-act="later"]').addEventListener('click', () => {
+      updateHidden = true;
+      paintUpdate();
+    });
+    refs.check.addEventListener('click', () => checkUpdate(true));
     field('file').addEventListener('change', (event) => importConfig(event.target.files[0]));
     for (const input of shell.querySelectorAll('input, textarea')) {
       input.addEventListener('input', commitForm);
@@ -1007,6 +1041,98 @@ const DS_UI = (function () {
         stop('Stopped by keyboard.');
       }
     });
+  }
+
+  function paintUpdate() {
+    const available = Boolean(update && C.isNewer(update.version, VERSION));
+    refs.update.hidden = !available || updateHidden;
+    if (available) {
+      refs.updateTitle.textContent = 'Update v' + update.version + ' is out';
+      refs.updateNote.textContent = 'You have v' + VERSION + '. Install the new script in one click.';
+    }
+    let tail = ' · check';
+    if (updateState === 'checking') tail = ' · checking';
+    else if (updateState === 'error') tail = ' · check failed';
+    else if (available) tail = ' · update ready';
+    else if (updateState === 'done') tail = ' · up to date';
+    refs.check.textContent = 'v' + VERSION + tail;
+    refs.check.title = available ? 'Update v' + update.version + ' is ready' : 'Check GitHub for a newer release';
+  }
+
+  function readUpdateCache() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE_UPDATE) || 'null');
+      return saved && C.freshUpdate(saved, Date.now()) ? saved : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveUpdateCache(release) {
+    try {
+      localStorage.setItem(STORE_UPDATE, JSON.stringify({ checkedAt: Date.now(), release }));
+    } catch (_) {
+      /* The check still works without storage. */
+    }
+  }
+
+  function showUpdate(release) {
+    update = release && C.isNewer(release.version, VERSION) ? release : null;
+    paintUpdate();
+  }
+
+  async function checkUpdate(force) {
+    if (updateState === 'checking') return;
+    const cached = readUpdateCache();
+    if (!force && cached) {
+      updateState = 'done';
+      showUpdate(cached.release);
+      return;
+    }
+    if (typeof fetch !== 'function') {
+      updateState = 'error';
+      paintUpdate();
+      if (force) setNotice('This browser cannot check for updates.', 'bad');
+      return;
+    }
+    updateState = 'checking';
+    paintUpdate();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => { if (controller) controller.abort(); }, 8000);
+    try {
+      const response = await fetch(C.UPDATE_URL, {
+        cache: 'no-store',
+        signal: controller ? controller.signal : undefined,
+      });
+      if (!response || !response.ok) throw new Error('HTTP ' + (response ? response.status : '0'));
+      const version = C.versionFromScript(await response.text());
+      if (!version) throw new Error('The published script has no version.');
+      const release = { version };
+      saveUpdateCache(release);
+      updateState = 'done';
+      showUpdate(release);
+      if (force) {
+        logEntry('info', C.isNewer(release.version, VERSION)
+          ? 'Update v' + release.version + ' is ready.'
+          : 'The script is up to date.');
+      }
+    } catch (error) {
+      updateState = 'error';
+      paintUpdate();
+      if (force) logEntry('warn', 'Update check failed: ' + (error && error.message ? error.message : 'network error'));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function installUpdate() {
+    try {
+      const opened = window.open(C.UPDATE_URL, '_blank', 'noopener');
+      if (!opened) throw new Error('popup blocked');
+      logEntry('info', 'Opened the update page.');
+    } catch (_) {
+      setNotice('Could not open the update page. Allow popups, then press Update again.', 'bad');
+    }
   }
 
   function startDrag(event) {
@@ -1091,6 +1217,11 @@ const DS_UI = (function () {
       left: $('#left'),
       mini: $('#mini'),
       log: $('#log'),
+      update: $('#update'),
+      updateTitle: $('#update-title'),
+      updateNote: $('#update-note'),
+      updateBtn: $('[data-act="update"]'),
+      check: $('[data-act="check"]'),
     };
     document.documentElement.appendChild(host);
     const pos = loadPos();
@@ -1103,8 +1234,11 @@ const DS_UI = (function () {
     }
     fillForm();
     paint();
+    paintUpdate();
     bind();
     logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
+    if (options.demoUpdate) showUpdate({ version: String(options.demoUpdate) });
+    else checkUpdate(false);
     setInterval(tick, 250);
     clampHost();
   }
