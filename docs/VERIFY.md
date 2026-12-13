@@ -77,8 +77,17 @@ Pass: both fields are empty, the token input is back to `password`, the channel 
 3. Set **Rage**. Start again and read **RATE** while it runs.
 4. Set **Repeat** to `0`, **Run limit** to `1`, and start. Wait for one send, then press **Stop**.
 5. Open **PRESETS**. Click a divider and the EZUR block. Press **Send random order** with dry run on.
+6. Type `star` in **FIND A PIECE**. Clear it. Set the browser width to 360 px, then to 1400 px.
 
-Pass: Legit waits at least 1 second. Rage sends back to back and shows a real messages-per-minute value. Repeat 0 does not end after the first queue; only Stop ends it. A preset with several lines stays in one code block. Every preset line is 40 columns or fewer.
+Pass: Legit waits at least 1 second. Rage sends back to back and shows a real messages-per-minute value. Repeat 0 does not end after the first queue; only Stop ends it. A preset with several lines stays in one code block. Every preset line is 40 columns or fewer. At both widths the art is whole: no letter is cut, the panel does not scroll sideways, and the search finds a piece by name or by the art text.
+
+## 10b. Rate window
+
+1. Use a test channel with dry run off, or the preview page for the layout only.
+2. Set **Rage**. Send for 20 seconds, then wait 30 seconds, then send again.
+3. Read **RATE · 60S** during the run and after the wait.
+
+Pass: the value counts only sends in the last 60 seconds. It falls after the wait, because old marks drop off. A `429` wait does not add a mark and does not raise the value. The title says `Real sends in the last 60 seconds`.
 
 ## 11. Update
 
@@ -95,7 +104,7 @@ Pass: a newer version shows **Update available** with a **Download** link. The s
 3. Switch to another browser tab during a run.
 4. Open **CHECK** and press **Run check**.
 
-Pass: focus moves between Compose, Timing, Presets, Log and Check. The charts show real numbers. A hidden tab pauses the run. CHECK shows nine rows, including `API access` and `Send channel`, and names the first item to fix. It never shows the token.
+Pass: focus moves between Compose, Timing, Presets, Log and Check. The charts show real numbers. A hidden tab pauses the run. CHECK shows twelve rows, including `Browser storage`, `Preset data`, `Update source`, `API access` and `Send channel`, and names the first item to fix. It never shows the token.
 
 ## Automated check
 
@@ -103,10 +112,10 @@ Pass: focus moves between Compose, Timing, Presets, Log and Check. The charts sh
 npm run check
 ```
 
-Pass: the build is current, the userscript parses, and all 65 tests pass. The Chromium check covers the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, presets, the hidden hold, PACE and CHECK:
+Pass: the build is current, the userscript parses, and all 70 tests pass. The Chromium check covers the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the hidden hold, PACE and CHECK:
 
 ```sh
 npm run test:browser
 ```
 
-Checks 5, 6, 7 and 8 need a real Discord account and token. Use a test server. The auto token check needs a Discord page that has sent a request.
+Checks 5, 6, 7, 8 and 10b need a real Discord account and token. Use a test server. The auto token check needs a Discord page that has sent a request. This round did not use a real token or a real Discord account. The template writer did not force a real `429`; the wait path is covered by fixtures.

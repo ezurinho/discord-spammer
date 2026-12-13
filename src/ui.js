@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.3.0';
+  const VERSION = '1.3.1';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -46,6 +46,7 @@ const DS_UI = (function () {
   let detectedToken = null;
   let runStartedAt = 0;
   let updateUrl = '';
+  let runwayKey = '';
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -79,11 +80,37 @@ const DS_UI = (function () {
     return 'Tampermonkey or compatible host';
   }
 
+  function storageProbe() {
+    const key = 'ds.doctor.v1';
+    try {
+      const value = 'ok-' + Date.now();
+      localStorage.setItem(key, value);
+      const read = localStorage.getItem(key);
+      localStorage.removeItem(key);
+      if (read !== value) return { ok: false, error: 'The saved value did not come back.' };
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error && error.message ? error.message : 'Browser storage is blocked.' };
+    }
+  }
+
+  function presetSummary() {
+    if (!PRESETS || !Array.isArray(PRESETS.PRESETS)) return null;
+    const items = PRESETS.PRESETS;
+    return {
+      count: items.length,
+      maxWidth: items.reduce((max, item) => Math.max(max, Number(item.width) || 0), 0),
+    };
+  }
+
   function doctorInput() {
     const pace = C.paceStats(sendTimes, Date.now());
     pace.planPeak = C.planPeak(config, countQueue()).peak;
     return {
       version: VERSION,
+      storage: storageProbe(),
+      presets: presetSummary(),
+      update: { url: UPDATE_URL },
       pace,
       userscript: userscriptHost(),
       browser: { ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' },
@@ -188,6 +215,11 @@ const DS_UI = (function () {
     if (!refs.runwayTrack) return;
     const total = Number.isFinite(Number(count)) ? Math.max(0, Number(count)) : countQueue();
     const plan = C.runwayPlan(config, total);
+    // A Rage run paints after every send. The plan is the same each time, so
+    // one key skips hundreds of needless DOM writes.
+    const key = plan.sends + '|' + plan.totalSeconds + '|' + plan.breaks + '|' + plan.detail;
+    if (key === runwayKey) return;
+    runwayKey = key;
     refs.runwayLabel.textContent = plan.label;
     refs.runwayDetail.textContent = plan.detail;
     refs.runwayEnd.textContent = plan.sends ? '~' + C.formatDuration(plan.totalSeconds) : '—';
@@ -231,11 +263,12 @@ const DS_UI = (function () {
   }
 
   function recordSend() {
-    sendTimes.push(Date.now());
-    if (sendTimes.length > 13) sendTimes = sendTimes.slice(-13);
+    const now = Date.now();
+    sendTimes = C.trimSendTimes([...sendTimes, now], now, 120000);
     saveJson(STORE_CADENCE, sendTimes);
     paintCadence();
     paintPace();
+    paintRate();
   }
 
   function loadConfig() {
@@ -577,6 +610,7 @@ const DS_UI = (function () {
         .name { font-weight: 800; font-size: 12px; letter-spacing: .09em; white-space: nowrap; }
         .name em { font-style: normal; color: var(--muted); font-weight: 600; letter-spacing: 0; }
         .sub { color: var(--muted); font-size: 10px; letter-spacing: .04em; }
+        .sub .by { color: var(--accent); font-weight: 600; }
         .mini { display: none; margin-left: 6px; color: var(--muted); font: 600 11px ui-monospace, monospace; }
         .shell[data-minimized="true"] .mini { display: inline; }
         .top-actions { display: flex; gap: 4px; }
@@ -647,7 +681,7 @@ const DS_UI = (function () {
         .runway-track {
           position: relative; height: 25px; margin: 6px 1px 2px;
           border-bottom: 1px solid var(--line);
-          background: repeating-linear-gradient(90deg, transparent 0, transparent 24px, var(--line) 24px, var(--line) 25px);
+          background: none;
         }
         .runway-tick {
           position: absolute; bottom: 2px; width: 2px; height: 11px;
@@ -708,20 +742,27 @@ const DS_UI = (function () {
         }
         .preset-head button:hover:not(:disabled) { background: var(--soft); }
         .preset-head button:disabled { opacity: .4; }
-        .preset-group { margin: 0 0 8px; }
+        .preset-group { margin: 0 0 9px; }
         .preset-group > span { display: block; color: var(--muted); font-size: 8px; font-weight: 800; letter-spacing: .1em; margin-bottom: 4px; }
-        .preset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+        .preset-find { display: flex; align-items: flex-end; gap: 8px; margin-bottom: 9px; }
+        .preset-find .field { flex: 1; min-width: 0; margin-bottom: 0; }
+        .preset-find > span { flex: 0 0 auto; color: var(--muted); font: 9px ui-monospace, monospace; padding-bottom: 7px; }
+        .preset-grid { display: grid; grid-template-columns: 1fr; gap: 5px; }
         .preset {
-          min-width: 0; text-align: left; border: 1px solid var(--line); border-radius: 5px;
-          background: var(--card); color: var(--ink); padding: 5px 6px; cursor: pointer;
+          display: block; width: 100%; min-width: 0; text-align: left;
+          border: 1px solid var(--line); border-radius: 5px;
+          background: var(--card); color: var(--ink); padding: 7px 8px; cursor: pointer;
         }
         .preset:hover { border-color: var(--line-strong); background: var(--soft); }
-        .preset b { display: block; color: var(--muted); font-size: 8px; font-weight: 700; margin-bottom: 2px; }
+        .preset b { display: flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 9px; font-weight: 700; margin-bottom: 3px; }
+        .preset b span { margin-left: auto; font-weight: 500; font-size: 8px; letter-spacing: 0; }
         .preset code, .preset pre {
-          display: block; margin: 0; color: var(--ink); font: 9px/1.35 ui-monospace, monospace;
-          white-space: pre; overflow: hidden; text-overflow: ellipsis;
+          display: block; margin: 0; color: var(--ink); font: 10px/1.5 ui-monospace, "SFMono-Regular", Consolas, monospace;
+          white-space: pre; overflow-x: auto; overflow-y: hidden; max-width: 100%;
         }
-        .preset pre { max-height: 48px; }
+        .preset pre { max-height: none; }
+        .preset-empty { border: 1px dashed var(--line-strong); border-radius: 5px; color: var(--muted); font-size: 10px; padding: 12px 8px; text-align: center; margin: 0; }
+        .preset-empty[hidden] { display: none; }
         .preset-note { color: var(--muted); font-size: 8px; line-height: 1.4; margin: 7px 0 0; }
         .token-row { display: flex; gap: 4px; margin-top: 4px; }
         .token-row input { flex: 1; min-width: 0; margin-top: 0; }
@@ -748,7 +789,7 @@ const DS_UI = (function () {
         .pane[hidden] { display: none; }
         .field { display: block; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 8px; }
         .field > span { float: right; font-weight: 500; letter-spacing: 0; color: var(--muted); text-transform: none; }
-        textarea, input[type="number"], input[type="text"], input[type="password"] {
+        textarea, input[type="number"], input[type="text"], input[type="password"], input[type="search"] {
           display: block; width: 100%; margin-top: 4px; border: 1px solid var(--line);
           border-radius: 6px; background: var(--card); color: var(--ink);
           font: 12px/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace; padding: 7px 8px;
@@ -848,19 +889,20 @@ const DS_UI = (function () {
         @media (max-width: 460px) {
           .shell { width: calc(100vw - 20px); }
           .content { padding: 10px; }
+          .preset code, .preset pre { font-size: 9px; }
         }
         @media (prefers-reduced-motion: reduce) {
           .shell, .dot { animation: none !important; }
           .track i, .switch i, .switch i::after { transition: none; }
         }
       </style>
-      <div class="shell" data-theme="paper" data-minimized="false">
+      <div class="shell" data-theme="paper" data-minimized="false" role="region" aria-label="Discord Spammer panel">
         <header class="bar" data-drag>
           <div class="brand">
             <span class="logo">${icon('plane')}</span>
             <div>
               <div class="name">DISCORD SPAMMER <em>v${VERSION}</em><span class="mini" id="mini">0/0</span></div>
-              <div class="sub">queue · repeat · log</div>
+              <div class="sub">queue · repeat · log · <span class="by">made by ezur</span></div>
             </div>
           </div>
           <div class="top-actions">
@@ -894,7 +936,7 @@ const DS_UI = (function () {
             <div class="metrics">
               <div><span>NEXT IN</span><b id="next">—</b></div>
               <div><span>GAP</span><b id="gap">3s</b></div>
-              <div><span>RATE</span><b id="rate">—</b></div>
+              <div><span>RATE · 60S</span><b id="rate" title="Real sends in the last 60 seconds">—</b></div>
               <div><span>LEFT</span><b id="left">0</b></div>
             </div>
           </section>
@@ -1009,8 +1051,13 @@ const DS_UI = (function () {
                 <div><b>Block presets</b><small>Click one to add it. Multi-line pieces use a code block.</small></div>
                 <button data-act="randomPresets" type="button">Send random order</button>
               </div>
+              <div class="preset-find">
+                <label class="field" for="presetSearch">FIND A PIECE<input id="presetSearch" type="search" placeholder="star, frame, divider" autocomplete="off" spellcheck="false"></label>
+                <span id="presetCount">36 pieces</span>
+              </div>
               <div id="presetGrid"></div>
-              <p class="preset-note">36 short pieces. No kaomoji, no color emoji. Each line is 40 columns or fewer.</p>
+              <p class="preset-empty" id="presetEmpty" hidden>No piece matches that word. Try star, frame or divider.</p>
+              <p class="preset-note">36 short pieces. No kaomoji, no color emoji. Each line is 40 columns or fewer. The art uses the full panel width, so no line is cut off.</p>
             </section>
             <section class="pane" data-pane="log" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden>
               <div class="log-tools">
@@ -1024,13 +1071,13 @@ const DS_UI = (function () {
             </section>
             <section class="pane" data-pane="check" id="pane-check" role="tabpanel" aria-labelledby="tab-check" hidden>
               <div class="doctor-head">
-                <div><b>Check my setup</b><small>Read-only. It writes nothing.</small></div>
+                <div><b>Check my setup</b><small>Read-only checks. The storage test writes one key, then removes it.</small></div>
                 <button data-act="doctor" type="button">Run check</button>
               </div>
               <p class="doctor-summary" id="doctorSummary" aria-live="polite">Press Run check.</p>
               <p class="doctor-next" id="doctorNext"></p>
               <ul class="doctor-list" id="doctorList"></ul>
-              <p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages and never shows the token.</p>
+              <p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages, changes no setting and never shows the token. The storage test removes its key.</p>
             <p class="preset-note">Auto token: the fetch and XHR hooks save the first token. The iframe backup reads the browser copy.</p>
             </section>
           </div>
@@ -1248,7 +1295,7 @@ const DS_UI = (function () {
     refs.sent.textContent = String(sent);
     refs.total.textContent = String(total);
     refs.left.textContent = String(Math.max(0, total - sent));
-    refs.rate.textContent = rateText();
+    paintRate();
     refs.progress.style.width = percent + '%';
     refs.progressTrack.setAttribute('aria-valuenow', String(percent));
     refs.channel.textContent = apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel;
@@ -1300,18 +1347,33 @@ const DS_UI = (function () {
     const now = new Date().toTimeString().slice(0, 5);
     if (clock && clock.textContent !== now) clock.textContent = now;
     if (state === 'running') refs.eta.textContent = etaText();
-    if (state === 'running' || state === 'waiting') refs.rate.textContent = rateText();
+    if (state === 'running' || state === 'waiting') paintRate();
     if (!apiState.token && TOKEN && TOKEN.read(window)) syncDetected(false);
   }
 
+  function rateWindow() {
+    return C.windowRate(sendTimes, Date.now(), { windowMs: 60000, minSpanMs: 3000 });
+  }
+
   function rateText() {
-    if (state !== 'running' && state !== 'waiting') return sent ? 'last run' : '—';
-    const rate = C.liveRate(sent, runStartedAt, Date.now());
-    return rate ? rate + '/min' : '—';
+    const stats = rateWindow();
+    if (!stats.count) {
+      if (state === 'running' || state === 'waiting') return '0/min';
+      return sent ? 'last run' : '—';
+    }
+    return stats.rate + '/min';
   }
 
   function paintRate() {
-    if (refs.rate) refs.rate.textContent = state === 'running' ? rateText() : (sent ? 'last run' : '—');
+    if (!refs.rate) return;
+    const stats = rateWindow();
+    const label = rateText();
+    refs.rate.textContent = label;
+    const detail = stats.count
+      ? stats.count + (stats.count === 1 ? ' send' : ' sends') + ' in the last ' + Math.round(stats.spanMs / 1000) + 's. The rate uses a 60s sliding window.'
+      : 'No sends in the last 60 seconds.';
+    refs.rate.title = detail;
+    refs.rate.setAttribute('aria-label', label + '. ' + detail);
   }
 
   function paintMode() {
@@ -1699,27 +1761,39 @@ const DS_UI = (function () {
 
   function paintPresets() {
     if (!refs.presetGrid || !PRESETS) return;
+    const term = refs.presetSearch ? String(refs.presetSearch.value || '').trim() : '';
+    const items = typeof PRESETS.search === 'function' ? PRESETS.search(term) : PRESETS.PRESETS;
     refs.presetGrid.textContent = '';
+    if (refs.presetCount) {
+      refs.presetCount.textContent = term
+        ? items.length + ' of ' + PRESETS.PRESETS.length
+        : PRESETS.PRESETS.length + ' pieces';
+    }
+    if (refs.presetEmpty) refs.presetEmpty.hidden = items.length > 0;
     const order = ['Dividers', 'Frames', 'Stars', 'Arrows', 'Spacers', 'Text'];
     for (const category of order) {
-      const items = PRESETS.PRESETS.filter((item) => item.category === category);
-      if (!items.length) continue;
+      const groupItems = items.filter((item) => item.category === category);
+      if (!groupItems.length) continue;
       const group = document.createElement('div');
       group.className = 'preset-group';
       const label = document.createElement('span');
       label.textContent = category.toUpperCase();
       const grid = document.createElement('div');
       grid.className = 'preset-grid';
-      for (const item of items) {
+      for (const item of groupItems) {
         const button = document.createElement('button');
         button.className = 'preset';
         button.type = 'button';
         button.dataset.preset = item.id;
-        button.title = 'Add ' + item.name;
+        button.setAttribute('aria-label', 'Add ' + category.toLowerCase() + ' piece: ' + item.name);
         const name = document.createElement('b');
         name.textContent = item.name;
+        const size = document.createElement('span');
+        size.textContent = item.lines > 1 ? item.lines + ' lines' : item.width + ' cols';
+        name.appendChild(size);
         const preview = document.createElement(item.block ? 'pre' : 'code');
         preview.textContent = item.text;
+        preview.setAttribute('aria-hidden', 'true');
         button.append(name, preview);
         grid.appendChild(button);
       }
@@ -1795,6 +1869,7 @@ const DS_UI = (function () {
       const button = event.target.closest('[data-preset]');
       if (button) insertPreset(button.dataset.preset);
     });
+    if (refs.presetSearch) refs.presetSearch.addEventListener('input', paintPresets);
     refs.randomPresets.addEventListener('click', sendRandomPresets);
     shell.querySelector('[data-act="detect"]').addEventListener('click', detectToken);
     for (const button of shell.querySelectorAll('.swatch')) {
@@ -1961,12 +2036,15 @@ const DS_UI = (function () {
       apiName: $('#apiName'),
       tokenState: $('#tokenState'),
       presetGrid: $('#presetGrid'),
+      presetSearch: $('#presetSearch'),
+      presetCount: $('#presetCount'),
+      presetEmpty: $('#presetEmpty'),
       randomPresets: $('[data-act="randomPresets"]'),
       updateBar: $('#updateBar'),
       updateVersion: $('#updateVersion'),
       updateLink: $('#updateLink'),
     };
-    sendTimes = loadJson(STORE_CADENCE, []).filter((time) => Number.isFinite(Number(time))).slice(-13);
+    sendTimes = C.trimSendTimes(loadJson(STORE_CADENCE, []), Date.now(), 120000);
     latest = loadJson(STORE_LATEST, null);
     lastError = loadJson(STORE_ERROR, null);
     document.documentElement.appendChild(host);

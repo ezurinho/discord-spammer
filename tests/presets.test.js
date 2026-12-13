@@ -41,3 +41,26 @@ test('the EZUR block and short names are present', () => {
   assert.ok(ezur.name.length <= 16);
   assert.ok(presets.PRESETS.every((item) => item.name.length <= 16));
 });
+
+test('search finds pieces by name, category and art', () => {
+  assert.equal(presets.search('').length, presets.PRESETS.length);
+  const stars = presets.search('star');
+  assert.ok(stars.length >= 5);
+  assert.ok(stars.every((item) => /star/i.test(item.name)
+    || item.category === 'Stars'
+    || /[☆★✧✩⋆]/.test(item.text)));
+  const frames = presets.search('frame');
+  assert.ok(frames.some((item) => item.category === 'Frames'));
+  assert.equal(frames.some((item) => item.id === 'text-ezur'), false);
+  assert.equal(presets.search('no such piece').length, 0);
+  assert.equal(presets.search('  STAR  ').length, stars.length);
+});
+
+test('every preset reports its width and line count', () => {
+  for (const item of presets.PRESETS) {
+    assert.equal(item.width, Math.max(...item.text.split('\n').map((line) => [...line].length)), item.id);
+    assert.equal(item.lines, item.text.split('\n').length, item.id);
+    assert.ok(item.width <= 40, item.id);
+  }
+  assert.equal(presets.byId('text-ezur').lines, 5);
+});

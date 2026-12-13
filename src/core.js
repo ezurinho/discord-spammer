@@ -230,6 +230,42 @@
     return Math.round(sent / minutes);
   }
 
+  // Keep only the recent sends. Two windows of history let the 60 second
+  // meter stay correct after a reload without growing local storage.
+  function trimSendTimes(times, now, keepMs) {
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const span = Math.max(60000, Math.min(600000, Number(keepMs) || 120000));
+    const start = end - span;
+    return (Array.isArray(times) ? times : [])
+      .map((time) => Number(time))
+      .filter((time) => Number.isFinite(time) && time > start && time <= end)
+      .slice(-600);
+  }
+
+  // A trailing rate: number of real sends in the window, divided by the time
+  // they span. A short burst uses minSpanMs so the first two sends do not
+  // show an absurd number. The window length is part of the result.
+  function windowRate(times, now, options) {
+    const opts = options || {};
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const windowMs = Math.max(10000, Math.min(300000, Number(opts.windowMs) || 60000));
+    const minSpan = Math.max(1000, Math.min(windowMs, Number(opts.minSpanMs) || 3000));
+    const start = end - windowMs;
+    const clean = (Array.isArray(times) ? times : [])
+      .map((time) => Number(time))
+      .filter((time) => Number.isFinite(time) && time > start && time <= end)
+      .sort((a, b) => a - b);
+    const count = clean.length;
+    if (!count) return { count: 0, rate: 0, spanMs: 0, windowMs };
+    const span = Math.max(minSpan, Math.min(windowMs, end - clean[0]));
+    return {
+      count,
+      rate: Math.round((count * 60000) / span),
+      spanMs: span,
+      windowMs,
+    };
+  }
+
   function formatDuration(totalSeconds) {
     const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
     const hours = Math.floor(seconds / 3600);
@@ -404,6 +440,8 @@
     estimateSeconds,
     formatDuration,
     liveRate,
+    trimSendTimes,
+    windowRate,
     cadenceStats,
     runwayPlan,
     paceStats,

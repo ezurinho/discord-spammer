@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.1 — 2026-12-13
+
+- Show a real messages-per-minute value from a 60 second sliding window. Old marks drop off, and a `429` wait is not a send and does not raise the value.
+- Put the presets in one full-width column with a search field. The art stays whole at 360 px and at 1400 px, with no clipped letters and no horizontal scroll.
+- Add **Browser storage**, **Preset data** and **Update source** to **Check my setup**. The storage test writes one key and removes it.
+- Add 5 tests for the rate window, the preset search and the new setup rows. 70 tests pass.
+- Show **made by ezur** in the panel header.
+
 ## 1.3.0 — 2026-12-13
 
 - Add **auto token**. A document-start hook saves the first `authorization` header from `fetch` and `XMLHttpRequest`, and a same-origin iframe reads `localStorage.token` and `.tokens` as the backup.

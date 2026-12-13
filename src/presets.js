@@ -47,8 +47,26 @@
     { id: 'text-sign', name: 'sign line', category: 'Text', text: '«-(¯·v´¯)-« EZUR »-(¯·v´¯)-»' },
   ];
 
+  function width(item) {
+    return Math.max(...String(item.text).split('\n').map((line) => [...line].length));
+  }
+
   function list() {
-    return PRESETS.map((item) => ({ ...item, payload: payload(item) }));
+    return PRESETS.map((item) => ({
+      ...item,
+      payload: payload(item),
+      width: width(item),
+      lines: String(item.text).split('\n').length,
+    }));
+  }
+
+  // The preset search matches a name, a category or the art itself.
+  function search(query) {
+    const term = String(query == null ? '' : query).trim().toLowerCase();
+    if (!term) return list();
+    return list().filter((item) => item.name.toLowerCase().includes(term)
+      || item.category.toLowerCase().includes(term)
+      || item.text.toLowerCase().includes(term));
   }
 
   function payload(item) {
@@ -56,9 +74,8 @@
   }
 
   function byId(id) {
-    const found = PRESETS.find((item) => item.id === id);
-    return found ? { ...found, payload: payload(found) } : null;
+    return list().find((item) => item.id === id) || null;
   }
 
-  return { PRESETS: list(), byId };
+  return { PRESETS: list(), byId, search, width };
 });

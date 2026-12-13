@@ -28,6 +28,10 @@ const assert = require('node:assert/strict');
   await page.waitForSelector('#discord-spammer-host');
 
   const host = page.locator('#discord-spammer-host');
+  assert.equal(await host.locator('#presetGrid .preset').count(), 36, '36 presets mounted');
+  assert.match(await host.locator('.shell').getAttribute('role'), /region/);
+  assert.ok(await host.locator('.preset').first().getAttribute('aria-label'));
+  assert.equal(await host.locator('.preset code').first().getAttribute('aria-hidden'), 'true');
   const text = (selector) => host.locator(selector).innerText();
   const state = () => text('#state');
   const waitState = (value) => page.waitForFunction(
@@ -105,7 +109,7 @@ const assert = require('node:assert/strict');
 
   await host.locator('#tab-check').click();
   await page.waitForTimeout(800);
-  assert.equal(await host.locator('#doctorList > li').count(), 9);
+  assert.equal(await host.locator('#doctorList > li').count(), 12);
   assert.ok((await text('#doctorSummary')).includes('checked'));
   assert.ok((await text('#doctorNext')).length > 0);
 
@@ -135,8 +139,32 @@ const assert = require('node:assert/strict');
   await host.locator('[data-act="stop"]').click();
   await waitState('STOPPED');
 
+  await host.locator('#tab-compose').click();
+  await host.locator('#repeat').fill('1');
+  await host.locator('#maxSends').fill('5');
+  await host.locator('#messages').fill('r1\nr2\nr3\nr4\nr5');
+  await host.locator('[data-pace="rage"]').click();
+  await host.locator('[data-act="start"]').click();
+  await waitState('DONE');
+  const rageRate = Number((await text('#rate')).replace(/[^0-9]/g, ''));
+  assert.ok(rageRate >= 60, 'rage rate is a real number: ' + rageRate);
+  assert.match(await host.locator('#rate').getAttribute('title'), /60s sliding window/);
+  await host.locator('[data-pace="legit"]').click();
+
   await host.locator('#tab-presets').click();
   assert.equal(await host.locator('[data-preset]').count(), 36);
+  assert.match(await text('#presetCount'), /36 pieces/);
+  await host.locator('#presetSearch').fill('star');
+  const starCount = await host.locator('[data-preset]').count();
+  assert.ok(starCount > 0 && starCount < 36, 'search narrows the list');
+  assert.match(await text('#presetCount'), /of 36/);
+  await host.locator('#presetSearch').fill('zzzz');
+  assert.equal(await host.locator('[data-preset]').count(), 0);
+  assert.equal(await host.locator('#presetEmpty').isVisible(), true);
+  await host.locator('#presetSearch').fill('');
+  assert.equal(await host.locator('[data-preset]').count(), 36);
+  const clipped = await host.locator('.preset code, .preset pre').evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).length);
+  assert.equal(clipped, 0, 'no preset art is clipped on desktop');
   await host.locator('[data-preset="text-ezur"]').click();
   assert.match(await host.locator('#messages').inputValue(), /```[\s\S]*████/);
   await host.locator('#tab-compose').click();
@@ -148,9 +176,13 @@ const assert = require('node:assert/strict');
 
   await page.setViewportSize({ width: 360, height: 640 });
   await page.waitForTimeout(200);
+  await host.locator('#tab-presets').click();
+  await host.locator('#presetSearch').fill('star');
+  const mobileClipped = await host.locator('.preset code, .preset pre').evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).length);
+  assert.equal(mobileClipped, 0, 'no preset art is clipped on mobile');
   const box = await host.boundingBox();
   assert.ok(box.y >= 0 && box.y + box.height <= 640, 'fits 360x640');
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('browser: runway, tabs, mode, repeat 0, presets, token and setup check pass');
+  console.log('browser: runway, tabs, mode, rate, repeat 0, preset search, token and setup check pass');
 })().catch((error) => { console.error(error); process.exit(1); });

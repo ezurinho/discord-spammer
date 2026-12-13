@@ -220,6 +220,48 @@
       state: browser === 'Not reported' ? 'warn' : 'ok',
     });
 
+    const storage = data.storage || null;
+    rows.push({
+      key: 'storage',
+      label: 'Browser storage',
+      value: storage == null ? 'not checked' : storage.ok ? 'writable' : 'blocked',
+      detail: storage == null
+        ? 'Press Run check to test where settings and the token are saved.'
+        : storage.ok
+          ? 'The panel can save settings and the token in this browser.'
+          : 'The panel cannot save settings. ' + (storage.error || 'Browser storage is blocked.'),
+      state: storage == null ? 'info' : storage.ok ? 'ok' : 'bad',
+    });
+
+    const presets = data.presets || null;
+    rows.push({
+      key: 'presets',
+      label: 'Preset data',
+      value: presets ? presets.count + ' pieces' : 'not checked',
+      detail: presets
+        ? (Number(presets.maxWidth) <= 40
+          ? 'Every line is 40 columns or fewer.'
+          : 'One piece is ' + Number(presets.maxWidth) + ' columns wide. It may clip in the panel.')
+        : 'Press Run check to count the built-in pieces.',
+      state: presets
+        ? (Number(presets.count) >= 30 && Number(presets.count) <= 40 && Number(presets.maxWidth) <= 40 ? 'ok' : 'bad')
+        : 'info',
+    });
+
+    const update = data.update || null;
+    const updateUrl = update && update.url ? String(update.url) : '';
+    rows.push({
+      key: 'update',
+      label: 'Update source',
+      value: !update ? 'not checked' : updateUrl ? 'set' : 'missing',
+      detail: !update
+        ? 'Press Run check to read the @updateURL from the panel.'
+        : updateUrl
+          ? (updateUrl.startsWith('https://') ? 'The update check reads this HTTPS URL.' : 'The update URL is not HTTPS.')
+          : 'The script header has no @updateURL.',
+      state: !update ? 'info' : !updateUrl ? 'bad' : updateUrl.startsWith('https://') ? 'ok' : 'warn',
+    });
+
     const access = data.api || {};
     rows.push({
       key: 'account',

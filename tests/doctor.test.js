@@ -96,10 +96,44 @@ test('missing messages and a last error have a cause', () => {
 test('saved report is stable and has the required rows', () => {
   const report = doctor.buildReport(saved);
   assert.deepEqual(report.rows.map((row) => row.key), [
-    'version', 'release', 'browser', 'account', 'channel', 'messages', 'pace', 'mode', 'error',
+    'version', 'release', 'browser', 'storage', 'presets', 'update', 'account', 'channel', 'messages', 'pace', 'mode', 'error',
   ]);
   assert.match(report.summary, /ok/);
   assert.match(report.nextStep, /Newer release/);
+});
+
+test('storage, presets and update source show pass and fail states', () => {
+  const good = doctor.buildReport({
+    ...saved,
+    latest: { tag: 'v1.1.3' },
+    storage: { ok: true },
+    presets: { count: 36, maxWidth: 40 },
+    update: { url: 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js' },
+  });
+  assert.equal(good.rows.find((row) => row.key === 'storage').state, 'ok');
+  assert.equal(good.rows.find((row) => row.key === 'storage').value, 'writable');
+  assert.equal(good.rows.find((row) => row.key === 'presets').state, 'ok');
+  assert.equal(good.rows.find((row) => row.key === 'presets').value, '36 pieces');
+  assert.equal(good.rows.find((row) => row.key === 'update').state, 'ok');
+  assert.equal(good.warnings, 0);
+
+  const bad = doctor.buildReport({
+    ...saved,
+    latest: { tag: 'v1.1.3' },
+    storage: { ok: false, error: 'storage blocked' },
+    presets: { count: 20, maxWidth: 52 },
+    update: { url: 'http://example.test/discord-spammer.user.js' },
+  });
+  const storage = bad.rows.find((row) => row.key === 'storage');
+  const presets = bad.rows.find((row) => row.key === 'presets');
+  const update = bad.rows.find((row) => row.key === 'update');
+  assert.equal(storage.state, 'bad');
+  assert.match(storage.detail, /storage blocked/);
+  assert.equal(presets.state, 'bad');
+  assert.match(presets.detail, /52 columns/);
+  assert.equal(update.state, 'warn');
+  assert.match(update.detail, /not HTTPS/);
+  assert.match(bad.nextStep, /Browser storage/);
 });
 
 test('a high pace is a warning with the local cap named', () => {

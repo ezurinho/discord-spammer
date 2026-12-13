@@ -14,7 +14,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 - **Legit** mode uses a delay from 1 to 3600 seconds, default 3. **Rage** mode has no delay and still waits on a `429`.
 - **Rage** raises the run cap from 200 to 500 sends. The run stops after 3 failures in both modes.
 - **Repeat 0** runs until you press **Stop**. A 2000-send safety cap still ends a run that nobody watches.
-- **PRESETS** tab: 36 short dividers, frames, stars, arrows, spacers and block text pieces, including `EZUR`. Multi-line pieces go in a code block. Each line is 40 columns or fewer. **Send random order** queues all of them in a random order.
+- **PRESETS** tab: 36 short dividers, frames, stars, arrows, spacers and block text pieces, including `EZUR`. Multi-line pieces go in a code block. Each line is 40 columns or fewer. The grid uses one full-width column and a search field, so the art stays whole at 360 px and on a desktop. **Send random order** queues all of them in a random order.
 - **Update** reads `@updateURL` from the script header and compares its version. It shows **Update available** with a download link only when a newer version exists.
 - **Channel ID** and **Token** fields. The panel saves both in this browser under `ds.api.v1`, so you do not type them again.
 - **Show** and **Hide** for the token field.
@@ -28,7 +28,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 - Queue up to 50 lines and repeat them up to 50 times. `0` means until Stop, with a 2000-send safety cap.
 - Three orders: in order, shuffle each pass, or pick at random.
 - Legit delay from 1 second to 1 hour. Default is 3 seconds.
-- Optional typing pause, start delay and real messages-per-minute in the status card.
+- Optional typing pause, start delay and a real messages-per-minute value in the status card. The value uses a 60 second sliding window. A `429` wait is not a send and does not raise it.
 - Long break after a set number of messages. The default is 45 seconds after every 8.
 - Templates: `{n}`, `{total}`, `{time}`, `{date}`, `{random}`, `{pick:red|blue}`.
 - Dry run, live mode, and an end sound.
@@ -37,7 +37,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 - **PACE** chart: the real sends in the last 60 seconds, in twelve 5-second bars, next to the planned peak minute. A local soft cap of 20 per minute turns the bars red. It is not a Discord limit.
 - **RUNWAY** strip: the planned sends, their breaks and the total time from the current queue and timing.
 - **HOLD** switch: a running queue pauses at the next safe point when the tab is hidden. It does not resume by itself.
-- **CHECK** tab: installed version, newer release, browser, API access, send channel, queue data, safety mode, pace and the last error.
+- **CHECK** tab: installed version, newer release, browser, browser storage, preset data, update source, API access, send channel, queue data, safety mode, pace and the last error.
 - Keyboard tabs: Left/Right Arrow, Home and End move between Compose, Timing, Presets, Log and Check.
 - Draggable panel, compact mode, and three themes: paper, night, mint.
 - Config export and import as JSON. The export does not include the token.
@@ -119,7 +119,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 65 tests, no dependencies
+npm test        # 70 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel check (needs Playwright)
 ```
@@ -143,6 +143,7 @@ Files:
 - `tests/presets.test.js`: count, width, code blocks and the EZUR block.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
+- `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

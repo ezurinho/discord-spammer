@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.3.0
+// @version      1.3.1
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -18,7 +18,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.3.0
+* Discord Spammer 1.3.1
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -238,6 +238,40 @@ if (!sent || !start || end <= start) return 0;
 const minutes = Math.max(1 / 60, (end - start) / 60000);
 return Math.round(sent / minutes);
 }
+// Keep only the recent sends. Two windows of history let the 60 second
+// meter stay correct after a reload without growing local storage.
+function trimSendTimes(times, now, keepMs) {
+const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+const span = Math.max(60000, Math.min(600000, Number(keepMs) || 120000));
+const start = end - span;
+return (Array.isArray(times) ? times : [])
+.map((time) => Number(time))
+.filter((time) => Number.isFinite(time) && time > start && time <= end)
+.slice(-600);
+}
+// A trailing rate: number of real sends in the window, divided by the time
+// they span. A short burst uses minSpanMs so the first two sends do not
+// show an absurd number. The window length is part of the result.
+function windowRate(times, now, options) {
+const opts = options || {};
+const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+const windowMs = Math.max(10000, Math.min(300000, Number(opts.windowMs) || 60000));
+const minSpan = Math.max(1000, Math.min(windowMs, Number(opts.minSpanMs) || 3000));
+const start = end - windowMs;
+const clean = (Array.isArray(times) ? times : [])
+.map((time) => Number(time))
+.filter((time) => Number.isFinite(time) && time > start && time <= end)
+.sort((a, b) => a - b);
+const count = clean.length;
+if (!count) return { count: 0, rate: 0, spanMs: 0, windowMs };
+const span = Math.max(minSpan, Math.min(windowMs, end - clean[0]));
+return {
+count,
+rate: Math.round((count * 60000) / span),
+spanMs: span,
+windowMs,
+};
+}
 function formatDuration(totalSeconds) {
 const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
 const hours = Math.floor(seconds / 3600);
@@ -404,6 +438,8 @@ nextGap,
 estimateSeconds,
 formatDuration,
 liveRate,
+trimSendTimes,
+windowRate,
 cadenceStats,
 runwayPlan,
 paceStats,
@@ -664,17 +700,32 @@ const PRESETS = [
 { id: 'text-bracket', name: 'bracket line', category: 'Text', text: '﹤⳾ ⳾ ⳾﹡⊹﹡⳾ ⳾ ⳾ ⳾﹥' },
 { id: 'text-sign', name: 'sign line', category: 'Text', text: '«-(¯·v´¯)-« EZUR »-(¯·v´¯)-»' },
 ];
+function width(item) {
+return Math.max(...String(item.text).split('\n').map((line) => [...line].length));
+}
 function list() {
-return PRESETS.map((item) => ({ ...item, payload: payload(item) }));
+return PRESETS.map((item) => ({
+...item,
+payload: payload(item),
+width: width(item),
+lines: String(item.text).split('\n').length,
+}));
+}
+// The preset search matches a name, a category or the art itself.
+function search(query) {
+const term = String(query == null ? '' : query).trim().toLowerCase();
+if (!term) return list();
+return list().filter((item) => item.name.toLowerCase().includes(term)
+|| item.category.toLowerCase().includes(term)
+|| item.text.toLowerCase().includes(term));
 }
 function payload(item) {
 return item.block ? '```\n' + item.text + '\n```' : item.text;
 }
 function byId(id) {
-const found = PRESETS.find((item) => item.id === id);
-return found ? { ...found, payload: payload(found) } : null;
+return list().find((item) => item.id === id) || null;
 }
-return { PRESETS: list(), byId };
+return { PRESETS: list(), byId, search, width };
 });
 (function (root, factory) {
 const api = factory();
@@ -881,6 +932,45 @@ label: 'Browser and userscript host',
 value: browser,
 detail: data.userscript || 'Tampermonkey or another userscript host.',
 state: browser === 'Not reported' ? 'warn' : 'ok',
+});
+const storage = data.storage || null;
+rows.push({
+key: 'storage',
+label: 'Browser storage',
+value: storage == null ? 'not checked' : storage.ok ? 'writable' : 'blocked',
+detail: storage == null
+? 'Press Run check to test where settings and the token are saved.'
+: storage.ok
+? 'The panel can save settings and the token in this browser.'
+: 'The panel cannot save settings. ' + (storage.error || 'Browser storage is blocked.'),
+state: storage == null ? 'info' : storage.ok ? 'ok' : 'bad',
+});
+const presets = data.presets || null;
+rows.push({
+key: 'presets',
+label: 'Preset data',
+value: presets ? presets.count + ' pieces' : 'not checked',
+detail: presets
+? (Number(presets.maxWidth) <= 40
+? 'Every line is 40 columns or fewer.'
+: 'One piece is ' + Number(presets.maxWidth) + ' columns wide. It may clip in the panel.')
+: 'Press Run check to count the built-in pieces.',
+state: presets
+? (Number(presets.count) >= 30 && Number(presets.count) <= 40 && Number(presets.maxWidth) <= 40 ? 'ok' : 'bad')
+: 'info',
+});
+const update = data.update || null;
+const updateUrl = update && update.url ? String(update.url) : '';
+rows.push({
+key: 'update',
+label: 'Update source',
+value: !update ? 'not checked' : updateUrl ? 'set' : 'missing',
+detail: !update
+? 'Press Run check to read the @updateURL from the panel.'
+: updateUrl
+? (updateUrl.startsWith('https://') ? 'The update check reads this HTTPS URL.' : 'The update URL is not HTTPS.')
+: 'The script header has no @updateURL.',
+state: !update ? 'info' : !updateUrl ? 'bad' : updateUrl.startsWith('https://') ? 'ok' : 'warn',
 });
 const access = data.api || {};
 rows.push({
@@ -1169,7 +1259,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -1208,6 +1298,7 @@ let runViaApi = false;
 let detectedToken = null;
 let runStartedAt = 0;
 let updateUrl = '';
+let runwayKey = '';
 function sleep(ms) {
 return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -1236,11 +1327,35 @@ return [GM_info.scriptHandler, GM_info.version].filter(Boolean).join(' ') || 'Us
 }
 return 'Tampermonkey or compatible host';
 }
+function storageProbe() {
+const key = 'ds.doctor.v1';
+try {
+const value = 'ok-' + Date.now();
+localStorage.setItem(key, value);
+const read = localStorage.getItem(key);
+localStorage.removeItem(key);
+if (read !== value) return { ok: false, error: 'The saved value did not come back.' };
+return { ok: true };
+} catch (error) {
+return { ok: false, error: error && error.message ? error.message : 'Browser storage is blocked.' };
+}
+}
+function presetSummary() {
+if (!PRESETS || !Array.isArray(PRESETS.PRESETS)) return null;
+const items = PRESETS.PRESETS;
+return {
+count: items.length,
+maxWidth: items.reduce((max, item) => Math.max(max, Number(item.width) || 0), 0),
+};
+}
 function doctorInput() {
 const pace = C.paceStats(sendTimes, Date.now());
 pace.planPeak = C.planPeak(config, countQueue()).peak;
 return {
 version: VERSION,
+storage: storageProbe(),
+presets: presetSummary(),
+update: { url: UPDATE_URL },
 pace,
 userscript: userscriptHost(),
 browser: { ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' },
@@ -1339,6 +1454,11 @@ function paintRunway(count) {
 if (!refs.runwayTrack) return;
 const total = Number.isFinite(Number(count)) ? Math.max(0, Number(count)) : countQueue();
 const plan = C.runwayPlan(config, total);
+// A Rage run paints after every send. The plan is the same each time, so
+// one key skips hundreds of needless DOM writes.
+const key = plan.sends + '|' + plan.totalSeconds + '|' + plan.breaks + '|' + plan.detail;
+if (key === runwayKey) return;
+runwayKey = key;
 refs.runwayLabel.textContent = plan.label;
 refs.runwayDetail.textContent = plan.detail;
 refs.runwayEnd.textContent = plan.sends ? '~' + C.formatDuration(plan.totalSeconds) : '—';
@@ -1380,11 +1500,12 @@ refs.paceBars.setAttribute('aria-label', 'Pace: ' + stats.label + '. ' + stats.d
 + (plan.sends ? ' Plan peak ' + plan.peak + ' per minute.' : ''));
 }
 function recordSend() {
-sendTimes.push(Date.now());
-if (sendTimes.length > 13) sendTimes = sendTimes.slice(-13);
+const now = Date.now();
+sendTimes = C.trimSendTimes([...sendTimes, now], now, 120000);
 saveJson(STORE_CADENCE, sendTimes);
 paintCadence();
 paintPace();
+paintRate();
 }
 function loadConfig() {
 const preview = options && options.preview;
@@ -1616,14 +1737,14 @@ return '';
 }
 function markup() {
 return `
-<style>:host{all:initial}*{box-sizing:border-box}.shell{width:386px;max-width:calc(100vw - 28px);max-height:calc(100vh - 8px);overflow-x:hidden;overflow-y:auto;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:14px;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.4;color-scheme:light;animation:ds-in .28s cubic-bezier(.2,.8,.2,1) both}.shell[data-theme="night"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-theme="mint"]{color-scheme:light;--paper:#e5f0e9;--card:#f8fdf9;--soft:#d6e8dd;--ink:#17251d;--muted:#5e7467;--line:#c4d9ca;--line-strong:#9fbeac;--accent:#1f6b49;--on-accent:#f7fff9;--warn:#9b5c1a;--bad:#993b31;--track:#c8ddd0}.shell{--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#656b62;--line:#d9d3c5;--line-strong:#bdb6a6;--accent:#2f6b4f;--on-accent:#f8fff9;--warn:#9e5d22;--bad:#a13e34;--track:#ded9cc}.shell[data-minimized="true"] .content{display:none}.shell[data-minimized="true"] .bar{border-bottom:0}.bar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:10px;padding:11px 11px 11px 13px;background:var(--card);border-bottom:1px solid var(--line);cursor:grab;user-select:none}.bar:active{cursor:grabbing}.brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.logo{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);border-radius:8px}.logo svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.name{font-weight:800;font-size:12px;letter-spacing:.09em;white-space:nowrap}.name em{font-style:normal;color:var(--muted);font-weight:600;letter-spacing:0}.sub{color:var(--muted);font-size:10px;letter-spacing:.04em}.mini{display:none;margin-left:6px;color:var(--muted);font:600 11px ui-monospace,monospace}.shell[data-minimized="true"] .mini{display:inline}.top-actions{display:flex;gap:4px}.icon{width:29px;height:29px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center}.icon:hover{border-color:var(--line);color:var(--ink);background:var(--soft)}.content{padding:12px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.status-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 11px 9px}.status-line{display:flex;align-items:center;gap:6px;min-width:0}.dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--muted)}.dot.running{background:var(--accent);animation:ds-pulse 1.3s ease-in-out infinite}.dot.paused{background:var(--warn)}.dot.done{background:var(--accent)}.dot.error{background:var(--bad)}.state{font-size:10px;font-weight:800;letter-spacing:.12em}.tag{font-size:9px;font-weight:800;letter-spacing:.08em;padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--muted)}.tag.live{color:var(--bad);border-color:var(--bad)}.chan{margin-left:auto;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44%}.count-row{display:flex;align-items:baseline;gap:6px;margin-top:7px}.count{font:800 32px/1 ui-monospace,"SFMono-Regular",Consolas,monospace;letter-spacing:-.05em}.of{color:var(--muted);font:600 12px ui-monospace,monospace}.eta{margin-left:auto;color:var(--muted);font-size:10px;text-align:right;max-width:45%}.track{height:4px;background:var(--track);border-radius:2px;margin:8px 0 9px;overflow:hidden}.track i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s ease}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.metrics div{border-left:2px solid var(--line);padding-left:7px}.metrics span{display:block;font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.metrics b{display:block;font:700 12px ui-monospace,monospace;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.transport{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:6px;margin:9px 0 7px}.mode-row{display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}.mode-row>span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.mode-options{display:flex;gap:3px}.mode-option{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:4px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.05em;padding:4px 7px;cursor:pointer}.mode-option[aria-pressed="true"]{border-color:var(--accent);color:var(--ink);background:var(--soft)}.mode-option.rage[aria-pressed="true"]{border-color:var(--bad);color:var(--bad)}.mode-hint{margin-left:auto;color:var(--muted);font:8px ui-monospace,monospace;text-align:right}.cadence{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px 5px;margin:0 0 9px}.cadence-head{display:flex;align-items:baseline;gap:7px}.cadence-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.cadence-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.cadence-bars{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:4px;border-bottom:1px solid var(--line);padding-bottom:2px}.cadence-bars i{flex:1;min-width:3px;background:var(--accent);border-radius:1px 1px 0 0}.cadence-bars i.empty{background:var(--track);height:3px}.cadence-bars.hot i{background:var(--bad)}.cadence-axis{display:flex;align-items:baseline;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.cadence-axis b{margin-left:auto;font-weight:600}.runway{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:7px 8px 6px;margin:0 0 9px}.runway-head{display:flex;align-items:baseline;gap:7px}.runway-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.runway-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.runway-track{position:relative;height:25px;margin:6px 1px 2px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(90deg,transparent 0,transparent 24px,var(--line) 24px,var(--line) 25px)}.runway-tick{position:absolute;bottom:2px;width:2px;height:11px;background:var(--accent);border-radius:1px 1px 0 0}.runway-tick.break{height:18px;width:3px;background:var(--warn)}.runway-track.empty{background:none}.runway-track.empty::after{content:"No sends planned";position:absolute;left:0;bottom:5px;color:var(--muted);font:9px ui-monospace,monospace}.runway-axis{display:flex;justify-content:space-between;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.runway-detail{color:var(--muted);font-size:9px;line-height:1.35;margin:4px 0 0}.btn{min-height:33px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:700 11px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}.btn svg{width:12px;height:12px;fill:currentColor}.btn:hover:not(:disabled){background:var(--soft)}.btn:disabled{opacity:.4;cursor:default}.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.btn.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.notice{border:1px solid var(--warn);border-left-width:3px;color:var(--ink);background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:11px}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}.api-box{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px;margin-bottom:10px}.api-head{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:6px}.token-state{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--muted);font-size:9px;line-height:1.35}.token-state.ok{color:var(--accent)}.token-state.bad{color:var(--bad)}.token-state button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:4px;padding:3px 5px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.token-state button:hover{background:var(--soft)}.update-bar{display:flex;align-items:center;gap:7px;border:1px solid var(--accent);border-left-width:3px;background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:10px}.update-bar[hidden]{display:none}.update-bar span{min-width:0}.update-bar b{display:block;font-size:10px}.update-bar small{display:block;color:var(--muted);font-size:8px}.update-bar a{margin-left:auto;flex:0 0 auto;color:var(--on-accent);background:var(--accent);border-radius:4px;padding:4px 6px;font-weight:700;text-decoration:none}.preset-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:7px}.preset-head b{display:block;font-size:12px}.preset-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.preset-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.preset-head button:hover:not(:disabled){background:var(--soft)}.preset-head button:disabled{opacity:.4}.preset-group{margin:0 0 8px}.preset-group>span{display:block;color:var(--muted);font-size:8px;font-weight:800;letter-spacing:.1em;margin-bottom:4px}.preset-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px}.preset{min-width:0;text-align:left;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink);padding:5px 6px;cursor:pointer}.preset:hover{border-color:var(--line-strong);background:var(--soft)}.preset b{display:block;color:var(--muted);font-size:8px;font-weight:700;margin-bottom:2px}.preset code,.preset pre{display:block;margin:0;color:var(--ink);font:9px/1.35 ui-monospace,monospace;white-space:pre;overflow:hidden;text-overflow:ellipsis}.preset pre{max-height:48px}.preset-note{color:var(--muted);font-size:8px;line-height:1.4;margin:7px 0 0}.token-row{display:flex;gap:4px;margin-top:4px}.token-row input{flex:1;min-width:0;margin-top:0}.token-row button,.api-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;font:600 10px "Segoe UI",system-ui,sans-serif;padding:5px 7px;cursor:pointer}.token-row button:hover,.api-actions button:hover{background:var(--soft)}.api-actions{display:flex;gap:5px;margin:2px 0 6px}.api-name{margin:0;font-size:10px;color:var(--muted)}.api-name.ok{color:var(--accent)}.api-name.bad{color:var(--bad)}.api-note{margin:5px 0 0;font-size:9px;color:var(--muted)}.tabs{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line);gap:2px}.tab{width:100%;min-height:34px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:700 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:8px 4px 7px;cursor:pointer}.tab:hover{color:var(--ink);background:var(--soft)}.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}.pane{padding-top:10px}.pane[hidden]{display:none}.field{display:block;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:8px}.field>span{float:right;font-weight:500;letter-spacing:0;color:var(--muted);text-transform:none}textarea,input[type="number"],input[type="text"],input[type="password"]{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:7px 8px}textarea{resize:vertical;min-height:96px;max-height:190px}textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:29px}.meta-row{display:flex;justify-content:space-between;color:var(--muted);font:10px ui-monospace,monospace;margin:-3px 0 9px}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin-top:4px;float:none}.seg button{border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 9px "Segoe UI",system-ui,sans-serif;border-radius:5px;padding:5px 2px;cursor:pointer}.seg button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.tokens{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:1px 0 9px}.tokens>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px}.tokens button{border:1px dashed var(--line-strong);background:transparent;color:var(--muted);border-radius:4px;font:9px ui-monospace,monospace;padding:3px 5px;cursor:pointer}.tokens button:hover{color:var(--ink);border-style:solid}.preview{margin-top:4px;height:58px;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:4px 6px;font:10px/1.5 ui-monospace,monospace;color:var(--muted)}.preview p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview b{color:var(--ink);font-weight:600}.switch{display:flex;align-items:center;gap:7px;margin:2px 0 9px;cursor:pointer}.switch input{position:absolute;opacity:0;width:1px;height:1px}.switch i{width:29px;height:16px;flex:0 0 29px;border-radius:8px;background:var(--track);border:1px solid var(--line-strong);position:relative;transition:background .15s}.switch i::after{content:"";position:absolute;width:10px;height:10px;left:2px;top:2px;border-radius:50%;background:var(--muted);transition:left .15s,background .15s}.switch input:checked + i{background:var(--accent);border-color:var(--accent)}.switch input:checked + i::after{left:16px;background:var(--on-accent)}.switch input:focus-visible + i{outline:2px solid var(--accent);outline-offset:2px}.switch b{display:block;font-size:11px;color:var(--ink)}.switch small{display:block;font-size:9px;color:var(--muted)}.theme-row{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.theme-row span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto}.fineprint{color:var(--muted);font-size:9px;line-height:1.45;margin:8px 0 0;border-left:2px solid var(--line);padding-left:7px}.swatch{width:19px;height:19px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}.swatch[aria-pressed="true"]{border-color:var(--ink)}.swatch.paper{background:#f2efe6}.swatch.night{background:#171a18}.swatch.mint{background:#cfe6d8}.log-tools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:5px 7px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.log-tools button:hover{color:var(--ink);background:var(--soft)}.log{list-style:none;margin:0;padding:0;max-height:176px;overflow:auto;border-top:1px solid var(--line)}.log li{display:grid;grid-template-columns:36px 30px 1fr;gap:5px;padding:5px 1px;border-bottom:1px solid var(--line);align-items:start}.log time{color:var(--muted);font:9px ui-monospace,monospace;padding-top:1px}.log b{font-size:8px;letter-spacing:.05em;text-transform:uppercase;padding-top:2px}.log b.ok{color:var(--accent)}.log b.err{color:var(--bad)}.log b.warn{color:var(--warn)}.log p{margin:0;font-size:10px;overflow-wrap:anywhere}.log .empty{display:block;color:var(--muted);padding:10px 0;font-size:10px}.doctor-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}.doctor-head b{display:block;font-size:12px}.doctor-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.doctor-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.doctor-head button:hover:not(:disabled){background:var(--soft)}.doctor-head button:disabled{opacity:.45;cursor:default}.doctor-summary{border-left:2px solid var(--accent);padding-left:7px;color:var(--muted);font-size:10px;margin:0 0 5px}.doctor-next{color:var(--ink);font-size:9px;line-height:1.4;margin:0 0 7px}.doctor-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.doc-row{display:grid;grid-template-columns:31px minmax(0,1fr) minmax(72px,40%);gap:6px;align-items:start;padding:6px 1px;border-bottom:1px solid var(--line)}.doc-flag{font:800 8px ui-monospace,monospace;letter-spacing:.07em;border:1px solid currentColor;border-radius:3px;padding:2px 2px;text-align:center}.doc-flag.ok{color:var(--accent)}.doc-flag.warn{color:var(--warn)}.doc-flag.bad{color:var(--bad)}.doc-flag.info{color:var(--muted)}.doc-row b{display:block;font-size:10px;font-weight:700}.doc-row small{display:block;color:var(--muted);font-size:9px;line-height:1.35;margin-top:1px}.doc-value{color:var(--ink);font:600 9px/1.35 ui-monospace,monospace;overflow-wrap:anywhere;text-align:right}.doctor-foot{color:var(--muted);font-size:9px;line-height:1.4;margin:7px 0 0}footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:10px;padding-top:7px;color:var(--muted);font-size:9px}footer b{color:var(--ink);font-weight:600}footer span:last-child{margin-left:auto;font-family:ui-monospace,monospace}@keyframes ds-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes ds-pulse{0%,100%{opacity:1}50%{opacity:.35}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:10px}}@media (prefers-reduced-motion:reduce){.shell,.dot{animation:none !important}.track i,.switch i,.switch i::after{transition:none}}</style>
-<div class="shell" data-theme="paper" data-minimized="false">
+<style>:host{all:initial}*{box-sizing:border-box}.shell{width:386px;max-width:calc(100vw - 28px);max-height:calc(100vh - 8px);overflow-x:hidden;overflow-y:auto;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:14px;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.4;color-scheme:light;animation:ds-in .28s cubic-bezier(.2,.8,.2,1) both}.shell[data-theme="night"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-theme="mint"]{color-scheme:light;--paper:#e5f0e9;--card:#f8fdf9;--soft:#d6e8dd;--ink:#17251d;--muted:#5e7467;--line:#c4d9ca;--line-strong:#9fbeac;--accent:#1f6b49;--on-accent:#f7fff9;--warn:#9b5c1a;--bad:#993b31;--track:#c8ddd0}.shell{--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#656b62;--line:#d9d3c5;--line-strong:#bdb6a6;--accent:#2f6b4f;--on-accent:#f8fff9;--warn:#9e5d22;--bad:#a13e34;--track:#ded9cc}.shell[data-minimized="true"] .content{display:none}.shell[data-minimized="true"] .bar{border-bottom:0}.bar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:10px;padding:11px 11px 11px 13px;background:var(--card);border-bottom:1px solid var(--line);cursor:grab;user-select:none}.bar:active{cursor:grabbing}.brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.logo{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);border-radius:8px}.logo svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.name{font-weight:800;font-size:12px;letter-spacing:.09em;white-space:nowrap}.name em{font-style:normal;color:var(--muted);font-weight:600;letter-spacing:0}.sub{color:var(--muted);font-size:10px;letter-spacing:.04em}.sub .by{color:var(--accent);font-weight:600}.mini{display:none;margin-left:6px;color:var(--muted);font:600 11px ui-monospace,monospace}.shell[data-minimized="true"] .mini{display:inline}.top-actions{display:flex;gap:4px}.icon{width:29px;height:29px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center}.icon:hover{border-color:var(--line);color:var(--ink);background:var(--soft)}.content{padding:12px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.status-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 11px 9px}.status-line{display:flex;align-items:center;gap:6px;min-width:0}.dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--muted)}.dot.running{background:var(--accent);animation:ds-pulse 1.3s ease-in-out infinite}.dot.paused{background:var(--warn)}.dot.done{background:var(--accent)}.dot.error{background:var(--bad)}.state{font-size:10px;font-weight:800;letter-spacing:.12em}.tag{font-size:9px;font-weight:800;letter-spacing:.08em;padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--muted)}.tag.live{color:var(--bad);border-color:var(--bad)}.chan{margin-left:auto;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44%}.count-row{display:flex;align-items:baseline;gap:6px;margin-top:7px}.count{font:800 32px/1 ui-monospace,"SFMono-Regular",Consolas,monospace;letter-spacing:-.05em}.of{color:var(--muted);font:600 12px ui-monospace,monospace}.eta{margin-left:auto;color:var(--muted);font-size:10px;text-align:right;max-width:45%}.track{height:4px;background:var(--track);border-radius:2px;margin:8px 0 9px;overflow:hidden}.track i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s ease}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.metrics div{border-left:2px solid var(--line);padding-left:7px}.metrics span{display:block;font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.metrics b{display:block;font:700 12px ui-monospace,monospace;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.transport{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:6px;margin:9px 0 7px}.mode-row{display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}.mode-row>span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.mode-options{display:flex;gap:3px}.mode-option{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:4px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.05em;padding:4px 7px;cursor:pointer}.mode-option[aria-pressed="true"]{border-color:var(--accent);color:var(--ink);background:var(--soft)}.mode-option.rage[aria-pressed="true"]{border-color:var(--bad);color:var(--bad)}.mode-hint{margin-left:auto;color:var(--muted);font:8px ui-monospace,monospace;text-align:right}.cadence{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px 5px;margin:0 0 9px}.cadence-head{display:flex;align-items:baseline;gap:7px}.cadence-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.cadence-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.cadence-bars{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:4px;border-bottom:1px solid var(--line);padding-bottom:2px}.cadence-bars i{flex:1;min-width:3px;background:var(--accent);border-radius:1px 1px 0 0}.cadence-bars i.empty{background:var(--track);height:3px}.cadence-bars.hot i{background:var(--bad)}.cadence-axis{display:flex;align-items:baseline;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.cadence-axis b{margin-left:auto;font-weight:600}.runway{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:7px 8px 6px;margin:0 0 9px}.runway-head{display:flex;align-items:baseline;gap:7px}.runway-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.runway-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.runway-track{position:relative;height:25px;margin:6px 1px 2px;border-bottom:1px solid var(--line);background:none}.runway-tick{position:absolute;bottom:2px;width:2px;height:11px;background:var(--accent);border-radius:1px 1px 0 0}.runway-tick.break{height:18px;width:3px;background:var(--warn)}.runway-track.empty{background:none}.runway-track.empty::after{content:"No sends planned";position:absolute;left:0;bottom:5px;color:var(--muted);font:9px ui-monospace,monospace}.runway-axis{display:flex;justify-content:space-between;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.runway-detail{color:var(--muted);font-size:9px;line-height:1.35;margin:4px 0 0}.btn{min-height:33px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:700 11px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}.btn svg{width:12px;height:12px;fill:currentColor}.btn:hover:not(:disabled){background:var(--soft)}.btn:disabled{opacity:.4;cursor:default}.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.btn.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.notice{border:1px solid var(--warn);border-left-width:3px;color:var(--ink);background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:11px}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}.api-box{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px;margin-bottom:10px}.api-head{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:6px}.token-state{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--muted);font-size:9px;line-height:1.35}.token-state.ok{color:var(--accent)}.token-state.bad{color:var(--bad)}.token-state button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:4px;padding:3px 5px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.token-state button:hover{background:var(--soft)}.update-bar{display:flex;align-items:center;gap:7px;border:1px solid var(--accent);border-left-width:3px;background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:10px}.update-bar[hidden]{display:none}.update-bar span{min-width:0}.update-bar b{display:block;font-size:10px}.update-bar small{display:block;color:var(--muted);font-size:8px}.update-bar a{margin-left:auto;flex:0 0 auto;color:var(--on-accent);background:var(--accent);border-radius:4px;padding:4px 6px;font-weight:700;text-decoration:none}.preset-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:7px}.preset-head b{display:block;font-size:12px}.preset-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.preset-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.preset-head button:hover:not(:disabled){background:var(--soft)}.preset-head button:disabled{opacity:.4}.preset-group{margin:0 0 9px}.preset-group>span{display:block;color:var(--muted);font-size:8px;font-weight:800;letter-spacing:.1em;margin-bottom:4px}.preset-find{display:flex;align-items:flex-end;gap:8px;margin-bottom:9px}.preset-find .field{flex:1;min-width:0;margin-bottom:0}.preset-find>span{flex:0 0 auto;color:var(--muted);font:9px ui-monospace,monospace;padding-bottom:7px}.preset-grid{display:grid;grid-template-columns:1fr;gap:5px}.preset{display:block;width:100%;min-width:0;text-align:left;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink);padding:7px 8px;cursor:pointer}.preset:hover{border-color:var(--line-strong);background:var(--soft)}.preset b{display:flex;align-items:baseline;gap:6px;color:var(--muted);font-size:9px;font-weight:700;margin-bottom:3px}.preset b span{margin-left:auto;font-weight:500;font-size:8px;letter-spacing:0}.preset code,.preset pre{display:block;margin:0;color:var(--ink);font:10px/1.5 ui-monospace,"SFMono-Regular",Consolas,monospace;white-space:pre;overflow-x:auto;overflow-y:hidden;max-width:100%}.preset pre{max-height:none}.preset-empty{border:1px dashed var(--line-strong);border-radius:5px;color:var(--muted);font-size:10px;padding:12px 8px;text-align:center;margin:0}.preset-empty[hidden]{display:none}.preset-note{color:var(--muted);font-size:8px;line-height:1.4;margin:7px 0 0}.token-row{display:flex;gap:4px;margin-top:4px}.token-row input{flex:1;min-width:0;margin-top:0}.token-row button,.api-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;font:600 10px "Segoe UI",system-ui,sans-serif;padding:5px 7px;cursor:pointer}.token-row button:hover,.api-actions button:hover{background:var(--soft)}.api-actions{display:flex;gap:5px;margin:2px 0 6px}.api-name{margin:0;font-size:10px;color:var(--muted)}.api-name.ok{color:var(--accent)}.api-name.bad{color:var(--bad)}.api-note{margin:5px 0 0;font-size:9px;color:var(--muted)}.tabs{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line);gap:2px}.tab{width:100%;min-height:34px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:700 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:8px 4px 7px;cursor:pointer}.tab:hover{color:var(--ink);background:var(--soft)}.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}.pane{padding-top:10px}.pane[hidden]{display:none}.field{display:block;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:8px}.field>span{float:right;font-weight:500;letter-spacing:0;color:var(--muted);text-transform:none}textarea,input[type="number"],input[type="text"],input[type="password"],input[type="search"]{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:7px 8px}textarea{resize:vertical;min-height:96px;max-height:190px}textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:29px}.meta-row{display:flex;justify-content:space-between;color:var(--muted);font:10px ui-monospace,monospace;margin:-3px 0 9px}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin-top:4px;float:none}.seg button{border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 9px "Segoe UI",system-ui,sans-serif;border-radius:5px;padding:5px 2px;cursor:pointer}.seg button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.tokens{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:1px 0 9px}.tokens>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px}.tokens button{border:1px dashed var(--line-strong);background:transparent;color:var(--muted);border-radius:4px;font:9px ui-monospace,monospace;padding:3px 5px;cursor:pointer}.tokens button:hover{color:var(--ink);border-style:solid}.preview{margin-top:4px;height:58px;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:4px 6px;font:10px/1.5 ui-monospace,monospace;color:var(--muted)}.preview p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview b{color:var(--ink);font-weight:600}.switch{display:flex;align-items:center;gap:7px;margin:2px 0 9px;cursor:pointer}.switch input{position:absolute;opacity:0;width:1px;height:1px}.switch i{width:29px;height:16px;flex:0 0 29px;border-radius:8px;background:var(--track);border:1px solid var(--line-strong);position:relative;transition:background .15s}.switch i::after{content:"";position:absolute;width:10px;height:10px;left:2px;top:2px;border-radius:50%;background:var(--muted);transition:left .15s,background .15s}.switch input:checked + i{background:var(--accent);border-color:var(--accent)}.switch input:checked + i::after{left:16px;background:var(--on-accent)}.switch input:focus-visible + i{outline:2px solid var(--accent);outline-offset:2px}.switch b{display:block;font-size:11px;color:var(--ink)}.switch small{display:block;font-size:9px;color:var(--muted)}.theme-row{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.theme-row span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto}.fineprint{color:var(--muted);font-size:9px;line-height:1.45;margin:8px 0 0;border-left:2px solid var(--line);padding-left:7px}.swatch{width:19px;height:19px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}.swatch[aria-pressed="true"]{border-color:var(--ink)}.swatch.paper{background:#f2efe6}.swatch.night{background:#171a18}.swatch.mint{background:#cfe6d8}.log-tools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:5px 7px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.log-tools button:hover{color:var(--ink);background:var(--soft)}.log{list-style:none;margin:0;padding:0;max-height:176px;overflow:auto;border-top:1px solid var(--line)}.log li{display:grid;grid-template-columns:36px 30px 1fr;gap:5px;padding:5px 1px;border-bottom:1px solid var(--line);align-items:start}.log time{color:var(--muted);font:9px ui-monospace,monospace;padding-top:1px}.log b{font-size:8px;letter-spacing:.05em;text-transform:uppercase;padding-top:2px}.log b.ok{color:var(--accent)}.log b.err{color:var(--bad)}.log b.warn{color:var(--warn)}.log p{margin:0;font-size:10px;overflow-wrap:anywhere}.log .empty{display:block;color:var(--muted);padding:10px 0;font-size:10px}.doctor-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}.doctor-head b{display:block;font-size:12px}.doctor-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.doctor-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.doctor-head button:hover:not(:disabled){background:var(--soft)}.doctor-head button:disabled{opacity:.45;cursor:default}.doctor-summary{border-left:2px solid var(--accent);padding-left:7px;color:var(--muted);font-size:10px;margin:0 0 5px}.doctor-next{color:var(--ink);font-size:9px;line-height:1.4;margin:0 0 7px}.doctor-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.doc-row{display:grid;grid-template-columns:31px minmax(0,1fr) minmax(72px,40%);gap:6px;align-items:start;padding:6px 1px;border-bottom:1px solid var(--line)}.doc-flag{font:800 8px ui-monospace,monospace;letter-spacing:.07em;border:1px solid currentColor;border-radius:3px;padding:2px 2px;text-align:center}.doc-flag.ok{color:var(--accent)}.doc-flag.warn{color:var(--warn)}.doc-flag.bad{color:var(--bad)}.doc-flag.info{color:var(--muted)}.doc-row b{display:block;font-size:10px;font-weight:700}.doc-row small{display:block;color:var(--muted);font-size:9px;line-height:1.35;margin-top:1px}.doc-value{color:var(--ink);font:600 9px/1.35 ui-monospace,monospace;overflow-wrap:anywhere;text-align:right}.doctor-foot{color:var(--muted);font-size:9px;line-height:1.4;margin:7px 0 0}footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:10px;padding-top:7px;color:var(--muted);font-size:9px}footer b{color:var(--ink);font-weight:600}footer span:last-child{margin-left:auto;font-family:ui-monospace,monospace}@keyframes ds-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes ds-pulse{0%,100%{opacity:1}50%{opacity:.35}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:10px}.preset code,.preset pre{font-size:9px}}@media (prefers-reduced-motion:reduce){.shell,.dot{animation:none !important}.track i,.switch i,.switch i::after{transition:none}}</style>
+<div class="shell" data-theme="paper" data-minimized="false" role="region" aria-label="Discord Spammer panel">
 <header class="bar" data-drag>
 <div class="brand">
 <span class="logo">${icon('plane')}</span>
 <div>
 <div class="name">DISCORD SPAMMER <em>v${VERSION}</em><span class="mini" id="mini">0/0</span></div>
-<div class="sub">queue · repeat · log</div>
+<div class="sub">queue · repeat · log · <span class="by">made by ezur</span></div>
 </div>
 </div>
 <div class="top-actions">
@@ -1657,7 +1778,7 @@ return `
 <div class="metrics">
 <div><span>NEXT IN</span><b id="next">—</b></div>
 <div><span>GAP</span><b id="gap">3s</b></div>
-<div><span>RATE</span><b id="rate">—</b></div>
+<div><span>RATE · 60S</span><b id="rate" title="Real sends in the last 60 seconds">—</b></div>
 <div><span>LEFT</span><b id="left">0</b></div>
 </div>
 </section>
@@ -1772,8 +1893,13 @@ return `
 <div><b>Block presets</b><small>Click one to add it. Multi-line pieces use a code block.</small></div>
 <button data-act="randomPresets" type="button">Send random order</button>
 </div>
+<div class="preset-find">
+<label class="field" for="presetSearch">FIND A PIECE<input id="presetSearch" type="search" placeholder="star, frame, divider" autocomplete="off" spellcheck="false"></label>
+<span id="presetCount">36 pieces</span>
+</div>
 <div id="presetGrid"></div>
-<p class="preset-note">36 short pieces. No kaomoji, no color emoji. Each line is 40 columns or fewer.</p>
+<p class="preset-empty" id="presetEmpty" hidden>No piece matches that word. Try star, frame or divider.</p>
+<p class="preset-note">36 short pieces. No kaomoji, no color emoji. Each line is 40 columns or fewer. The art uses the full panel width, so no line is cut off.</p>
 </section>
 <section class="pane" data-pane="log" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden>
 <div class="log-tools">
@@ -1787,13 +1913,13 @@ return `
 </section>
 <section class="pane" data-pane="check" id="pane-check" role="tabpanel" aria-labelledby="tab-check" hidden>
 <div class="doctor-head">
-<div><b>Check my setup</b><small>Read-only. It writes nothing.</small></div>
+<div><b>Check my setup</b><small>Read-only checks. The storage test writes one key, then removes it.</small></div>
 <button data-act="doctor" type="button">Run check</button>
 </div>
 <p class="doctor-summary" id="doctorSummary" aria-live="polite">Press Run check.</p>
 <p class="doctor-next" id="doctorNext"></p>
 <ul class="doctor-list" id="doctorList"></ul>
-<p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages and never shows the token.</p>
+<p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages, changes no setting and never shows the token. The storage test removes its key.</p>
 <p class="preset-note">Auto token: the fetch and XHR hooks save the first token. The iframe backup reads the browser copy.</p>
 </section>
 </div>
@@ -1996,7 +2122,7 @@ const percent = total ? Math.min(100, Math.round((sent / total) * 100)) : 0;
 refs.sent.textContent = String(sent);
 refs.total.textContent = String(total);
 refs.left.textContent = String(Math.max(0, total - sent));
-refs.rate.textContent = rateText();
+paintRate();
 refs.progress.style.width = percent + '%';
 refs.progressTrack.setAttribute('aria-valuenow', String(percent));
 refs.channel.textContent = apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel;
@@ -2044,16 +2170,30 @@ const clock = field('clock');
 const now = new Date().toTimeString().slice(0, 5);
 if (clock && clock.textContent !== now) clock.textContent = now;
 if (state === 'running') refs.eta.textContent = etaText();
-if (state === 'running' || state === 'waiting') refs.rate.textContent = rateText();
+if (state === 'running' || state === 'waiting') paintRate();
 if (!apiState.token && TOKEN && TOKEN.read(window)) syncDetected(false);
 }
+function rateWindow() {
+return C.windowRate(sendTimes, Date.now(), { windowMs: 60000, minSpanMs: 3000 });
+}
 function rateText() {
-if (state !== 'running' && state !== 'waiting') return sent ? 'last run' : '—';
-const rate = C.liveRate(sent, runStartedAt, Date.now());
-return rate ? rate + '/min' : '—';
+const stats = rateWindow();
+if (!stats.count) {
+if (state === 'running' || state === 'waiting') return '0/min';
+return sent ? 'last run' : '—';
+}
+return stats.rate + '/min';
 }
 function paintRate() {
-if (refs.rate) refs.rate.textContent = state === 'running' ? rateText() : (sent ? 'last run' : '—');
+if (!refs.rate) return;
+const stats = rateWindow();
+const label = rateText();
+refs.rate.textContent = label;
+const detail = stats.count
+? stats.count + (stats.count === 1 ? ' send' : ' sends') + ' in the last ' + Math.round(stats.spanMs / 1000) + 's. The rate uses a 60s sliding window.'
+: 'No sends in the last 60 seconds.';
+refs.rate.title = detail;
+refs.rate.setAttribute('aria-label', label + '. ' + detail);
 }
 function paintMode() {
 if (!config) return;
@@ -2422,27 +2562,39 @@ openTab(tabs[next].dataset.tab, true);
 }
 function paintPresets() {
 if (!refs.presetGrid || !PRESETS) return;
+const term = refs.presetSearch ? String(refs.presetSearch.value || '').trim() : '';
+const items = typeof PRESETS.search === 'function' ? PRESETS.search(term) : PRESETS.PRESETS;
 refs.presetGrid.textContent = '';
+if (refs.presetCount) {
+refs.presetCount.textContent = term
+? items.length + ' of ' + PRESETS.PRESETS.length
+: PRESETS.PRESETS.length + ' pieces';
+}
+if (refs.presetEmpty) refs.presetEmpty.hidden = items.length > 0;
 const order = ['Dividers', 'Frames', 'Stars', 'Arrows', 'Spacers', 'Text'];
 for (const category of order) {
-const items = PRESETS.PRESETS.filter((item) => item.category === category);
-if (!items.length) continue;
+const groupItems = items.filter((item) => item.category === category);
+if (!groupItems.length) continue;
 const group = document.createElement('div');
 group.className = 'preset-group';
 const label = document.createElement('span');
 label.textContent = category.toUpperCase();
 const grid = document.createElement('div');
 grid.className = 'preset-grid';
-for (const item of items) {
+for (const item of groupItems) {
 const button = document.createElement('button');
 button.className = 'preset';
 button.type = 'button';
 button.dataset.preset = item.id;
-button.title = 'Add ' + item.name;
+button.setAttribute('aria-label', 'Add ' + category.toLowerCase() + ' piece: ' + item.name);
 const name = document.createElement('b');
 name.textContent = item.name;
+const size = document.createElement('span');
+size.textContent = item.lines > 1 ? item.lines + ' lines' : item.width + ' cols';
+name.appendChild(size);
 const preview = document.createElement(item.block ? 'pre' : 'code');
 preview.textContent = item.text;
+preview.setAttribute('aria-hidden', 'true');
 button.append(name, preview);
 grid.appendChild(button);
 }
@@ -2514,6 +2666,7 @@ refs.presetGrid.addEventListener('click', (event) => {
 const button = event.target.closest('[data-preset]');
 if (button) insertPreset(button.dataset.preset);
 });
+if (refs.presetSearch) refs.presetSearch.addEventListener('input', paintPresets);
 refs.randomPresets.addEventListener('click', sendRandomPresets);
 shell.querySelector('[data-act="detect"]').addEventListener('click', detectToken);
 for (const button of shell.querySelectorAll('.swatch')) {
@@ -2673,12 +2826,15 @@ doctorButton: $('[data-act="doctor"]'),
 apiName: $('#apiName'),
 tokenState: $('#tokenState'),
 presetGrid: $('#presetGrid'),
+presetSearch: $('#presetSearch'),
+presetCount: $('#presetCount'),
+presetEmpty: $('#presetEmpty'),
 randomPresets: $('[data-act="randomPresets"]'),
 updateBar: $('#updateBar'),
 updateVersion: $('#updateVersion'),
 updateLink: $('#updateLink'),
 };
-sendTimes = loadJson(STORE_CADENCE, []).filter((time) => Number.isFinite(Number(time))).slice(-13);
+sendTimes = C.trimSendTimes(loadJson(STORE_CADENCE, []), Date.now(), 120000);
 latest = loadJson(STORE_LATEST, null);
 lastError = loadJson(STORE_ERROR, null);
 document.documentElement.appendChild(host);

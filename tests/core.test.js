@@ -71,6 +71,30 @@ test('the live rate counts sends in real time', () => {
   assert.equal(core.liveRate(3, 1000, 11000), 18);
 });
 
+test('the window rate uses the real send times and labels its window', () => {
+  const burst = core.windowRate([1000, 2000, 3000], 3500, { windowMs: 60000, minSpanMs: 3000 });
+  assert.equal(burst.count, 3);
+  assert.equal(burst.rate, 60);
+  assert.equal(burst.spanMs, 3000);
+  assert.equal(burst.windowMs, 60000);
+
+  const slow = core.windowRate([1000, 2000, 3000], 34000);
+  assert.equal(slow.count, 3);
+  assert.equal(slow.rate, 5);
+  assert.equal(slow.spanMs, 33000);
+
+  assert.equal(core.windowRate([1000], 70000).count, 0);
+  assert.equal(core.windowRate([], 70000).rate, 0);
+});
+
+test('send time trim keeps two minutes and caps the saved list', () => {
+  const now = 200000;
+  const times = [1000, now - 59000, now - 1000, now + 1];
+  assert.deepEqual(core.trimSendTimes(times, now, 120000), [now - 59000, now - 1000]);
+  const many = Array.from({ length: 700 }, (_, index) => now - index * 100);
+  assert.equal(core.trimSendTimes(many, now, 120000).length, 600);
+});
+
 test('a token needs exactly three dot-separated parts', () => {
   assert.equal(core.isToken('aaa.bbb.ccc'), true);
   assert.equal(core.isToken('aaa.bbb'), false);
@@ -152,7 +176,7 @@ test('userscript metadata is installable and points at this repo', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
   assert.match(source, /\/\/ @match\s+https:\/\/discord\.com\/channels\/\*/);
   assert.match(source, /\/\/ @grant\s+GM\.xmlHttpRequest/);
-  assert.match(source, /\/\/ @version\s+1\.3\.0/);
+  assert.match(source, /\/\/ @version\s+1\.3\.1/);
   assert.match(source, /\/\/ @run-at\s+document-start/);
   assert.match(source, /@connect\s+api\.github\.com/);
   assert.match(source, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/ezurinho\/discord-spammer\/main\//);
