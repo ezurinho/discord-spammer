@@ -1,0 +1,1101 @@
+'use strict';
+
+const DS_UI = (function () {
+  const C = globalThis.DS_CORE;
+  const VERSION = '1.0.0';
+  const STORE_CONFIG = 'ds.config.v1';
+  const STORE_POS = 'ds.pos.v1';
+
+  let options = null;
+  let host = null;
+  let shell = null;
+  let refs = {};
+  let config = null;
+  let state = 'idle';
+  let queue = [];
+  let index = 0;
+  let sent = 0;
+  let failed = 0;
+  let nextAt = 0;
+  let token = 0;
+  let log = [];
+  let channelLabel = 'no channel';
+  let channelDirect = false;
+  let drag = null;
+
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function loadConfig() {
+    const preview = options && options.preview;
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(STORE_CONFIG) || 'null');
+    } catch (_) {
+      saved = null;
+    }
+    const cfg = C.normalizeConfig(saved || {});
+    if (!saved && preview) {
+      cfg.messages = [
+        'gm chat, the panel is awake',
+        'three lines in, one queue ready',
+        'dry run keeps this safe',
+      ];
+    }
+    return cfg;
+  }
+
+  function saveConfig() {
+    try {
+      localStorage.setItem(STORE_CONFIG, JSON.stringify(config));
+    } catch (_) {
+      /* The panel still works without storage. */
+    }
+  }
+
+  function loadPos() {
+    try {
+      return JSON.parse(localStorage.getItem(STORE_POS) || 'null');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function savePos() {
+    if (!host) return;
+    try {
+      localStorage.setItem(STORE_POS, JSON.stringify({
+        left: parseInt(host.style.left, 10),
+        top: parseInt(host.style.top, 10),
+      }));
+    } catch (_) {
+      /* Position is optional. */
+    }
+  }
+
+  function icon(name) {
+    if (name === 'plane') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 21 4l-7.5 18-2.4-7.1L3 11.5Z"/><path d="m11.1 14.9 4.2-4.2"/></svg>';
+    }
+    if (name === 'play') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5Z"/></svg>';
+    }
+    if (name === 'pause') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM14 5h4v14h-4z"/></svg>';
+    }
+    if (name === 'stop') {
+      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>';
+    }
+    return '';
+  }
+
+  function markup() {
+    return `
+      <style>
+        :host { all: initial; }
+        * { box-sizing: border-box; }
+        .shell {
+          width: 386px;
+          max-width: calc(100vw - 28px);
+          color: var(--ink);
+          background: var(--paper);
+          border: 1px solid var(--line-strong);
+          border-radius: 14px;
+          overflow: hidden;
+          font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+          font-size: 13px;
+          line-height: 1.4;
+          color-scheme: light;
+          animation: ds-in .28s cubic-bezier(.2,.8,.2,1) both;
+        }
+        .shell[data-theme="night"] {
+          color-scheme: dark;
+          --paper: #171a18;
+          --card: #1e2220;
+          --soft: #242925;
+          --ink: #edf2ec;
+          --muted: #9ca59d;
+          --line: #333a35;
+          --line-strong: #485149;
+          --accent: #63d69b;
+          --on-accent: #0b1a11;
+          --warn: #e6ad63;
+          --bad: #ef8b80;
+          --track: #2a302c;
+        }
+        .shell[data-theme="mint"] {
+          color-scheme: light;
+          --paper: #e5f0e9;
+          --card: #f8fdf9;
+          --soft: #d6e8dd;
+          --ink: #17251d;
+          --muted: #5e7467;
+          --line: #c4d9ca;
+          --line-strong: #9fbeac;
+          --accent: #1f6b49;
+          --on-accent: #f7fff9;
+          --warn: #9b5c1a;
+          --bad: #993b31;
+          --track: #c8ddd0;
+        }
+        .shell {
+          --paper: #f2efe6;
+          --card: #fffdf7;
+          --soft: #e9e4d8;
+          --ink: #1b201c;
+          --muted: #6b7168;
+          --line: #d9d3c5;
+          --line-strong: #bdb6a6;
+          --accent: #2f6b4f;
+          --on-accent: #f8fff9;
+          --warn: #9e5d22;
+          --bad: #a13e34;
+          --track: #ded9cc;
+        }
+        .shell[data-minimized="true"] .content { display: none; }
+        .shell[data-minimized="true"] .bar { border-bottom: 0; }
+        .bar {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 11px 11px 11px 13px;
+          background: var(--card);
+          border-bottom: 1px solid var(--line);
+          cursor: grab;
+          user-select: none;
+        }
+        .bar:active { cursor: grabbing; }
+        .brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+        .logo {
+          width: 30px; height: 30px; flex: 0 0 30px;
+          display: grid; place-items: center;
+          background: var(--accent); color: var(--on-accent);
+          border-radius: 8px;
+        }
+        .logo svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+        .name { font-weight: 800; font-size: 12px; letter-spacing: .09em; white-space: nowrap; }
+        .name em { font-style: normal; color: var(--muted); font-weight: 600; letter-spacing: 0; }
+        .sub { color: var(--muted); font-size: 10px; letter-spacing: .04em; }
+        .mini { display: none; margin-left: 6px; color: var(--muted); font: 600 11px ui-monospace, monospace; }
+        .shell[data-minimized="true"] .mini { display: inline; }
+        .top-actions { display: flex; gap: 4px; }
+        .icon {
+          width: 29px; height: 29px; border: 1px solid transparent; border-radius: 7px;
+          background: transparent; color: var(--muted); font: inherit; font-size: 15px;
+          cursor: pointer; display: grid; place-items: center;
+        }
+        .icon:hover { border-color: var(--line); color: var(--ink); background: var(--soft); }
+        .content { padding: 12px; }
+        .status-card {
+          background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+          padding: 10px 11px 9px;
+        }
+        .status-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+        .dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--muted); }
+        .dot.running { background: var(--accent); animation: ds-pulse 1.3s ease-in-out infinite; }
+        .dot.paused { background: var(--warn); }
+        .dot.done { background: var(--accent); }
+        .dot.error { background: var(--bad); }
+        .state { font-size: 10px; font-weight: 800; letter-spacing: .12em; }
+        .tag {
+          font-size: 9px; font-weight: 800; letter-spacing: .08em; padding: 2px 5px;
+          border: 1px solid var(--line); border-radius: 4px; color: var(--muted);
+        }
+        .tag.live { color: var(--bad); border-color: var(--bad); }
+        .chan { margin-left: auto; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 44%; }
+        .count-row { display: flex; align-items: baseline; gap: 6px; margin-top: 7px; }
+        .count { font: 800 32px/1 ui-monospace, "SFMono-Regular", Consolas, monospace; letter-spacing: -.05em; }
+        .of { color: var(--muted); font: 600 12px ui-monospace, monospace; }
+        .eta { margin-left: auto; color: var(--muted); font-size: 10px; text-align: right; max-width: 45%; }
+        .track { height: 4px; background: var(--track); border-radius: 2px; margin: 8px 0 9px; overflow: hidden; }
+        .track i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s ease; }
+        .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+        .metrics div { border-left: 2px solid var(--line); padding-left: 7px; }
+        .metrics span { display: block; font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
+        .metrics b { display: block; font: 700 12px ui-monospace, monospace; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .transport { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 6px; margin: 9px 0; }
+        .btn {
+          min-height: 33px; border: 1px solid var(--line-strong); border-radius: 7px;
+          background: var(--card); color: var(--ink); font: 700 11px "Segoe UI", system-ui, sans-serif;
+          cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px;
+        }
+        .btn svg { width: 12px; height: 12px; fill: currentColor; }
+        .btn:hover:not(:disabled) { background: var(--soft); }
+        .btn:disabled { opacity: .4; cursor: default; }
+        .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+        .btn.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
+        .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
+        .notice {
+          border: 1px solid var(--warn); border-left-width: 3px; color: var(--ink);
+          background: var(--card); border-radius: 6px; padding: 7px 8px; margin-bottom: 9px;
+          font-size: 11px;
+        }
+        .notice.bad { border-color: var(--bad); }
+        .notice[hidden] { display: none; }
+        .tabs { display: flex; border-bottom: 1px solid var(--line); gap: 2px; }
+        .tab {
+          border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted);
+          font: 700 10px "Segoe UI", system-ui, sans-serif; letter-spacing: .07em;
+          padding: 8px 9px 7px; cursor: pointer;
+        }
+        .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+        .pane { padding-top: 10px; }
+        .pane[hidden] { display: none; }
+        .field { display: block; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 8px; }
+        .field > span { float: right; font-weight: 500; letter-spacing: 0; color: var(--muted); text-transform: none; }
+        textarea, input[type="number"] {
+          display: block; width: 100%; margin-top: 4px; border: 1px solid var(--line);
+          border-radius: 6px; background: var(--card); color: var(--ink);
+          font: 12px/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace; padding: 7px 8px;
+        }
+        textarea { resize: vertical; min-height: 96px; max-height: 190px; }
+        textarea:focus, input:focus, button:focus-visible {
+          outline: 2px solid var(--accent); outline-offset: 1px;
+        }
+        input[type="number"] { height: 29px; }
+        .meta-row { display: flex; justify-content: space-between; color: var(--muted); font: 10px ui-monospace, monospace; margin: -3px 0 9px; }
+        .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 4px; float: none; }
+        .seg button {
+          border: 1px solid var(--line); background: var(--card); color: var(--muted);
+          font: 600 9px "Segoe UI", system-ui, sans-serif; border-radius: 5px; padding: 5px 2px; cursor: pointer;
+        }
+        .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); border-color: var(--line-strong); }
+        .tokens { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 1px 0 9px; }
+        .tokens > span { font-size: 8px; font-weight: 800; letter-spacing: .1em; color: var(--muted); margin-right: 2px; }
+        .tokens button {
+          border: 1px dashed var(--line-strong); background: transparent; color: var(--muted);
+          border-radius: 4px; font: 9px ui-monospace, monospace; padding: 3px 5px; cursor: pointer;
+        }
+        .tokens button:hover { color: var(--ink); border-style: solid; }
+        .preview {
+          margin-top: 4px; height: 58px; overflow: hidden; border: 1px solid var(--line);
+          border-radius: 6px; background: var(--card); padding: 4px 6px;
+          font: 10px/1.5 ui-monospace, monospace; color: var(--muted);
+        }
+        .preview p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .preview b { color: var(--ink); font-weight: 600; }
+        .switch { display: flex; align-items: center; gap: 7px; margin: 2px 0 9px; cursor: pointer; }
+        .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+        .switch i {
+          width: 29px; height: 16px; flex: 0 0 29px; border-radius: 8px; background: var(--track);
+          border: 1px solid var(--line-strong); position: relative; transition: background .15s;
+        }
+        .switch i::after {
+          content: ""; position: absolute; width: 10px; height: 10px; left: 2px; top: 2px;
+          border-radius: 50%; background: var(--muted); transition: left .15s, background .15s;
+        }
+        .switch input:checked + i { background: var(--accent); border-color: var(--accent); }
+        .switch input:checked + i::after { left: 16px; background: var(--on-accent); }
+        .switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .switch b { display: block; font-size: 11px; color: var(--ink); }
+        .switch small { display: block; font-size: 9px; color: var(--muted); }
+        .theme-row { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding-top: 9px; margin-top: 2px; }
+        .theme-row span { font-size: 9px; font-weight: 800; letter-spacing: .08em; color: var(--muted); margin-right: auto; }
+        .fineprint { color: var(--muted); font-size: 9px; line-height: 1.45; margin: 8px 0 0; border-left: 2px solid var(--line); padding-left: 7px; }
+        .swatch { width: 19px; height: 19px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+        .swatch[aria-pressed="true"] { border-color: var(--ink); }
+        .swatch.paper { background: #f2efe6; }
+        .swatch.night { background: #171a18; }
+        .swatch.mint { background: #cfe6d8; }
+        .log-tools { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 7px; }
+        .log-tools button {
+          border: 1px solid var(--line); background: var(--card); color: var(--muted);
+          border-radius: 5px; padding: 5px 7px; font: 600 9px "Segoe UI", system-ui, sans-serif; cursor: pointer;
+        }
+        .log-tools button:hover { color: var(--ink); background: var(--soft); }
+        .log { list-style: none; margin: 0; padding: 0; max-height: 176px; overflow: auto; border-top: 1px solid var(--line); }
+        .log li { display: grid; grid-template-columns: 36px 30px 1fr; gap: 5px; padding: 5px 1px; border-bottom: 1px solid var(--line); align-items: start; }
+        .log time { color: var(--muted); font: 9px ui-monospace, monospace; padding-top: 1px; }
+        .log b { font-size: 8px; letter-spacing: .05em; text-transform: uppercase; padding-top: 2px; }
+        .log b.ok { color: var(--accent); }
+        .log b.err { color: var(--bad); }
+        .log b.warn { color: var(--warn); }
+        .log p { margin: 0; font-size: 10px; overflow-wrap: anywhere; }
+        .log .empty { display: block; color: var(--muted); padding: 10px 0; font-size: 10px; }
+        footer {
+          display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line);
+          margin-top: 10px; padding-top: 7px; color: var(--muted); font-size: 9px;
+        }
+        footer b { color: var(--ink); font-weight: 600; }
+        footer span:last-child { margin-left: auto; font-family: ui-monospace, monospace; }
+        @keyframes ds-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        @keyframes ds-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+        @media (max-width: 460px) {
+          .shell { width: calc(100vw - 20px); }
+          .content { padding: 10px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .shell, .dot { animation: none !important; }
+          .track i, .switch i, .switch i::after { transition: none; }
+        }
+      </style>
+      <div class="shell" data-theme="paper" data-minimized="false">
+        <header class="bar" data-drag>
+          <div class="brand">
+            <span class="logo">${icon('plane')}</span>
+            <div>
+              <div class="name">DISCORD SPAMMER <em>v${VERSION}</em><span class="mini" id="mini">0/0</span></div>
+              <div class="sub">queue · repeat · log</div>
+            </div>
+          </div>
+          <div class="top-actions">
+            <button class="icon" data-act="theme" type="button" title="Change theme" aria-label="Change theme">◐</button>
+            <button class="icon" data-act="minimize" type="button" title="Minimize" aria-label="Minimize panel">−</button>
+          </div>
+        </header>
+        <div class="content">
+          <section class="status-card" aria-live="polite">
+            <div class="status-line">
+              <span class="dot" id="dot"></span>
+              <span class="state" id="state">STANDBY</span>
+              <span class="tag" id="dry">DRY RUN</span>
+              <span class="chan" id="channel">no channel</span>
+            </div>
+            <div class="count-row">
+              <span class="count" id="sent">0</span>
+              <span class="of">/ <b id="total">0</b> sent</span>
+              <span class="eta" id="eta">ready when you are</span>
+            </div>
+            <div class="track"><i id="progress"></i></div>
+            <div class="metrics">
+              <div><span>NEXT IN</span><b id="next">—</b></div>
+              <div><span>GAP</span><b id="gap">10–18s</b></div>
+              <div><span>LEFT</span><b id="left">0</b></div>
+            </div>
+          </section>
+          <div class="transport">
+            <button class="btn primary" data-act="start" type="button">${icon('play')} Start</button>
+            <button class="btn" data-act="pause" type="button" disabled>${icon('pause')} Pause</button>
+            <button class="btn danger" data-act="stop" type="button" disabled>${icon('stop')} Stop</button>
+          </div>
+          <div class="notice" id="notice" hidden></div>
+          <nav class="tabs" role="tablist" aria-label="Panel sections">
+            <button class="tab" data-tab="compose" role="tab" aria-selected="true" aria-controls="pane-compose" id="tab-compose">COMPOSE</button>
+            <button class="tab" data-tab="timing" role="tab" aria-selected="false" aria-controls="pane-timing" id="tab-timing">TIMING</button>
+            <button class="tab" data-tab="log" role="tab" aria-selected="false" aria-controls="pane-log" id="tab-log">LOG</button>
+          </nav>
+          <div class="panes">
+            <section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
+              <label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
+              <textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
+              <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
+              <div class="two">
+                <div class="field">ORDER
+                  <div class="seg" role="group" aria-label="Message order">
+                    <button data-mode="sequence" type="button">IN ORDER</button>
+                    <button data-mode="shuffle" type="button">SHUFFLE</button>
+                    <button data-mode="random" type="button">RANDOM</button>
+                  </div>
+                </div>
+                <label class="field" for="repeat">REPEAT<input id="repeat" type="number" min="1" max="50" step="1"></label>
+              </div>
+              <div class="tokens">
+                <span>INSERT</span>
+                <button data-token="{n}" type="button">#n</button>
+                <button data-token="{total}" type="button">total</button>
+                <button data-token="{time}" type="button">time</button>
+                <button data-token="{random}" type="button">4 digits</button>
+                <button data-token="{pick:a|b|c}" type="button">pick</button>
+              </div>
+              <div class="two">
+                <label class="field" for="maxSends">RUN LIMIT<input id="maxSends" type="number" min="1" max="200" step="1"></label>
+                <div class="field">QUEUE PREVIEW<div class="preview" id="preview"><p>No messages yet.</p></div></div>
+              </div>
+            </section>
+            <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
+              <div class="two">
+                <label class="field" for="minGap">MIN GAP (S)<input id="minGap" type="number" min="3" max="3600" step="1"></label>
+                <label class="field" for="maxGap">MAX GAP (S)<input id="maxGap" type="number" min="3" max="3600" step="1"></label>
+              </div>
+              <div class="two">
+                <label class="field" for="typeMin">TYPE MIN (MS)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
+                <label class="field" for="typeMax">TYPE MAX (MS)<input id="typeMax" type="number" min="120" max="5000" step="10"></label>
+              </div>
+              <div class="two">
+                <label class="field" for="breakEvery">BREAK EVERY<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
+                <label class="field" for="breakFor">BREAK (S)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
+              </div>
+              <label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
+              <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Wait like a person before Enter.</small></span></label>
+              <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Fill the message box. Do not send.</small></span></label>
+              <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
+              <div class="theme-row">
+                <span>THEME</span>
+                <button class="swatch paper" data-theme="paper" type="button" aria-label="Paper theme" title="Paper"></button>
+                <button class="swatch night" data-theme="night" type="button" aria-label="Night theme" title="Night"></button>
+                <button class="swatch mint" data-theme="mint" type="button" aria-label="Mint theme" title="Mint"></button>
+                <button class="icon" data-act="theme" type="button" title="Next theme" aria-label="Next theme">→</button>
+              </div>
+              <p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. The minimum gap is 3 seconds.</p>
+            </section>
+            <section class="pane" data-pane="log" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden>
+              <div class="log-tools">
+                <button data-act="export" type="button">Export config</button>
+                <button data-act="import" type="button">Import</button>
+                <button data-act="copy" type="button">Copy log</button>
+                <button data-act="clear" type="button">Clear log</button>
+              </div>
+              <input id="file" type="file" accept="application/json,.json" hidden>
+              <ol class="log" id="log"><li class="empty">Nothing yet. The first run writes here.</li></ol>
+            </section>
+          </div>
+          <footer>
+            <b>made by ezur</b>
+            <span>no network</span>
+            <span>Alt+Shift+S</span>
+            <span id="clock">--:--</span>
+          </footer>
+        </div>
+      </div>
+    `;
+  }
+
+  function $(selector) {
+    return shell.querySelector(selector);
+  }
+
+  function field(id) {
+    return shell.querySelector('#' + id);
+  }
+
+  function setNotice(text, kind) {
+    const node = refs.notice;
+    if (!text) {
+      node.hidden = true;
+      node.textContent = '';
+      return;
+    }
+    node.hidden = false;
+    node.textContent = text;
+    node.className = 'notice' + (kind === 'bad' ? ' bad' : '');
+  }
+
+  function logEntry(kind, text) {
+    log.unshift({ kind, text: String(text), at: new Date() });
+    if (log.length > 80) log.pop();
+    paintLog();
+  }
+
+  function paintLog() {
+    const node = refs.log;
+    node.textContent = '';
+    if (!log.length) {
+      const empty = document.createElement('li');
+      empty.className = 'empty';
+      empty.textContent = 'Nothing yet. The first run writes here.';
+      node.appendChild(empty);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const item of log) {
+      const li = document.createElement('li');
+      const time = document.createElement('time');
+      time.dateTime = item.at.toISOString();
+      time.textContent = item.at.toTimeString().slice(0, 5);
+      const kind = document.createElement('b');
+      kind.className = item.kind;
+      kind.textContent = item.kind === 'ok' ? 'sent' : item.kind;
+      const body = document.createElement('p');
+      body.textContent = item.text;
+      li.append(time, kind, body);
+      frag.appendChild(li);
+    }
+    node.appendChild(frag);
+  }
+
+  function theme(name) {
+    if (!C.THEMES.includes(name)) return;
+    config.theme = name;
+    shell.dataset.theme = name;
+    for (const button of shell.querySelectorAll('[data-theme]')) {
+      if (button.classList.contains('swatch')) {
+        button.setAttribute('aria-pressed', String(button.dataset.theme === name));
+      }
+    }
+    saveConfig();
+  }
+
+  function cycleTheme() {
+    const at = C.THEMES.indexOf(config.theme);
+    theme(C.THEMES[(at + 1) % C.THEMES.length]);
+  }
+
+  function mode(value) {
+    if (!C.MODES.includes(value)) return;
+    config.mode = value;
+    for (const button of shell.querySelectorAll('[data-mode]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.mode === value));
+    }
+    summary();
+  }
+
+  function readForm() {
+    const numbers = {
+      repeat: field('repeat').value,
+      maxSends: field('maxSends').value,
+      minGap: field('minGap').value,
+      maxGap: field('maxGap').value,
+      typeMin: field('typeMin').value,
+      typeMax: field('typeMax').value,
+      breakEvery: field('breakEvery').value,
+      breakFor: field('breakFor').value,
+      startDelay: field('startDelay').value,
+    };
+    let messages = [];
+    try {
+      messages = C.parseMessages(field('messages').value);
+    } catch (_) {
+      messages = [];
+    }
+    const next = C.normalizeConfig({
+      ...config,
+      ...numbers,
+      messages: messages.length ? messages : config.messages,
+      mode: config.mode,
+      typing: field('typing').checked,
+      dryRun: field('dryRun').checked,
+      sound: field('sound').checked,
+    });
+    next.messages = messages;
+    return next;
+  }
+
+  function commitForm() {
+    const next = readForm();
+    if (!next.messages.length) {
+      next.messages = config.messages;
+    }
+    config = next;
+    saveConfig();
+    summary();
+    paint();
+  }
+
+  function summary() {
+    const text = field('messages').value;
+    field('chars').textContent = text.length + ' chars';
+    let count = 0;
+    try {
+      const messages = C.parseMessages(text);
+      count = C.buildQueue({ ...config, messages }).length;
+    } catch (_) {
+      count = 0;
+    }
+    field('queueCount').textContent = count + ' in queue';
+    field('total').textContent = String(count);
+    field('left').textContent = String(Math.max(0, count - sent));
+    field('gap').textContent = config.minGap + '–' + config.maxGap + 's';
+    refs.mini.textContent = sent + '/' + count;
+    preview();
+  }
+
+  function preview() {
+    const node = field('preview');
+    node.textContent = '';
+    let messages;
+    try {
+      messages = C.parseMessages(field('messages').value);
+    } catch (_) {
+      const p = document.createElement('p');
+      p.textContent = 'No messages yet.';
+      node.appendChild(p);
+      return;
+    }
+    for (const text of messages.slice(0, 3)) {
+      const p = document.createElement('p');
+      const n = document.createElement('b');
+      n.textContent = '01 ';
+      p.appendChild(n);
+      p.appendChild(document.createTextNode(text.length > 58 ? text.slice(0, 55) + '...' : text));
+      node.appendChild(p);
+    }
+  }
+
+  function paintButtons() {
+    const running = state === 'running' || state === 'waiting';
+    const paused = state === 'paused';
+    const stopped = state === 'idle' || state === 'done' || state === 'error';
+    refs.start.disabled = running || paused;
+    refs.pause.disabled = !running && !paused;
+    refs.stop.disabled = !running && !paused;
+    if (paused) {
+      refs.pause.innerHTML = icon('play') + ' Resume';
+    } else {
+      refs.pause.innerHTML = icon('pause') + ' Pause';
+    }
+    refs.start.innerHTML = stopped && sent ? icon('play') + ' Again' : icon('play') + ' Start';
+  }
+
+  const LABELS = {
+    idle: 'STANDBY',
+    waiting: 'STARTING',
+    running: 'RUNNING',
+    paused: 'PAUSED',
+    done: 'DONE',
+    stopped: 'STOPPED',
+    error: 'ERROR',
+  };
+
+  function paint() {
+    shell.dataset.minimized = String(config.minimized);
+    refs.dot.className = 'dot' + (state === 'running' || state === 'waiting' ? ' running' : state === 'paused' ? ' paused' : state === 'done' ? ' done' : state === 'error' ? ' error' : '');
+    refs.state.textContent = LABELS[state] || state.toUpperCase();
+    refs.dry.textContent = config.dryRun ? 'DRY RUN' : 'LIVE';
+    refs.dry.className = 'tag' + (config.dryRun ? '' : ' live');
+    refs.sent.textContent = String(sent);
+    refs.total.textContent = String(queue.length || countQueue());
+    refs.left.textContent = String(Math.max(0, (queue.length || countQueue()) - sent));
+    refs.progress.style.width = Math.min(100, queue.length ? (sent / queue.length) * 100 : 0) + '%';
+    refs.channel.textContent = channelDirect ? 'DM blocked' : channelLabel;
+    refs.channel.title = channelLabel;
+    refs.mini.textContent = sent + '/' + (queue.length || countQueue());
+    refs.eta.textContent = etaText();
+    refs.next.textContent = nextText();
+    paintButtons();
+  }
+
+  function countQueue() {
+    try {
+      return C.buildQueue({ ...config, messages: C.parseMessages(field('messages').value) }).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function etaText() {
+    if (state === 'done') return 'run complete';
+    if (state === 'stopped') return 'stopped';
+    if (state === 'paused') return 'paused';
+    if (state === 'running' || state === 'waiting') {
+      const left = Math.max(0, queue.length - sent);
+      return left ? '~' + C.formatDuration(C.estimateSeconds(config, left)) + ' left' : 'finishing';
+    }
+    return C.estimateSeconds(config, countQueue()) ? '~' + C.formatDuration(C.estimateSeconds(config, countQueue())) + ' planned' : 'ready when you are';
+  }
+
+  function nextText() {
+    if (state === 'paused') return 'paused';
+    if (state === 'waiting' && nextAt) return Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)) + 's';
+    if (state === 'running' && nextAt) return Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)) + 's';
+    return '—';
+  }
+
+  function tick() {
+    refs.next.textContent = nextText();
+    const clock = field('clock');
+    if (clock) clock.textContent = new Date().toTimeString().slice(0, 5);
+    if (state === 'running') refs.eta.textContent = etaText();
+  }
+
+  function fillForm() {
+    field('messages').value = config.messages.join('\n');
+    field('repeat').value = String(config.repeat);
+    field('maxSends').value = String(config.maxSends);
+    field('minGap').value = String(config.minGap);
+    field('maxGap').value = String(config.maxGap);
+    field('typeMin').value = String(config.typeMin);
+    field('typeMax').value = String(config.typeMax);
+    field('breakEvery').value = String(config.breakEvery);
+    field('breakFor').value = String(config.breakFor);
+    field('startDelay').value = String(config.startDelay);
+    field('typing').checked = config.typing;
+    field('dryRun').checked = config.dryRun;
+    field('sound').checked = config.sound;
+    theme(config.theme);
+    mode(config.mode);
+    summary();
+  }
+
+  function setState(next) {
+    state = next;
+    paint();
+  }
+
+  function stop(reason) {
+    if (state === 'idle' || state === 'done' || state === 'stopped') return;
+    token += 1;
+    nextAt = 0;
+    setState(reason ? 'stopped' : 'done');
+    if (reason) logEntry('warn', reason);
+    else logEntry('ok', 'Run complete. ' + sent + ' sent, ' + failed + ' failed.');
+    beep();
+  }
+
+  function start() {
+    if (state === 'running' || state === 'paused' || state === 'waiting') return;
+    if (!options) return;
+    const candidate = readForm();
+    if (!candidate.messages.length) {
+      setNotice('Add at least one message.', 'bad');
+      return;
+    }
+    config = candidate;
+    saveConfig();
+    summary();
+    setNotice('');
+    if (channelDirect) {
+      setNotice('Direct messages are blocked. Open a server channel.', 'bad');
+      return;
+    }
+    if (!options.hasComposer()) {
+      setNotice('No Discord message box found. Open a channel and try again.', 'bad');
+      return;
+    }
+    try {
+      queue = C.buildQueue(config);
+    } catch (error) {
+      setNotice(error.message, 'bad');
+      return;
+    }
+    if (!queue.length) {
+      setNotice('Add at least one message.', 'bad');
+      return;
+    }
+    sent = 0;
+    failed = 0;
+    index = 0;
+    token += 1;
+    nextAt = 0;
+    setState('waiting');
+    logEntry('info', 'Run started. ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
+    run(token);
+  }
+
+  async function wait(ms, id) {
+    const end = Date.now() + ms;
+    nextAt = end;
+    while (Date.now() < end) {
+      if (id !== token) return false;
+      if (state === 'paused') {
+        await sleep(150);
+        nextAt += 150;
+        continue;
+      }
+      if (state === 'stopped' || state === 'done' || state === 'error') return false;
+      await sleep(Math.min(200, Math.max(20, end - Date.now())));
+    }
+    nextAt = 0;
+    return id === token;
+  }
+
+  async function run(id) {
+    try {
+      if (config.startDelay) {
+        const ok = await wait(config.startDelay * 1000, id);
+        if (!ok) return;
+      }
+      if (id !== token) return;
+      setState('running');
+      while (id === token && index < queue.length && sent < config.maxSends) {
+        if (index > 0) {
+          const ok = await wait(C.nextGap(config, index), id);
+          if (!ok) return;
+        }
+        while (state === 'paused' && id === token) await sleep(150);
+        if (id !== token || state !== 'running') return;
+        const item = queue[index];
+        const text = C.renderTemplate(item.text, {
+          index,
+          total: queue.length,
+          cycle: item.cycle,
+        });
+        if (!C.normalizeText(text)) {
+          failed += 1;
+          logEntry('err', 'Empty message skipped.');
+          index += 1;
+          paint();
+          continue;
+        }
+        refs.eta.textContent = 'sending...';
+        let result;
+        try {
+          result = await options.send(text, config);
+        } catch (error) {
+          result = { ok: false, error: error.message || 'Send failed.' };
+        }
+        if (id !== token) return;
+        if (result && result.ok) {
+          index += 1;
+          sent += 1;
+          logEntry('ok', (result.dry ? '[dry] ' : '') + text);
+        } else {
+          failed += 1;
+          logEntry('err', (result && result.error) || 'Send failed.');
+          if (failed >= 3) {
+            stop('Stopped after 3 failed sends.');
+            return;
+          }
+        }
+        paint();
+      }
+      if (id === token) {
+        if (index >= queue.length) stop();
+        else if (sent >= config.maxSends) stop('Run limit reached.');
+        else stop();
+      }
+    } catch (error) {
+      logEntry('err', error.message || 'Run stopped.');
+      token += 1;
+      setState('error');
+      setNotice(error.message || 'Run stopped.', 'bad');
+      beep();
+    }
+  }
+
+  function pause() {
+    if (state === 'running' || state === 'waiting') {
+      setState('paused');
+      logEntry('info', 'Paused.');
+    } else if (state === 'paused') {
+      setState('running');
+      logEntry('info', 'Resumed.');
+    }
+  }
+
+  function beep() {
+    if (!config.sound) return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.frequency.value = 660;
+      gain.gain.value = 0.04;
+      osc.connect(gain).connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.09);
+    } catch (_) {
+      /* Sound is optional. */
+    }
+  }
+
+  function exportConfig() {
+    const payload = JSON.stringify({ app: 'discord-spammer', version: VERSION, config }, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'discord-spammer-config.json';
+    shell.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    logEntry('info', 'Config exported.');
+  }
+
+  async function importConfig(file) {
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      const raw = data && data.config ? data.config : data;
+      if (!raw || !Array.isArray(raw.messages) || !raw.messages.length) throw new Error('The file has no messages.');
+      const next = C.normalizeConfig(raw);
+      config = next;
+      saveConfig();
+      fillForm();
+      logEntry('info', 'Config imported from ' + file.name + '.');
+    } catch (error) {
+      setNotice('Import failed: ' + error.message, 'bad');
+    }
+  }
+
+  async function copyLog() {
+    const text = log.map((item) => item.at.toTimeString().slice(0, 8) + ' ' + item.kind + ' ' + item.text).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      logEntry('info', 'Log copied.');
+    } catch (_) {
+      setNotice('Copy failed. Select the log text instead.', 'bad');
+    }
+  }
+
+  function insertToken(value) {
+    const area = field('messages');
+    const start = area.selectionStart || area.value.length;
+    const end = area.selectionEnd == null ? start : area.selectionEnd;
+    area.setRangeText(value, start, end, 'end');
+    area.focus();
+    commitForm();
+  }
+
+  function openTab(name) {
+    for (const tab of shell.querySelectorAll('[data-tab]')) {
+      tab.setAttribute('aria-selected', String(tab.dataset.tab === name));
+    }
+    for (const pane of shell.querySelectorAll('[data-pane]')) {
+      pane.hidden = pane.dataset.pane !== name;
+    }
+  }
+
+  function bind() {
+    refs.start.addEventListener('click', start);
+    refs.pause.addEventListener('click', pause);
+    refs.stop.addEventListener('click', () => stop('Stopped by you.'));
+    for (const button of shell.querySelectorAll('[data-mode]')) {
+      button.addEventListener('click', () => mode(button.dataset.mode));
+    }
+    for (const button of shell.querySelectorAll('[data-token]')) {
+      button.addEventListener('click', () => insertToken(button.dataset.token));
+    }
+    for (const button of shell.querySelectorAll('.swatch')) {
+      button.addEventListener('click', () => theme(button.dataset.theme));
+    }
+    for (const button of shell.querySelectorAll('[data-tab]')) {
+      button.addEventListener('click', () => openTab(button.dataset.tab));
+    }
+    for (const button of shell.querySelectorAll('[data-act="theme"]')) {
+      button.addEventListener('click', cycleTheme);
+    }
+    shell.querySelector('[data-act="minimize"]').addEventListener('click', toggleMinimize);
+    shell.querySelector('[data-act="export"]').addEventListener('click', exportConfig);
+    shell.querySelector('[data-act="import"]').addEventListener('click', () => field('file').click());
+    shell.querySelector('[data-act="copy"]').addEventListener('click', copyLog);
+    shell.querySelector('[data-act="clear"]').addEventListener('click', () => {
+      log = [];
+      paintLog();
+    });
+    field('file').addEventListener('change', (event) => importConfig(event.target.files[0]));
+    for (const input of shell.querySelectorAll('input, textarea')) {
+      input.addEventListener('input', commitForm);
+      input.addEventListener('change', commitForm);
+      if (input.type === 'number') input.addEventListener('blur', () => {
+        input.value = String(readForm()[input.id]);
+        commitForm();
+      });
+    }
+    shell.querySelector('[data-drag]').addEventListener('pointerdown', startDrag);
+    window.addEventListener('pointermove', onDrag);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('resize', clampHost);
+    document.addEventListener('keydown', (event) => {
+      if (event.altKey && event.shiftKey && event.code === 'KeyS') {
+        event.preventDefault();
+        toggleMinimize();
+      }
+      if (event.altKey && event.shiftKey && event.code === 'KeyX') {
+        event.preventDefault();
+        stop('Stopped by keyboard.');
+      }
+    });
+  }
+
+  function startDrag(event) {
+    if (event.button !== 0 || event.target.closest('button')) return;
+    const rect = host.getBoundingClientRect();
+    drag = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top, moved: false };
+    event.preventDefault();
+  }
+
+  function onDrag(event) {
+    if (!drag) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    if (!drag.moved) return;
+    host.style.left = Math.max(4, Math.min(window.innerWidth - host.offsetWidth - 4, drag.left + dx)) + 'px';
+    host.style.top = Math.max(4, Math.min(window.innerHeight - 44, drag.top + dy)) + 'px';
+    host.style.right = 'auto';
+    host.style.bottom = 'auto';
+  }
+
+  function endDrag() {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    if (moved) savePos();
+  }
+
+  function clampHost() {
+    const rect = host.getBoundingClientRect();
+    if (rect.right > window.innerWidth) host.style.left = Math.max(4, window.innerWidth - rect.width - 4) + 'px';
+    if (rect.bottom > window.innerHeight) host.style.top = Math.max(4, window.innerHeight - Math.min(rect.height, window.innerHeight - 4) - 4) + 'px';
+    if (rect.left < 0) host.style.left = '4px';
+    if (rect.top < 0) host.style.top = '4px';
+  }
+
+  function toggleMinimize() {
+    config.minimized = !config.minimized;
+    paint();
+    saveConfig();
+  }
+
+  function setChannel(label, direct) {
+    const nextLabel = label || 'no channel';
+    if (channelLabel !== 'no channel' && nextLabel !== channelLabel && (state === 'running' || state === 'waiting' || state === 'paused')) {
+      stop('Channel changed. Run stopped.');
+    }
+    channelLabel = nextLabel;
+    channelDirect = Boolean(direct);
+    if (channelDirect) setNotice('Direct messages are blocked. Open a server channel.', 'bad');
+    else if (!refs.notice.hidden && refs.notice.textContent.indexOf('Direct messages') === 0) setNotice('');
+    paint();
+  }
+
+  function mount(opts) {
+    if (host) return;
+    options = opts;
+    config = loadConfig();
+    host = document.createElement('div');
+    host.id = 'discord-spammer-host';
+    host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483000;';
+    host.attachShadow({ mode: 'open' });
+    host.shadowRoot.innerHTML = markup();
+    shell = host.shadowRoot.querySelector('.shell');
+    refs = {
+      start: $('[data-act="start"]'),
+      pause: $('[data-act="pause"]'),
+      stop: $('[data-act="stop"]'),
+      notice: $('#notice'),
+      dot: $('#dot'),
+      state: $('#state'),
+      dry: $('#dry'),
+      channel: $('#channel'),
+      sent: $('#sent'),
+      total: $('#total'),
+      eta: $('#eta'),
+      next: $('#next'),
+      progress: $('#progress'),
+      left: $('#left'),
+      mini: $('#mini'),
+      log: $('#log'),
+    };
+    document.documentElement.appendChild(host);
+    const pos = loadPos();
+    if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
+      host.style.left = pos.left + 'px';
+      host.style.top = pos.top + 'px';
+      host.style.right = 'auto';
+      host.style.bottom = 'auto';
+      clampHost();
+    }
+    fillForm();
+    paint();
+    bind();
+    logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
+    setInterval(tick, 250);
+    clampHost();
+  }
+
+  return {
+    mount,
+    setChannel,
+    toggleMinimize,
+    stop: () => stop('Stopped by keyboard.'),
+    open: () => {
+      config.minimized = false;
+      paint();
+      saveConfig();
+    },
+  };
+})();

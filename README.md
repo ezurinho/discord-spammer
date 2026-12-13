@@ -1,0 +1,99 @@
+# Discord Spammer
+
+A Tampermonkey panel for Discord Web. It queues chat messages in the channel that is open behind the panel, waits a human gap, and writes a log of the run.
+
+Dry run is on by default. The script fills the message box, waits, and clears it. It does not send until you turn dry run off.
+
+![Discord Spammer panel over a mock Discord page](docs/panel.png)
+
+## Features
+
+- Queue up to 50 lines and repeat them up to 50 times, with a hard cap of 200 sends per run.
+- Three orders: in order, shuffle each pass, or pick at random.
+- Random gap between 3 seconds and 1 hour. Default is 10 to 18 seconds.
+- Typing pause from 120 ms to 5 seconds before Enter, and an optional start delay.
+- Long break after a set number of messages. The default is 45 seconds after every 8.
+- Templates: `{n}`, `{total}`, `{time}`, `{date}`, `{random}`, `{pick:red|blue}`.
+- Dry run, live mode, and an end sound.
+- Progress, next-send countdown, time left, and sent/failed counts.
+- Draggable panel, compact mode, and three themes: paper, night, mint.
+- Config export and import as JSON. Copy the log as text.
+- Shortcut `Alt+Shift+S` to show or hide the panel. `Alt+Shift+X` stops a run.
+- No network calls, no bot token, and no separate app. The script only touches the page DOM.
+
+## Install
+
+1. Install [Tampermonkey](https://www.tampermonkey.net/) in Chrome, Edge, Firefox, or another browser that supports userscripts.
+2. Open the [raw userscript](https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js). Tampermonkey opens the install page.
+3. Open `https://discord.com/channels/...` in the same browser.
+4. The panel sits at the bottom right. Press `Alt+Shift+S` if it is hidden.
+
+The script runs on `discord.com`, `ptb.discord.com`, and `canary.discord.com`. It does not run in the Discord desktop app.
+
+## Quick start
+
+1. Open a server channel. The panel shows the channel name in its top card.
+2. Write one message per line in **Compose**.
+3. Keep **Dry run** on. Press **Start**. The box fills and clears; the log says `[dry]`.
+4. Open **Timing** and set the gap, typing pause, and break.
+5. Turn dry run off only in a server where you have permission and people expect the messages.
+
+## Safety rails
+
+The tool is built to stop common accidents:
+
+- Dry run is the default.
+- Direct messages are blocked. The panel reads the URL and refuses `/channels/@me/...`.
+- `@everyone` and `@here` become `@ everyone` and `@ here` before the queue is built. The panel does not ping a whole server.
+- The gap cannot go below 3 seconds. The hard cap is 200 sends per run.
+- The run stops after 3 failed sends, after a channel change, or when the queue is done.
+- The message box must be empty at the start. The script will not mix its text with your draft.
+
+## Limits
+
+- Discord changes its DOM. This script uses the message box and the Send button, not the API. A Discord update can break it.
+- Slowmode, missing permission, or a server-side block can stop a send. The log shows the error, and three errors stop the run.
+- The script cannot tell whether a message is welcome. You must do that.
+- Sending automated messages as a user can break Discord's rules. [Discord bans self-bots](https://support.discord.com/hc/en-us/articles/115002192352-Rate-Limits-and-How-to-Avoid-Them) and [bulk messages](https://discord.com/guidelines). Use a test server that you own. Do not use this to harass people, raid a server, or send ads.
+
+This project is not affiliated with Discord or Tampermonkey.
+
+## How it compares
+
+I checked the public options on 13 December 2026. Most are selfbots: they ask for a user token and run outside the browser. That is a different risk and a different setup.
+
+| Tool | Form | Targets | Modes | Dry run | Panel | Token |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Vencord AutoMessageSender](https://github.com/Ar7340/Discord-Auto-Messages-Vencord) | Vencord plugin | Up to 10 channels | Sequence, random interval | No | Yes, in Discord | No |
+| [kyan Spammer](https://github.com/kyan0045/Spammer) | Node selfbot | Many channels | Random list, delete after send | No | Terminal | Yes |
+| [fanesz Discord-Spam-Bot](https://github.com/fanesz/Discord-Spam-Bot) | Node selfbot | Many channels | Repeat, undo | No | Terminal | Yes |
+| [T-D Message Spammer](https://github.com/T-D-Organization/Discord-Message-Spammer) | Python | One channel | Single, list, sequential | No | Terminal | Yes |
+| [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
+| **Discord Spammer** | **Userscript** | **Open channel** | **Order, shuffle, random** | **Yes** | **Yes, shadow DOM** | **No** |
+
+What this adds: a browser-only install, a panel that does not fight Discord CSS, dry run, templates, a real queue, planned breaks, and hard stops. What it gives up: multiple channels at once and message deletion. Both are common in selfbots and both make the tool easier to use for a raid. This one stays on the channel you have open.
+
+## Development
+
+```sh
+npm run build   # build discord-spammer.user.js from src/
+npm test        # 13 tests, no dependencies
+npm run check   # build check, syntax check, tests
+```
+
+`preview.html` is a mock Discord page. Open it with `?preview=1`, or use the file URL, to see the panel without Discord. The screenshot above comes from that page.
+
+Files:
+
+- `src/core.js`: config, queue, templates, limits. Has no DOM code.
+- `src/ui.js`: shadow DOM panel, controls, run loop.
+- `src/boot.js`: Discord selectors, send path, channel watch.
+- `tools/build.js`: joins the files and writes the userscript.
+- `tests/core.test.js`: limits, order, template, and metadata tests.
+- `docs/VERIFY.md`: manual checks for a real browser.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+Made by [ezurinho](https://github.com/ezurinho).

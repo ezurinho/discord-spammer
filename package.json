@@ -1,0 +1,13 @@
+{
+  "name": "discord-spammer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A Tampermonkey panel that queues chat messages in the open Discord channel.",
+  "license": "MIT",
+  "author": "ezurinho",
+  "scripts": {
+    "build": "node tools/build.js",
+    "test": "node --test tests/*.test.js",
+    "check": "node tools/build.js --check && node --check discord-spammer.user.js && node --test tests/*.test.js"
+  }
+}

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Discord Spammer preview</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      overflow: hidden;
+      background: #111214;
+      color: #e6e8ea;
+      font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+    }
+    .app { display: grid; grid-template-columns: 72px 238px 1fr; height: 100%; }
+    .rail {
+      background: #0d0f11;
+      border-right: 1px solid #202327;
+      display: flex; flex-direction: column; align-items: center; gap: 13px; padding: 13px 0;
+    }
+    .server {
+      width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center;
+      background: #23272c; color: #c8cdd2; font-weight: 800; font-size: 13px; letter-spacing: .02em;
+    }
+    .server.on { background: #2f6b4f; color: #f2fff7; border-radius: 12px; }
+    .server.add { color: #63d69b; font-size: 22px; font-weight: 400; }
+    .side { background: #191b1f; border-right: 1px solid #202327; padding: 15px 10px; }
+    .side-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 2px 7px 13px; border-bottom: 1px solid #262a2f; margin-bottom: 13px;
+      font-weight: 700; font-size: 14px;
+    }
+    .side-head span:last-child { color: #7c838b; font-size: 18px; }
+    .label { color: #7d858e; font-size: 10px; letter-spacing: .09em; font-weight: 700; margin: 15px 8px 5px; }
+    .chan {
+      display: flex; align-items: center; gap: 7px; border-radius: 5px; padding: 6px 8px;
+      color: #8e959d; font-size: 14px;
+    }
+    .chan.on { background: #2a2e34; color: #f0f2f4; }
+    .chan b { color: #656d76; font-weight: 400; font-size: 18px; line-height: 1; }
+    .chan .count { margin-left: auto; font-size: 10px; color: #9ba3ab; }
+    .me {
+      position: absolute; left: 10px; bottom: 10px; width: 210px; background: #111316;
+      border: 1px solid #262a2f; border-radius: 7px; padding: 8px; display: flex; gap: 8px; align-items: center;
+    }
+    .ava { width: 30px; height: 30px; border-radius: 50%; background: #2f6b4f; color: #effff5; display: grid; place-items: center; font-weight: 800; font-size: 12px; }
+    .me b { display: block; font-size: 12px; }
+    .me small { display: block; color: #7f878f; font-size: 10px; }
+    .main { display: flex; flex-direction: column; min-width: 0; background: #313338; }
+    .top {
+      height: 50px; flex: 0 0 50px; border-bottom: 1px solid #262a2e;
+      display: flex; align-items: center; gap: 10px; padding: 0 17px;
+    }
+    .top .hash { color: #8b929a; font-size: 23px; font-weight: 400; }
+    .top h1 { margin: 0; font-size: 15px; font-weight: 700; }
+    .top .tag { font-size: 10px; background: #41464d; color: #c9ced4; border-radius: 3px; padding: 1px 5px; }
+    .top .right { margin-left: auto; color: #8b929a; letter-spacing: 7px; font-size: 18px; }
+    .chat { flex: 1; overflow: hidden; padding: 24px 18px 0; position: relative; }
+    .welcome { border-bottom: 1px solid #3d4148; padding-bottom: 17px; margin-bottom: 20px; }
+    .welcome .big { width: 58px; height: 58px; border-radius: 50%; background: #2f6b4f; display: grid; place-items: center; color: #f0fff7; font-weight: 800; font-size: 20px; }
+    .welcome h2 { font-size: 28px; margin: 13px 0 4px; letter-spacing: -.02em; }
+    .welcome p { margin: 0; color: #a8afb7; font-size: 14px; }
+    .msg { display: grid; grid-template-columns: 38px 1fr; gap: 10px; margin-bottom: 17px; }
+    .msg .ava { width: 38px; height: 38px; border-radius: 50%; }
+    .msg .who { font-size: 13px; font-weight: 700; }
+    .msg .who time { color: #7e858d; font-size: 10px; font-weight: 400; margin-left: 6px; }
+    .msg p { margin: 2px 0 0; color: #d7dade; font-size: 14px; }
+    .msg .code { background: #2b2d31; border: 1px solid #3c4047; border-radius: 5px; padding: 7px 9px; margin-top: 5px; font: 12px ui-monospace, monospace; color: #b8c0c8; width: fit-content; }
+    .composer { margin: 0 16px 16px; background: #383a40; border-radius: 8px; padding: 10px 12px; display: flex; align-items: flex-end; gap: 9px; }
+    .plus { width: 22px; height: 22px; border-radius: 50%; background: #b5bac1; color: #383a40; display: grid; place-items: center; font-weight: 800; font-size: 17px; flex: 0 0 22px; }
+    .box { flex: 1; color: #dbdee1; min-height: 20px; outline: none; font-size: 14px; }
+    .box:empty::before { content: "Message #general"; color: #8d949c; }
+    .send { background: #2f6b4f; color: #f0fff7; border: 0; border-radius: 4px; height: 26px; padding: 0 9px; font-weight: 700; font-size: 11px; }
+    .preview-tag {
+      position: absolute; left: 328px; top: 61px; z-index: 2; border: 1px solid #495057;
+      color: #aab1b8; background: #25282c; border-radius: 4px; padding: 4px 7px;
+      font: 700 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .11em; pointer-events: none;
+    }
+    .bg-note {
+      position: absolute; right: 24px; bottom: 20px; z-index: 0; color: #5e666e;
+      font: 11px ui-monospace, monospace;
+    }
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 64px 1fr; }
+      .side { display: none; }
+      .me { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="rail" aria-hidden="true">
+      <div class="server on">EZ</div>
+      <div class="server">TS</div>
+      <div class="server">AR</div>
+      <div class="server add">+</div>
+    </aside>
+    <aside class="side" aria-hidden="true">
+      <div class="side-head"><span>ezur's corner</span><span>⌄</span></div>
+      <div class="label">TEXT CHANNELS</div>
+      <div class="chan on"><b>#</b> general <span class="count">12</span></div>
+      <div class="chan"><b>#</b> scripts</div>
+      <div class="chan"><b>#</b> off-topic</div>
+      <div class="label">VOICE</div>
+      <div class="chan"><b>◖</b> lounge</div>
+      <div class="me"><div class="ava">EZ</div><div><b>ezur</b><small>online</small></div></div>
+    </aside>
+    <main class="main">
+      <header class="top"><span class="hash">#</span><h1>general</h1><span class="tag">TEXT</span><span class="right">⌕ ⋯</span></header>
+      <div class="preview-tag">PREVIEW · MOCK DISCORD</div>
+      <section class="chat">
+        <div class="welcome">
+          <div class="big">#</div>
+          <h2>Welcome to #general</h2>
+          <p>This is the start of the channel. The panel is a userscript. No real messages leave this page.</p>
+        </div>
+        <article class="msg"><div class="ava" style="background:#805a3d">M</div><div><div class="who">mira <time>today at 03:12</time></div><p>who keeps posting the same line</p></div></article>
+        <article class="msg"><div class="ava" style="background:#4b5d80">K</div><div><div class="who">kaito <time>today at 03:13</time></div><p>the queue says it is a dry run, relax</p><div class="code">30 queued · 10–18s gap · 1 break</div></div></article>
+        <article class="msg"><div class="ava" style="background:#6d4d78">R</div><div><div class="who">rin <time>today at 03:13</time></div><p>ok the panel does look clean though</p></div></article>
+      </section>
+      <form class="composer" onsubmit="return false">
+        <span class="plus">+</span>
+        <div class="box" id="composer" role="textbox" contenteditable="true" data-slate-editor="true" aria-label="Message #general" aria-multiline="true"></div>
+        <button class="send" type="submit" aria-label="Send Message">Send</button>
+      </form>
+      <div class="bg-note">mock page for the repo screenshot</div>
+    </main>
+  </div>
+  <script>
+    (function () {
+      const form = document.querySelector('.composer');
+      const box = document.querySelector('#composer');
+      function sendMock() {
+        const text = box.textContent.trim();
+        if (!text) return;
+        box.textContent = '';
+        const msg = document.createElement('article');
+        msg.className = 'msg';
+        msg.innerHTML = '<div class="ava" style="background:#2f6b4f">E</div><div><div class="who">ezur <time>now</time></div><p></p></div>';
+        msg.querySelector('p').textContent = text;
+        document.querySelector('.chat').appendChild(msg);
+        msg.scrollIntoView({ block: 'nearest' });
+      }
+      form.addEventListener('submit', function (event) { event.preventDefault(); sendMock(); });
+      form.querySelector('.send').addEventListener('click', function (event) { event.preventDefault(); sendMock(); });
+      box.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); sendMock(); }
+      });
+    })();
+  </script>
+  <script src="discord-spammer.user.js?preview=1"></script>
+</body>
+</html>
