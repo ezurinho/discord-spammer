@@ -6,10 +6,10 @@
 - Save both in this browser under `ds.api.v1`, with **Show** and **Clear saved**.
 - Keep the token in the `Authorization` header only. It is never in the URL, the log, the panel text or the repo.
 - Add **Check channel**: `GET /channels/{id}` shows the name and blocks direct messages.
-- Add a red start gate for a missing token or a bad Channel ID.
+- Add a red start gate for a missing token or a bad Channel ID. A live run checks an unchecked channel type before the first send, so a DM channel ID cannot receive a message.
 - Wait for `retry_after` on a `429` without counting it as a failure. Name `401` as token expired and `403` as no permission.
-- Log each try with channel, time, result and message.
-- Add 8 API tests: header request, 429 wait, dry-run no call, start gate, 401/403, channel name and bad ID. 46 tests pass.
+- Log each try with channel, time, result and message. A 401 or 403 is also shown in the panel notice.
+- Add 8 API tests: header request, 429 wait, dry-run no call, start gate, live channel check, 401/403, channel name and bad ID. 47 tests pass.
 - Update README, VERIFY, the Chromium check and the CHECK report.
 
 ## 1.1.3 — 2026-12-13

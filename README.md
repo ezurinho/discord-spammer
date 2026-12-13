@@ -75,7 +75,7 @@ The panel stores the token in this browser's `localStorage`. A script on the Dis
 
 - Dry run is the default, and it makes no API call.
 - Start needs a valid Channel ID and a token. The panel shows a red warning and does not run without them.
-- Direct messages are blocked. The panel reads the channel type from the API and refuses type 1 and 3.
+- Direct messages are blocked. A live run reads an unchecked channel type first and refuses type 1 and 3. The open page can be a DM; only the target channel ID matters.
 - `@everyone` and `@here` become `@ everyone` and `@ here` before the queue is built.
 - The gap cannot go below 3 seconds. The hard cap is 200 sends per run.
 - The run stops after 3 failed sends. A `429` wait does not count as a failure.
@@ -110,7 +110,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 46 tests, no dependencies
+npm test        # 47 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel check (needs Playwright)
 ```
@@ -126,7 +126,7 @@ Files:
 - `src/boot.js`: Discord host check, panel mount, API send path.
 - `tools/build.js`: joins the files and writes the userscript.
 - `tests/core.test.js`: limits, order, template, runway, hold and metadata tests.
-- `tests/api.test.js`: header request, 429 wait, dry-run no call, start gate, 401/403 and channel name.
+- `tests/api.test.js`: header request, 429 wait, dry-run no call, start gate, live channel check, 401/403 and channel name.
 - `tests/doctor.test.js`: saved-data doctor, release comparison, error cause and cadence.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.

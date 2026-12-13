@@ -150,6 +150,14 @@
     };
   }
 
+  // A live run must know the channel type. A checked channel is reused; an
+  // unchecked one is read once before the first send.
+  async function verifyChannel(options) {
+    const opts = options || {};
+    if (opts.channel && opts.channel.ok === true) return opts.channel;
+    return channelInfo(opts);
+  }
+
   function startCheck(options) {
     const opts = options || {};
     if (!channelId(opts.channelId)) {
@@ -184,6 +192,7 @@
     retryDelayMs,
     send,
     channelInfo,
+    verifyChannel,
     startCheck,
     target,
   };

@@ -69,6 +69,7 @@ test('start is blocked without a token or a channel ID', () => {
   assert.match(direct.message, /Direct messages/);
 
   assert.equal(api.startCheck({ channelId: CHANNEL, token: TOKEN }).ok, true);
+  assert.equal(api.startCheck({ channelId: CHANNEL, token: TOKEN, channel: { direct: true } }).ok, false);
 });
 
 test('401 and 403 name the cause and never echo the token', () => {
@@ -106,6 +107,30 @@ test('channel info reads the name and flags a direct message', async () => {
   });
   assert.equal(dm.ok, true);
   assert.equal(dm.direct, true);
+});
+
+test('a live run checks an unchecked channel and reuses a checked one', async () => {
+  let calls = 0;
+  const cached = await api.verifyChannel({
+    channel: { ok: true, name: 'general', direct: false },
+    fetchImpl: async () => {
+      calls += 1;
+      throw new Error('should not fetch a checked channel');
+    },
+  });
+  assert.equal(cached.name, 'general');
+  assert.equal(calls, 0);
+
+  const dm = await api.verifyChannel({
+    channelId: CHANNEL,
+    token: TOKEN,
+    fetchImpl: async () => {
+      calls += 1;
+      return { status: 200, json: async () => ({ name: 'friend', type: 1 }) };
+    },
+  });
+  assert.equal(dm.direct, true);
+  assert.equal(calls, 1);
 });
 
 test('a bad channel ID is rejected before any call', async () => {

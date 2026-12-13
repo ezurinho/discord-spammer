@@ -30,7 +30,7 @@ Pass: the log shows `channel … · dry run · message` for each line. The Netwo
 1. Press **Check channel**.
 2. Read the line under the fields.
 
-Pass: it shows `#name · channel ready`. If it shows `Token expired or invalid` or `No permission in that channel`, stop and fix the token or the permission. A direct message channel shows `Direct messages are blocked`.
+Pass: it shows `#name · channel ready`. If it shows `Token expired or invalid` or `No permission in that channel`, stop and fix the token or the permission. A direct message channel shows `Direct messages are blocked`. A live start with an unchecked DM channel ID also shows that message and does not send.
 
 ## 5. Live send
 
@@ -41,7 +41,7 @@ Use a private test channel.
 3. Press **Start**.
 4. Read the log and the channel.
 
-Pass: one message appears in the target channel even when another channel is open in the window. The log shows the channel, the time and `sent`. The token is not in the log.
+Pass: one message appears in the target channel even when another channel or a DM is open in the window. The log shows the channel, the time and `sent`. The token is not in the log. When the channel was not checked, one GET reads its type before the first send.
 
 ## 6. 401 and 403
 
@@ -84,7 +84,7 @@ Pass: focus moves between Compose, Timing, Log and Check. The charts show real n
 npm run check
 ```
 
-Pass: the build is current, the userscript parses, and all 46 tests pass. The Chromium check covers the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, the hidden hold, PACE and CHECK:
+Pass: the build is current, the userscript parses, and all 47 tests pass. The Chromium check covers the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, the hidden hold, PACE and CHECK:
 
 ```sh
 npm run test:browser

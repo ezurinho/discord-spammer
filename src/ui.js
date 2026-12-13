@@ -839,7 +839,7 @@ const DS_UI = (function () {
               </div>
               <label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
               <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Wait like a person before Enter.</small></span></label>
-              <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Fill the message box. Do not send.</small></span></label>
+              <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
               <label class="switch"><input id="holdHidden" type="checkbox"><i></i><span><b>Hold when tab hidden</b><small>Pause at the next safe point. Resume by hand.</small></span></label>
               <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
               <div class="theme-row">
@@ -869,12 +869,12 @@ const DS_UI = (function () {
               <p class="doctor-summary" id="doctorSummary" aria-live="polite">Press Run check.</p>
               <p class="doctor-next" id="doctorNext"></p>
               <ul class="doctor-list" id="doctorList"></ul>
-              <p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages and stores no account.</p>
+              <p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages and never shows the token.</p>
             </section>
           </div>
           <footer>
             <b>made by ezur</b>
-            <span>no tokens</span>
+            <span>token stays here</span>
             <span>Alt+Shift+S</span>
             <span id="clock">--:--</span>
           </footer>
@@ -1085,9 +1085,7 @@ const DS_UI = (function () {
     refs.left.textContent = String(Math.max(0, total - sent));
     refs.progress.style.width = percent + '%';
     refs.progressTrack.setAttribute('aria-valuenow', String(percent));
-    refs.channel.textContent = channelDirect
-      ? 'DM blocked'
-      : (apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel);
+    refs.channel.textContent = apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel;
     refs.channel.title = channelLabel;
     refs.mini.textContent = sent + '/' + (queue.length || countQueue());
     refs.eta.textContent = etaText();
@@ -1172,7 +1170,7 @@ const DS_UI = (function () {
     beep();
   }
 
-  function start() {
+  async function start() {
     if (state === 'running' || state === 'paused' || state === 'waiting') return;
     if (!options) return;
     const candidate = readForm();
@@ -1184,10 +1182,6 @@ const DS_UI = (function () {
     saveConfig();
     summary();
     setNotice('');
-    if (channelDirect) {
-      setNotice('Direct messages are blocked. Open a server channel.', 'bad');
-      return;
-    }
     readApiFields();
     const gate = API.startCheck({
       channelId: apiState.channelId,
@@ -1201,6 +1195,27 @@ const DS_UI = (function () {
       return;
     }
     saveApi();
+    if (!config.dryRun) {
+      const info = await API.verifyChannel({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        channel: apiChannel,
+      });
+      if (!info.ok) {
+        setNotice(info.error, 'bad');
+        refs.apiName.textContent = info.error;
+        refs.apiName.className = 'api-name bad';
+        return;
+      }
+      apiChannel = info;
+      paintApi();
+      if (info.direct) {
+        setNotice('Direct messages are blocked.', 'bad');
+        refs.apiName.textContent = 'Direct messages are blocked.';
+        refs.apiName.className = 'api-name bad';
+        return;
+      }
+    }
     runViaApi = true;
     runKey = 'api:' + API.channelId(apiState.channelId);
     try {
@@ -1285,6 +1300,7 @@ const DS_UI = (function () {
           index += 1;
           sent += 1;
           recordSend();
+          setNotice('');
           logEntry('ok', apiTarget() + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
         } else if (result && result.rateLimited) {
           const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
@@ -1304,6 +1320,7 @@ const DS_UI = (function () {
               : 'other';
           const errorText = (result && result.error) || 'Send failed.';
           rememberError(errorText);
+          setNotice(errorText, 'bad');
           logEntry('err', apiTarget() + ' · ' + label + ' · ' + errorText);
           if (failed >= 3) {
             stop('Stopped after 3 failed sends.');
@@ -1567,8 +1584,6 @@ const DS_UI = (function () {
     channelLabel = nextLabel;
     channelKey = nextKey;
     channelDirect = Boolean(direct);
-    if (channelDirect) setNotice('Direct messages are blocked. Open a server channel.', 'bad');
-    else if (!refs.notice.hidden && refs.notice.textContent.indexOf('Direct messages') === 0) setNotice('');
     paint();
   }
 
