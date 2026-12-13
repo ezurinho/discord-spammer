@@ -104,6 +104,13 @@ const assert = require('node:assert/strict');
   assert.ok((await text('#doctorSummary')).includes('checked'));
   assert.ok((await text('#doctorNext')).length > 0);
 
+  await page.reload({ waitUntil: 'load' });
+  await page.waitForSelector('#discord-spammer-host');
+  await page.waitForTimeout(200);
+  assert.equal(await host.locator('#apiChannel').inputValue(), '123456789012345678');
+  assert.equal(await host.locator('#apiToken').inputValue(), 'test-token-not-real');
+  assert.equal(await host.locator('#apiToken').getAttribute('type'), 'password');
+
   await host.locator('#tab-compose').click();
   await host.locator('[data-act="clearApi"]').click();
   assert.equal(await host.locator('#apiChannel').inputValue(), '');
