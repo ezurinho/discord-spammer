@@ -19,6 +19,15 @@ test('parseMessages enforces the message and length limits', () => {
   assert.throws(() => core.parseMessages('x'.repeat(2001)), /longer than 2000/);
 });
 
+test('a template cannot put a mass mention back in a message', () => {
+  // The queue is cleaned before it runs, and a pick choice is only filled at
+  // send time. Discord treats the literal @everyone as a ping.
+  assert.equal(core.renderMessage('{pick:@everyone|hello}', {}, fixed(0)), '@ everyone');
+  assert.equal(core.renderMessage('{pick:hi|@here}', {}, fixed(0.9)), '@ here');
+  assert.equal(core.massMentionCount('@everyone and @Here'), 2);
+  assert.equal(core.massMentionCount('@ everyone and @ here'), 0);
+});
+
 test('config clamps gaps, typing time, repeat and hard cap', () => {
   const cfg = core.normalizeConfig({
     messages: ['a'],

@@ -853,11 +853,15 @@ const DS_UI = (function () {
         while (state === 'paused' && id === token) await sleep(150);
         if (id !== token || state !== 'running') return;
         const item = queue[index];
-        const text = C.renderTemplate(item.text, {
+        const drafted = C.renderTemplate(item.text, {
           index,
           total: queue.length,
           cycle: item.cycle,
         });
+        if (C.massMentionCount(drafted)) {
+          logEntry('info', 'Mass mention neutralized. The template tried to ping everyone or here.');
+        }
+        const text = C.stripMassMentions(drafted);
         if (!C.normalizeText(text)) {
           failed += 1;
           logEntry('err', 'Empty message skipped.');

@@ -70,6 +70,17 @@
     return String(text).replace(/@(everyone|here)\b/gi, '@ $1');
   }
 
+  function massMentionCount(text) {
+    const found = String(text == null ? '' : text).match(/@(everyone|here)\b/gi);
+    return found ? found.length : 0;
+  }
+
+  // The strip has to run after the template is filled: a {pick:...} choice can
+  // put "@everyone" in the text after the queue was already cleaned.
+  function renderMessage(text, context, random) {
+    return stripMassMentions(renderTemplate(text, context, random));
+  }
+
   function normalizeConfig(raw) {
     const value = raw && typeof raw === 'object' ? raw : {};
     const gap = trimNumber(value.minGap, LIMITS.minGap, LIMITS.maxGap, DEFAULTS.minGap);
@@ -263,8 +274,10 @@
     normalizeConfig,
     parseMessages,
     stripMassMentions,
+    massMentionCount,
     normalizeText,
     renderTemplate,
+    renderMessage,
     buildQueue,
     nextGap,
     estimateSeconds,

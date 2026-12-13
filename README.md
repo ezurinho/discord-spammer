@@ -45,7 +45,7 @@ The tool is built to stop common accidents:
 
 - Dry run is the default.
 - Direct messages are blocked. The panel reads the URL and refuses `/channels/@me/...`.
-- `@everyone` and `@here` become `@ everyone` and `@ here` before the queue is built. The panel does not ping a whole server.
+- `@everyone` and `@here` become `@ everyone` and `@ here` after the templates are filled, right before the text reaches the box. A `{pick:...}` choice cannot bring a mass ping back.
 - The gap cannot go below 3 seconds. The hard cap is 200 sends per run.
 - The run stops after 3 failed sends, after a channel change, or when the queue is done.
 - The message box must be empty at the start. The script will not mix its text with your draft.
