@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.3.1';
+  const VERSION = '1.3.2';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -771,7 +771,7 @@ const DS_UI = (function () {
           border-radius: 5px; font: 600 10px "Segoe UI", system-ui, sans-serif; padding: 5px 7px; cursor: pointer;
         }
         .token-row button:hover, .api-actions button:hover { background: var(--soft); }
-        .api-actions { display: flex; gap: 5px; margin: 2px 0 6px; }
+        .api-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 2px 0 6px; }
         .api-name { margin: 0; font-size: 10px; color: var(--muted); }
         .api-name.ok { color: var(--accent); }
         .api-name.bad { color: var(--bad); }
@@ -789,6 +789,10 @@ const DS_UI = (function () {
         .pane[hidden] { display: none; }
         .field { display: block; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 8px; }
         .field > span { float: right; font-weight: 500; letter-spacing: 0; color: var(--muted); text-transform: none; }
+        .field, .field > span, label.field { user-select: text; -webkit-user-select: text; }
+        #apiChannel, #apiToken, #messages {
+          user-select: text; -webkit-user-select: text; pointer-events: auto; cursor: text;
+        }
         textarea, input[type="number"], input[type="text"], input[type="password"], input[type="search"] {
           display: block; width: 100%; margin-top: 4px; border: 1px solid var(--line);
           border-radius: 6px; background: var(--card); color: var(--ink);
@@ -989,6 +993,7 @@ const DS_UI = (function () {
                 <div class="api-actions">
                   <button data-act="detect" type="button">Detect again</button>
                   <button data-act="checkChannel" type="button">Check channel</button>
+                  <button data-act="useChannel" type="button">Use open channel</button>
                   <button data-act="clearApi" type="button">Clear saved</button>
                 </div>
                 <p class="api-name" id="apiName" aria-live="polite">Add a channel ID and a token.</p>
@@ -1852,6 +1857,76 @@ const DS_UI = (function () {
     refs.updateBar.hidden = false;
   }
 
+  // Discord listens for keys on document. The panel sits in a shadow root, so
+  // Discord sees the host as the target and cancels the key. Stop the key at
+  // the panel shell before it leaves the shadow tree. Do not preventDefault:
+  // the browser still types, deletes, selects and copies in the field.
+  function guardPanelKeys() {
+    const isTyping = (node) => node && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA');
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      shell.addEventListener(type, (event) => {
+        const path = event.composedPath ? event.composedPath() : [];
+        if (path.indexOf(shell) < 0) return;
+        // Tab must reach the next field. The other edit keys are stopped here.
+        if (isTyping(path[0]) && event.key !== 'Tab') event.stopPropagation();
+      }, true);
+      // A key on a tab or a button must reach its own handler first. Stop it
+      // after that handler, before the Discord document listener.
+      shell.addEventListener(type, (event) => {
+        if (event.composedPath && event.composedPath().indexOf(shell) >= 0) event.stopPropagation();
+      }, false);
+    }
+    for (const type of ['paste', 'cut', 'input']) {
+      shell.addEventListener(type, (event) => {
+        if (event.composedPath && event.composedPath().indexOf(shell) >= 0) event.stopPropagation();
+      }, false);
+    }
+  }
+
+  // A paste is read from the clipboard and written by the panel. The channel
+  // field keeps digits only, and the message box keeps its line breaks.
+  function pasteIntoField(event) {
+    const input = event.currentTarget;
+    const data = event.clipboardData;
+    const raw = data ? data.getData('text') : '';
+    if (!raw) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const kind = input.id === 'apiChannel' ? 'channel' : input.id === 'apiToken' ? 'token' : 'message';
+    const clean = C.cleanPaste(kind, raw);
+    if (!clean) return;
+    const start = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const end = input.selectionEnd == null ? start : input.selectionEnd;
+    input.setRangeText(clean, start, end, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  }
+
+  function openChannelPath() {
+    if (options && options.preview) {
+      const override = new URLSearchParams(location.search).get('path');
+      if (override) return override;
+    }
+    return location.pathname;
+  }
+
+  function useOpenChannel() {
+    const info = C.channelFromPath(openChannelPath());
+    if (!info) {
+      setNotice('Open a server channel first.', 'bad');
+      return;
+    }
+    if (info.direct) {
+      setNotice('Direct messages are blocked.', 'bad');
+      return;
+    }
+    const input = field('apiChannel');
+    input.value = String(info.channel || '');
+    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    setNotice('Channel ID filled from the open channel.');
+    input.focus();
+  }
+
   function bind() {
     refs.start.addEventListener('click', start);
     refs.pause.addEventListener('click', pause);
@@ -1905,6 +1980,11 @@ const DS_UI = (function () {
     field('apiToken').addEventListener('change', saveApi);
     shell.querySelector('[data-act="showToken"]').addEventListener('click', toggleToken);
     shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
+    shell.querySelector('[data-act="useChannel"]').addEventListener('click', useOpenChannel);
+    for (const id of ['apiChannel', 'apiToken', 'messages']) {
+      field(id).addEventListener('paste', pasteIntoField);
+    }
+    guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
       if (input.id === 'apiChannel' || input.id === 'apiToken') continue;

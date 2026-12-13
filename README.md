@@ -2,6 +2,8 @@
 
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 
+Release [1.3.2](https://github.com/ezurinho/discord-spammer/releases/tag/v1.3.2) fixes keyboard input in every panel field. Typing, Backspace, Ctrl+A, Ctrl+C, Tab, cut and paste work again. It also adds **Use open channel**.
+
 Dry run is on by default and returns on every page load. Dry run makes no API call. It only writes the planned message to the log.
 
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
@@ -16,7 +18,8 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 - **Repeat 0** runs until you press **Stop**. A 2000-send safety cap still ends a run that nobody watches.
 - **PRESETS** tab: 36 short dividers, frames, stars, arrows, spacers and block text pieces, including `EZUR`. Multi-line pieces go in a code block. Each line is 40 columns or fewer. The grid uses one full-width column and a search field, so the art stays whole at 360 px and on a desktop. **Send random order** queues all of them in a random order.
 - **Update** reads `@updateURL` from the script header and compares its version. It shows **Update available** with a download link only when a newer version exists.
-- **Channel ID** and **Token** fields. The panel saves both in this browser under `ds.api.v1`, so you do not type them again.
+- **Channel ID** and **Token** fields. The panel saves both in this browser under `ds.api.v1`, so you do not type them again. **Use open channel** fills the channel ID from the channel in the address bar.
+- The fields keep the keyboard. The panel stops key and paste events at its shadow shell before Discord sees them, with no `preventDefault`. Text stays editable, and a paste is cleaned for its field: digits only for a channel ID, line breaks kept in the message box.
 - **Show** and **Hide** for the token field.
 - **Check channel** reads `GET /api/v9/channels/{id}` and shows the channel name. Use it to confirm the target before a run.
 - Sends `POST /api/v9/channels/{id}/messages` with the token in the `Authorization` header. The token is never in the URL.
@@ -119,7 +122,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 70 tests, no dependencies
+npm test        # 71 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel check (needs Playwright)
 ```

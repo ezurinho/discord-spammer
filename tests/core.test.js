@@ -164,6 +164,13 @@ test('estimate and duration are stable', () => {
   assert.equal(core.formatDuration(3725), '1h 02m');
 });
 
+test('pasted values are cleaned for each field', () => {
+  assert.equal(core.cleanPaste('channel', ' 123 456a 789 '), '123456789');
+  assert.equal(core.cleanPaste('token', ' abc . def '), 'abc.def');
+  assert.equal(core.cleanPaste('message', 'one\r\ntwo\rthree\nfour'), 'one\ntwo\nthree\nfour');
+  assert.equal(core.cleanPaste('channel', 'no digits'), '');
+});
+
 test('channel parsing blocks direct messages', () => {
   assert.deepEqual(core.channelFromPath('/channels/123/456'), { scope: '123', channel: '456', direct: false });
   assert.equal(core.channelFromPath('/channels/@me/456').direct, true);
@@ -176,7 +183,7 @@ test('userscript metadata is installable and points at this repo', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
   assert.match(source, /\/\/ @match\s+https:\/\/discord\.com\/channels\/\*/);
   assert.match(source, /\/\/ @grant\s+GM\.xmlHttpRequest/);
-  assert.match(source, /\/\/ @version\s+1\.3\.1/);
+  assert.match(source, /\/\/ @version\s+1\.3\.2/);
   assert.match(source, /\/\/ @run-at\s+document-start/);
   assert.match(source, /@connect\s+api\.github\.com/);
   assert.match(source, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/ezurinho\/discord-spammer\/main\//);

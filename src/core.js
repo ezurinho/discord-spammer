@@ -413,6 +413,16 @@
     return Boolean(hidden && cfg.holdHidden !== false && (state === 'running' || state === 'waiting'));
   }
 
+  // A pasted value is cleaned before it enters a field. A channel ID keeps
+  // digits only. A token keeps its characters and loses whitespace. A message
+  // keeps its line breaks and uses one newline style.
+  function cleanPaste(kind, text) {
+    const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+    if (kind === 'channel') return raw.replace(/\D+/g, '');
+    if (kind === 'token') return raw.replace(/\s+/g, '');
+    return raw;
+  }
+
   function channelFromPath(pathname) {
     const parts = String(pathname || '').split('/').filter(Boolean);
     if (parts[0] !== 'channels' || parts.length < 3) return null;
@@ -447,6 +457,7 @@
     paceStats,
     planPeak,
     shouldHold,
+    cleanPaste,
     channelFromPath,
     isDiscordHost,
     shuffled,

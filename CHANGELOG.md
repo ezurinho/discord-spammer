@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.2 — 2026-12-13
+
+- Fix keyboard input in every panel field. The panel stops key, paste, cut and input events at the shadow shell before Discord sees them. It does not call `preventDefault`, so typing, Backspace, Ctrl+A, Ctrl+C, Tab, cut and paste work again.
+- Read pasted text in the panel. The channel field keeps digits only, the message box keeps line breaks, and the token field loses whitespace.
+- Add **Use open channel**. It reads the open channel ID with `channelFromPath` and fills the channel field. A direct message is refused.
+- Add a Chromium check with a hostile document key handler: type, Backspace, Ctrl+A, Ctrl+C, Tab, multiline paste and channel ID paste. 71 unit tests pass.
+
 ## 1.3.1 — 2026-12-13
 
 - Show a real messages-per-minute value from a 60 second sliding window. Old marks drop off, and a `429` wait is not a send and does not raise the value.

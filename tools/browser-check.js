@@ -23,7 +23,7 @@ const assert = require('node:assert/strict');
   page.on('request', (request) => {
     if (request.url().startsWith('https://discord.com/api/v9/')) apiCalls.push(request.url());
   });
-  const preview = pathToFileURL(path.join(__dirname, '..', 'preview.html')).href + '?preview=1';
+  const preview = pathToFileURL(path.join(__dirname, '..', 'preview.html')).href + '?preview=1&path=%2Fchannels%2F111%2F222';
   await page.goto(preview, { waitUntil: 'load' });
   await page.waitForSelector('#discord-spammer-host');
 
@@ -47,6 +47,76 @@ const assert = require('node:assert/strict');
   assert.match(await text('#runwayLabel'), /3 sends · ~/);
   assert.match(await text('#runwayDetail'), /3s legit delay/);
   assert.equal(await host.locator('#holdHidden').isChecked(), true);
+
+  // The fields must work when a document handler cancels every key that looks
+  // like it came from the panel host. Discord does this in the real page.
+  await page.evaluate(() => {
+    window.__dsPanelKeys = 0;
+    window.__dsPanelBlocked = 0;
+    document.addEventListener('keydown', (event) => {
+      if (event.target && event.target.id === 'discord-spammer-host') {
+        window.__dsPanelKeys += 1;
+        window.__dsPanelBlocked += 1;
+        event.preventDefault();
+      }
+    }, false);
+    document.addEventListener('paste', (event) => {
+      if (event.target && event.target.id === 'discord-spammer-host') {
+        window.__dsPanelKeys += 1;
+        window.__dsPanelBlocked += 1;
+        event.preventDefault();
+      }
+    }, false);
+  });
+  const activeId = () => page.evaluate(() => {
+    const root = document.querySelector('#discord-spammer-host').shadowRoot;
+    return root.activeElement ? root.activeElement.id : '';
+  });
+  const panelPaste = (selector, text) => page.evaluate(({ selector, text }) => {
+    const input = document.querySelector('#discord-spammer-host').shadowRoot.querySelector(selector);
+    input.focus();
+    const data = new DataTransfer();
+    data.setData('text/plain', text);
+    input.dispatchEvent(new ClipboardEvent('paste', {
+      clipboardData: data, bubbles: true, composed: true, cancelable: true,
+    }));
+  }, { selector, text });
+
+  await host.locator('#messages').click();
+  assert.equal(await activeId(), 'messages', 'click focuses the message box');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Backspace');
+  assert.equal(await host.locator('#messages').inputValue(), '', 'the preview text clears');
+  await page.keyboard.type('hola');
+  assert.equal(await host.locator('#messages').inputValue(), 'hola', 'typing reaches the message box');
+  await page.keyboard.press('Backspace');
+  assert.equal(await host.locator('#messages').inputValue(), 'hol', 'Backspace deletes one letter');
+  await page.keyboard.press('Control+A');
+  assert.deepEqual(
+    await host.locator('#messages').evaluate((el) => [el.selectionStart, el.selectionEnd]),
+    [0, 3],
+    'Ctrl+A selects all',
+  );
+  await page.keyboard.press('Backspace');
+  assert.equal(await host.locator('#messages').inputValue(), '', 'Ctrl+A then Backspace clears');
+  await panelPaste('#messages', 'one\r\ntwo\nthree');
+  assert.equal(await host.locator('#messages').inputValue(), 'one\ntwo\nthree', 'paste keeps line breaks');
+  await host.locator('#apiChannel').click();
+  await page.keyboard.type('hola');
+  assert.equal(await host.locator('#apiChannel').inputValue(), 'hola', 'typing reaches the channel field');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Backspace');
+  await panelPaste('#apiChannel', ' 123 456 789 ');
+  assert.equal(await host.locator('#apiChannel').inputValue(), '123456789', 'pasted channel ID keeps digits only');
+  await host.locator('#apiChannel').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await activeId(), 'apiToken', 'Tab moves to the token field');
+  await host.locator('#apiChannel').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Control+C');
+  assert.equal(await page.evaluate(() => window.__dsPanelBlocked), 0, 'Discord never sees a panel key');
+  await host.locator('[data-act="useChannel"]').click();
+  assert.equal(await host.locator('#apiChannel').inputValue(), '222', 'Use open channel fills the open channel ID');
 
   await host.locator('#tab-compose').focus();
   await page.keyboard.press('ArrowRight');
@@ -184,5 +254,5 @@ const assert = require('node:assert/strict');
   assert.ok(box.y >= 0 && box.y + box.height <= 640, 'fits 360x640');
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('browser: runway, tabs, mode, rate, repeat 0, preset search, token and setup check pass');
+  console.log('browser: keyboard, paste, use open channel, runway, tabs, mode, rate, repeat 0, preset search, token and setup check pass');
 })().catch((error) => { console.error(error); process.exit(1); });
