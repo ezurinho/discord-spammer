@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.0.0
+// @version      1.0.1
 // @description  Queue and send chat messages from a small panel. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -16,7 +16,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
- * Discord Spammer 1.0.0
+ * Discord Spammer 1.0.1
  * made by ezur
  * MIT. No network calls. No tokens. The page DOM only.
  */
@@ -249,7 +249,7 @@
 
 const DS_UI = (function () {
   const C = globalThis.DS_CORE;
-  const VERSION = '1.0.0';
+  const VERSION = '1.0.1';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_POS = 'ds.pos.v1';
 
@@ -267,16 +267,11 @@ const DS_UI = (function () {
   let token = 0;
   let log = [];
   let channelLabel = 'no channel';
+  let channelKey = '';
   let channelDirect = false;
+  let runKey = '';
+  let lastAnnounce = '';
   let drag = null;
-
-  function esc(value) {
-    return String(value == null ? '' : value)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
-  }
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -291,6 +286,7 @@ const DS_UI = (function () {
       saved = null;
     }
     const cfg = C.normalizeConfig(saved || {});
+    cfg.dryRun = true;
     if (!saved && preview) {
       cfg.messages = [
         'gm chat, the panel is awake',
@@ -353,11 +349,13 @@ const DS_UI = (function () {
         .shell {
           width: 386px;
           max-width: calc(100vw - 28px);
+          max-height: calc(100vh - 8px);
+          overflow-x: hidden;
+          overflow-y: auto;
           color: var(--ink);
           background: var(--paper);
           border: 1px solid var(--line-strong);
           border-radius: 14px;
-          overflow: hidden;
           font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
           font-size: 13px;
           line-height: 1.4;
@@ -399,7 +397,7 @@ const DS_UI = (function () {
           --card: #fffdf7;
           --soft: #e9e4d8;
           --ink: #1b201c;
-          --muted: #6b7168;
+          --muted: #656b62;
           --line: #d9d3c5;
           --line-strong: #bdb6a6;
           --accent: #2f6b4f;
@@ -411,6 +409,9 @@ const DS_UI = (function () {
         .shell[data-minimized="true"] .content { display: none; }
         .shell[data-minimized="true"] .bar { border-bottom: 0; }
         .bar {
+          position: sticky;
+          top: 0;
+          z-index: 4;
           display: flex;
           align-items: center;
           gap: 10px;
@@ -442,6 +443,10 @@ const DS_UI = (function () {
         }
         .icon:hover { border-color: var(--line); color: var(--ink); background: var(--soft); }
         .content { padding: 12px; }
+        .sr-only {
+          position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+          overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+        }
         .status-card {
           background: var(--card); border: 1px solid var(--line); border-radius: 10px;
           padding: 10px 11px 9px;
@@ -601,7 +606,8 @@ const DS_UI = (function () {
           </div>
         </header>
         <div class="content">
-          <section class="status-card" aria-live="polite">
+          <section class="status-card">
+            <span class="sr-only" id="announce" aria-live="polite"></span>
             <div class="status-line">
               <span class="dot" id="dot"></span>
               <span class="state" id="state">STANDBY</span>
@@ -908,6 +914,11 @@ const DS_UI = (function () {
     refs.mini.textContent = sent + '/' + (queue.length || countQueue());
     refs.eta.textContent = etaText();
     refs.next.textContent = nextText();
+    const announce = LABELS[state] + '. ' + sent + ' of ' + (queue.length || countQueue()) + ' sent.';
+    if (announce !== lastAnnounce) {
+      lastAnnounce = announce;
+      refs.announce.textContent = announce;
+    }
     paintButtons();
   }
 
@@ -998,6 +1009,11 @@ const DS_UI = (function () {
       setNotice('No Discord message box found. Open a channel and try again.', 'bad');
       return;
     }
+    if (!channelKey) {
+      setNotice('Open a server channel first.', 'bad');
+      return;
+    }
+    runKey = channelKey;
     try {
       queue = C.buildQueue(config);
     } catch (error) {
@@ -1019,13 +1035,15 @@ const DS_UI = (function () {
   }
 
   async function wait(ms, id) {
-    const end = Date.now() + ms;
+    let end = Date.now() + ms;
     nextAt = end;
     while (Date.now() < end) {
       if (id !== token) return false;
       if (state === 'paused') {
+        const pausedAt = Date.now();
         await sleep(150);
-        nextAt += 150;
+        end += Date.now() - pausedAt;
+        nextAt = end;
         continue;
       }
       if (state === 'stopped' || state === 'done' || state === 'error') return false;
@@ -1066,7 +1084,7 @@ const DS_UI = (function () {
         refs.eta.textContent = 'sending...';
         let result;
         try {
-          result = await options.send(text, config);
+          result = await options.send(text, config, runKey);
         } catch (error) {
           result = { ok: false, error: error.message || 'Send failed.' };
         }
@@ -1148,6 +1166,7 @@ const DS_UI = (function () {
       const raw = data && data.config ? data.config : data;
       if (!raw || !Array.isArray(raw.messages) || !raw.messages.length) throw new Error('The file has no messages.');
       const next = C.normalizeConfig(raw);
+      next.dryRun = true;
       config = next;
       saveConfig();
       fillForm();
@@ -1277,12 +1296,14 @@ const DS_UI = (function () {
     saveConfig();
   }
 
-  function setChannel(label, direct) {
+  function setChannel(label, direct, key) {
     const nextLabel = label || 'no channel';
-    if (channelLabel !== 'no channel' && nextLabel !== channelLabel && (state === 'running' || state === 'waiting' || state === 'paused')) {
+    const nextKey = key || '';
+    if (runKey && nextKey !== runKey && (state === 'running' || state === 'waiting' || state === 'paused')) {
       stop('Channel changed. Run stopped.');
     }
     channelLabel = nextLabel;
+    channelKey = nextKey;
     channelDirect = Boolean(direct);
     if (channelDirect) setNotice('Direct messages are blocked. Open a server channel.', 'bad');
     else if (!refs.notice.hidden && refs.notice.textContent.indexOf('Direct messages') === 0) setNotice('');
@@ -1300,6 +1321,7 @@ const DS_UI = (function () {
     host.shadowRoot.innerHTML = markup();
     shell = host.shadowRoot.querySelector('.shell');
     refs = {
+      announce: $('#announce'),
       start: $('[data-act="start"]'),
       pause: $('[data-act="pause"]'),
       stop: $('[data-act="stop"]'),
@@ -1339,11 +1361,6 @@ const DS_UI = (function () {
     setChannel,
     toggleMinimize,
     stop: () => stop('Stopped by keyboard.'),
-    open: () => {
-      config.minimized = false;
-      paint();
-      saveConfig();
-    },
   };
 })();
 
@@ -1372,13 +1389,21 @@ const DS_UI = (function () {
     return Boolean(findComposer());
   }
 
+  function channelKey() {
+    return preview ? 'preview' : location.pathname;
+  }
+
   function channel() {
-    if (preview) return { label: '#general', direct: false };
+    if (preview) return { label: '#general', direct: false, key: 'preview' };
     const info = C.channelFromPath(location.pathname);
-    if (!info) return { label: 'no channel', direct: false };
-    if (info.direct) return { label: 'direct message', direct: true };
+    if (!info) return { label: 'no channel', direct: false, key: channelKey() };
+    if (info.direct) return { label: 'direct message', direct: true, key: channelKey() };
     const title = String(document.title || '').split('|').pop().trim();
-    return { label: title && title.indexOf('#') === 0 ? title : '#' + info.channel.slice(-6), direct: false };
+    return {
+      label: title && title.indexOf('#') === 0 ? title : '#' + info.channel.slice(-6),
+      direct: false,
+      key: channelKey(),
+    };
   }
 
   function selectAll(box) {
@@ -1425,8 +1450,9 @@ const DS_UI = (function () {
     try {
       document.execCommand('delete', false);
     } catch (_) {
-      /* A failed clear does not send anything. */
+      /* The return value tells the caller if text remains. */
     }
+    return !C.normalizeText(box.textContent);
   }
 
   function sendButton(box) {
@@ -1461,7 +1487,10 @@ const DS_UI = (function () {
     return '';
   }
 
-  async function send(text, config) {
+  async function send(text, config, expectedKey) {
+    if (expectedKey && channelKey() !== expectedKey) {
+      throw new Error('Channel changed before send. Run stopped.');
+    }
     const info = preview ? { direct: false } : C.channelFromPath(location.pathname);
     if (!info) throw new Error('Open a server channel first.');
     if (info.direct) throw new Error('Direct messages are blocked.');
@@ -1489,7 +1518,7 @@ const DS_UI = (function () {
     }
 
     if (config.dryRun) {
-      clearBox(box);
+      if (!clearBox(box)) return { ok: false, error: 'Could not clear the message box after dry run.' };
       return { ok: true, dry: true };
     }
 
@@ -1498,10 +1527,15 @@ const DS_UI = (function () {
     else pressEnter(box);
 
     let empty = false;
+    let lost = false;
     for (let attempt = 0; attempt < 12; attempt += 1) {
       await sleep(200);
       const liveBox = findComposer();
-      if (!liveBox || !C.normalizeText(liveBox.textContent)) {
+      if (!liveBox) {
+        lost = true;
+        break;
+      }
+      if (!C.normalizeText(liveBox.textContent)) {
         empty = true;
         break;
       }
@@ -1510,6 +1544,8 @@ const DS_UI = (function () {
         if (retry) retry.click();
       }
     }
+
+    if (lost) return { ok: false, error: 'Lost the message box after send. Check the channel.' };
 
     if (!empty) {
       const warning = alertText();
@@ -1536,7 +1572,7 @@ const DS_UI = (function () {
 
   function updateChannel() {
     const info = channel();
-    DS_UI.setChannel(info.label, info.direct);
+    DS_UI.setChannel(info.label, info.direct, info.key);
   }
 
   if (document.readyState === 'loading') {

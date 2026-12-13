@@ -2,7 +2,7 @@
 
 A Tampermonkey panel for Discord Web. It queues chat messages in the channel that is open behind the panel, waits a human gap, and writes a log of the run.
 
-Dry run is on by default. The script fills the message box, waits, and clears it. It does not send until you turn dry run off.
+Dry run is on by default and returns on every page load. The script fills the message box, waits, and clears it. It does not send until you turn dry run off for that session.
 
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 

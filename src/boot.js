@@ -23,13 +23,21 @@
     return Boolean(findComposer());
   }
 
+  function channelKey() {
+    return preview ? 'preview' : location.pathname;
+  }
+
   function channel() {
-    if (preview) return { label: '#general', direct: false };
+    if (preview) return { label: '#general', direct: false, key: 'preview' };
     const info = C.channelFromPath(location.pathname);
-    if (!info) return { label: 'no channel', direct: false };
-    if (info.direct) return { label: 'direct message', direct: true };
+    if (!info) return { label: 'no channel', direct: false, key: channelKey() };
+    if (info.direct) return { label: 'direct message', direct: true, key: channelKey() };
     const title = String(document.title || '').split('|').pop().trim();
-    return { label: title && title.indexOf('#') === 0 ? title : '#' + info.channel.slice(-6), direct: false };
+    return {
+      label: title && title.indexOf('#') === 0 ? title : '#' + info.channel.slice(-6),
+      direct: false,
+      key: channelKey(),
+    };
   }
 
   function selectAll(box) {
@@ -76,8 +84,9 @@
     try {
       document.execCommand('delete', false);
     } catch (_) {
-      /* A failed clear does not send anything. */
+      /* The return value tells the caller if text remains. */
     }
+    return !C.normalizeText(box.textContent);
   }
 
   function sendButton(box) {
@@ -112,7 +121,10 @@
     return '';
   }
 
-  async function send(text, config) {
+  async function send(text, config, expectedKey) {
+    if (expectedKey && channelKey() !== expectedKey) {
+      throw new Error('Channel changed before send. Run stopped.');
+    }
     const info = preview ? { direct: false } : C.channelFromPath(location.pathname);
     if (!info) throw new Error('Open a server channel first.');
     if (info.direct) throw new Error('Direct messages are blocked.');
@@ -140,7 +152,7 @@
     }
 
     if (config.dryRun) {
-      clearBox(box);
+      if (!clearBox(box)) return { ok: false, error: 'Could not clear the message box after dry run.' };
       return { ok: true, dry: true };
     }
 
@@ -149,10 +161,15 @@
     else pressEnter(box);
 
     let empty = false;
+    let lost = false;
     for (let attempt = 0; attempt < 12; attempt += 1) {
       await sleep(200);
       const liveBox = findComposer();
-      if (!liveBox || !C.normalizeText(liveBox.textContent)) {
+      if (!liveBox) {
+        lost = true;
+        break;
+      }
+      if (!C.normalizeText(liveBox.textContent)) {
         empty = true;
         break;
       }
@@ -161,6 +178,8 @@
         if (retry) retry.click();
       }
     }
+
+    if (lost) return { ok: false, error: 'Lost the message box after send. Check the channel.' };
 
     if (!empty) {
       const warning = alertText();
@@ -187,7 +206,7 @@
 
   function updateChannel() {
     const info = channel();
-    DS_UI.setChannel(info.label, info.direct);
+    DS_UI.setChannel(info.label, info.direct, info.key);
   }
 
   if (document.readyState === 'loading') {
