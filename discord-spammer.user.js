@@ -206,6 +206,26 @@
     return Math.round((sends - 1) * (gap + typing) + breaks);
   }
 
+  function planSeconds(config, count) {
+    const cfg = normalizeConfig(config);
+    return cfg.startDelay + estimateSeconds(cfg, count);
+  }
+
+  function finishClock(config, count, now) {
+    const cfg = normalizeConfig(config);
+    const base = now instanceof Date ? now : new Date();
+    const at = new Date(base.getTime() + planSeconds(cfg, count) * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    const time = pad(at.getHours()) + ':' + pad(at.getMinutes());
+    const sameDay = at.getFullYear() === base.getFullYear()
+      && at.getMonth() === base.getMonth() && at.getDate() === base.getDate();
+    if (sameDay) return time;
+    const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1);
+    const tomorrow = at.getFullYear() === next.getFullYear()
+      && at.getMonth() === next.getMonth() && at.getDate() === next.getDate();
+    return time + (tomorrow ? ' tomorrow' : ' on ' + pad(at.getMonth() + 1) + '-' + pad(at.getDate()));
+  }
+
   function formatDuration(totalSeconds) {
     const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
     const hours = Math.floor(seconds / 3600);
@@ -273,6 +293,8 @@
     buildQueue,
     nextGap,
     estimateSeconds,
+    planSeconds,
+    finishClock,
     formatDuration,
     channelFromPath,
     isDiscordHost,
@@ -1007,7 +1029,10 @@ const DS_UI = (function () {
       const left = Math.max(0, queue.length - sent);
       return left ? '~' + C.formatDuration(C.estimateSeconds(config, left)) + ' left' : 'finishing';
     }
-    return C.estimateSeconds(config, countQueue()) ? '~' + C.formatDuration(C.estimateSeconds(config, countQueue())) + ' planned' : 'ready when you are';
+    const count = countQueue();
+    if (!count) return 'ready when you are';
+    return '~' + C.formatDuration(C.planSeconds(config, count))
+      + ' · by ' + C.finishClock(config, count);
   }
 
   function nextText() {
@@ -1446,8 +1471,16 @@ const DS_UI = (function () {
 
   function installUpdate() {
     try {
-      const opened = window.open(C.UPDATE_URL, '_blank', 'noopener');
+      // `noopener` in the feature string makes window.open return null even
+      // when the tab opens, so the old check reported a blocked popup every
+      // time. Open, check, then sever the opener.
+      const opened = window.open(C.UPDATE_URL, '_blank');
       if (!opened) throw new Error('popup blocked');
+      try {
+        opened.opener = null;
+      } catch (_) {
+        /* The tab is already open; the link target is trusted. */
+      }
       logEntry('info', 'Opened the update page.');
     } catch (_) {
       setNotice('Could not open the update page. Allow popups, then press Update again.', 'bad');

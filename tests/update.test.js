@@ -39,6 +39,16 @@ test('the update cache expires and rejects a clock that went back', () => {
   assert.equal(core.freshUpdate(null, now), false);
 });
 
+test('the update button does not trust a noopener return value', () => {
+  // window.open(url, '_blank', 'noopener') returns null even when the tab
+  // opens, so the old null check reported a blocked popup on every click.
+  const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
+  assert.ok(!source.includes("window.open(C.UPDATE_URL, '_blank', 'noopener')"));
+  assert.match(source, /window\.open\(C\.UPDATE_URL, '_blank'\)/);
+  assert.match(source, /opened\.opener = null;/);
+});
+
+
 test('the built panel shows the update button and the footer check', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
   assert.match(source, /id="update"/);

@@ -719,7 +719,10 @@ const DS_UI = (function () {
       const left = Math.max(0, queue.length - sent);
       return left ? '~' + C.formatDuration(C.estimateSeconds(config, left)) + ' left' : 'finishing';
     }
-    return C.estimateSeconds(config, countQueue()) ? '~' + C.formatDuration(C.estimateSeconds(config, countQueue())) + ' planned' : 'ready when you are';
+    const count = countQueue();
+    if (!count) return 'ready when you are';
+    return '~' + C.formatDuration(C.planSeconds(config, count))
+      + ' · by ' + C.finishClock(config, count);
   }
 
   function nextText() {
@@ -1158,8 +1161,16 @@ const DS_UI = (function () {
 
   function installUpdate() {
     try {
-      const opened = window.open(C.UPDATE_URL, '_blank', 'noopener');
+      // `noopener` in the feature string makes window.open return null even
+      // when the tab opens, so the old check reported a blocked popup every
+      // time. Open, check, then sever the opener.
+      const opened = window.open(C.UPDATE_URL, '_blank');
       if (!opened) throw new Error('popup blocked');
+      try {
+        opened.opener = null;
+      } catch (_) {
+        /* The tab is already open; the link target is trusted. */
+      }
       logEntry('info', 'Opened the update page.');
     } catch (_) {
       setNotice('Could not open the update page. Allow popups, then press Update again.', 'bad');

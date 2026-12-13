@@ -103,6 +103,18 @@ test('estimate and duration are stable', () => {
   assert.equal(core.formatDuration(3725), '1h 02m');
 });
 
+test('the planned finish names the clock, including the start delay', () => {
+  const cfg = { minGap: 10, maxGap: 10, typing: false, startDelay: 600, breakEvery: 0 };
+  assert.equal(core.planSeconds(cfg, 4), 630);
+  const now = new Date(2026, 0, 2, 23, 55, 0);
+  assert.equal(core.finishClock(cfg, 4, now), '00:05 tomorrow');
+  const day = new Date(2026, 0, 2, 12, 0, 0);
+  assert.equal(core.finishClock(cfg, 4, day), '12:10');
+  const far = { ...cfg, startDelay: 0, minGap: 3600, maxGap: 3600 };
+  assert.equal(core.finishClock(far, 60, new Date(2026, 0, 3, 22, 0, 0)), '09:00 on 01-06');
+});
+
+
 test('channel parsing blocks direct messages', () => {
   assert.deepEqual(core.channelFromPath('/channels/123/456'), { scope: '123', channel: '456', direct: false });
   assert.equal(core.channelFromPath('/channels/@me/456').direct, true);
