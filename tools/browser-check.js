@@ -15,7 +15,11 @@ const assert = require('node:assert/strict');
     executablePath: process.env.CHROME_PATH || undefined,
     args: ['--no-sandbox'],
   });
-  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  const context = await browser.newContext({
+    viewport: { width: 1400, height: 900 },
+    permissions: ['clipboard-read', 'clipboard-write'],
+  });
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
@@ -53,35 +57,21 @@ const assert = require('node:assert/strict');
   await page.evaluate(() => {
     window.__dsPanelKeys = 0;
     window.__dsPanelBlocked = 0;
-    document.addEventListener('keydown', (event) => {
-      if (event.target && event.target.id === 'discord-spammer-host') {
-        window.__dsPanelKeys += 1;
-        window.__dsPanelBlocked += 1;
-        event.preventDefault();
-      }
-    }, false);
-    document.addEventListener('paste', (event) => {
-      if (event.target && event.target.id === 'discord-spammer-host') {
-        window.__dsPanelKeys += 1;
-        window.__dsPanelBlocked += 1;
-        event.preventDefault();
-      }
-    }, false);
+    const block = (event) => {
+      const field = event.composedPath ? event.composedPath()[0] : null;
+      if (!field || !['apiChannel', 'apiToken', 'messages'].includes(field.id)) return;
+      window.__dsPanelKeys += 1;
+      window.__dsPanelBlocked += 1;
+      event.preventDefault();
+    };
+    for (const type of ['keydown', 'keypress', 'keyup', 'paste', 'cut', 'input']) {
+      document.addEventListener(type, block, true);
+    }
   });
   const activeId = () => page.evaluate(() => {
     const root = document.querySelector('#discord-spammer-host').shadowRoot;
     return root.activeElement ? root.activeElement.id : '';
   });
-  const panelPaste = (selector, text) => page.evaluate(({ selector, text }) => {
-    const input = document.querySelector('#discord-spammer-host').shadowRoot.querySelector(selector);
-    input.focus();
-    const data = new DataTransfer();
-    data.setData('text/plain', text);
-    input.dispatchEvent(new ClipboardEvent('paste', {
-      clipboardData: data, bubbles: true, composed: true, cancelable: true,
-    }));
-  }, { selector, text });
-
   await host.locator('#messages').click();
   assert.equal(await activeId(), 'messages', 'click focuses the message box');
   await page.keyboard.press('Control+A');
@@ -99,14 +89,26 @@ const assert = require('node:assert/strict');
   );
   await page.keyboard.press('Backspace');
   assert.equal(await host.locator('#messages').inputValue(), '', 'Ctrl+A then Backspace clears');
-  await panelPaste('#messages', 'one\r\ntwo\nthree');
-  assert.equal(await host.locator('#messages').inputValue(), 'one\ntwo\nthree', 'paste keeps line breaks');
+  await page.evaluate(() => navigator.clipboard.writeText('copy me'));
+  await page.keyboard.press('Control+V');
+  assert.equal(await host.locator('#messages').inputValue(), 'copy me', 'real Ctrl+V pastes');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Control+C');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'copy me', 'Ctrl+C copies the selection');
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Control+X');
+  assert.equal(await host.locator('#messages').inputValue(), '', 'Ctrl+X cuts the selection');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'copy me', 'Ctrl+X writes the clipboard');
+  await page.evaluate(() => navigator.clipboard.writeText('one\r\ntwo\nthree'));
+  await page.keyboard.press('Control+V');
+  assert.equal(await host.locator('#messages').inputValue(), 'one\ntwo\nthree', 'real paste keeps line breaks');
   await host.locator('#apiChannel').click();
   await page.keyboard.type('hola');
   assert.equal(await host.locator('#apiChannel').inputValue(), 'hola', 'typing reaches the channel field');
   await page.keyboard.press('Control+A');
   await page.keyboard.press('Backspace');
-  await panelPaste('#apiChannel', ' 123 456 789 ');
+  await page.evaluate(() => navigator.clipboard.writeText(' 123 456 789 '));
+  await page.keyboard.press('Control+V');
   assert.equal(await host.locator('#apiChannel').inputValue(), '123456789', 'pasted channel ID keeps digits only');
   await host.locator('#apiChannel').focus();
   await page.keyboard.press('Tab');

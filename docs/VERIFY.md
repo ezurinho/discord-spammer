@@ -106,17 +106,18 @@ Pass: a newer version shows **Update available** with a **Download** link. The s
 
 Pass: focus moves between Compose, Timing, Presets, Log and Check. The charts show real numbers. A hidden tab pauses the run. CHECK shows twelve rows, including `Browser storage`, `Preset data`, `Update source`, `API access` and `Send channel`, and names the first item to fix. It never shows the token.
 
-## 12b. Keyboard and paste (1.3.2)
+## 12b. Keyboard and paste (1.3.3)
 
-1. Open `preview.html?preview=1&path=%2Fchannels%2F111%2F222` in Chromium.
-2. Add a document keydown listener that calls `preventDefault` when `event.target.id` is `discord-spammer-host`. This copies the Discord handler that broke the fields.
+1. Open `preview.html?preview=1&path=%2Fchannels%2F111%2F222` in Chromium with clipboard permission.
+2. Add a document listener in **capture** for keydown, keypress, keyup, paste, cut and input. It calls `preventDefault` when `event.composedPath()[0]` is the channel field, token field or message box. This copies the worst Discord handler that broke the fields.
 3. Click **Message** box and type `hola`. Press Backspace. Press Ctrl+A, then Backspace.
-4. Dispatch a paste event with `one\r\ntwo\nthree` on the message box.
-5. Click **Channel ID**, type `hola`, press Ctrl+A and Backspace, then paste ` 123 456 789 `.
-6. Press Tab in **Channel ID**. Press Ctrl+C on a selection.
-7. Press **Use open channel**.
+4. Copy `copy me` to the clipboard and press Ctrl+V. Press Ctrl+A and Ctrl+C, then Ctrl+X.
+5. Copy `one\r\ntwo\nthree` and press Ctrl+V in the message box.
+6. Click **Channel ID**, type `hola`, press Ctrl+A and Backspace, then paste ` 123 456 789 `.
+7. Press Tab in **Channel ID**. Press Ctrl+C on a selection.
+8. Press **Use open channel**.
 
-Pass: the message box holds `hol` after Backspace and is empty after Ctrl+A and Backspace. The multiline paste reads `one\ntwo\nthree`. The channel paste reads `123456789`. Tab moves to the token field. The document handler sees zero panel keys. **Use open channel** fills `222`. The panel keeps dry run on and makes no API call.
+Pass: the message box holds `hol` after Backspace and is empty after Ctrl+A and Backspace. Ctrl+V reads `copy me`; Ctrl+C copies it; Ctrl+X clears the field and keeps it on the clipboard. The multiline paste reads `one\ntwo\nthree`. The channel paste reads `123456789`. Tab moves to the token field. The document handler sees zero panel events. **Use open channel** fills `222`. The panel keeps dry run on and makes no API call.
 
 ## Automated check
 
@@ -124,7 +125,7 @@ Pass: the message box holds `hol` after Backspace and is empty after Ctrl+A and 
 npm run check
 ```
 
-Pass: the build is current, the userscript parses, and all 71 tests pass. The Chromium check covers the hostile document key handler, typing, Backspace, Ctrl+A, Ctrl+C, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the hidden hold, PACE and CHECK:
+Pass: the build is current, the userscript parses, and all 71 tests pass. The Chromium check covers a hostile document capture handler, the window guard, typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the hidden hold, PACE and CHECK:
 
 ```sh
 npm run test:browser

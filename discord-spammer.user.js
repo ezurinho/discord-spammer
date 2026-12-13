@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.3.2
+// @version      1.3.3
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -18,7 +18,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.3.2
+* Discord Spammer 1.3.3
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -1269,7 +1269,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.3.2';
+const VERSION = '1.3.3';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -2664,8 +2664,66 @@ refs.updateBar.hidden = false;
 // Discord sees the host as the target and cancels the key. Stop the key at
 // the panel shell before it leaves the shadow tree. Do not preventDefault:
 // the browser still types, deletes, selects and copies in the field.
+function panelFieldFrom(path) {
+const node = path && path[0];
+if (!node) return null;
+return node === field('apiChannel') || node === field('apiToken') || node === field('messages')
+? node
+: null;
+}
+function syncFieldInput(input) {
+if (input.id === 'apiChannel' || input.id === 'apiToken') {
+readApiFields();
+apiChannel = null;
+paintTokenAndApi();
+return;
+}
+commitForm();
+}
+function writePaste(input, raw) {
+const kind = input.id === 'apiChannel' ? 'channel' : input.id === 'apiToken' ? 'token' : 'message';
+const clean = C.cleanPaste(kind, raw);
+if (!clean) return false;
+const start = input.selectionStart == null ? input.value.length : input.selectionStart;
+const end = input.selectionEnd == null ? start : input.selectionEnd;
+input.setRangeText(clean, start, end, 'end');
+input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+return true;
+}
+function pasteAtWindow(event) {
+const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
+if (!input) return;
+const raw = event.clipboardData ? event.clipboardData.getData('text') : '';
+event.stopPropagation();
+if (!raw) return;
+event.preventDefault();
+writePaste(input, raw);
+}
+let keysBound = false;
+// Discord listens for keys on document. A document capture handler runs
+// before a shadow root listener, so the first guard sits on window capture.
+// The shell listeners below are the second guard for the bubble path.
 function guardPanelKeys() {
 const isTyping = (node) => node && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA');
+if (!keysBound) {
+keysBound = true;
+for (const type of ['keydown', 'keypress', 'keyup']) {
+window.addEventListener(type, (event) => {
+const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
+if (input) event.stopPropagation();
+}, true);
+}
+window.addEventListener('paste', pasteAtWindow, true);
+window.addEventListener('cut', (event) => {
+if (panelFieldFrom(event.composedPath ? event.composedPath() : [])) event.stopPropagation();
+}, true);
+window.addEventListener('input', (event) => {
+const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
+if (!input) return;
+event.stopPropagation();
+syncFieldInput(input);
+}, true);
+}
 for (const type of ['keydown', 'keypress', 'keyup']) {
 shell.addEventListener(type, (event) => {
 const path = event.composedPath ? event.composedPath() : [];
@@ -2688,19 +2746,11 @@ if (event.composedPath && event.composedPath().indexOf(shell) >= 0) event.stopPr
 // A paste is read from the clipboard and written by the panel. The channel
 // field keeps digits only, and the message box keeps its line breaks.
 function pasteIntoField(event) {
-const input = event.currentTarget;
-const data = event.clipboardData;
-const raw = data ? data.getData('text') : '';
+const raw = event.clipboardData ? event.clipboardData.getData('text') : '';
 if (!raw) return;
 event.preventDefault();
 event.stopPropagation();
-const kind = input.id === 'apiChannel' ? 'channel' : input.id === 'apiToken' ? 'token' : 'message';
-const clean = C.cleanPaste(kind, raw);
-if (!clean) return;
-const start = input.selectionStart == null ? input.value.length : input.selectionStart;
-const end = input.selectionEnd == null ? start : input.selectionEnd;
-input.setRangeText(clean, start, end, 'end');
-input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+writePaste(event.currentTarget, raw);
 }
 function openChannelPath() {
 if (options && options.preview) {

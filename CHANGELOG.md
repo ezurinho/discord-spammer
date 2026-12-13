@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.3 — 2026-12-13
+
+- Guard the fields on window capture for `keydown`, `keypress`, `keyup`, `paste`, `cut` and `input`. A Discord document capture handler can no longer cancel a key before it reaches the field. The 1.3.2 shadow shell guard stays as the second line.
+- Add real Ctrl+V, Ctrl+C and Ctrl+X checks with the system clipboard, and a document capture handler, to the Chromium suite.
+- Keep the 1.3.2 paste cleaning and **Use open channel**.
+
 ## 1.3.2 — 2026-12-13
 
 - Fix keyboard input in every panel field. The panel stops key, paste, cut and input events at the shadow shell before Discord sees them. It does not call `preventDefault`, so typing, Backspace, Ctrl+A, Ctrl+C, Tab, cut and paste work again.
