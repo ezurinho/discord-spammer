@@ -86,6 +86,7 @@ What this adds: a browser-only install, a panel that does not fight Discord CSS,
 npm run build   # build discord-spammer.user.js from src/
 npm test        # 32 tests, no dependencies
 npm run check   # build check, syntax check, tests
+npm run test:browser  # real Chromium panel check (needs Playwright)
 ```
 
 `preview.html` is a mock Discord page. Open it with `?preview=1`, or use the file URL, to see the panel without Discord. The screenshot above comes from that page.

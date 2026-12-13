@@ -100,4 +100,4 @@ Pass: pause holds the countdown, resume sends the next line, and a channel chang
 npm run check
 ```
 
-Pass: build is current, the userscript parses, and all 32 tests pass. The browser send path, tabs, runway and CHECK screen were checked in Chromium for 1.1.2. Checks 2 and 6 are the real Discord checks.
+Pass: build is current, the userscript parses, and all 32 tests pass. The browser send path, tabs, runway and CHECK screen were checked in Chromium for 1.1.2. `npm run test:browser` repeats that check when Playwright and Chromium are available. Checks 2 and 6 are the real Discord checks.
