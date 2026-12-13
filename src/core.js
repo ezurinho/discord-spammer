@@ -155,6 +155,15 @@
     return out;
   }
 
+  // The panel stays editable while a run is in progress, so the loop must keep
+  // the settings it started with: turning dry run off mid-run used to start
+  // sending for real. The messages array needs its own freeze because
+  // Object.freeze only locks the top level.
+  function snapshotConfig(raw) {
+    const cfg = normalizeConfig(raw);
+    return Object.freeze({ ...cfg, messages: Object.freeze(cfg.messages.slice()) });
+  }
+
   function buildQueue(config, random) {
     const cfg = normalizeConfig(config);
     const rnd = typeof random === 'function' ? random : Math.random;
@@ -272,6 +281,7 @@
     THEMES,
     DEFAULTS,
     normalizeConfig,
+    snapshotConfig,
     parseMessages,
     stripMassMentions,
     massMentionCount,

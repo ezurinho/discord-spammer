@@ -132,6 +132,29 @@ test('channel parsing blocks direct messages', () => {
   assert.equal(core.isDiscordHost('discord.com.evil.test'), false);
 });
 
+test('a run snapshot keeps the settings it started with', () => {
+  // The form stays editable during a run. Turning dry run off used to change
+  // the live loop, so the next message went out for real.
+  const live = {
+    messages: ['one', 'two'],
+    dryRun: true,
+    maxSends: 2,
+    minGap: 10,
+    maxGap: 10,
+  };
+  const snapshot = core.snapshotConfig(live);
+  live.dryRun = false;
+  live.messages.push('three');
+  live.maxSends = 50;
+  assert.equal(snapshot.dryRun, true);
+  assert.deepEqual(snapshot.messages, ['one', 'two']);
+  assert.equal(snapshot.maxSends, 2);
+  assert.equal(Object.isFrozen(snapshot), true);
+  assert.equal(Object.isFrozen(snapshot.messages), true);
+  assert.throws(() => { snapshot.dryRun = false; }, TypeError);
+});
+
+
 test('userscript metadata is installable and points at this repo', () => {
   const pkg = require('../package.json');
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');

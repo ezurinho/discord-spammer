@@ -793,13 +793,19 @@ const DS_UI = (function () {
       setNotice('No Discord message box found. Open a channel and try again.', 'bad');
       return;
     }
+    if (options.composerEmpty && !options.composerEmpty()) {
+      setNotice('The message box has text. Clear it first.', 'bad');
+      return;
+    }
     if (!channelKey) {
       setNotice('Open a server channel first.', 'bad');
       return;
     }
     runKey = channelKey;
+    // Edits during the run change the form and the next run, never this one.
+    const snapshot = C.snapshotConfig(config);
     try {
-      queue = C.buildQueue(config);
+      queue = C.buildQueue(snapshot);
     } catch (error) {
       setNotice(error.message, 'bad');
       return;
@@ -814,8 +820,9 @@ const DS_UI = (function () {
     token += 1;
     nextAt = 0;
     setState('waiting');
-    logEntry('info', 'Run started. ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
-    run(token);
+    logEntry('info', 'Run started. ' + queue.length + ' in queue. '
+      + (snapshot.dryRun ? 'Dry run.' : 'Live send.') + ' Edits apply to the next run.');
+    run(token, snapshot);
   }
 
   async function wait(ms, id) {
@@ -837,17 +844,17 @@ const DS_UI = (function () {
     return id === token;
   }
 
-  async function run(id) {
+  async function run(id, cfg) {
     try {
-      if (config.startDelay) {
-        const ok = await wait(config.startDelay * 1000, id);
+      if (cfg.startDelay) {
+        const ok = await wait(cfg.startDelay * 1000, id);
         if (!ok) return;
       }
       if (id !== token) return;
       setState('running');
-      while (id === token && index < queue.length && sent < config.maxSends) {
+      while (id === token && index < queue.length && sent < cfg.maxSends) {
         if (index > 0) {
-          const ok = await wait(C.nextGap(config, index), id);
+          const ok = await wait(C.nextGap(cfg, index), id);
           if (!ok) return;
         }
         while (state === 'paused' && id === token) await sleep(150);
@@ -872,7 +879,7 @@ const DS_UI = (function () {
         refs.eta.textContent = 'sending...';
         let result;
         try {
-          result = await options.send(text, config, runKey);
+          result = await options.send(text, cfg, runKey);
         } catch (error) {
           result = { ok: false, error: error.message || 'Send failed.' };
         }
@@ -893,7 +900,7 @@ const DS_UI = (function () {
       }
       if (id === token) {
         if (index >= queue.length) stop();
-        else if (sent >= config.maxSends) stop('Run limit reached.');
+        else if (sent >= cfg.maxSends) stop('Run limit reached.');
         else stop();
       }
     } catch (error) {

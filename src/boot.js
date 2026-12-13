@@ -24,6 +24,11 @@
     return Boolean(findComposer());
   }
 
+  function composerEmpty() {
+    const box = findComposer();
+    return Boolean(box) && !C.normalizeText(box.textContent);
+  }
+
   function channelKey() {
     return preview ? 'preview' : location.pathname;
   }
@@ -200,6 +205,7 @@
     DS_UI.mount({
       send,
       hasComposer,
+      composerEmpty,
       preview,
       demoUpdate,
     });
