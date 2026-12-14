@@ -256,6 +256,18 @@
     return rest + 's';
   }
 
+  // What one channel did last time. The at stamp is optional: an old store
+  // without it still shows the totals instead of dropping the record.
+  function runSummaryText(record, now) {
+    if (!record || !Number.isFinite(record.sent) || record.sent < 0) return '';
+    const failed = Number.isFinite(record.failed) && record.failed > 0 ? record.failed : 0;
+    const runs = Number.isFinite(record.runs) && record.runs > 1 ? ' · ' + record.runs + ' runs' : '';
+    const at = Number(record.at);
+    const age = Number.isFinite(now) && Number.isFinite(at) && now > at
+      ? ' · ' + formatDuration((now - at) / 1000) + ' ago' : '';
+    return record.sent + ' sent · ' + failed + ' failed' + runs + age;
+  }
+
   function channelFromPath(pathname) {
     const parts = String(pathname || '').split('/').filter(Boolean);
     if (parts[0] !== 'channels' || parts.length < 3) return null;
@@ -325,6 +337,7 @@
     planSeconds,
     finishClock,
     formatDuration,
+    runSummaryText,
     channelFromPath,
     isDiscordHost,
     sameChannel,
@@ -346,6 +359,7 @@ const DS_UI = (function () {
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_POS = 'ds.pos.v1';
   const STORE_UPDATE = 'ds.update.v1';
+  const STORE_RUNS = 'ds.runs.v1';
 
   let options = null;
   let host = null;
@@ -364,6 +378,7 @@ const DS_UI = (function () {
   let channelKey = '';
   let channelDirect = false;
   let runKey = '';
+  let runs = {};
   let activeConfig = null;
   let lastAnnounce = '';
   let drag = null;
@@ -421,6 +436,36 @@ const DS_UI = (function () {
     } catch (_) {
       /* Position is optional. */
     }
+  }
+
+  function loadRuns() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE_RUNS) || '{}');
+      return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveRuns() {
+    try {
+      localStorage.setItem(STORE_RUNS, JSON.stringify(runs));
+    } catch (_) {
+      /* The summary is optional. */
+    }
+  }
+
+  function recordRun() {
+    // A run that sent nothing is not a run for this summary.
+    if (!runKey || !sent) return;
+    const prev = runs[runKey] || {};
+    runs[runKey] = {
+      sent: (Number(prev.sent) || 0) + sent,
+      failed: (Number(prev.failed) || 0) + failed,
+      runs: (Number(prev.runs) || 0) + 1,
+      at: Date.now(),
+    };
+    saveRuns();
   }
 
   function icon(name) {
@@ -566,6 +611,8 @@ const DS_UI = (function () {
         .count { font: 800 32px/1 ui-monospace, "SFMono-Regular", Consolas, monospace; letter-spacing: -.05em; }
         .of { color: var(--muted); font: 600 12px ui-monospace, monospace; }
         .eta { margin-left: auto; color: var(--muted); font-size: 10px; text-align: right; max-width: 45%; }
+        .last-run { margin-top: 6px; color: var(--muted); font: 10px/1.4 ui-monospace, monospace; }
+        .last-run b { color: var(--text); font-weight: 600; }
         .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
         .metrics div { border-left: 2px solid var(--line); padding-left: 7px; }
         .metrics span { display: block; font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
@@ -740,6 +787,7 @@ const DS_UI = (function () {
               <div><span>gap</span><b id="gap">10–18s</b></div>
               <div><span>left</span><b id="left">0</b></div>
             </div>
+            <div class="last-run" id="lastRun">no runs in this channel</div>
           </section>
           <div class="update" id="update" hidden>
             <div class="update-text">
@@ -1040,6 +1088,8 @@ const DS_UI = (function () {
     refs.mini.textContent = sent + '/' + (queue.length || countQueue());
     refs.eta.textContent = etaText();
     refs.next.textContent = nextText();
+    const last = C.runSummaryText(runs[channelKey], Date.now());
+    refs.lastRun.textContent = last ? 'last: ' + last : 'no runs in this channel';
     const announce = LABELS[state] + '. ' + sent + ' of ' + (queue.length || countQueue()) + ' sent.';
     if (announce !== lastAnnounce) {
       lastAnnounce = announce;
@@ -1111,6 +1161,7 @@ const DS_UI = (function () {
 
   function stop(reason) {
     if (state === 'idle' || state === 'done' || state === 'stopped') return;
+    recordRun();
     token += 1;
     nextAt = 0;
     setTimeout(() => { activeConfig = null; paint(); }, 0);
@@ -1606,6 +1657,7 @@ const DS_UI = (function () {
     if (host) return;
     options = opts;
     config = loadConfig();
+    runs = loadRuns();
     host = document.createElement('div');
     host.id = 'discord-spammer-host';
     host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483000;';
@@ -1627,6 +1679,7 @@ const DS_UI = (function () {
       eta: $('#eta'),
       next: $('#next'),
       left: $('#left'),
+      lastRun: $('#lastRun'),
       mini: $('#mini'),
       log: $('#log'),
       update: $('#update'),

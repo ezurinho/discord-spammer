@@ -231,6 +231,18 @@
     return rest + 's';
   }
 
+  // What one channel did last time. The at stamp is optional: an old store
+  // without it still shows the totals instead of dropping the record.
+  function runSummaryText(record, now) {
+    if (!record || !Number.isFinite(record.sent) || record.sent < 0) return '';
+    const failed = Number.isFinite(record.failed) && record.failed > 0 ? record.failed : 0;
+    const runs = Number.isFinite(record.runs) && record.runs > 1 ? ' · ' + record.runs + ' runs' : '';
+    const at = Number(record.at);
+    const age = Number.isFinite(now) && Number.isFinite(at) && now > at
+      ? ' · ' + formatDuration((now - at) / 1000) + ' ago' : '';
+    return record.sent + ' sent · ' + failed + ' failed' + runs + age;
+  }
+
   function channelFromPath(pathname) {
     const parts = String(pathname || '').split('/').filter(Boolean);
     if (parts[0] !== 'channels' || parts.length < 3) return null;
@@ -300,6 +312,7 @@
     planSeconds,
     finishClock,
     formatDuration,
+    runSummaryText,
     channelFromPath,
     isDiscordHost,
     sameChannel,

@@ -47,6 +47,13 @@ test('the panel stays inside a small viewport', () => {
   assert.match(source, /Math\.min\(window\.innerWidth - host\.offsetWidth - 4/);
 });
 
+test('the headers keep the last run of the channel', () => {
+  assert.match(source, /id="lastRun"/);
+  assert.match(source, /C\.runSummaryText\(runs\[channelKey\]/);
+  assert.match(source, /function recordRun\(\)/);
+  assert.match(source, /recordRun\(\);\s*token \+= 1;/);
+});
+
 test('the panel has no goal bar and its labels are lowercase', () => {
   assert.ok(!source.includes('id="progress"'), 'the goal bar is gone');
   assert.ok(!source.includes('class="track"'), 'no goal bar markup');

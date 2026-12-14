@@ -124,6 +124,24 @@ test('the planned finish names the clock, including the start delay', () => {
 });
 
 
+test('a channel keeps what its last run did', () => {
+  assert.equal(core.runSummaryText(null, 0), '');
+  assert.equal(core.runSummaryText({ sent: 'x' }, 0), '');
+  const now = 10 * 60 * 1000;
+  assert.equal(
+    core.runSummaryText({ sent: 12, failed: 0, runs: 3, at: now - 65000 }, now),
+    '12 sent · 0 failed · 3 runs · 1m 05s ago'
+  );
+  assert.equal(
+    core.runSummaryText({ sent: 2, failed: 1, runs: 1 }, now),
+    '2 sent · 1 failed'
+  );
+  assert.equal(
+    core.runSummaryText({ sent: 0, failed: 0, runs: 1, at: now }, now),
+    '0 sent · 0 failed'
+  );
+});
+
 test('channel parsing blocks direct messages', () => {
   assert.deepEqual(core.channelFromPath('/channels/123/456'), { scope: '123', channel: '456', direct: false });
   assert.equal(core.channelFromPath('/channels/@me/456').direct, true);
