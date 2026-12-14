@@ -23,6 +23,7 @@
     messages: ['Hello chat.', 'This is a test message.', 'Dry run is on.'],
     mode: 'sequence',
     repeat: 1,
+    infinite: false,
     maxSends: 30,
     minGap: 10,
     maxGap: 18,
@@ -97,6 +98,7 @@
       messages,
       mode: MODES.includes(value.mode) ? value.mode : DEFAULTS.mode,
       repeat: trimNumber(value.repeat, 1, LIMITS.maxRepeat, DEFAULTS.repeat),
+      infinite: value.infinite === true,
       maxSends: trimNumber(value.maxSends, 1, LIMITS.hardCap, DEFAULTS.maxSends),
       minGap: gap,
       maxGap,
@@ -176,7 +178,9 @@
       } else order = cfg.messages.slice();
       for (const text of order) {
         queue.push({ text: stripMassMentions(text), cycle, slot: queue.length });
-        if (queue.length >= Math.min(cfg.maxSends, LIMITS.hardCap)) return queue;
+        // An infinite run is stopped by the user, not by the finite cap: the
+        // loop wraps this queue and goes around again.
+        if (!cfg.infinite && queue.length >= Math.min(cfg.maxSends, LIMITS.hardCap)) return queue;
       }
     }
     return queue;
@@ -260,6 +264,7 @@
   }
 
   const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
+  const CHANGELOG_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/CHANGELOG.md';
   const UPDATE_TTL = 6 * 60 * 60 * 1000;
 
   function parseVersion(text) {
@@ -284,6 +289,27 @@
     const match = String(text == null ? '' : text).match(/^\/\/\s*@version\s+(\S+)\s*$/m);
     if (!match) return null;
     return parseVersion(match[1]) ? match[1] : null;
+  }
+
+  // The update panel names what changed instead of only a version. The
+  // changelog is the first heading and its bullet list, kept short.
+  function changelogFromText(text) {
+    const lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
+    const out = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith('#')) {
+        if (out.length) break;
+        out.push(trimmed.replace(/^#+\s*/, ''));
+      } else if (/^[-*]\s+/.test(trimmed)) {
+        out.push(trimmed.replace(/^[-*]\s+/, ''));
+        if (out.length >= 4) break;
+      } else if (out.length) {
+        break;
+      }
+    }
+    return out.join(' · ').slice(0, 180);
   }
 
   function freshUpdate(record, now, ttl) {
@@ -317,10 +343,12 @@
     isDiscordHost,
     sameChannel,
     UPDATE_URL,
+    CHANGELOG_URL,
     UPDATE_TTL,
     parseVersion,
     isNewer,
     versionFromScript,
+    changelogFromText,
     freshUpdate,
     shuffled,
   };

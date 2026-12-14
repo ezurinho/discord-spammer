@@ -14,8 +14,10 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.
 test('a run uses the snapshot, not the live form', () => {
   assert.match(source, /const snapshot = C\.snapshotConfig\(config\);/);
   assert.match(source, /run\(token, snapshot\)/);
-  assert.match(source, /sent < cfg\.maxSends/);
+  assert.match(source, /cfg\.infinite \|\| \(index < queue\.length && sent < cfg\.maxSends\)/);
   assert.match(source, /C\.nextGap\(cfg, index\)/);
+  assert.match(source, /id="infinite"/);
+  assert.match(source, /if \(cfg\.infinite && index >= queue\.length\) index = 0;/);
   assert.match(source, /options\.send\(text, cfg, runKey\)/);
   assert.ok(!source.includes('options.send(text, config, runKey)'));
 });

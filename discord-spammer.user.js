@@ -48,6 +48,7 @@
     messages: ['Hello chat.', 'This is a test message.', 'Dry run is on.'],
     mode: 'sequence',
     repeat: 1,
+    infinite: false,
     maxSends: 30,
     minGap: 10,
     maxGap: 18,
@@ -122,6 +123,7 @@
       messages,
       mode: MODES.includes(value.mode) ? value.mode : DEFAULTS.mode,
       repeat: trimNumber(value.repeat, 1, LIMITS.maxRepeat, DEFAULTS.repeat),
+      infinite: value.infinite === true,
       maxSends: trimNumber(value.maxSends, 1, LIMITS.hardCap, DEFAULTS.maxSends),
       minGap: gap,
       maxGap,
@@ -201,7 +203,9 @@
       } else order = cfg.messages.slice();
       for (const text of order) {
         queue.push({ text: stripMassMentions(text), cycle, slot: queue.length });
-        if (queue.length >= Math.min(cfg.maxSends, LIMITS.hardCap)) return queue;
+        // An infinite run is stopped by the user, not by the finite cap: the
+        // loop wraps this queue and goes around again.
+        if (!cfg.infinite && queue.length >= Math.min(cfg.maxSends, LIMITS.hardCap)) return queue;
       }
     }
     return queue;
@@ -285,6 +289,7 @@
   }
 
   const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
+  const CHANGELOG_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/CHANGELOG.md';
   const UPDATE_TTL = 6 * 60 * 60 * 1000;
 
   function parseVersion(text) {
@@ -309,6 +314,27 @@
     const match = String(text == null ? '' : text).match(/^\/\/\s*@version\s+(\S+)\s*$/m);
     if (!match) return null;
     return parseVersion(match[1]) ? match[1] : null;
+  }
+
+  // The update panel names what changed instead of only a version. The
+  // changelog is the first heading and its bullet list, kept short.
+  function changelogFromText(text) {
+    const lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
+    const out = [];
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith('#')) {
+        if (out.length) break;
+        out.push(trimmed.replace(/^#+\s*/, ''));
+      } else if (/^[-*]\s+/.test(trimmed)) {
+        out.push(trimmed.replace(/^[-*]\s+/, ''));
+        if (out.length >= 4) break;
+      } else if (out.length) {
+        break;
+      }
+    }
+    return out.join(' · ').slice(0, 180);
   }
 
   function freshUpdate(record, now, ttl) {
@@ -342,10 +368,12 @@
     isDiscordHost,
     sameChannel,
     UPDATE_URL,
+    CHANGELOG_URL,
     UPDATE_TTL,
     parseVersion,
     isNewer,
     versionFromScript,
+    changelogFromText,
     freshUpdate,
     shuffled,
   };
@@ -835,6 +863,7 @@ const DS_UI = (function () {
                 <label class="field" for="maxSends">run limit<input id="maxSends" type="number" min="1" max="200" step="1"></label>
                 <div class="field">queue preview<div class="preview" id="preview"><p>no messages yet.</p></div></div>
               </div>
+              <label class="switch"><input id="infinite" type="checkbox"><i></i><span><b>infinite run</b><small>ignore the run limit and repeat until stop.</small></span></label>
             </section>
             <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
               <div class="two">
@@ -967,6 +996,7 @@ const DS_UI = (function () {
     const numbers = {
       repeat: field('repeat').value,
       maxSends: field('maxSends').value,
+      infinite: field('infinite').checked,
       minGap: field('minGap').value,
       maxGap: field('maxGap').value,
       typeMin: field('typeMin').value,
@@ -1000,6 +1030,7 @@ const DS_UI = (function () {
       next.messages = config.messages;
     }
     config = next;
+    field('maxSends').disabled = config.infinite === true;
     saveConfig();
     summary();
     paint();
@@ -1139,6 +1170,8 @@ const DS_UI = (function () {
     field('messages').value = config.messages.join('\n');
     field('repeat').value = String(config.repeat);
     field('maxSends').value = String(config.maxSends);
+    field('infinite').checked = config.infinite === true;
+    field('maxSends').disabled = config.infinite === true;
     field('minGap').value = String(config.minGap);
     field('maxGap').value = String(config.maxGap);
     field('typeMin').value = String(config.typeMin);
@@ -1251,7 +1284,11 @@ const DS_UI = (function () {
       }
       if (id !== token) return;
       setState('running');
-      while (id === token && index < queue.length && sent < cfg.maxSends) {
+      while (id === token
+        && (cfg.infinite || (index < queue.length && sent < cfg.maxSends))) {
+        // An infinite run wraps its one built queue and keeps going. Only
+        // the user's stop, a channel change or three failures end it.
+        if (cfg.infinite && index >= queue.length) index = 0;
         if (index > 0) {
           const ok = await wait(C.nextGap(cfg, index), id);
           if (!ok) return;
@@ -1309,6 +1346,9 @@ const DS_UI = (function () {
         paint();
       }
       if (id === token) {
+        // An infinite run only leaves the loop through stop(); calling stop
+        // again here would overwrite the reason with a plain finish.
+        if (cfg.infinite) return;
         if (index >= queue.length) stop();
         else if (sent >= cfg.maxSends) stop('Run limit reached.');
         else stop();
@@ -1480,7 +1520,8 @@ const DS_UI = (function () {
     refs.update.hidden = !available || updateHidden;
     if (available) {
       refs.updateTitle.textContent = 'update v' + update.version + ' is out';
-      refs.updateNote.textContent = 'you have v' + VERSION + '. install the new script in one click.';
+      const notes = update.notes ? ' · ' + update.notes : '';
+      refs.updateNote.textContent = 'you have v' + VERSION + notes + '. the button opens the install page.';
     }
     let tail = ' · check';
     if (updateState === 'checking') tail = ' · checking';
@@ -1501,9 +1542,9 @@ const DS_UI = (function () {
     }
   }
 
-  function saveUpdateCache(version) {
+  function saveUpdateCache(version, notes) {
     try {
-      localStorage.setItem(STORE_UPDATE, JSON.stringify({ checkedAt: Date.now(), version }));
+      localStorage.setItem(STORE_UPDATE, JSON.stringify({ checkedAt: Date.now(), version, notes }));
     } catch (_) {
       /* The check still works without storage. */
     }
@@ -1552,7 +1593,7 @@ const DS_UI = (function () {
     const cached = readUpdateCache();
     if (!force && cached) {
       updateState = 'done';
-      showUpdate({ version: cached.version });
+      showUpdate({ version: cached.version, notes: cached.notes });
       return;
     }
     if (typeof fetch !== 'function') {
@@ -1566,9 +1607,15 @@ const DS_UI = (function () {
     try {
       const version = C.versionFromScript(await requestText(C.UPDATE_URL));
       if (!version) throw new Error('The published script has no version.');
-      saveUpdateCache(version);
+      let notes = '';
+      try {
+        notes = C.changelogFromText(await requestText(C.CHANGELOG_URL));
+      } catch (_) {
+        // The changelog is a nicety; the version check already succeeded.
+      }
+      saveUpdateCache(version, notes);
       updateState = 'done';
-      showUpdate({ version });
+      showUpdate({ version, notes: notes || update && update.notes });
       if (force) {
         logEntry('info', C.isNewer(version, VERSION)
           ? 'Update v' + version + ' is ready.'

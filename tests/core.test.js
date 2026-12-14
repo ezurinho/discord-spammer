@@ -72,6 +72,24 @@ test('unknown templates stay untouched', () => {
   assert.equal(core.renderTemplate('keep {other} and {pick}', {}, fixed(0)), 'keep {other} and {pick}');
 });
 
+test('an infinite queue ignores the finite send limit', () => {
+  const queue = core.buildQueue({ messages: ['a', 'b', 'c'], repeat: 3, maxSends: 2, infinite: true }, fixed(0));
+  assert.equal(queue.length, 9);
+  assert.deepEqual(queue.map((item) => item.text), ['a', 'b', 'c', 'a', 'b', 'c', 'a', 'b', 'c']);
+});
+
+test('the infinite flag is off by default and survives a snapshot', () => {
+  assert.equal(core.normalizeConfig({}).infinite, false);
+  const snapshot = core.snapshotConfig({ infinite: true, maxSends: 2 });
+  assert.equal(snapshot.infinite, true);
+});
+
+test('the changelog is a short heading and its first bullets', () => {
+  const text = '# 1.2.0\n\n- faster queue\n- safer stop\n- new panel\n- extra\n\n## 1.1.0\n- old';
+  assert.equal(core.changelogFromText(text), '1.2.0 · faster queue · safer stop · new panel');
+  assert.equal(core.changelogFromText(''), '');
+});
+
 test('sequence queue repeats in order and stops at maxSends', () => {
   const queue = core.buildQueue({ messages: ['a', 'b'], repeat: 3, maxSends: 4 }, fixed(0));
   assert.deepEqual(queue.map((item) => item.text), ['a', 'b', 'a', 'b']);

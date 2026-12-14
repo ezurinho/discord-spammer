@@ -8,7 +8,7 @@ Dry run is on by default and returns on every page load. The script fills the me
 
 ## Features
 
-- Queue up to 50 lines and repeat them up to 50 times, with a hard cap of 200 sends per run.
+- Queue up to 50 lines and repeat them up to 50 times, with a hard cap of 200 sends per finite run. The **infinite run** switch ignores that cap and repeats until you press stop.
 - Three orders: in order, shuffle each pass, or pick at random.
 - Random gap between 3 seconds and 1 hour. Default is 10 to 18 seconds.
 - Typing pause from 120 ms to 5 seconds before Enter, and an optional start delay.
@@ -19,7 +19,7 @@ Dry run is on by default and returns on every page load. The script fills the me
 - Draggable panel, compact mode, and three themes: paper, night, mint.
 - Config export and import as JSON. Copy the log as text.
 - Shortcut `Alt+Shift+S` to show or hide the panel. `Alt+Shift+X` stops a run.
-- An update check against the published userscript. When the file on GitHub is newer, the panel shows an **Update** button that opens the script install page. The check runs once every 6 hours, when the tab is opened, and when you press the version in the footer. Tampermonkey asks once for permission to read the script from GitHub.
+- An update check against the published userscript. When the file on GitHub is newer, the panel shows an **Update** button that opens the script install page. The panel shows the first lines of the changelog. The check runs once every 6 hours, when the tab is opened, and when you press the version in the footer. Tampermonkey asks once for permission to read the script and its changelog from GitHub.
 - No bot token and no separate app. The only network call is the release check; messages go only to the page.
 
 ## Install
@@ -46,7 +46,7 @@ The tool is built to stop common accidents:
 - Dry run is the default.
 - Direct messages are blocked. The panel reads the URL and refuses `/channels/@me/...`.
 - `@everyone` and `@here` become `@ everyone` and `@ here` after the templates are filled, right before the text reaches the box. A `{pick:...}` choice cannot bring a mass ping back.
-- The gap cannot go below 3 seconds. The hard cap is 200 sends per run.
+- The gap cannot go below 3 seconds. A finite run stops at 200 sends; an infinite run stops only when you press stop, a channel change, or three failed sends.
 - The run stops after 3 failed sends, after a channel change, or when the queue is done.
 - The message box must be empty at the start. The script will not mix its text with your draft.
 
