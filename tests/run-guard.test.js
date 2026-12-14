@@ -25,3 +25,23 @@ test('start refuses a composer that already has text', () => {
   assert.match(source, /The message box has text\. Clear it first\./);
   assert.match(source, /composerEmpty,/);
 });
+
+test('a changed or empty channel stops the run before the next send', () => {
+  assert.match(source, /if \(!C\.sameChannel\(runKey, channelKey\)\) \{\s*stop\('Channel changed\. Run stopped\.'\);/);
+  assert.match(source, /if \(!C\.sameChannel\(runKey, nextKey\)/);
+});
+
+test('the run tag follows the frozen config while it runs', () => {
+  assert.match(source, /const shown = activeConfig && \(state === 'running'/);
+  assert.match(source, /const cfg = activeConfig \|\| config;/);
+});
+
+test('the panel has no goal bar and its labels are lowercase', () => {
+  assert.ok(!source.includes('id="progress"'), 'the goal bar is gone');
+  assert.ok(!source.includes('class="track"'), 'no goal bar markup');
+  assert.match(source, /<div class="name">discord spammer/);
+  assert.match(source, /id="state">standby</);
+  assert.match(source, / start<\/button>/);
+  assert.ok(!source.includes('>STANDBY<'));
+  assert.ok(!source.includes('DRY RUN'));
+});

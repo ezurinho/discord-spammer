@@ -241,6 +241,12 @@
     return /(^|\.)discord\.com$/i.test(String(host || ''));
   }
 
+  // A run belongs to the channel it started in. An empty key is never a match:
+  // the first 1.2 s tick may not have read the page yet.
+  function sameChannel(expected, current) {
+    return Boolean(expected) && expected === current;
+  }
+
   const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
   const UPDATE_TTL = 6 * 60 * 60 * 1000;
 
@@ -296,6 +302,7 @@
     formatDuration,
     channelFromPath,
     isDiscordHost,
+    sameChannel,
     UPDATE_URL,
     UPDATE_TTL,
     parseVersion,

@@ -24,6 +24,7 @@ const DS_UI = (function () {
   let channelKey = '';
   let channelDirect = false;
   let runKey = '';
+  let activeConfig = null;
   let lastAnnounce = '';
   let drag = null;
   let update = null;
@@ -225,8 +226,6 @@ const DS_UI = (function () {
         .count { font: 800 32px/1 ui-monospace, "SFMono-Regular", Consolas, monospace; letter-spacing: -.05em; }
         .of { color: var(--muted); font: 600 12px ui-monospace, monospace; }
         .eta { margin-left: auto; color: var(--muted); font-size: 10px; text-align: right; max-width: 45%; }
-        .track { height: 4px; background: var(--track); border-radius: 2px; margin: 8px 0 9px; overflow: hidden; }
-        .track i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s ease; }
         .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
         .metrics div { border-left: 2px solid var(--line); padding-left: 7px; }
         .metrics span { display: block; font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
@@ -238,6 +237,9 @@ const DS_UI = (function () {
           cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px;
         }
         .btn svg { width: 12px; height: 12px; fill: currentColor; }
+        .btn, .icon, .tab, .seg button, .log-tools button, .swatch {
+          transition: background-color .16s ease, color .16s ease, border-color .16s ease;
+        }
         .btn:hover:not(:disabled) { background: var(--soft); }
         .btn:disabled { opacity: .4; cursor: default; }
         .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
@@ -361,7 +363,8 @@ const DS_UI = (function () {
         }
         @media (prefers-reduced-motion: reduce) {
           .shell, .dot { animation: none !important; }
-          .track i, .switch i, .switch i::after { transition: none; }
+          .switch i, .switch i::after { transition: none; }
+          .btn, .icon, .tab, .seg button, .log-tools button, .swatch { transition: none; }
         }
       </style>
       <div class="shell" data-theme="paper" data-minimized="false">
@@ -369,13 +372,13 @@ const DS_UI = (function () {
           <div class="brand">
             <span class="logo">${icon('plane')}</span>
             <div>
-              <div class="name">DISCORD SPAMMER <em>v${VERSION}</em><span class="mini" id="mini">0/0</span></div>
+              <div class="name">discord spammer <em>v${VERSION}</em><span class="mini" id="mini">0/0</span></div>
               <div class="sub">queue · repeat · log</div>
             </div>
           </div>
           <div class="top-actions">
-            <button class="icon" data-act="theme" type="button" title="Change theme" aria-label="Change theme">◐</button>
-            <button class="icon" data-act="minimize" type="button" title="Minimize" aria-label="Minimize panel">−</button>
+            <button class="icon" data-act="theme" type="button" title="change theme" aria-label="change theme">◐</button>
+            <button class="icon" data-act="minimize" type="button" title="minimize panel" aria-label="minimize panel">−</button>
           </div>
         </header>
         <div class="content">
@@ -383,8 +386,8 @@ const DS_UI = (function () {
             <span class="sr-only" id="announce" aria-live="polite"></span>
             <div class="status-line">
               <span class="dot" id="dot"></span>
-              <span class="state" id="state">STANDBY</span>
-              <span class="tag" id="dry">DRY RUN</span>
+              <span class="state" id="state">standby</span>
+              <span class="tag" id="dry">dry run</span>
               <span class="chan" id="channel">no channel</span>
             </div>
             <div class="count-row">
@@ -392,49 +395,48 @@ const DS_UI = (function () {
               <span class="of">/ <b id="total">0</b> sent</span>
               <span class="eta" id="eta">ready when you are</span>
             </div>
-            <div class="track"><i id="progress"></i></div>
             <div class="metrics">
-              <div><span>NEXT IN</span><b id="next">—</b></div>
-              <div><span>GAP</span><b id="gap">10–18s</b></div>
-              <div><span>LEFT</span><b id="left">0</b></div>
+              <div><span>next in</span><b id="next">—</b></div>
+              <div><span>gap</span><b id="gap">10–18s</b></div>
+              <div><span>left</span><b id="left">0</b></div>
             </div>
           </section>
           <div class="update" id="update" hidden>
             <div class="update-text">
-              <b id="update-title">Update available</b>
+              <b id="update-title">update available</b>
               <small id="update-note"></small>
             </div>
-            <button class="btn primary" data-act="update" type="button">Update</button>
-            <button class="icon" data-act="later" type="button" title="Later" aria-label="Hide until the next page load">×</button>
+            <button class="btn primary" data-act="update" type="button">update</button>
+            <button class="icon" data-act="later" type="button" title="later" aria-label="hide until the next page load">×</button>
           </div>
           <div class="transport">
-            <button class="btn primary" data-act="start" type="button">${icon('play')} Start</button>
-            <button class="btn" data-act="pause" type="button" disabled>${icon('pause')} Pause</button>
-            <button class="btn danger" data-act="stop" type="button" disabled>${icon('stop')} Stop</button>
+            <button class="btn primary" data-act="start" type="button">${icon('play')} start</button>
+            <button class="btn" data-act="pause" type="button" disabled>${icon('pause')} pause</button>
+            <button class="btn danger" data-act="stop" type="button" disabled>${icon('stop')} stop</button>
           </div>
           <div class="notice" id="notice" hidden></div>
-          <nav class="tabs" role="tablist" aria-label="Panel sections">
-            <button class="tab" data-tab="compose" role="tab" aria-selected="true" aria-controls="pane-compose" id="tab-compose">COMPOSE</button>
-            <button class="tab" data-tab="timing" role="tab" aria-selected="false" aria-controls="pane-timing" id="tab-timing">TIMING</button>
-            <button class="tab" data-tab="log" role="tab" aria-selected="false" aria-controls="pane-log" id="tab-log">LOG</button>
+          <nav class="tabs" role="tablist" aria-label="panel sections">
+            <button class="tab" data-tab="compose" role="tab" aria-selected="true" aria-controls="pane-compose" id="tab-compose">compose</button>
+            <button class="tab" data-tab="timing" role="tab" aria-selected="false" aria-controls="pane-timing" id="tab-timing">timing</button>
+            <button class="tab" data-tab="log" role="tab" aria-selected="false" aria-controls="pane-log" id="tab-log">log</button>
           </nav>
           <div class="panes">
             <section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
-              <label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
-              <textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
+              <label class="field" for="messages">messages <span>one per line · 50 max</span></label>
+              <textarea id="messages" rows="5" spellcheck="false" placeholder="hello chat.&#10;this is a test message."></textarea>
               <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
               <div class="two">
-                <div class="field">ORDER
-                  <div class="seg" role="group" aria-label="Message order">
-                    <button data-mode="sequence" type="button">IN ORDER</button>
-                    <button data-mode="shuffle" type="button">SHUFFLE</button>
-                    <button data-mode="random" type="button">RANDOM</button>
+                <div class="field">order
+                  <div class="seg" role="group" aria-label="message order">
+                    <button data-mode="sequence" type="button">in order</button>
+                    <button data-mode="shuffle" type="button">shuffle</button>
+                    <button data-mode="random" type="button">random</button>
                   </div>
                 </div>
-                <label class="field" for="repeat">REPEAT<input id="repeat" type="number" min="1" max="50" step="1"></label>
+                <label class="field" for="repeat">repeat<input id="repeat" type="number" min="1" max="50" step="1"></label>
               </div>
               <div class="tokens">
-                <span>INSERT</span>
+                <span>insert</span>
                 <button data-token="{n}" type="button">#n</button>
                 <button data-token="{total}" type="button">total</button>
                 <button data-token="{time}" type="button">time</button>
@@ -442,50 +444,50 @@ const DS_UI = (function () {
                 <button data-token="{pick:a|b|c}" type="button">pick</button>
               </div>
               <div class="two">
-                <label class="field" for="maxSends">RUN LIMIT<input id="maxSends" type="number" min="1" max="200" step="1"></label>
-                <div class="field">QUEUE PREVIEW<div class="preview" id="preview"><p>No messages yet.</p></div></div>
+                <label class="field" for="maxSends">run limit<input id="maxSends" type="number" min="1" max="200" step="1"></label>
+                <div class="field">queue preview<div class="preview" id="preview"><p>no messages yet.</p></div></div>
               </div>
             </section>
             <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
               <div class="two">
-                <label class="field" for="minGap">MIN GAP (S)<input id="minGap" type="number" min="3" max="3600" step="1"></label>
-                <label class="field" for="maxGap">MAX GAP (S)<input id="maxGap" type="number" min="3" max="3600" step="1"></label>
+                <label class="field" for="minGap">min gap (s)<input id="minGap" type="number" min="3" max="3600" step="1"></label>
+                <label class="field" for="maxGap">max gap (s)<input id="maxGap" type="number" min="3" max="3600" step="1"></label>
               </div>
               <div class="two">
-                <label class="field" for="typeMin">TYPE MIN (MS)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
-                <label class="field" for="typeMax">TYPE MAX (MS)<input id="typeMax" type="number" min="120" max="5000" step="10"></label>
+                <label class="field" for="typeMin">type min (ms)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
+                <label class="field" for="typeMax">type max (ms)<input id="typeMax" type="number" min="120" max="5000" step="10"></label>
               </div>
               <div class="two">
-                <label class="field" for="breakEvery">BREAK EVERY<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
-                <label class="field" for="breakFor">BREAK (S)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
+                <label class="field" for="breakEvery">break every<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
+                <label class="field" for="breakFor">break (s)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
               </div>
-              <label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
-              <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Wait like a person before Enter.</small></span></label>
-              <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Fill the message box. Do not send.</small></span></label>
-              <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
+              <label class="field" for="startDelay">start delay (s)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
+              <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>typing pause</b><small>wait like a person before enter.</small></span></label>
+              <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>dry run</b><small>fill the message box. do not send.</small></span></label>
+              <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>end sound</b><small>one short beep when the run ends.</small></span></label>
               <div class="theme-row">
-                <span>THEME</span>
-                <button class="swatch paper" data-theme="paper" type="button" aria-label="Paper theme" title="Paper"></button>
-                <button class="swatch night" data-theme="night" type="button" aria-label="Night theme" title="Night"></button>
-                <button class="swatch mint" data-theme="mint" type="button" aria-label="Mint theme" title="Mint"></button>
-                <button class="icon" data-act="theme" type="button" title="Next theme" aria-label="Next theme">→</button>
+                <span>theme</span>
+                <button class="swatch paper" data-theme="paper" type="button" aria-label="paper theme" title="paper"></button>
+                <button class="swatch night" data-theme="night" type="button" aria-label="night theme" title="night"></button>
+                <button class="swatch mint" data-theme="mint" type="button" aria-label="mint theme" title="mint"></button>
+                <button class="icon" data-act="theme" type="button" title="next theme" aria-label="next theme">→</button>
               </div>
-              <p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. The minimum gap is 3 seconds.</p>
+              <p class="fineprint">mentions for @everyone and @here are always defused. direct messages are blocked. the minimum gap is 3 seconds.</p>
             </section>
             <section class="pane" data-pane="log" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden>
               <div class="log-tools">
-                <button data-act="export" type="button">Export config</button>
-                <button data-act="import" type="button">Import</button>
-                <button data-act="copy" type="button">Copy log</button>
-                <button data-act="clear" type="button">Clear log</button>
+                <button data-act="export" type="button">export config</button>
+                <button data-act="import" type="button">import</button>
+                <button data-act="copy" type="button">copy log</button>
+                <button data-act="clear" type="button">clear log</button>
               </div>
               <input id="file" type="file" accept="application/json,.json" hidden>
-              <ol class="log" id="log"><li class="empty">Nothing yet. The first run writes here.</li></ol>
+              <ol class="log" id="log"><li class="empty">nothing yet. the first run writes here.</li></ol>
             </section>
           </div>
           <footer>
             <b>made by ezur</b>
-            <button class="ver" data-act="check" type="button" title="Check for updates">v${VERSION} · check</button>
+            <button class="ver" data-act="check" type="button" title="check for updates">v${VERSION} · check</button>
             <span>Alt+Shift+S</span>
             <span id="clock">--:--</span>
           </footer>
@@ -663,34 +665,37 @@ const DS_UI = (function () {
     refs.pause.disabled = !running && !paused;
     refs.stop.disabled = !running && !paused;
     if (paused) {
-      refs.pause.innerHTML = icon('play') + ' Resume';
+      refs.pause.innerHTML = icon('play') + ' resume';
     } else {
-      refs.pause.innerHTML = icon('pause') + ' Pause';
+      refs.pause.innerHTML = icon('pause') + ' pause';
     }
-    refs.start.innerHTML = stopped && sent ? icon('play') + ' Again' : icon('play') + ' Start';
+    refs.start.innerHTML = stopped && sent ? icon('play') + ' again' : icon('play') + ' start';
   }
 
   const LABELS = {
-    idle: 'STANDBY',
-    waiting: 'STARTING',
-    running: 'RUNNING',
-    paused: 'PAUSED',
-    done: 'DONE',
-    stopped: 'STOPPED',
-    error: 'ERROR',
+    idle: 'standby',
+    waiting: 'starting',
+    running: 'running',
+    paused: 'paused',
+    done: 'done',
+    stopped: 'stopped',
+    error: 'error',
   };
 
   function paint() {
     shell.dataset.minimized = String(config.minimized);
     refs.dot.className = 'dot' + (state === 'running' || state === 'waiting' ? ' running' : state === 'paused' ? ' paused' : state === 'done' ? ' done' : state === 'error' ? ' error' : '');
-    refs.state.textContent = LABELS[state] || state.toUpperCase();
-    refs.dry.textContent = config.dryRun ? 'DRY RUN' : 'LIVE';
-    refs.dry.className = 'tag' + (config.dryRun ? '' : ' live');
+    refs.state.textContent = LABELS[state] || state;
+    // The tag follows the run while one is active, not the editable form:
+    // switching dry run mid-run used to say LIVE while the run stayed dry.
+    const shown = activeConfig && (state === 'running' || state === 'waiting' || state === 'paused')
+      ? activeConfig : config;
+    refs.dry.textContent = shown.dryRun ? 'dry run' : 'live';
+    refs.dry.className = 'tag' + (shown.dryRun ? '' : ' live');
     refs.sent.textContent = String(sent);
     refs.total.textContent = String(queue.length || countQueue());
     refs.left.textContent = String(Math.max(0, (queue.length || countQueue()) - sent));
-    refs.progress.style.width = Math.min(100, queue.length ? (sent / queue.length) * 100 : 0) + '%';
-    refs.channel.textContent = channelDirect ? 'DM blocked' : channelLabel;
+    refs.channel.textContent = channelDirect ? 'direct message blocked' : channelLabel;
     refs.channel.title = channelLabel;
     refs.mini.textContent = sent + '/' + (queue.length || countQueue());
     refs.eta.textContent = etaText();
@@ -717,7 +722,8 @@ const DS_UI = (function () {
     if (state === 'paused') return 'paused';
     if (state === 'running' || state === 'waiting') {
       const left = Math.max(0, queue.length - sent);
-      return left ? '~' + C.formatDuration(C.estimateSeconds(config, left)) + ' left' : 'finishing';
+      const cfg = activeConfig || config;
+      return left ? '~' + C.formatDuration(C.estimateSeconds(cfg, left)) + ' left' : 'finishing';
     }
     const count = countQueue();
     if (!count) return 'ready when you are';
@@ -767,6 +773,7 @@ const DS_UI = (function () {
     if (state === 'idle' || state === 'done' || state === 'stopped') return;
     token += 1;
     nextAt = 0;
+    setTimeout(() => { activeConfig = null; paint(); }, 0);
     setState(reason ? 'stopped' : 'done');
     if (reason) logEntry('warn', reason);
     else logEntry('ok', 'Run complete. ' + sent + ' sent, ' + failed + ' failed.');
@@ -804,6 +811,7 @@ const DS_UI = (function () {
     runKey = channelKey;
     // Edits during the run change the form and the next run, never this one.
     const snapshot = C.snapshotConfig(config);
+    activeConfig = snapshot;
     try {
       queue = C.buildQueue(snapshot);
     } catch (error) {
@@ -859,6 +867,17 @@ const DS_UI = (function () {
         }
         while (state === 'paused' && id === token) await sleep(150);
         if (id !== token || state !== 'running') return;
+        // The page watcher runs every 1.2 s. A channel change between two
+        // sends used to count as a failed send and retry the next item;
+        // stop as soon as the run is no longer in its own channel.
+        if (!C.sameChannel(runKey, channelKey)) {
+          stop('Channel changed. Run stopped.');
+          return;
+        }
+        if (channelDirect) {
+          stop('Direct messages are blocked. Run stopped.');
+          return;
+        }
         const item = queue[index];
         const drafted = C.renderTemplate(item.text, {
           index,
@@ -906,6 +925,7 @@ const DS_UI = (function () {
     } catch (error) {
       logEntry('err', error.message || 'Run stopped.');
       token += 1;
+      activeConfig = null;
       setState('error');
       setNotice(error.message || 'Run stopped.', 'bad');
       beep();
@@ -1068,8 +1088,8 @@ const DS_UI = (function () {
     const available = Boolean(update && C.isNewer(update.version, VERSION));
     refs.update.hidden = !available || updateHidden;
     if (available) {
-      refs.updateTitle.textContent = 'Update v' + update.version + ' is out';
-      refs.updateNote.textContent = 'You have v' + VERSION + '. Install the new script in one click.';
+      refs.updateTitle.textContent = 'update v' + update.version + ' is out';
+      refs.updateNote.textContent = 'you have v' + VERSION + '. install the new script in one click.';
     }
     let tail = ' · check';
     if (updateState === 'checking') tail = ' · checking';
@@ -1077,7 +1097,7 @@ const DS_UI = (function () {
     else if (available) tail = ' · update ready';
     else if (updateState === 'done') tail = ' · up to date';
     refs.check.textContent = 'v' + VERSION + tail;
-    refs.check.title = available ? 'Update v' + update.version + ' is ready' : 'Check GitHub for a newer release';
+    refs.check.title = available ? 'update v' + update.version + ' is ready' : 'check GitHub for a newer release';
   }
 
   function readUpdateCache() {
@@ -1231,7 +1251,7 @@ const DS_UI = (function () {
   function setChannel(label, direct, key) {
     const nextLabel = label || 'no channel';
     const nextKey = key || '';
-    if (runKey && nextKey !== runKey && (state === 'running' || state === 'waiting' || state === 'paused')) {
+    if (!C.sameChannel(runKey, nextKey) && (state === 'running' || state === 'waiting' || state === 'paused')) {
       stop('Channel changed. Run stopped.');
     }
     channelLabel = nextLabel;
@@ -1266,7 +1286,6 @@ const DS_UI = (function () {
       total: $('#total'),
       eta: $('#eta'),
       next: $('#next'),
-      progress: $('#progress'),
       left: $('#left'),
       mini: $('#mini'),
       log: $('#log'),

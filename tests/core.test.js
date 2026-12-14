@@ -132,6 +132,15 @@ test('channel parsing blocks direct messages', () => {
   assert.equal(core.isDiscordHost('discord.com.evil.test'), false);
 });
 
+test('a run only matches the channel it started in', () => {
+  // The first tick can arrive before the page is read: an empty current key
+  // must never equal the key of the run.
+  assert.equal(core.sameChannel('/channels/1/2', '/channels/1/2'), true);
+  assert.equal(core.sameChannel('/channels/1/2', '/channels/1/3'), false);
+  assert.equal(core.sameChannel('/channels/1/2', ''), false);
+  assert.equal(core.sameChannel('', ''), false);
+});
+
 test('a run snapshot keeps the settings it started with', () => {
   // The form stays editable during a run. Turning dry run off used to change
   // the live loop, so the next message went out for real.
