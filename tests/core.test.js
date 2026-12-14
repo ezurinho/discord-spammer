@@ -218,6 +218,48 @@ test('userscript metadata is installable and points at this repo', () => {
   assert.ok(source.includes('made by ezur'));
 });
 
+test('the run receipt summarizes a dry run without the token', () => {
+  const receipt = core.runReceipt({
+    sent: 2,
+    failed: 0,
+    startedAt: 1000,
+    endedAt: 7000,
+    outcome: 'done',
+    dryRun: true,
+    paceMode: 'legit',
+    channel: '#general',
+    version: '1.5.0',
+  });
+  assert.equal(receipt.hasRun, true);
+  assert.equal(receipt.label, 'Complete');
+  assert.equal(receipt.summary, '2 sent · 0 failed · 6s');
+  assert.equal(receipt.rate, 20);
+  assert.equal(receipt.stats[0].value, '2');
+  assert.match(receipt.text, /Discord Spammer run receipt/);
+  assert.match(receipt.text, /Channel: #general/);
+  assert.match(receipt.text, /Mode: dry run · legit/);
+  assert.match(receipt.text, /Token: not included/);
+  assert.ok(!receipt.text.includes('test-token'));
+});
+
+test('the run receipt records an error with no sends', () => {
+  const receipt = core.runReceipt({
+    sent: 0,
+    failed: 0,
+    outcome: 'error',
+    reason: 'Token expired or invalid.',
+    dryRun: false,
+    paceMode: 'rage',
+    channel: 'channel 123456',
+    version: '1.5.0',
+  });
+  assert.equal(receipt.hasRun, true);
+  assert.equal(receipt.label, 'Error');
+  assert.equal(receipt.summary, 'No sends recorded.');
+  assert.match(receipt.reason, /Token expired/);
+  assert.match(receipt.text, /Mode: live send · rage/);
+});
+
 test('runway plans real sends and marks the breaks', () => {
   const plan = core.runwayPlan({
     messages: ['one'],

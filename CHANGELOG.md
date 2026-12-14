@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0 — 2026-12-14
+
+- Add a **run receipt** after every run. It shows sent, failed, average rate, elapsed time, the channel, the mode and the reason. **Copy receipt** copies a short text with no token; **Dismiss** hides the card.
+- Add a `RUN MONITOR` head, a safe/live band, a 404 px flat card and text-only header and transport controls. At 360 px the receipt uses two columns and the buttons stay at least 26 px tall.
+- Add **Last run** to **Check my setup**. The doctor row shows the receipt counts and result and never includes the token.
+- Add the run receipt, its copy and the Last run row to the Chromium check. Add core and doctor tests; 79 tests pass. Update README, VERIFY and ROUND55.
+- Keep the 1.4.1 light-DOM mount, boot guard, retry, auto token, presets, worker clock and dry-run default.
+
 ## 1.4.2 — 2026-12-13
 
 - Parse the message box once per edit. The form, the queue board, the readiness rail and the run count share one parse, cached by the textarea value.

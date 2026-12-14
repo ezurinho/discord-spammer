@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.4.2';
+  const VERSION = '1.5.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -46,6 +46,7 @@ const DS_UI = (function () {
   let runViaApi = false;
   let detectedToken = null;
   let runStartedAt = 0;
+  let lastReceipt = null;
   let updateUrl = '';
   let runwayKey = '';
   let mountMode = 'light';
@@ -234,6 +235,7 @@ const DS_UI = (function () {
         direct: Boolean(apiChannel && apiChannel.direct),
       },
       config,
+      receipt: lastReceipt,
       latest,
       lastError,
     };
@@ -689,7 +691,7 @@ const DS_UI = (function () {
         :host { all: initial; display: block; }
         * { box-sizing: border-box; }
         .shell {
-          width: 386px;
+          width: 404px;
           max-width: calc(100vw - 28px);
           max-height: calc(100vh - 8px);
           overflow-x: hidden;
@@ -770,6 +772,7 @@ const DS_UI = (function () {
           display: grid; place-items: center;
           background: var(--accent); color: var(--on-accent);
           border-radius: 8px;
+          font: 800 10px/1 ui-monospace, monospace; letter-spacing: .03em;
         }
         .logo svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
         .name { font: 700 13px/1.2 Georgia, "Times New Roman", serif; letter-spacing: .04em; white-space: nowrap; }
@@ -785,7 +788,13 @@ const DS_UI = (function () {
           cursor: pointer; display: grid; place-items: center;
         }
         .icon:hover { border-color: var(--line); color: var(--ink); background: var(--soft); }
-        .content { padding: 12px; }
+        .bar-button {
+          min-height: 28px; border: 1px solid var(--line); border-radius: 6px;
+          background: var(--card); color: var(--muted); padding: 0 7px;
+          font: 700 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .04em; cursor: pointer;
+        }
+        .bar-button:hover { background: var(--soft); color: var(--ink); }
+        .content { padding: 14px; }
         .sr-only {
           position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
           overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
@@ -794,6 +803,34 @@ const DS_UI = (function () {
           background: var(--card); border: 1px solid var(--line); border-radius: 10px;
           padding: 10px 11px 9px;
         }
+        .status-head {
+          display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px;
+          padding-bottom: 7px; border-bottom: 1px solid var(--line);
+        }
+        .status-head span { font: 800 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .13em; color: var(--muted); }
+        .status-head b { margin-left: auto; font: 600 9px ui-monospace, monospace; color: var(--muted); }
+        .receipt {
+          border: 1px solid var(--line); border-left: 3px solid var(--accent);
+          border-radius: 8px; background: var(--card); padding: 9px 10px 8px; margin: 0 0 9px;
+        }
+        .receipt[hidden] { display: none; }
+        .receipt[data-state="warn"] { border-left-color: var(--warn); }
+        .receipt-head { display: flex; align-items: baseline; gap: 8px; }
+        .receipt-head span { font: 800 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .12em; color: var(--muted); }
+        .receipt-head b { margin-left: auto; font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .06em; color: var(--accent); }
+        .receipt[data-state="warn"] .receipt-head b { color: var(--warn); }
+        .receipt-summary { margin: 4px 0 6px; font: 700 12px/1.3 "Segoe UI", system-ui, sans-serif; color: var(--ink); }
+        .receipt-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+        .receipt-grid div { border-left: 2px solid var(--line); padding-left: 6px; min-width: 0; }
+        .receipt-grid span { display: block; font: 800 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; color: var(--muted); }
+        .receipt-grid b { display: block; margin-top: 1px; font: 700 11px ui-monospace, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .receipt-actions { display: flex; gap: 5px; margin-top: 7px; }
+        .receipt-actions button {
+          border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 5px;
+          padding: 4px 7px; min-height: 26px; font: 600 9px "Segoe UI", system-ui, sans-serif; cursor: pointer;
+        }
+        .receipt-actions button:hover { background: var(--soft); }
+        .receipt-note { margin: 5px 0 0; color: var(--muted); font-size: 8px; line-height: 1.35; }
         .readiness {
           display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
           border: 1px solid var(--line); border-radius: 8px; background: var(--card);
@@ -1106,6 +1143,8 @@ const DS_UI = (function () {
           .name { font-size: 12px; }
           .count { font-size: 30px; }
           .metrics b { font-size: 11px; }
+          .receipt-grid { grid-template-columns: 1fr 1fr; }
+          .receipt-actions { display: grid; grid-template-columns: 1fr 1fr; }
           .ready-step { padding: 6px 5px; }
           .ready-step b { font-size: 8px; }
           .ready-step em { font-size: 9px; }
@@ -1120,20 +1159,21 @@ const DS_UI = (function () {
       <div class="shell" data-theme="paper" data-minimized="false" role="region" aria-label="Discord Spammer panel">
         <header class="bar" data-drag>
           <div class="brand">
-            <span class="logo">${icon('plane')}</span>
+            <span class="logo" aria-hidden="true">DS</span>
             <div>
               <div class="name">DISCORD SPAMMER <em>v${VERSION}</em><span class="mini" id="mini">0/0</span></div>
               <div class="sub">queue · repeat · log · <span class="by">made by ezur</span></div>
             </div>
           </div>
           <div class="top-actions">
-            <button class="icon" data-act="theme" type="button" title="Change theme" aria-label="Change theme">◐</button>
-            <button class="icon" data-act="minimize" type="button" title="Minimize" aria-label="Minimize panel">−</button>
+            <button class="bar-button" data-act="theme" type="button" title="Change theme" aria-label="Change theme">Theme</button>
+            <button class="bar-button" data-act="minimize" type="button" title="Minimize panel" aria-label="Minimize panel">Hide</button>
           </div>
         </header>
         <div class="content">
-          <section class="status-card" aria-label="Run status">
+          <section class="status-card" aria-label="Run monitor">
             <span class="sr-only" id="announce" aria-live="polite"></span>
+            <div class="status-head"><span>RUN MONITOR</span><b id="statusMode">SAFE MODE</b></div>
             <div class="status-line">
               <span class="dot" id="dot"></span>
               <span class="state" id="state">STANDBY</span>
@@ -1161,15 +1201,30 @@ const DS_UI = (function () {
               <div><span>LEFT</span><b id="left">0</b></div>
             </div>
           </section>
+          <section class="receipt" id="receiptCard" hidden aria-labelledby="receiptTitle" role="status" aria-live="polite" aria-atomic="true">
+            <div class="receipt-head"><span id="receiptTitle">RUN RECEIPT</span><b id="receiptHead">Complete</b></div>
+            <p class="receipt-summary" id="receiptSummary"></p>
+            <div class="receipt-grid">
+              <div><span>SENT</span><b id="receiptSent">0</b></div>
+              <div><span>FAILED</span><b id="receiptFailed">0</b></div>
+              <div><span>AVG</span><b id="receiptRate">—</b></div>
+              <div><span>ELAPSED</span><b id="receiptElapsed">0s</b></div>
+            </div>
+            <div class="receipt-actions">
+              <button data-act="copyReceipt" type="button">Copy receipt</button>
+              <button data-act="dismissReceipt" type="button">Dismiss</button>
+            </div>
+            <p class="receipt-note" id="receiptNote">The receipt never includes the token.</p>
+          </section>
           <nav class="readiness" aria-label="Setup readiness">
             <button class="ready-step" data-goto="apiToken" type="button"><span>01</span><b>TOKEN</b><em id="readyToken">missing</em></button>
             <button class="ready-step" data-goto="apiChannel" type="button"><span>02</span><b>CHANNEL</b><em id="readyChannel">missing</em></button>
             <button class="ready-step" data-goto="messages" type="button"><span>03</span><b>QUEUE</b><em id="readyQueue">0 lines</em></button>
           </nav>
           <div class="transport">
-            <button class="btn primary" data-act="start" type="button">${icon('play')} Start</button>
-            <button class="btn" data-act="pause" type="button" disabled>${icon('pause')} Pause</button>
-            <button class="btn danger" data-act="stop" type="button" disabled>${icon('stop')} Stop</button>
+            <button class="btn primary" data-act="start" type="button">Start</button>
+            <button class="btn" data-act="pause" type="button" disabled>Pause</button>
+            <button class="btn danger" data-act="stop" type="button" disabled>Stop</button>
           </div>
           <section class="cadence" aria-label="Send cadence">
             <div class="cadence-head"><span>CADENCE</span><b id="cadenceAvg">First sends fill this chart.</b></div>
@@ -1271,7 +1326,7 @@ const DS_UI = (function () {
                 <button class="swatch paper" data-theme="paper" type="button" aria-label="Paper theme" title="Paper"></button>
                 <button class="swatch night" data-theme="night" type="button" aria-label="Night theme" title="Night"></button>
                 <button class="swatch mint" data-theme="mint" type="button" aria-label="Mint theme" title="Mint"></button>
-                <button class="icon" data-act="theme" type="button" title="Next theme" aria-label="Next theme">→</button>
+                <button class="bar-button" data-act="theme" type="button" title="Next theme">Next</button>
               </div>
               <p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. Legit delay is 1 second or more. Rage sends back to back and still stops on a 429 or after 3 failures.</p>
             </section>
@@ -1535,12 +1590,8 @@ const DS_UI = (function () {
     refs.pause.disabled = !running && !paused;
     refs.stop.disabled = !running && !paused;
     if (refs.randomPresets) refs.randomPresets.disabled = running || paused;
-    if (paused) {
-      refs.pause.innerHTML = icon('play') + ' Resume';
-    } else {
-      refs.pause.innerHTML = icon('pause') + ' Pause';
-    }
-    refs.start.innerHTML = stopped && sent ? icon('play') + ' Again' : icon('play') + ' Start';
+    refs.pause.textContent = paused ? 'Resume' : 'Pause';
+    refs.start.textContent = stopped && sent ? 'Again' : 'Start';
   }
 
   const LABELS = {
@@ -1559,6 +1610,7 @@ const DS_UI = (function () {
     refs.state.textContent = LABELS[state] || state.toUpperCase();
     refs.dry.textContent = config.dryRun ? 'DRY RUN' : 'LIVE';
     refs.dry.className = 'tag' + (config.dryRun ? '' : ' live');
+    if (refs.statusMode) refs.statusMode.textContent = config.dryRun ? 'SAFE MODE' : 'LIVE SEND';
     const total = queue.length || countQueue();
     const percent = total ? Math.min(100, Math.round((sent / total) * 100)) : 0;
     refs.sent.textContent = String(sent);
@@ -1717,6 +1769,72 @@ const DS_UI = (function () {
     paint();
   }
 
+  function paintReceipt(receipt) {
+    if (!refs.receipt) return;
+    refs.receipt.hidden = false;
+    refs.receipt.dataset.state = receipt.failed || receipt.outcome === 'error' ? 'warn' : 'ok';
+    refs.receiptHead.textContent = receipt.label;
+    refs.receiptSummary.textContent = receipt.summary;
+    refs.receiptSent.textContent = String(receipt.sent);
+    refs.receiptFailed.textContent = String(receipt.failed);
+    refs.receiptRate.textContent = receipt.rate ? receipt.rate + '/min' : '—';
+    refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
+    refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
+      + ' · the receipt never includes the token.';
+  }
+
+  function showReceipt(outcome, reason) {
+    if (!C || typeof C.runReceipt !== 'function') return;
+    lastReceipt = C.runReceipt({
+      sent,
+      failed,
+      startedAt: runStartedAt,
+      endedAt: Date.now(),
+      outcome,
+      reason,
+      dryRun: config.dryRun,
+      paceMode: config.paceMode,
+      channel: apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel,
+      version: VERSION,
+    });
+    paintReceipt(lastReceipt);
+  }
+
+  function hideReceipt() {
+    lastReceipt = null;
+    if (refs.receipt) {
+      refs.receipt.hidden = true;
+      refs.receipt.removeAttribute('data-state');
+    }
+  }
+
+  async function copyReceipt() {
+    if (!lastReceipt) return;
+    const text = lastReceipt.text;
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice('Run receipt copied.');
+    } catch (_) {
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.className = 'sr-only';
+        shell.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+        setNotice('Run receipt copied.');
+      } catch (_) {
+        setNotice('Copy failed. The receipt stays in the panel.', 'bad');
+      }
+    }
+  }
+
+  function dismissReceipt() {
+    hideReceipt();
+    setNotice('Run receipt dismissed.');
+  }
+
   function stop(reason) {
     if (state === 'idle' || state === 'done' || state === 'stopped') return;
     token += 1;
@@ -1727,6 +1845,7 @@ const DS_UI = (function () {
     setState(reason ? 'stopped' : 'done');
     if (reason) logEntry('warn', reason);
     else logEntry('ok', 'Run complete. ' + sent + ' sent, ' + failed + ' failed.');
+    showReceipt(reason ? 'stopped' : 'done', reason || 'Run complete.');
     beep();
   }
 
@@ -1804,6 +1923,7 @@ const DS_UI = (function () {
       setNotice('Add at least one message.', 'bad');
       return;
     }
+    hideReceipt();
     sent = 0;
     failed = 0;
     index = 0;
@@ -1947,6 +2067,7 @@ const DS_UI = (function () {
       runViaApi = false;
       setState('error');
       setNotice(error.message || 'Run stopped.', 'bad');
+      showReceipt('error', error.message || 'Run stopped.');
       beep();
     }
   }
@@ -2303,6 +2424,10 @@ const DS_UI = (function () {
     refs.start.addEventListener('click', start);
     refs.pause.addEventListener('click', pause);
     refs.stop.addEventListener('click', () => stop('Stopped by you.'));
+    const copyReceiptButton = shell.querySelector('[data-act="copyReceipt"]');
+    if (copyReceiptButton) copyReceiptButton.addEventListener('click', copyReceipt);
+    const dismissButton = shell.querySelector('[data-act="dismissReceipt"]');
+    if (dismissButton) dismissButton.addEventListener('click', dismissReceipt);
     for (const button of shell.querySelectorAll('[data-mode]')) {
       button.addEventListener('click', () => mode(button.dataset.mode));
     }
@@ -2502,6 +2627,15 @@ const DS_UI = (function () {
     shell.dataset.mount = mountMode;
     refs = {
       announce: $('#announce'),
+      statusMode: $('#statusMode'),
+      receipt: $('#receiptCard'),
+      receiptHead: $('#receiptHead'),
+      receiptSummary: $('#receiptSummary'),
+      receiptSent: $('#receiptSent'),
+      receiptFailed: $('#receiptFailed'),
+      receiptRate: $('#receiptRate'),
+      receiptElapsed: $('#receiptElapsed'),
+      receiptNote: $('#receiptNote'),
       readyToken: $('#readyToken'),
       readyChannel: $('#readyChannel'),
       readyQueue: $('#readyQueue'),

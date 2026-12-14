@@ -96,7 +96,7 @@ test('missing messages and a last error have a cause', () => {
 test('saved report is stable and has the required rows', () => {
   const report = doctor.buildReport(saved);
   assert.deepEqual(report.rows.map((row) => row.key), [
-    'version', 'release', 'browser', 'mount', 'storage', 'presets', 'update', 'account', 'channel', 'messages', 'pace', 'mode', 'error',
+    'version', 'release', 'browser', 'mount', 'storage', 'presets', 'update', 'account', 'channel', 'messages', 'receipt', 'pace', 'mode', 'error',
   ]);
   assert.match(report.summary, /ok/);
   assert.match(report.nextStep, /Newer release/);
@@ -152,6 +152,35 @@ test('storage, presets and update source show pass and fail states', () => {
   assert.equal(update.state, 'warn');
   assert.match(update.detail, /not HTTPS/);
   assert.match(bad.nextStep, /Browser storage/);
+});
+
+test('the last run receipt is visible in the setup check without the token', () => {
+  const receipt = core.runReceipt({
+    sent: 2,
+    failed: 0,
+    startedAt: 1000,
+    endedAt: 7000,
+    outcome: 'done',
+    dryRun: true,
+    paceMode: 'legit',
+    channel: '#general',
+    version: '1.5.0',
+  });
+  const report = doctor.buildReport({ ...saved, latest: { tag: 'v1.1.3' }, receipt });
+  const row = report.rows.find((item) => item.key === 'receipt');
+  assert.equal(row.state, 'ok');
+  assert.equal(row.value, '2 sent · 0 failed');
+  assert.match(row.detail, /dry run/);
+  assert.match(row.detail, /Copy the receipt/);
+  assert.ok(!JSON.stringify(report).includes('test-token'));
+});
+
+test('a missing last run is an info row', () => {
+  const report = doctor.buildReport({ ...saved, latest: { tag: 'v1.1.3' } });
+  const row = report.rows.find((item) => item.key === 'receipt');
+  assert.equal(row.state, 'info');
+  assert.equal(row.value, 'no run yet');
+  assert.match(row.detail, /never includes the token/);
 });
 
 test('a high pace is a warning with the local cap named', () => {

@@ -148,13 +148,25 @@ Pass: the panel looks and works the same in both modes. Keyboard input, paste an
 
 Pass: the console has no `[Discord Spammer]` error. The panel is in the normal DOM. The error panel is readable and **Copy error** copies the text.
 
+## 13. Run receipt and last run (1.5.0)
+
+1. Keep dry run on. Add two messages and set **Run limit** to 2. Press **Start**.
+2. Wait for `DONE`. Read the card under the run monitor.
+3. Press **Copy receipt** and paste the text in a text editor.
+4. Open **CHECK** and press **Run check**. Read **Last run**.
+5. Press **Dismiss** on the card. Set the width to 360 px.
+
+Pass: the card shows `2 sent · 0 failed`, a real elapsed time and the average rate. The copy has the header, channel, mode, counts, elapsed, average, result, finish time, version and `Token: not included`; it has no token. CHECK shows `2 sent · 0 failed` and the result. Dismiss hides the card. At 360 px the four stats use two columns, the buttons stay at least 26 px tall and the panel has no side scroll.
+
+The automated `npm run test:browser` checks the card, the copy and the Last run row. The copy fallback for a blocked clipboard was not tested by hand. A live run with a real token and a real 429 was not tested.
+
 ## Automated check
 
 ```sh
 npm run check
 ```
 
-Pass: the build is current, the userscript parses, and all 75 tests pass. The Chromium check covers a hostile document capture handler, the window guard, typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the worker clock under a hidden visibility flag, the light DOM main mount, the optional shadow mount, PACE and CHECK:
+Pass: the build is current, the userscript parses, and all 79 tests pass. The Chromium check covers a hostile document capture handler, the window guard, typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the worker clock under a hidden visibility flag, the light DOM main mount, the optional shadow mount, the run receipt with its copy, the Last run row, PACE and CHECK:
 
 ```sh
 npm run check:release

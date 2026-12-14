@@ -452,6 +452,68 @@
     return { peak, sends: plan.sends, totalSeconds: plan.totalSeconds };
   }
 
+  // The run receipt is the visible end state of a run. It carries counts,
+  // timing, mode and the channel label. It never carries the token.
+  function runReceipt(input) {
+    const data = input && typeof input === 'object' ? input : {};
+    const sent = Math.max(0, Math.round(Number(data.sent) || 0));
+    const failed = Math.max(0, Math.round(Number(data.failed) || 0));
+    const startedAt = Number(data.startedAt) || 0;
+    const endedAt = Number(data.endedAt) || 0;
+    const elapsedMs = startedAt > 0 && endedAt > startedAt ? endedAt - startedAt : 0;
+    const seconds = Math.round(elapsedMs / 1000);
+    const outcome = ['done', 'stopped', 'error'].includes(data.outcome)
+      ? data.outcome
+      : failed ? 'error' : 'done';
+    const label = outcome === 'error' ? 'Error' : outcome === 'stopped' ? 'Stopped' : 'Complete';
+    const dryRun = data.dryRun !== false;
+    const paceMode = data.paceMode === 'rage' ? 'rage' : 'legit';
+    const channel = normalizeText(data.channel) || 'No channel';
+    const reason = normalizeText(data.reason)
+      || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
+    const rate = sent && seconds ? Math.round((sent * 60) / seconds) : 0;
+    const hasRun = sent > 0 || failed > 0 || outcome === 'error';
+    const when = endedAt ? new Date(endedAt).toISOString() : new Date().toISOString();
+    const stats = [
+      { label: 'SENT', value: String(sent) },
+      { label: 'FAILED', value: String(failed) },
+      { label: 'AVG', value: rate ? rate + '/min' : '—' },
+      { label: 'ELAPSED', value: formatDuration(seconds) },
+    ];
+    const summary = sent > 0 || failed > 0
+      ? sent + ' sent · ' + failed + ' failed · ' + formatDuration(seconds)
+      : 'No sends recorded.';
+    const text = [
+      'Discord Spammer run receipt',
+      'Channel: ' + channel,
+      'Mode: ' + (dryRun ? 'dry run' : 'live send') + ' · ' + paceMode,
+      'Sent: ' + sent,
+      'Failed: ' + failed,
+      'Elapsed: ' + formatDuration(seconds),
+      'Average: ' + (rate ? rate + ' per minute' : 'not enough data'),
+      'Result: ' + reason,
+      'Finished: ' + when,
+      'Version: ' + String(data.version || ''),
+      'Token: not included',
+    ].join('\n');
+    return {
+      hasRun,
+      outcome,
+      label,
+      summary,
+      sent,
+      failed,
+      elapsedSeconds: seconds,
+      rate,
+      channel,
+      dryRun,
+      paceMode,
+      reason,
+      stats,
+      text,
+    };
+  }
+
   function shouldHold(config, hidden, state) {
     const cfg = config || {};
     return Boolean(hidden && cfg.holdHidden !== false && (state === 'running' || state === 'waiting'));
@@ -499,6 +561,7 @@
     windowRate,
     cadenceStats,
     runwayPlan,
+    runReceipt,
     paceStats,
     planPeak,
     shouldHold,

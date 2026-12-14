@@ -2,7 +2,7 @@
 
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 
-Release [1.4.1](https://github.com/ezurinho/discord-spammer/releases/tag/v1.4.1) fixes the panel that did not appear on Discord. The main mount is a normal container in `body` with prefixed CSS. Shadow DOM is only an option. A boot guard paints a small panel with the error text and **Copy error** if the mount fails. The panel waits for a channel path and the Discord app root with a MutationObserver and a 15 second top, and a history hook catches a channel opened later. `@match` now includes `https://*.discord.com/channels/*`. A network or 5xx send is retried with a short wait. The 1.4.0 worker clock, silent AudioContext, `nextAt` catch-up and fetch fallback stay. Keyboard input, paste cleaning and **Use open channel** stay.
+Release [1.5.0](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.0) adds a **run receipt** after every run. It shows sent, failed, average rate, elapsed time, the channel, the mode and the reason the run ended. **Copy receipt** copies a short text with no token. The panel has a `RUN MONITOR` head, text-only controls and a 404 px card; the receipt stacks at 360 px. **Check my setup** gets a **Last run** row. The 1.4.1 light-DOM mount, boot guard, retry and background worker stay.
 
 Dry run is on by default and returns on every page load. Dry run makes no API call. It only writes the planned message to the log.
 
@@ -10,6 +10,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 
 ## Features
 
+- **Run receipt**: after a run, a flat card shows sent, failed, average rate, elapsed time, the channel, the mode and the reason. **Copy receipt** copies the text; it never includes the token. **Dismiss** hides the card. The CHECK tab has a **Last run** row. The panel has a `RUN MONITOR` head and text-only controls; at 360 px the receipt uses two columns.
 - **Auto token**: at document-start the script hooks `window.fetch` and `XMLHttpRequest.setRequestHeader`. The first `authorization` header is saved under `ds.token.v1` and never printed. A same-origin iframe reads `localStorage.token` and `.tokens` as the backup. Quoted values and a JSON map with one user ID work.
 - **Token detected** shows the time. **Detect again** reads the iframe copy, and the manual field still works. **Clear saved** removes both the detected token and the channel ID.
 - A token needs three dot-separated parts. The panel rejects anything else and never stores it.
@@ -42,7 +43,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 - **PACE** chart: the real sends in the last 60 seconds, in twelve 5-second bars, next to the planned peak minute. A local soft cap of 20 per minute turns the bars red. It is not a Discord limit.
 - **RUNWAY** strip: the planned sends, their breaks and the total time from the current queue and timing.
 - The queue keeps running when the tab is hidden. A Web Worker clock posts the tick; a silent AudioContext with gain 0 keeps the page active. The scheduler stores `nextAt` and catches up without a burst above the rate cap. No `requestAnimationFrame` is used. If the worker fails, a periodic same-origin fetch runs the fallback tick.
-- **CHECK** tab: installed version, newer release, browser, browser storage, preset data, update source, API access, send channel, queue data, safety mode, pace and the last error.
+- **CHECK** tab: installed version, newer release, browser, browser storage, preset data, update source, API access, send channel, queue data, last run, safety mode, pace and the last error.
 - Keyboard tabs: Left/Right Arrow, Home and End move between Compose, Timing, Presets, Log and Check.
 - Draggable panel, compact mode, and three themes: paper, night, mint.
 - Config export and import as JSON. The export does not include the token.
@@ -133,7 +134,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 75 tests, no dependencies
+npm test        # 79 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -160,6 +161,7 @@ Files:
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
+- `docs/ROUND55.md`: the sources and three ideas for the run receipt and the run monitor.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

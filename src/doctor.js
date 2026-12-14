@@ -319,6 +319,17 @@
       state: messages.length ? 'ok' : 'bad',
     });
 
+    const receipt = data.receipt || null;
+    rows.push({
+      key: 'receipt',
+      label: 'Last run',
+      value: receipt && receipt.hasRun ? receipt.sent + ' sent · ' + receipt.failed + ' failed' : 'no run yet',
+      detail: receipt && receipt.hasRun
+        ? receipt.label + ' · ' + (receipt.dryRun ? 'dry run' : 'live send') + ' · ' + receipt.reason + ' Copy the receipt from the run deck.'
+        : 'Start a dry run. The run receipt appears after the run and never includes the token.',
+      state: !receipt || !receipt.hasRun ? 'info' : (receipt.failed || receipt.outcome === 'error') ? 'warn' : 'ok',
+    });
+
     const pace = data.pace || null;
     rows.push({
       key: 'pace',

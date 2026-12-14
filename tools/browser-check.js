@@ -184,6 +184,13 @@ const assert = require('node:assert/strict');
   assert.ok(clock.ticks > 1, 'the worker sent more than one tick');
   await waitState('DONE');
   assert.equal(await text('#sent'), '2');
+  assert.equal(await host.locator('#receiptCard').isVisible(), true, 'the run receipt is visible after a run');
+  assert.match(await text('#receiptSummary'), /2 sent · 0 failed/);
+  assert.equal(await host.locator('#receiptSent').innerText(), '2');
+  assert.match(await text('#receiptNote'), /never includes the token/);
+  await host.locator('[data-act="copyReceipt"]').click();
+  await page.waitForTimeout(100);
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Discord Spammer run receipt/);
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -204,10 +211,11 @@ const assert = require('node:assert/strict');
 
   await host.locator('#tab-check').click();
   await page.waitForTimeout(800);
-  assert.equal(await host.locator('#doctorList > li').count(), 13);
+  assert.equal(await host.locator('#doctorList > li').count(), 14);
   assert.ok((await text('#doctorSummary')).includes('checked'));
   assert.ok((await text('#doctorNext')).length > 0);
   assert.match(await host.locator('#doctorList').innerText(), /Panel mount[\s\S]*light DOM/);
+  assert.match(await host.locator('#doctorList').innerText(), /Last run[\s\S]*2 sent · 0 failed/);
 
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('#discord-spammer-host');
@@ -311,5 +319,5 @@ const assert = require('node:assert/strict');
   assert.match(await host.locator('#mountNote').innerText(), /main mount/);
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('browser: keyboard, paste, queue board, readiness, light DOM main mount, optional shadow, use open channel, runway, tabs, mode, rate, repeat 0, preset search, token and setup check pass');
+  console.log('browser: keyboard, paste, queue board, readiness, light DOM main mount, optional shadow, use open channel, runway, tabs, mode, rate, repeat 0, preset search, run receipt, token and setup check pass');
 })().catch((error) => { console.error(error); process.exit(1); });
