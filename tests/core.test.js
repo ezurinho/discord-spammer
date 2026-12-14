@@ -372,3 +372,9 @@ test('nextUp keeps the full text and counts its characters', () => {
   assert.equal(plan.chars, line.length);
   assert.equal(plan.passLabel, '1/1');
 });
+
+test('the panel version matches package.json', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui.js'), 'utf8');
+  assert.match(ui, new RegExp("const VERSION = '" + pkg.version.replace(/\./g, '\\.') + "';"));
+});

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.3 — 2026-12-14
+
+- Fix the panel version. The 1.5.2 build still said `1.5.1`, so the header showed the wrong version and the update notice never cleared. The header now says `1.5.3`.
+- Add a test that ties the panel version to `package.json`, so a release cannot ship a stale label again.
+
 ## 1.5.2 — 2026-12-14
 
 - Add a **Next up** preview under the queue budget. It shows the next line, its character count, the line number and the repeat pass. An empty queue or a spent run limit shows a word state, not a made-up line.

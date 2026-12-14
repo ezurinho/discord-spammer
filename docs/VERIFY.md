@@ -196,7 +196,7 @@ Checks 5, 6, 7, 8 and 10b need a real Discord account and token. Use a test serv
 1. Put three lines in **Messages** and keep dry run on.
 2. Read the **NEXT UP** line under the queue budget.
 
-Pass: it shows the first line, `line 1/3 · pass 1` and the character count.
+Pass: it shows the first line, `line 1/3 · pass 1` and the character count. The header says `v1.5.3`.
 The title of the line holds the full text. The token is not in the line.
 3. Start a dry run. After one send, the line shows the second message. After
    the third send, it wraps to `line 1/3 · pass 2`.
