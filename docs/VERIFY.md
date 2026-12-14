@@ -129,13 +129,24 @@ Pass: the state is not `PAUSED`, the log says `Tab hidden. The worker clock keep
 
 The automated Chromium check forces `document.hidden` and asserts the worker mode, the tick count and the two sends. Headless Chromium keeps both tabs visible, so the check does not use a real OS tab switch. A real Windows or macOS hidden-tab run was not done.
 
-## 12d. Light DOM fallback (1.4.0)
+## 12d. Main mount (1.4.1)
 
-1. Open **CHECK**. Read **Panel mount**. It says `shadow DOM`.
-2. Press **Use light DOM**. The page reloads and the panel uses a normal prefixed container with prefixed CSS, not a shadow root.
-3. Press **Use shadow DOM** to return.
+1. Open a Discord channel. In Elements, `#discord-spammer-host` is a child of `body`. It has no `#shadow-root`.
+2. Open **CHECK**. Read **Panel mount**. It says `light DOM` and names the main mount.
+3. Press **Use shadow DOM**. The page reloads and the panel has a shadow root. **CHECK** says `shadow DOM`.
+4. Press **Use light DOM**. The page reloads and the panel returns to the normal container.
 
-Pass: the panel looks and works the same in both modes. Keyboard input, paste and **Use open channel** still work. The mount choice is saved in this browser. This is the escape path if a real Discord page still cancels keys before the shadow field. Use it before you report the keyboard bug again.
+Pass: the panel looks and works the same in both modes. Keyboard input, paste and **Use open channel** still work. Light DOM is the main mount. Shadow DOM is only an option if page CSS leaks into the panel.
+
+## 12e. Boot guard (1.4.1)
+
+1. Open a Discord channel. The panel must appear in less than 2 seconds.
+2. If it does not appear, open DevTools and filter the console for `[Discord Spammer]`.
+3. A failed mount paints a small panel with the error text and **Copy error**. Press it and paste the text in the report.
+4. In the console, check for a `SyntaxError` first. A syntax error stops the whole userscript. Run `npm run test:discord` to check the built file in an empty page.
+5. Check the URL. The panel waits for `/channels/<guild>/<channel>` and mounts after a 15 second top even when the channel path is missing. A channel opened later fires the history hook.
+
+Pass: the console has no `[Discord Spammer]` error. The panel is in the normal DOM. The error panel is readable and **Copy error** copies the text.
 
 ## Automated check
 
@@ -143,10 +154,14 @@ Pass: the panel looks and works the same in both modes. Keyboard input, paste an
 npm run check
 ```
 
-Pass: the build is current, the userscript parses, and all 75 tests pass. The Chromium check covers a hostile document capture handler, the window guard, typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the worker clock under a hidden visibility flag, the light DOM fallback, PACE and CHECK:
+Pass: the build is current, the userscript parses, and all 75 tests pass. The Chromium check covers a hostile document capture handler, the window guard, typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the worker clock under a hidden visibility flag, the light DOM main mount, the optional shadow mount, PACE and CHECK:
 
 ```sh
+npm run check:release
 npm run test:browser
+npm run test:discord
 ```
+
+The Discord check loads the built userscript in an empty page and fails on `SyntaxError`. It loads a fake `https://discord.com/channels/111/222` page with `#app-mount` and global CSS, asserts that the panel appears in under 2 seconds, checks the normal container, types, deletes and pastes in the fields, runs a dry send, then forces one `500` and checks the retry and the console. It opens `/channels/111` and pushes `/channels/111/222` to check the late channel. It needs Playwright and Chromium.
 
 Checks 5, 6, 7, 8 and 10b need a real Discord account and token. Use a test server. The auto token check needs a Discord page that has sent a request. This round did not use a real token or a real Discord account. The template writer did not force a real `429`; the wait path is covered by fixtures.

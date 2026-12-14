@@ -2,7 +2,7 @@
 
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 
-Release [1.4.0](https://github.com/ezurinho/discord-spammer/releases/tag/v1.4.0) keeps the queue running when the tab is in the background. A Web Worker owns the clock and posts each tick to the page. A silent AudioContext keeps the page awake. The scheduler keeps `nextAt` and catches up without a burst above the rate cap. If the worker cannot start, a periodic fetch drives the same tick. The release also adds a flat queue board, a readiness rail and a light DOM fallback. Keyboard input, paste cleaning and **Use open channel** stay.
+Release [1.4.1](https://github.com/ezurinho/discord-spammer/releases/tag/v1.4.1) fixes the panel that did not appear on Discord. The main mount is a normal container in `body` with prefixed CSS. Shadow DOM is only an option. A boot guard paints a small panel with the error text and **Copy error** if the mount fails. The panel waits for a channel path and the Discord app root with a MutationObserver and a 15 second top, and a history hook catches a channel opened later. `@match` now includes `https://*.discord.com/channels/*`. A network or 5xx send is retried with a short wait. The 1.4.0 worker clock, silent AudioContext, `nextAt` catch-up and fetch fallback stay. Keyboard input, paste cleaning and **Use open channel** stay.
 
 Dry run is on by default and returns on every page load. Dry run makes no API call. It only writes the planned message to the log.
 
@@ -19,7 +19,9 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 - **PRESETS** tab: 36 short dividers, frames, stars, arrows, spacers and block text pieces, including `EZUR`. Multi-line pieces go in a code block. Each line is 40 columns or fewer. The grid uses one full-width column and a search field, so the art stays whole at 360 px and on a desktop. **Send random order** queues all of them in a random order.
 - **Update** reads `@updateURL` from the script header and compares its version. It shows **Update available** with a download link only when a newer version exists.
 - **Channel ID** and **Token** fields. The panel saves both in this browser under `ds.api.v1`, so you do not type them again. **Use open channel** fills the channel ID from the channel in the address bar.
-- The fields keep the keyboard. A window capture guard stops key and paste events before any document handler, and the shadow shell is the second guard. It does not call `preventDefault`, so text stays editable. A paste is cleaned for its field: digits only for a channel ID, line breaks kept in the message box.
+- The panel mounts in a normal container in `body` with prefixed CSS and its own id. Shadow DOM is an option, not the main path. A window capture guard stops key and paste events before any document handler. It does not call `preventDefault`, so text stays editable. A paste is cleaned for its field: digits only for a channel ID, line breaks kept in the message box.
+- If the boot fails, a small panel shows the error text and **Copy error**. The console prefix is `[Discord Spammer]`. The panel waits for a channel path with a MutationObserver and a top; a history hook catches a channel opened after the page load.
+- A network or 5xx send is retried twice with a short wait. The run does not freeze and still stops after 3 failed sends.
 - **Show** and **Hide** for the token field.
 - **Check channel** reads `GET /api/v9/channels/{id}` and shows the channel name. Use it to confirm the target before a run.
 - Sends `POST /api/v9/channels/{id}/messages` with the token in the `Authorization` header. The token is never in the URL.
@@ -53,7 +55,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 3. Open `https://discord.com/channels/` in the same browser. Any Discord page works; the target channel can stay closed.
 4. The panel sits at the bottom right. Press `Alt+Shift+S` if it is hidden.
 
-The script runs on `discord.com`, `ptb.discord.com`, and `canary.discord.com`. It does not run in the Discord desktop app.
+The script runs on `discord.com`, all `*.discord.com` channel pages, `ptb.discord.com`, and `canary.discord.com`. It does not run in the Discord desktop app.
 
 ## Find the channel ID
 
@@ -114,7 +116,7 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [fanesz Discord-Spam-Bot](https://github.com/fanesz/Discord-Spam-Bot) | Node selfbot | Many channels | Repeat, undo | No | Terminal | Yes |
 | [T-D Message Spammer](https://github.com/T-D-Organization/Discord-Message-Spammer) | Python | One channel | Single, list, sequential | No | Terminal | Yes |
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
-| **Discord Spammer** | **Userscript** | **One channel ID** | **Order, shuffle, random** | **Yes** | **Yes, shadow DOM** | **Yes, saved in this browser** |
+| **Discord Spammer** | **Userscript** | **One channel ID** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
 What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait and hard stops. The target channel can stay closed. What it gives up: multiple channels at once and message deletion. This one sends to one channel ID.
 
@@ -124,7 +126,9 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 npm run build   # build discord-spammer.user.js from src/
 npm test        # 75 tests, no dependencies
 npm run check   # build check, syntax check, tests
-npm run test:browser  # real Chromium panel check (needs Playwright)
+npm run test:browser  # real Chromium panel checks (needs Playwright)
+npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
+npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
 `preview.html` is a mock Discord page. Open it with `?preview=1` to see the panel without Discord. Dry run works there. A live API send needs a real Discord page.
@@ -136,8 +140,8 @@ Files:
 - `src/presets.js`: 36 short text pieces with names and a code-block payload for multi-line pieces.
 - `src/api.js`: channel ID and token checks, request builder, 429/401/403 results, channel name read. The token only goes in the header.
 - `src/doctor.js`: read-only setup report, update header parse and version comparison. It shows if a token is saved, never the token.
-- `src/ui.js`: shadow DOM panel, API fields, modes, presets, run loop, charts, update bar, doctor UI.
-- `src/boot.js`: Discord host check, panel mount, API send path.
+- `src/ui.js`: light DOM panel, API fields, modes, presets, run loop, charts, update bar, doctor UI.
+- `src/boot.js`: channel wait, navigation hook, boot error panel, panel mount and API send path.
 - `tools/build.js`: joins the files and writes the userscript.
 - `tests/core.test.js`: limits, repeat 0, modes, rate, fenced messages, order, runway, hold and metadata tests.
 - `tests/api.test.js`: header request, 429 wait, dry-run no call, start gate, live channel check, 401/403 and channel name.

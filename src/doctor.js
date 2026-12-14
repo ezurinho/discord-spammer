@@ -226,8 +226,8 @@
       label: 'Panel mount',
       value: mount === 'light' ? 'light DOM' : 'shadow DOM',
       detail: mount === 'light'
-        ? 'Fallback path. The panel uses a normal container with prefixed CSS.'
-        : 'The window guard and the shadow shell guard are active. Use light DOM only if the fields do not take keys in Discord.',
+        ? 'The panel uses a normal container with prefixed CSS. This is the main mount.'
+        : 'Optional. The window guard and the shadow shell guard are active.',
       state: 'ok',
     });
 

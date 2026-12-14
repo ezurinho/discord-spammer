@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.4.0';
+  const VERSION = '1.4.1';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -48,7 +48,9 @@ const DS_UI = (function () {
   let runStartedAt = 0;
   let updateUrl = '';
   let runwayKey = '';
-  let mountMode = 'shadow';
+  let mountMode = 'light';
+  let uiTimer = 0;
+  let cleanupBound = false;
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1299,8 +1301,8 @@ const DS_UI = (function () {
                 <button data-act="doctor" type="button">Run check</button>
               </div>
               <div class="mount-switch">
-                <div><b>Panel mount</b><small id="mountNote">Shadow DOM. If the fields do not take keys in Discord, switch to light DOM. The page reloads.</small></div>
-                <button data-act="mount" type="button">Use light DOM</button>
+                <div><b>Panel mount</b><small id="mountNote">Light DOM is the main mount. The panel uses a normal container and prefixed CSS.</small></div>
+                <button data-act="mount" type="button">Use shadow DOM</button>
               </div>
               <p class="doctor-summary" id="doctorSummary" aria-live="polite">Press Run check.</p>
               <p class="doctor-next" id="doctorNext"></p>
@@ -1837,13 +1839,26 @@ const DS_UI = (function () {
         }
             refs.eta.textContent = 'sending...';
         let result;
-        try {
-          result = await options.send(text, config, runKey, {
-            channelId: apiState.channelId,
-            token: apiState.token,
-          });
-        } catch (error) {
-          result = { ok: false, error: error.message || 'Send failed.' };
+        let attempt = 0;
+        while (true) {
+          try {
+            result = await options.send(text, config, runKey, {
+              channelId: apiState.channelId,
+              token: apiState.token,
+            });
+          } catch (error) {
+            result = { ok: false, kind: 'other', error: error.message || 'Send failed.' };
+          }
+          if (!result || result.ok || result.rateLimited) break;
+          if (result.kind === '401' || result.kind === '403') break;
+          if (attempt >= 2) break;
+          attempt += 1;
+          const retryMs = 800 * attempt;
+          logEntry('warn', apiTarget() + ' · retry ' + attempt + ' in ' + Math.ceil(retryMs / 1000) + 's');
+          setNotice('Send failed. Retrying in ' + Math.ceil(retryMs / 1000) + ' second' + (retryMs > 1000 ? 's.' : '.'), 'bad');
+          const ready = await wait(retryMs, id);
+          if (!ready) return;
+          if (id !== token || state !== 'running') return;
         }
         if (id !== token) return;
         if (result && result.ok) {
@@ -2372,8 +2387,8 @@ const DS_UI = (function () {
     refs.mountButton.textContent = mountMode === 'light' ? 'Use shadow DOM' : 'Use light DOM';
     if (refs.mountNote) {
       refs.mountNote.textContent = mountMode === 'light'
-        ? 'Light DOM fallback. The panel uses a normal container and prefixed CSS. Switch back if the page styles leak in.'
-        : 'Shadow DOM. If the fields do not take keys in Discord, switch to light DOM. The page reloads.';
+        ? 'Light DOM is the main mount. The panel uses a normal container and prefixed CSS. Use shadow DOM only if the page CSS leaks in.'
+        : 'Shadow DOM is optional. Use light DOM if the panel disappears or the page hides it. The page reloads.';
     }
   }
 
@@ -2404,9 +2419,9 @@ const DS_UI = (function () {
 
   function savedMount() {
     try {
-      return localStorage.getItem(STORE_MOUNT) === 'light' ? 'light' : 'shadow';
+      return localStorage.getItem(STORE_MOUNT) === 'shadow' ? 'shadow' : 'light';
     } catch (_) {
-      return 'shadow';
+      return 'light';
     }
   }
 
@@ -2495,7 +2510,7 @@ const DS_UI = (function () {
     sendTimes = C.trimSendTimes(loadJson(STORE_CADENCE, []), Date.now(), 120000);
     latest = loadJson(STORE_LATEST, null);
     lastError = loadJson(STORE_ERROR, null);
-    document.documentElement.appendChild(host);
+    document.body.appendChild(host);
     const pos = loadPos();
     if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
       host.style.left = pos.left + 'px';
@@ -2515,7 +2530,17 @@ const DS_UI = (function () {
     bind();
     openTab('compose', false);
     logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
-    setInterval(tick, 500);
+    if (uiTimer) clearInterval(uiTimer);
+    uiTimer = setInterval(tick, 500);
+    if (!cleanupBound) {
+      cleanupBound = true;
+      window.addEventListener('pagehide', () => {
+        if (uiTimer) clearInterval(uiTimer);
+        uiTimer = 0;
+        stopClock();
+        releaseAudio();
+      });
+    }
     if (!options.preview) setTimeout(checkUpdate, 1500);
     clampHost();
   }

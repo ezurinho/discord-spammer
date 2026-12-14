@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.1 — 2026-12-14
+
+- Fix the panel that did not appear on Discord. The main mount is a normal container in `body` with prefixed CSS and its own id. Shadow DOM is only an option.
+- Add a boot guard. A mount error paints a small panel with the error text and **Copy error**, and writes the error to the console with the `[Discord Spammer]` prefix.
+- Wait for a channel path and the Discord app root with a MutationObserver and a 15 second top. A history hook starts the panel when a channel opens after the page load. No boot interval is left running.
+- Add `https://*.discord.com/channels/*` to `@match`.
+- Retry a network or 5xx send twice with a short wait. The run does not freeze and still stops after 3 failed sends.
+- Add a Chromium test on a fake `discord.com/channels/111/222` page with `#app-mount`, global CSS, light DOM, typing, Backspace, paste, dry run, retry and no unexpected console error. Add a late-channel `pushState` check and a clean-load test that fails on `SyntaxError`.
+- Add `npm run check:release` for unit checks plus both Chromium checks.
+- Keep the worker clock, silent AudioContext, `nextAt` catch-up, fetch fallback, keyboard guard, presets, repeat 0, dry run, DM block, 429 wait and **Use open channel**.
+
 ## 1.4.0 — 2026-12-14
 
 - Keep the queue running when the tab is hidden. A Web Worker owns a 250 ms clock and posts each tick to the page. The page no longer pauses on `visibilitychange`.

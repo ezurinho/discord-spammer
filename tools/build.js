@@ -29,6 +29,7 @@ const meta = `// ==UserScript==
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
+// @match        https://*.discord.com/channels/*
 // @match        https://ptb.discord.com/channels/*
 // @match        https://canary.discord.com/channels/*
 // @run-at       document-start
