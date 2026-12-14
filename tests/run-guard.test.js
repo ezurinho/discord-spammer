@@ -36,6 +36,17 @@ test('the run tag follows the frozen config while it runs', () => {
   assert.match(source, /const cfg = activeConfig \|\| config;/);
 });
 
+test('the panel stays inside a small viewport', () => {
+  // 386 px is the panel's width, but a narrow Discord window has to shrink
+  // it: without the viewport bounds the right column and the log ran off.
+  assert.match(source, /width: 386px;/);
+  assert.match(source, /max-width: calc\(100vw - 28px\);/);
+  assert.match(source, /max-height: calc\(100vh - 8px\);/);
+  assert.match(source, /overflow-y: auto;/);
+  assert.match(source, /window\.addEventListener\('resize', clampHost\)/);
+  assert.match(source, /Math\.min\(window\.innerWidth - host\.offsetWidth - 4/);
+});
+
 test('the panel has no goal bar and its labels are lowercase', () => {
   assert.ok(!source.includes('id="progress"'), 'the goal bar is gone');
   assert.ok(!source.includes('class="track"'), 'no goal bar markup');
