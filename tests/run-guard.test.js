@@ -15,7 +15,10 @@ test('a run uses the snapshot, not the live form', () => {
   assert.match(source, /const snapshot = C\.snapshotConfig\(config\);/);
   assert.match(source, /run\(token, snapshot\)/);
   assert.match(source, /cfg\.infinite \|\| \(index < queue\.length && sent < cfg\.maxSends\)/);
-  assert.match(source, /C\.nextGap\(cfg, index\)/);
+  // The loop moved to the shared scheduler; the panel must delegate to it and
+  // pass the same gap function, not grow a second copy.
+  assert.match(source, /DS_RUNNER\.run\(\{/);
+  assert.match(source, /nextGap: C\.nextGap/);
   assert.match(source, /id="infinite"/);
   assert.match(source, /if \(cfg\.infinite && index >= queue\.length\) index = 0;/);
   assert.match(source, /options\.send\(text, cfg, runKey\)/);
@@ -29,7 +32,8 @@ test('start refuses a composer that already has text', () => {
 });
 
 test('a changed or empty channel stops the run before the next send', () => {
-  assert.match(source, /if \(!C\.sameChannel\(runKey, channelKey\)\) \{\s*stop\('Channel changed\. Run stopped\.'\);/);
+  assert.match(source, /sameChannel: \(\) => C\.sameChannel\(runKey, channelKey\)/);
+  assert.match(source, /if \(!ctx\.sameChannel\(\)\) \{\r?\n\s*ctx\.stop\('Channel changed\. Run stopped\.'\);/);
   assert.match(source, /if \(!C\.sameChannel\(runKey, nextKey\)/);
 });
 

@@ -37,6 +37,7 @@ ${banner}
 (function () {
   'use strict';
 ${read('core.js')}
+${read('runner.js')}
 ${read('ui.js')}
 ${read('boot.js')}
 })();

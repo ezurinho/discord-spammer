@@ -379,6 +379,118 @@
   };
 });
 
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.DS_RUNNER = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  // The scheduling loop lives here, away from the panel DOM, so a test can
+  // drive it with fake sends and a fake clock. Every effect (wait, send, stop,
+  // paint) arrives through the context, which keeps the UI wiring unchanged.
+  //
+  // Context:
+  //   id, cfg, queue, index, sent, failed
+  //   isActive()        true while this run still owns the token
+  //   isRunning()       state is running (not paused/error)
+  //   isPaused()
+  //   wait(ms)          resolves false when the run is no longer active
+  //   sleep(ms)
+  //   nextGap(cfg, i)
+  //   sameChannel()     the page is still on the run's channel
+  //   direct()          the current channel is a DM
+  //   stop(reason)      ends the run and records why
+  //   log(kind, text)
+  //   paint()
+  //   eta(text)
+  //   sendNext(item, meta) -> { ok, dry, error, text, skipped }
+  //   progress({ index, sent, failed })
+  //   setRunning()
+  async function run(ctx) {
+    const { id, cfg, queue } = ctx;
+    let index = Number(ctx.index) || 0;
+    let sent = Number(ctx.sent) || 0;
+    let failed = Number(ctx.failed) || 0;
+    const active = () => ctx.isActive(id);
+
+    const report = () => ctx.progress({ index, sent, failed });
+
+    try {
+      if (cfg.startDelay) {
+        const ok = await ctx.wait(cfg.startDelay * 1000, id);
+        if (!ok) return { index, sent, failed, stopped: true };
+      }
+      if (!active()) return { index, sent, failed, stopped: true };
+      ctx.setRunning();
+      while (active()
+        && (cfg.infinite || (index < queue.length && sent < cfg.maxSends))) {
+        // An infinite run wraps its one built queue and keeps going. Only
+        // the user's stop, a channel change or three failures end it.
+        if (cfg.infinite && index >= queue.length) index = 0;
+        // The first message of a wrapped infinite lap still waits: index
+        // resets to zero, and without sent the gap disappeared at the seam.
+        if (index > 0 || sent > 0) {
+          const ok = await ctx.wait(ctx.nextGap(cfg, index), id);
+          if (!ok) return { index, sent, failed, stopped: true };
+        }
+        while (ctx.isPaused() && active()) await ctx.sleep(150);
+        if (!active() || !ctx.isRunning()) return { index, sent, failed, stopped: true };
+        // The page watcher runs every 1.2 s. A channel change between two
+        // sends used to count as a failed send and retry the next item;
+        // stop as soon as the run is no longer in its own channel.
+        if (!ctx.sameChannel()) {
+          ctx.stop('Channel changed. Run stopped.');
+          return { index, sent, failed, stopped: true };
+        }
+        if (ctx.direct()) {
+          ctx.stop('Direct messages are blocked. Run stopped.');
+          return { index, sent, failed, stopped: true };
+        }
+        const item = queue[index];
+        const outcome = await ctx.sendNext(item, {
+          index,
+          total: queue.length,
+          cycle: item.cycle,
+        });
+        if (!active()) return { index, sent, failed, stopped: true };
+        if (outcome && outcome.skipped) {
+          failed += 1;
+          ctx.log('err', 'Empty message skipped.');
+          index += 1;
+        } else if (outcome && outcome.ok) {
+          index += 1;
+          sent += 1;
+          ctx.log('ok', (outcome.dry ? '[dry] ' : '') + outcome.text);
+        } else {
+          failed += 1;
+          ctx.log('err', (outcome && outcome.error) || 'Send failed.');
+          if (failed >= 3) {
+            report();
+            ctx.stop('Stopped after 3 failed sends.');
+            return { index, sent, failed, stopped: true };
+          }
+        }
+        report();
+        ctx.paint();
+      }
+      if (active()) {
+        // An infinite run only leaves the loop through stop(); calling stop
+        // again here would overwrite the reason with a plain finish.
+        if (cfg.infinite) return { index, sent, failed, stopped: true };
+        if (index >= queue.length) ctx.stop();
+        else if (sent >= cfg.maxSends) ctx.stop('Run limit reached.');
+        else ctx.stop();
+      }
+      return { index, sent, failed, stopped: !active() };
+    } finally {
+      report();
+    }
+  }
+
+  return { run };
+});
+
 'use strict';
 
 const DS_UI = (function () {
@@ -1278,83 +1390,49 @@ const DS_UI = (function () {
 
   async function run(id, cfg) {
     try {
-      if (cfg.startDelay) {
-        const ok = await wait(cfg.startDelay * 1000, id);
-        if (!ok) return;
-      }
-      if (id !== token) return;
-      setState('running');
-      while (id === token
-        && (cfg.infinite || (index < queue.length && sent < cfg.maxSends))) {
-        // An infinite run wraps its one built queue and keeps going. Only
-        // the user's stop, a channel change or three failures end it.
-        if (cfg.infinite && index >= queue.length) index = 0;
-        // The first message of a wrapped infinite lap still waits: index
-        // resets to zero, and without sent the gap disappeared at the seam.
-        if (index > 0 || sent > 0) {
-          const ok = await wait(C.nextGap(cfg, index), id);
-          if (!ok) return;
-        }
-        while (state === 'paused' && id === token) await sleep(150);
-        if (id !== token || state !== 'running') return;
-        // The page watcher runs every 1.2 s. A channel change between two
-        // sends used to count as a failed send and retry the next item;
-        // stop as soon as the run is no longer in its own channel.
-        if (!C.sameChannel(runKey, channelKey)) {
-          stop('Channel changed. Run stopped.');
-          return;
-        }
-        if (channelDirect) {
-          stop('Direct messages are blocked. Run stopped.');
-          return;
-        }
-        const item = queue[index];
-        const drafted = C.renderTemplate(item.text, {
-          index,
-          total: queue.length,
-          cycle: item.cycle,
-        });
-        if (C.massMentionCount(drafted)) {
-          logEntry('info', 'Mass mention neutralized. The template tried to ping everyone or here.');
-        }
-        const text = C.stripMassMentions(drafted);
-        if (!C.normalizeText(text)) {
-          failed += 1;
-          logEntry('err', 'Empty message skipped.');
-          index += 1;
-          paint();
-          continue;
-        }
-        refs.eta.textContent = 'sending...';
-        let result;
-        try {
-          result = await options.send(text, cfg, runKey);
-        } catch (error) {
-          result = { ok: false, error: error.message || 'Send failed.' };
-        }
-        if (id !== token) return;
-        if (result && result.ok) {
-          index += 1;
-          sent += 1;
-          logEntry('ok', (result.dry ? '[dry] ' : '') + text);
-        } else {
-          failed += 1;
-          logEntry('err', (result && result.error) || 'Send failed.');
-          if (failed >= 3) {
-            stop('Stopped after 3 failed sends.');
-            return;
+      // The scheduler is DOM-free (src/runner.js) so tests drive the real
+      // infinite/seam/failure loop with fake sends and a fake clock.
+      await DS_RUNNER.run({
+        id,
+        cfg,
+        queue,
+        index,
+        sent,
+        failed,
+        isActive: (runId) => runId === token,
+        isRunning: () => state === 'running',
+        isPaused: () => state === 'paused',
+        wait,
+        sleep,
+        nextGap: C.nextGap,
+        sameChannel: () => C.sameChannel(runKey, channelKey),
+        direct: () => channelDirect,
+        stop,
+        log: logEntry,
+        paint,
+        eta: (text) => { refs.eta.textContent = text; },
+        setRunning: () => setState('running'),
+        progress: (next) => {
+          index = next.index;
+          sent = next.sent;
+          failed = next.failed;
+        },
+        sendNext: async (item, meta) => {
+          const drafted = C.renderTemplate(item.text, meta);
+          if (C.massMentionCount(drafted)) {
+            logEntry('info', 'Mass mention neutralized. The template tried to ping everyone or here.');
           }
-        }
-        paint();
-      }
-      if (id === token) {
-        // An infinite run only leaves the loop through stop(); calling stop
-        // again here would overwrite the reason with a plain finish.
-        if (cfg.infinite) return;
-        if (index >= queue.length) stop();
-        else if (sent >= cfg.maxSends) stop('Run limit reached.');
-        else stop();
-      }
+          const text = C.stripMassMentions(drafted);
+          if (!C.normalizeText(text)) return { skipped: true };
+          refs.eta.textContent = 'sending...';
+          try {
+            const result = await options.send(text, cfg, runKey);
+            return { ...(result || {}), text };
+          } catch (error) {
+            return { ok: false, error: error.message || 'Send failed.', text };
+          }
+        },
+      });
     } catch (error) {
       logEntry('err', error.message || 'Run stopped.');
       token += 1;
