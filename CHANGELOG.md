@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.2 — 2026-12-13
+
+- Parse the message box once per edit. The form, the queue board, the readiness rail and the run count share one parse, cached by the textarea value.
+- Cache the queue count by text, order, repeat, run limit and pace. A repaint no longer rebuilds the queue.
+- **Start** ignores a second click while the live channel check is still waiting on the API.
+- A run that throws cleans up the worker clock, the keep-awake audio, the next-send time and the API flag before it paints the error.
+- `planPeak` uses a two-pointer sliding window, O(n) instead of O(n²) on a 500 send plan.
+- The end sound reuses the keep-awake `AudioContext` and closes the one it owns.
+- An unclosed fenced block drops its trailing blank lines before it becomes one message.
+- The minimized idle panel only updates the clock; the pace meter refreshes on the run tick.
+
 ## 1.4.1 — 2026-12-14
 
 - Fix the panel that did not appear on Discord. The main mount is a normal container in `body` with prefixed CSS and its own id. Shadow DOM is only an option.

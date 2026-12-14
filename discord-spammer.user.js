@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.4.1
+// @version      1.4.2
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.4.1
+* Discord Spammer 1.4.2
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -82,11 +82,14 @@ function parseMessages(text) {
 const raw = String(text == null ? '' : text).split(/\r?\n/);
 const lines = [];
 let block = null;
+// A message is either one trimmed line or a fenced block. The fence lines
+// stay in the payload: Discord renders them as a code block.
 for (const line of raw) {
 const trimmed = line.trim();
 if (trimmed.startsWith('```')) {
 if (block) {
 block.push(line.replace(/\s+$/, ''));
+while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
 lines.push(block.join('\n'));
 block = null;
 } else {
@@ -101,7 +104,10 @@ lines.push(trimmed);
 }
 }
 // An unclosed block still becomes one message so a paste never scatters.
-if (block) lines.push(block.join('\n'));
+if (block) {
+while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
+lines.push(block.join('\n'));
+}
 if (!lines.length) throw new Error('Add at least one message.');
 if (lines.length > LIMITS.maxMessages) {
 throw new Error('Use ' + LIMITS.maxMessages + ' messages or fewer.');
@@ -436,11 +442,14 @@ detail: count
 function planPeak(config, count) {
 const plan = runwayPlan(config, count);
 const times = plan.ticks.map((tick) => tick.at);
+// Sliding window: each index advances at most once, so a 500-send plan
+// costs O(n) instead of rescanning the rest of the list per send.
 let peak = 0;
-for (let i = 0; i < times.length; i += 1) {
-let inWindow = 0;
-while (i + inWindow < times.length && times[i + inWindow] - times[i] < 60) inWindow += 1;
-peak = Math.max(peak, inWindow);
+let start = 0;
+for (let end = 0; end < times.length; end += 1) {
+while (times[end] - times[start] >= 60) start += 1;
+const inWindow = end - start + 1;
+if (inWindow > peak) peak = inWindow;
 }
 return { peak, sends: plan.sends, totalSeconds: plan.totalSeconds };
 }
@@ -1317,7 +1326,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.4.1';
+const VERSION = '1.4.2';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -1361,6 +1370,9 @@ let runwayKey = '';
 let mountMode = 'light';
 let uiTimer = 0;
 let cleanupBound = false;
+let starting = false;
+let parseCache = { text: null, board: null, messages: [] };
+let queueCache = { key: '', count: 0 };
 function sleep(ms) {
 return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -2228,6 +2240,17 @@ button.setAttribute('aria-pressed', String(button.dataset.mode === value));
 }
 summary();
 }
+// One parse per textarea value serves the form, the board, the readiness
+// rail and the queue count. Invalid input yields no messages, which is what
+// readForm and countQueue did when parseMessages threw.
+function parsed() {
+const text = field('messages').value;
+if (parseCache.text === text) return parseCache;
+const board = C.queueBoard(text);
+const messages = board.error ? [] : board.items.map((item) => item.text);
+parseCache = { text, board, messages };
+return parseCache;
+}
 function readForm() {
 const numbers = {
 repeat: field('repeat').value,
@@ -2239,12 +2262,7 @@ breakEvery: field('breakEvery').value,
 breakFor: field('breakFor').value,
 startDelay: field('startDelay').value,
 };
-let messages = [];
-try {
-messages = C.parseMessages(field('messages').value);
-} catch (_) {
-messages = [];
-}
+const messages = parsed().messages;
 const next = C.normalizeConfig({
 ...config,
 ...numbers,
@@ -2272,13 +2290,7 @@ paint();
 function summary() {
 const text = field('messages').value;
 field('chars').textContent = text.length + ' chars';
-let count = 0;
-try {
-const messages = C.parseMessages(text);
-count = C.buildQueue({ ...config, messages }).length;
-} catch (_) {
-count = 0;
-}
+const count = countQueue();
 field('queueCount').textContent = config.repeat === 0 ? 'until Stop' : count + ' in queue';
 field('total').textContent = String(count);
 field('left').textContent = String(Math.max(0, count - sent));
@@ -2293,7 +2305,7 @@ paintReadiness();
 }
 function paintBoard() {
 if (!refs.queueBoard) return;
-const board = C.queueBoard(field('messages').value);
+const board = parsed().board;
 refs.queueMeta.textContent = board.label + (board.warnings ? ' · ' + board.warnings + ' long' : '');
 refs.queueBoard.textContent = '';
 for (const item of board.items) {
@@ -2322,7 +2334,7 @@ function paintReadiness() {
 if (!refs.readyToken) return;
 const tokenOk = Boolean(apiState.token && TOKEN && TOKEN.isToken(apiState.token));
 const channelOk = Boolean(apiState.channelId && API && API.channelId(apiState.channelId));
-const board = C.queueBoard(field('messages').value);
+const board = parsed().board;
 const set = (node, ok, value, title) => {
 const step = node.parentElement;
 step.classList.toggle('ok', ok);
@@ -2398,11 +2410,27 @@ refs.announce.textContent = announce;
 paintButtons();
 }
 function countQueue() {
+const key = [
+field('messages').value,
+config.mode,
+config.repeat,
+config.maxSends,
+config.paceMode,
+].join('\u0000');
+if (key === queueCache.key) return queueCache.count;
+const messages = parsed().messages;
+let count = 0;
+// buildQueue falls back to the default messages on bad input; an empty
+// parse must stay at zero here.
+if (messages.length) {
 try {
-return C.buildQueue({ ...config, messages: C.parseMessages(field('messages').value) }).length;
+count = C.buildQueue({ ...config, messages }).length;
 } catch (_) {
-return 0;
+count = 0;
 }
+}
+queueCache = { key, count };
+return count;
 }
 function etaText() {
 if (state === 'done') return 'run complete';
@@ -2422,13 +2450,19 @@ if (state === 'running' && nextAt) return Math.max(0, Math.ceil((nextAt - Date.n
 return '—';
 }
 function tick() {
-const next = nextText();
-if (refs.next.textContent !== next) refs.next.textContent = next;
 const clock = field('clock');
 const now = new Date().toTimeString().slice(0, 5);
 if (clock && clock.textContent !== now) clock.textContent = now;
+// A minimized idle panel only needs the clock. Skip the rest of the DOM
+// writes until there is a run to watch.
+if (config && config.minimized && state === 'idle') return;
+const next = nextText();
+if (refs.next.textContent !== next) refs.next.textContent = next;
 if (state === 'running') refs.eta.textContent = etaText();
-if (state === 'running' || state === 'waiting') paintRate();
+if (state === 'running' || state === 'waiting') {
+paintRate();
+paintPace();
+}
 if (!apiState.token && TOKEN && TOKEN.read(window)) syncDetected(false);
 }
 function rateWindow() {
@@ -2510,9 +2544,19 @@ if (reason) logEntry('warn', reason);
 else logEntry('ok', 'Run complete. ' + sent + ' sent, ' + failed + ' failed.');
 beep();
 }
+// The live channel check is async. The flag stops a second click from
+// starting a second loop while the first one still waits on the API.
 async function start() {
-if (state === 'running' || state === 'paused' || state === 'waiting') return;
+if (starting || state === 'running' || state === 'paused' || state === 'waiting') return;
 if (!options) return;
+starting = true;
+try {
+await startRun();
+} finally {
+starting = false;
+}
+}
+async function startRun() {
 const candidate = readForm();
 if (!candidate.messages.length) {
 setNotice('Add at least one message.', 'bad');
@@ -2707,6 +2751,10 @@ else stop();
 rememberError(error.message || 'Run stopped.');
 logEntry('err', error.message || 'Run stopped.');
 token += 1;
+nextAt = 0;
+stopClock();
+releaseAudio();
+runViaApi = false;
 setState('error');
 setNotice(error.message || 'Run stopped.', 'bad');
 beep();
@@ -2736,7 +2784,11 @@ if (!config.sound) return;
 try {
 const AudioCtx = window.AudioContext || window.webkitAudioContext;
 if (!AudioCtx) return;
-const ctx = new AudioCtx();
+// Reuse the keep-awake context when it is alive. A fresh one is closed
+// after the tone: a context per run leaves the browser holding them.
+const own = !audioCtx;
+const ctx = audioCtx || new AudioCtx();
+if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 const osc = ctx.createOscillator();
 const gain = ctx.createGain();
 osc.frequency.value = 660;
@@ -2744,6 +2796,15 @@ gain.gain.value = 0.04;
 osc.connect(gain).connect(ctx.destination);
 osc.start();
 osc.stop(ctx.currentTime + 0.09);
+if (own) {
+setTimeout(() => {
+try {
+ctx.close();
+} catch (_) {
+/* already closed */
+}
+}, 400);
+}
 } catch (_) {
 /* Sound is optional. */
 }

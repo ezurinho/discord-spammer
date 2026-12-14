@@ -61,11 +61,14 @@
     const raw = String(text == null ? '' : text).split(/\r?\n/);
     const lines = [];
     let block = null;
+    // A message is either one trimmed line or a fenced block. The fence lines
+    // stay in the payload: Discord renders them as a code block.
     for (const line of raw) {
       const trimmed = line.trim();
       if (trimmed.startsWith('```')) {
         if (block) {
           block.push(line.replace(/\s+$/, ''));
+          while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
           lines.push(block.join('\n'));
           block = null;
         } else {
@@ -80,7 +83,10 @@
       }
     }
     // An unclosed block still becomes one message so a paste never scatters.
-    if (block) lines.push(block.join('\n'));
+    if (block) {
+      while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
+      lines.push(block.join('\n'));
+    }
     if (!lines.length) throw new Error('Add at least one message.');
     if (lines.length > LIMITS.maxMessages) {
       throw new Error('Use ' + LIMITS.maxMessages + ' messages or fewer.');
@@ -434,11 +440,14 @@
   function planPeak(config, count) {
     const plan = runwayPlan(config, count);
     const times = plan.ticks.map((tick) => tick.at);
+    // Sliding window: each index advances at most once, so a 500-send plan
+    // costs O(n) instead of rescanning the rest of the list per send.
     let peak = 0;
-    for (let i = 0; i < times.length; i += 1) {
-      let inWindow = 0;
-      while (i + inWindow < times.length && times[i + inWindow] - times[i] < 60) inWindow += 1;
-      peak = Math.max(peak, inWindow);
+    let start = 0;
+    for (let end = 0; end < times.length; end += 1) {
+      while (times[end] - times[start] >= 60) start += 1;
+      const inWindow = end - start + 1;
+      if (inWindow > peak) peak = inWindow;
     }
     return { peak, sends: plan.sends, totalSeconds: plan.totalSeconds };
   }
