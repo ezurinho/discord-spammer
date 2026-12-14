@@ -2,7 +2,7 @@
 
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 
-Release [1.3.3](https://github.com/ezurinho/discord-spammer/releases/tag/v1.3.3) keeps keyboard input working in every panel field, including when a Discord document handler listens in capture phase. Typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, cut and paste work. It also adds **Use open channel**.
+Release [1.4.0](https://github.com/ezurinho/discord-spammer/releases/tag/v1.4.0) keeps the queue running when the tab is in the background. A Web Worker owns the clock and posts each tick to the page. A silent AudioContext keeps the page awake. The scheduler keeps `nextAt` and catches up without a burst above the rate cap. If the worker cannot start, a periodic fetch drives the same tick. The release also adds a flat queue board, a readiness rail and a light DOM fallback. Keyboard input, paste cleaning and **Use open channel** stay.
 
 Dry run is on by default and returns on every page load. Dry run makes no API call. It only writes the planned message to the log.
 
@@ -39,7 +39,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 - **CADENCE** chart: the real gap between the last sends, with the average, the low, the last and the peak in text.
 - **PACE** chart: the real sends in the last 60 seconds, in twelve 5-second bars, next to the planned peak minute. A local soft cap of 20 per minute turns the bars red. It is not a Discord limit.
 - **RUNWAY** strip: the planned sends, their breaks and the total time from the current queue and timing.
-- **HOLD** switch: a running queue pauses at the next safe point when the tab is hidden. It does not resume by itself.
+- The queue keeps running when the tab is hidden. A Web Worker clock posts the tick; a silent AudioContext with gain 0 keeps the page active. The scheduler stores `nextAt` and catches up without a burst above the rate cap. No `requestAnimationFrame` is used. If the worker fails, a periodic same-origin fetch runs the fallback tick.
 - **CHECK** tab: installed version, newer release, browser, browser storage, preset data, update source, API access, send channel, queue data, safety mode, pace and the last error.
 - Keyboard tabs: Left/Right Arrow, Home and End move between Compose, Timing, Presets, Log and Check.
 - Draggable panel, compact mode, and three themes: paper, night, mint.
@@ -122,7 +122,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 71 tests, no dependencies
+npm test        # 75 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel check (needs Playwright)
 ```

@@ -28,6 +28,30 @@ test('parseMessages enforces the message and length limits', () => {
   assert.throws(() => core.parseMessages('x'.repeat(2001)), /longer than 2000/);
 });
 
+test('the queue board counts each message and warns before the hard limit', () => {
+  const board = core.queueBoard('one\ntwo\nthree');
+  assert.equal(board.count, 3);
+  assert.equal(board.totalChars, 11);
+  assert.equal(board.longest, 5);
+  assert.equal(board.warnings, 0);
+  assert.deepEqual(board.items.map((item) => item.length), [3, 3, 5]);
+  assert.equal(board.label, '3 lines · 11 chars');
+
+  const long = core.queueBoard('ok\n' + 'x'.repeat(1801));
+  assert.equal(long.warnings, 1);
+  assert.equal(long.items[1].long, true);
+});
+
+test('the queue board keeps a fenced preset as one row and reports a bad queue', () => {
+  const board = core.queueBoard('```\nA\nB\n```\nchange');
+  assert.equal(board.count, 2);
+  assert.equal(board.items[0].lines, 4);
+  const bad = core.queueBoard('x'.repeat(2001));
+  assert.match(bad.error, /longer than 2000/);
+  assert.equal(bad.count, 1);
+  assert.equal(bad.items[0].long, true);
+});
+
 test('config clamps gaps, typing time, repeat and hard cap', () => {
   const cfg = core.normalizeConfig({
     messages: ['a'],
@@ -183,7 +207,7 @@ test('userscript metadata is installable and points at this repo', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
   assert.match(source, /\/\/ @match\s+https:\/\/discord\.com\/channels\/\*/);
   assert.match(source, /\/\/ @grant\s+GM\.xmlHttpRequest/);
-  assert.match(source, /\/\/ @version\s+1\.3\.3/);
+  assert.match(source, /\/\/ @version\s+1\.4\.0/);
   assert.match(source, /\/\/ @run-at\s+document-start/);
   assert.match(source, /@connect\s+api\.github\.com/);
   assert.match(source, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/ezurinho\/discord-spammer\/main\//);

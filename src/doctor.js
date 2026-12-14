@@ -220,6 +220,17 @@
       state: browser === 'Not reported' ? 'warn' : 'ok',
     });
 
+    const mount = data.mount === 'light' ? 'light' : 'shadow';
+    rows.push({
+      key: 'mount',
+      label: 'Panel mount',
+      value: mount === 'light' ? 'light DOM' : 'shadow DOM',
+      detail: mount === 'light'
+        ? 'Fallback path. The panel uses a normal container with prefixed CSS.'
+        : 'The window guard and the shadow shell guard are active. Use light DOM only if the fields do not take keys in Discord.',
+      state: 'ok',
+    });
+
     const storage = data.storage || null;
     rows.push({
       key: 'storage',
@@ -296,12 +307,14 @@
       state: access.direct || !access.channelId ? 'bad' : 'ok',
     });
 
+    const board = data.queue || null;
     rows.push({
       key: 'messages',
       label: 'Queue data',
       value: messages.length ? messages.length + ' ready' : 'no messages',
       detail: messages.length
-        ? 'Run limit ' + Number(config.maxSends || 0) + '; ' + (config.dryRun ? 'dry run is on.' : 'live send is on.')
+        ? (board ? board.count + ' lines · ' + board.totalChars + ' chars · ' + (board.warnings ? board.warnings + ' long' : 'no long lines') + '. ' : '')
+          + 'Run limit ' + Number(config.maxSends || 0) + '; ' + (config.dryRun ? 'dry run is on.' : 'live send is on.')
         : 'Add at least one message in Compose.',
       state: messages.length ? 'ok' : 'bad',
     });

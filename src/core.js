@@ -10,6 +10,7 @@
     maxGap: 3600,
     maxMessages: 50,
     maxLength: 2000,
+    softLength: 1800,
     maxRepeat: 50,
     hardCap: 200,
     rageCap: 500,
@@ -39,7 +40,7 @@
     breakFor: 45,
     startDelay: 0,
     dryRun: true,
-    holdHidden: true,
+    holdHidden: false,
     sound: false,
     theme: 'paper',
     minimized: false,
@@ -90,6 +91,40 @@
       }
     }
     return lines;
+  }
+
+  // The queue board shows one row per message and the cost of each line.
+  // A line over 1800 characters is a warning; over 2000 is an error.
+  function queueBoard(text) {
+    const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+    let messages = [];
+    let error = '';
+    try {
+      messages = parseMessages(raw);
+    } catch (failure) {
+      error = failure && failure.message ? failure.message : 'The queue is not valid.';
+      messages = raw.split('\n').map((line) => line.trim()).filter(Boolean).slice(0, LIMITS.maxMessages);
+    }
+    const items = messages.map((message, at) => ({
+      index: at + 1,
+      text: message,
+      length: message.length,
+      lines: message.split('\n').length,
+      long: message.length > LIMITS.softLength,
+    }));
+    const totalChars = items.reduce((sum, item) => sum + item.length, 0);
+    const warnings = items.filter((item) => item.long).length;
+    return {
+      items,
+      count: items.length,
+      totalChars,
+      longest: items.reduce((most, item) => Math.max(most, item.length), 0),
+      warnings,
+      error,
+      label: items.length
+        ? items.length + (items.length === 1 ? ' line' : ' lines') + ' · ' + totalChars + ' chars'
+        : 'No messages yet.',
+    };
   }
 
   // Discord tokens have three non-empty parts separated by dots.
@@ -441,6 +476,7 @@
     DEFAULTS,
     normalizeConfig,
     parseMessages,
+    queueBoard,
     isToken,
     stripMassMentions,
     normalizeText,

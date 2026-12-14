@@ -96,10 +96,28 @@ test('missing messages and a last error have a cause', () => {
 test('saved report is stable and has the required rows', () => {
   const report = doctor.buildReport(saved);
   assert.deepEqual(report.rows.map((row) => row.key), [
-    'version', 'release', 'browser', 'storage', 'presets', 'update', 'account', 'channel', 'messages', 'pace', 'mode', 'error',
+    'version', 'release', 'browser', 'mount', 'storage', 'presets', 'update', 'account', 'channel', 'messages', 'pace', 'mode', 'error',
   ]);
   assert.match(report.summary, /ok/);
   assert.match(report.nextStep, /Newer release/);
+});
+
+test('the panel mount row names the shadow and light paths', () => {
+  const shadow = doctor.buildReport({ ...saved, mount: 'shadow' });
+  const light = doctor.buildReport({ ...saved, mount: 'light' });
+  assert.equal(shadow.rows.find((row) => row.key === 'mount').value, 'shadow DOM');
+  assert.match(shadow.rows.find((row) => row.key === 'mount').detail, /window guard/);
+  assert.equal(light.rows.find((row) => row.key === 'mount').value, 'light DOM');
+  assert.match(light.rows.find((row) => row.key === 'mount').detail, /prefixed CSS/);
+});
+
+test('the queue row shows the board counts and a long line', () => {
+  const report = doctor.buildReport({
+    ...saved,
+    queue: { count: 3, totalChars: 42, warnings: 1 },
+  });
+  const row = report.rows.find((item) => item.key === 'messages');
+  assert.match(row.detail, /3 lines · 42 chars · 1 long/);
 });
 
 test('storage, presets and update source show pass and fail states', () => {

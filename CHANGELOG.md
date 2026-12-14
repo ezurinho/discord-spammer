@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 — 2026-12-14
+
+- Keep the queue running when the tab is hidden. A Web Worker owns a 250 ms clock and posts each tick to the page. The page no longer pauses on `visibilitychange`.
+- Keep the page active with a silent AudioContext at gain 0. It starts on Start and closes on Stop.
+- Store `nextAt` in the scheduler. A late tick sends one message and sets the next time from now, so a late tab catches up without a burst above the rate cap. No `requestAnimationFrame` is used.
+- Fall back to a one second fetch when the worker cannot start. The same tick runs from the fetch path.
+- Add a flat queue board, a readiness rail and a light DOM fallback. Keep keyboard input, paste cleaning and **Use open channel**.
+- Test the hidden state in Chromium: the run stays out of PAUSED, the worker reports ticks and the queue finishes.
+
 ## 1.3.3 — 2026-12-13
 
 - Guard the fields on window capture for `keydown`, `keypress`, `keyup`, `paste`, `cut` and `input`. A Discord document capture handler can no longer cancel a key before it reaches the field. The 1.3.2 shadow shell guard stays as the second line.

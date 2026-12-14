@@ -32,6 +32,22 @@ const assert = require('node:assert/strict');
   await page.waitForSelector('#discord-spammer-host');
 
   const host = page.locator('#discord-spammer-host');
+  assert.equal(await host.locator('#queueBoard > li').count(), 3, 'queue board shows three rows');
+  assert.match(await host.locator('#queueMeta').innerText(), /3 lines · 81 chars/);
+  assert.equal(await host.locator('#readyToken').innerText(), 'missing');
+  assert.equal(await host.locator('#readyChannel').innerText(), 'missing');
+  assert.equal(await host.locator('#readyQueue').innerText(), '3 lines');
+  await host.locator('[data-goto="messages"]').click();
+  assert.equal(await page.evaluate(() => document.querySelector('#discord-spammer-host').shadowRoot.activeElement.id), 'messages');
+  const queueError = () => host.locator('#queueError');
+  await host.locator('#messages').fill('x'.repeat(2001));
+  assert.equal(await queueError().isVisible(), true, 'queue error is visible');
+  assert.match(await queueError().innerText(), /longer than 2000/);
+  assert.equal(await host.locator('#messages').getAttribute('aria-invalid'), 'true');
+  await host.locator('#messages').fill('alpha\nbravo\ncharlie');
+  assert.equal(await queueError().isVisible(), false, 'queue error clears');
+  assert.equal(await host.locator('#queueBoard > li').count(), 3);
+  assert.match(await host.locator('#queueMeta').innerText(), /3 lines · 17 chars/);
   assert.equal(await host.locator('#presetGrid .preset').count(), 36, '36 presets mounted');
   assert.match(await host.locator('.shell').getAttribute('role'), /region/);
   assert.ok(await host.locator('.preset').first().getAttribute('aria-label'));
@@ -50,7 +66,7 @@ const assert = require('node:assert/strict');
   assert.equal(await host.locator('#runwayTrack > i').count(), 3, 'three runway ticks');
   assert.match(await text('#runwayLabel'), /3 sends · ~/);
   assert.match(await text('#runwayDetail'), /3s legit delay/);
-  assert.equal(await host.locator('#holdHidden').isChecked(), true);
+  assert.equal(await host.locator('#holdHidden').count(), 0, 'the old hold switch is gone');
 
   // The fields must work when a document handler cancels every key that looks
   // like it came from the panel host. Discord does this in the real page.
@@ -154,17 +170,17 @@ const assert = require('node:assert/strict');
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await waitState('PAUSED');
-  assert.match(await text('#notice'), /Tab hidden/);
+  await page.waitForTimeout(2600);
+  assert.notEqual(await state(), 'PAUSED', 'a hidden tab does not pause the run');
+  const clock = await page.evaluate(() => window.__dsClock);
+  assert.equal(clock.mode, 'worker', 'the run uses the worker clock');
+  assert.ok(clock.ticks > 1, 'the worker sent more than one tick');
+  await waitState('DONE');
+  assert.equal(await text('#sent'), '2');
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  assert.match(await text('#notice'), /visible again/);
-  assert.equal(await state(), 'PAUSED');
-  await host.locator('[data-act="pause"]').click();
-  await waitState('DONE');
-  assert.equal(await text('#sent'), '2');
   assert.match(await text('#cadenceAvg'), /gaps|Avg/);
   assert.match(await text('#cadencePeak'), /peak/);
   assert.match(await text('#paceLabel'), /2 in the last 60s/);
@@ -181,9 +197,10 @@ const assert = require('node:assert/strict');
 
   await host.locator('#tab-check').click();
   await page.waitForTimeout(800);
-  assert.equal(await host.locator('#doctorList > li').count(), 12);
+  assert.equal(await host.locator('#doctorList > li').count(), 13);
   assert.ok((await text('#doctorSummary')).includes('checked'));
   assert.ok((await text('#doctorNext')).length > 0);
+  assert.match(await host.locator('#doctorList').innerText(), /Panel mount[\s\S]*shadow DOM/);
 
   await page.reload({ waitUntil: 'load' });
   await page.waitForSelector('#discord-spammer-host');
@@ -252,9 +269,58 @@ const assert = require('node:assert/strict');
   await host.locator('#presetSearch').fill('star');
   const mobileClipped = await host.locator('.preset code, .preset pre').evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).length);
   assert.equal(mobileClipped, 0, 'no preset art is clipped on mobile');
+  const shortTargets = await host.locator('button, .update-bar a').evaluateAll((nodes) => nodes.filter((node) => node.getClientRects().length && node.getBoundingClientRect().height < 24).length);
+  assert.equal(shortTargets, 0, 'visible targets are at least 24px tall');
   const box = await host.boundingBox();
   assert.ok(box.y >= 0 && box.y + box.height <= 640, 'fits 360x640');
+  // The escape path. The panel moves to a normal container with prefixed CSS.
+  await host.locator('#tab-check').click();
+  await page.waitForTimeout(200);
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: 'load' }).catch(() => {}),
+    page.evaluate(() => {
+      const node = document.querySelector('#discord-spammer-host');
+      (node.shadowRoot || node).querySelector('[data-act="mount"]').click();
+    }),
+  ]);
+  await page.waitForSelector('#discord-spammer-host');
+  const light = page.locator('#discord-spammer-host');
+  assert.equal(await page.evaluate(() => Boolean(document.querySelector('#discord-spammer-host').shadowRoot)), false, 'light mount has no shadow root');
+  assert.equal(await light.locator('.shell').getAttribute('data-mount'), 'light');
+  assert.ok((await light.locator('#queueBoard > li').count()) > 0, 'light DOM queue board renders');
+  await page.evaluate(() => {
+    window.__dsPanelBlocked = 0;
+    const block = (event) => {
+      const field = event.composedPath ? event.composedPath()[0] : null;
+      if (!field || !['apiChannel', 'apiToken', 'messages'].includes(field.id)) return;
+      window.__dsPanelBlocked += 1;
+      event.preventDefault();
+    };
+    for (const type of ['keydown', 'keypress', 'keyup', 'paste', 'cut', 'input']) {
+      document.addEventListener(type, block, true);
+    }
+  });
+  await light.locator('#messages').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('hola');
+  assert.equal(await light.locator('#messages').inputValue(), 'hola', 'light DOM field types');
+  assert.equal(await page.evaluate(() => window.__dsPanelBlocked), 0, 'light DOM guard blocks the document handler');
+  await light.locator('#tab-check').click();
+  await page.waitForTimeout(300);
+  assert.match(await light.locator('#doctorList').innerText(), /Panel mount[\s\S]*light DOM/);
+  assert.match(await light.locator('#mountNote').innerText(), /Light DOM fallback/);
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: 'load' }).catch(() => {}),
+    page.evaluate(() => {
+      const node = document.querySelector('#discord-spammer-host');
+      (node.shadowRoot || node).querySelector('[data-act="mount"]').click();
+    }),
+  ]);
+  await page.waitForSelector('#discord-spammer-host');
+  assert.equal(await page.evaluate(() => Boolean(document.querySelector('#discord-spammer-host').shadowRoot)), true, 'shadow mount returns');
+  assert.equal(await page.locator('#discord-spammer-host .shell').getAttribute('data-mount'), 'shadow');
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('browser: keyboard, paste, use open channel, runway, tabs, mode, rate, repeat 0, preset search, token and setup check pass');
+  console.log('browser: keyboard, paste, queue board, readiness, light DOM fallback, use open channel, runway, tabs, mode, rate, repeat 0, preset search, token and setup check pass');
 })().catch((error) => { console.error(error); process.exit(1); });

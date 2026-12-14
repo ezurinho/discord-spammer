@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.3.3
+// @version      1.4.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -18,7 +18,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.3.3
+* Discord Spammer 1.4.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -35,6 +35,7 @@ minGap: 3,
 maxGap: 3600,
 maxMessages: 50,
 maxLength: 2000,
+softLength: 1800,
 maxRepeat: 50,
 hardCap: 200,
 rageCap: 500,
@@ -62,7 +63,7 @@ breakEvery: 8,
 breakFor: 45,
 startDelay: 0,
 dryRun: true,
-holdHidden: true,
+holdHidden: false,
 sound: false,
 theme: 'paper',
 minimized: false,
@@ -110,6 +111,39 @@ throw new Error('A message is longer than ' + LIMITS.maxLength + ' characters.')
 }
 }
 return lines;
+}
+// The queue board shows one row per message and the cost of each line.
+// A line over 1800 characters is a warning; over 2000 is an error.
+function queueBoard(text) {
+const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+let messages = [];
+let error = '';
+try {
+messages = parseMessages(raw);
+} catch (failure) {
+error = failure && failure.message ? failure.message : 'The queue is not valid.';
+messages = raw.split('\n').map((line) => line.trim()).filter(Boolean).slice(0, LIMITS.maxMessages);
+}
+const items = messages.map((message, at) => ({
+index: at + 1,
+text: message,
+length: message.length,
+lines: message.split('\n').length,
+long: message.length > LIMITS.softLength,
+}));
+const totalChars = items.reduce((sum, item) => sum + item.length, 0);
+const warnings = items.filter((item) => item.long).length;
+return {
+items,
+count: items.length,
+totalChars,
+longest: items.reduce((most, item) => Math.max(most, item.length), 0),
+warnings,
+error,
+label: items.length
+? items.length + (items.length === 1 ? ' line' : ' lines') + ' · ' + totalChars + ' chars'
+: 'No messages yet.',
+};
 }
 // Discord tokens have three non-empty parts separated by dots.
 function isToken(value) {
@@ -438,6 +472,7 @@ THEMES,
 DEFAULTS,
 normalizeConfig,
 parseMessages,
+queueBoard,
 isToken,
 stripMassMentions,
 normalizeText,
@@ -943,6 +978,16 @@ value: browser,
 detail: data.userscript || 'Tampermonkey or another userscript host.',
 state: browser === 'Not reported' ? 'warn' : 'ok',
 });
+const mount = data.mount === 'light' ? 'light' : 'shadow';
+rows.push({
+key: 'mount',
+label: 'Panel mount',
+value: mount === 'light' ? 'light DOM' : 'shadow DOM',
+detail: mount === 'light'
+? 'Fallback path. The panel uses a normal container with prefixed CSS.'
+: 'The window guard and the shadow shell guard are active. Use light DOM only if the fields do not take keys in Discord.',
+state: 'ok',
+});
 const storage = data.storage || null;
 rows.push({
 key: 'storage',
@@ -1014,12 +1059,14 @@ detail: access.direct
 : 'Add a channel ID in Compose before a run.',
 state: access.direct || !access.channelId ? 'bad' : 'ok',
 });
+const board = data.queue || null;
 rows.push({
 key: 'messages',
 label: 'Queue data',
 value: messages.length ? messages.length + ' ready' : 'no messages',
 detail: messages.length
-? 'Run limit ' + Number(config.maxSends || 0) + '; ' + (config.dryRun ? 'dry run is on.' : 'live send is on.')
+? (board ? board.count + ' lines · ' + board.totalChars + ' chars · ' + (board.warnings ? board.warnings + ' long' : 'no long lines') + '. ' : '')
++ 'Run limit ' + Number(config.maxSends || 0) + '; ' + (config.dryRun ? 'dry run is on.' : 'live send is on.')
 : 'Add at least one message in Compose.',
 state: messages.length ? 'ok' : 'bad',
 });
@@ -1269,13 +1316,14 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.3.3';
+const VERSION = '1.4.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
 const STORE_CADENCE = 'ds.cadence.v1';
 const STORE_LATEST = 'ds.latest.v1';
 const STORE_ERROR = 'ds.lastError.v1';
+const STORE_MOUNT = 'ds.mount.v1';
 const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
 const LATEST_TTL = 6 * 60 * 60 * 1000;
 let options = null;
@@ -1309,8 +1357,105 @@ let detectedToken = null;
 let runStartedAt = 0;
 let updateUrl = '';
 let runwayKey = '';
+let mountMode = 'shadow';
 function sleep(ms) {
 return new Promise((resolve) => setTimeout(resolve, ms));
+}
+// The run clock lives in a worker. A hidden tab slows document timers, but a
+// worker keeps its own interval and posts a tick. If the worker cannot start,
+// a one second fetch keeps the page alive and the same tick runs.
+let clock = null;
+let clockFallback = null;
+let clockWaiters = new Set();
+let audioCtx = null;
+let audioOsc = null;
+function onClock() {
+if (window.__dsClock) window.__dsClock.ticks += 1;
+const now = Date.now();
+for (const entry of Array.from(clockWaiters)) {
+if (state === 'paused') {
+entry.end += 250;
+nextAt = entry.end;
+continue;
+}
+if (now >= entry.end) {
+clockWaiters.delete(entry);
+nextAt = 0;
+entry.resolve(entry.id === token);
+}
+}
+}
+function startFetchClock() {
+if (clockFallback) return;
+window.__dsClock = { mode: 'fetch', ticks: 0 };
+clockFallback = setInterval(() => {
+onClock();
+try {
+fetch(location.href, { method: 'HEAD', cache: 'no-store' }).catch(() => {});
+} catch (_) {
+/* The tick still runs. */
+}
+}, 1000);
+}
+function startClock() {
+if (clock || clockFallback) return;
+try {
+const source = "let t=0;onmessage=function(e){if(e.data==='start'){clearInterval(t);t=setInterval(function(){postMessage('tick')},250)}else if(e.data==='stop'){clearInterval(t)}}";
+const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+clock = new Worker(url);
+window.__dsClock = { mode: 'worker', ticks: 0 };
+clock.onmessage = onClock;
+clock.onerror = () => {
+try { clock.terminate(); } catch (_) { /* already gone */ }
+clock = null;
+startFetchClock();
+};
+clock.postMessage('start');
+} catch (_) {
+startFetchClock();
+}
+}
+function stopClock() {
+for (const entry of Array.from(clockWaiters)) entry.resolve(false);
+clockWaiters.clear();
+if (clock) {
+try { clock.postMessage('stop'); clock.terminate(); } catch (_) { /* already gone */ }
+clock = null;
+}
+if (clockFallback) {
+clearInterval(clockFallback);
+clockFallback = null;
+}
+}
+function keepAwake() {
+if (audioCtx) {
+if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+return;
+}
+const AudioCtor = window.AudioContext || window.webkitAudioContext;
+if (!AudioCtor) return;
+try {
+audioCtx = new AudioCtor();
+const gain = audioCtx.createGain();
+gain.gain.value = 0;
+audioOsc = audioCtx.createOscillator();
+audioOsc.connect(gain).connect(audioCtx.destination);
+audioOsc.start();
+if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+} catch (_) {
+audioCtx = null;
+audioOsc = null;
+}
+}
+function releaseAudio() {
+if (audioOsc) {
+try { audioOsc.stop(); } catch (_) { /* already stopped */ }
+audioOsc = null;
+}
+if (audioCtx) {
+try { audioCtx.close(); } catch (_) { /* already closed */ }
+audioCtx = null;
+}
 }
 function loadJson(key, fallback) {
 try {
@@ -1365,6 +1510,8 @@ return {
 version: VERSION,
 storage: storageProbe(),
 presets: presetSummary(),
+mount: mountMode,
+queue: C.queueBoard(field('messages').value),
 update: { url: UPDATE_URL },
 pace,
 userscript: userscriptHost(),
@@ -1411,6 +1558,8 @@ if (!DOCTOR || doctorBusy) return;
 doctorBusy = true;
 refs.doctorButton.disabled = true;
 refs.doctorButton.textContent = 'Checking...';
+if (refs.doctorList) refs.doctorList.setAttribute('aria-busy', 'true');
+try {
 const cached = loadJson(STORE_LATEST, null);
 if (cached && cached.tag) latest = cached;
 renderDoctor(DOCTOR.buildReport(doctorInput()));
@@ -1424,9 +1573,12 @@ latest = { tag: '', error: error.message, checkedAt: new Date().toISOString() };
 }
 }
 renderDoctor(DOCTOR.buildReport(doctorInput()));
+} finally {
 refs.doctorButton.disabled = false;
 refs.doctorButton.textContent = 'Run check';
+if (refs.doctorList) refs.doctorList.removeAttribute('aria-busy');
 doctorBusy = false;
+}
 }
 function safeText(text) {
 return TOKEN ? TOKEN.redact(text, apiState.token) : String(text == null ? '' : text);
@@ -1648,10 +1800,6 @@ node.textContent = !hasId || !hasToken
 ? 'Add a channel ID and a token.'
 : 'Not checked. Press Check channel to read its name.';
 }
-function paintTokenAndApi() {
-paintToken();
-paintApi();
-}
 async function checkChannel() {
 readApiFields();
 saveApi();
@@ -1663,8 +1811,16 @@ refs.apiName.className = 'api-name bad';
 setNotice(gate.message, 'bad');
 return;
 }
+const button = refs.checkChannel;
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Checking...';
+}
+if (refs.apiBox) refs.apiBox.setAttribute('aria-busy', 'true');
 refs.apiName.textContent = 'Checking...';
 refs.apiName.className = 'api-name';
+try {
 const info = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token });
 if (!info.ok) {
 apiChannel = null;
@@ -1679,6 +1835,13 @@ setNotice(info.direct
 ? 'Direct messages are blocked.'
 : 'Channel checked: ' + (info.name ? '#' + info.name : info.id) + '.');
 paint();
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'Check channel';
+}
+if (refs.apiBox) refs.apiBox.removeAttribute('aria-busy');
+}
 }
 function toggleToken() {
 const input = field('apiToken');
@@ -1745,9 +1908,45 @@ return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></s
 }
 return '';
 }
+// A light DOM mount keeps the same panel, but every selector needs the
+// host prefix. Shadow DOM style isolation is not available in that mode.
+function scopeCss(css) {
+const scope = '#discord-spammer-host';
+const prefix = (selector) => selector.split(',').map((part) => {
+const value = part.trim();
+if (!value) return value;
+if (value === ':host') return scope;
+if (value.startsWith(':host')) return scope + value.slice(5);
+if (value.startsWith(scope)) return value;
+return scope + ' ' + value;
+}).join(', ');
+let out = '';
+let at = 0;
+while (at < css.length) {
+const open = css.indexOf('{', at);
+if (open < 0) {
+out += css.slice(at);
+break;
+}
+const prelude = css.slice(at, open).trim();
+let depth = 1;
+let end = open + 1;
+while (end < css.length && depth) {
+if (css[end] === '{') depth += 1;
+else if (css[end] === '}') depth -= 1;
+end += 1;
+}
+const body = css.slice(open + 1, end - 1);
+if (/^@(media|supports|layer)/.test(prelude)) out += prelude + '{' + scopeCss(body) + '}';
+else if (/^@/.test(prelude)) out += prelude + '{' + body + '}';
+else out += prefix(prelude) + '{' + body + '}';
+at = end;
+}
+return out;
+}
 function markup() {
 return `
-<style>:host{all:initial}*{box-sizing:border-box}.shell{width:386px;max-width:calc(100vw - 28px);max-height:calc(100vh - 8px);overflow-x:hidden;overflow-y:auto;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:14px;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.4;color-scheme:light;animation:ds-in .28s cubic-bezier(.2,.8,.2,1) both}.shell[data-theme="night"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-theme="mint"]{color-scheme:light;--paper:#e5f0e9;--card:#f8fdf9;--soft:#d6e8dd;--ink:#17251d;--muted:#5e7467;--line:#c4d9ca;--line-strong:#9fbeac;--accent:#1f6b49;--on-accent:#f7fff9;--warn:#9b5c1a;--bad:#993b31;--track:#c8ddd0}.shell{--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#656b62;--line:#d9d3c5;--line-strong:#bdb6a6;--accent:#2f6b4f;--on-accent:#f8fff9;--warn:#9e5d22;--bad:#a13e34;--track:#ded9cc}.shell[data-minimized="true"] .content{display:none}.shell[data-minimized="true"] .bar{border-bottom:0}.bar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:10px;padding:11px 11px 11px 13px;background:var(--card);border-bottom:1px solid var(--line);cursor:grab;user-select:none}.bar:active{cursor:grabbing}.brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.logo{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);border-radius:8px}.logo svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.name{font-weight:800;font-size:12px;letter-spacing:.09em;white-space:nowrap}.name em{font-style:normal;color:var(--muted);font-weight:600;letter-spacing:0}.sub{color:var(--muted);font-size:10px;letter-spacing:.04em}.sub .by{color:var(--accent);font-weight:600}.mini{display:none;margin-left:6px;color:var(--muted);font:600 11px ui-monospace,monospace}.shell[data-minimized="true"] .mini{display:inline}.top-actions{display:flex;gap:4px}.icon{width:29px;height:29px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center}.icon:hover{border-color:var(--line);color:var(--ink);background:var(--soft)}.content{padding:12px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.status-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 11px 9px}.status-line{display:flex;align-items:center;gap:6px;min-width:0}.dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--muted)}.dot.running{background:var(--accent);animation:ds-pulse 1.3s ease-in-out infinite}.dot.paused{background:var(--warn)}.dot.done{background:var(--accent)}.dot.error{background:var(--bad)}.state{font-size:10px;font-weight:800;letter-spacing:.12em}.tag{font-size:9px;font-weight:800;letter-spacing:.08em;padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--muted)}.tag.live{color:var(--bad);border-color:var(--bad)}.chan{margin-left:auto;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44%}.count-row{display:flex;align-items:baseline;gap:6px;margin-top:7px}.count{font:800 32px/1 ui-monospace,"SFMono-Regular",Consolas,monospace;letter-spacing:-.05em}.of{color:var(--muted);font:600 12px ui-monospace,monospace}.eta{margin-left:auto;color:var(--muted);font-size:10px;text-align:right;max-width:45%}.track{height:4px;background:var(--track);border-radius:2px;margin:8px 0 9px;overflow:hidden}.track i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s ease}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.metrics div{border-left:2px solid var(--line);padding-left:7px}.metrics span{display:block;font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.metrics b{display:block;font:700 12px ui-monospace,monospace;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.transport{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:6px;margin:9px 0 7px}.mode-row{display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}.mode-row>span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.mode-options{display:flex;gap:3px}.mode-option{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:4px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.05em;padding:4px 7px;cursor:pointer}.mode-option[aria-pressed="true"]{border-color:var(--accent);color:var(--ink);background:var(--soft)}.mode-option.rage[aria-pressed="true"]{border-color:var(--bad);color:var(--bad)}.mode-hint{margin-left:auto;color:var(--muted);font:8px ui-monospace,monospace;text-align:right}.cadence{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px 5px;margin:0 0 9px}.cadence-head{display:flex;align-items:baseline;gap:7px}.cadence-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.cadence-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.cadence-bars{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:4px;border-bottom:1px solid var(--line);padding-bottom:2px}.cadence-bars i{flex:1;min-width:3px;background:var(--accent);border-radius:1px 1px 0 0}.cadence-bars i.empty{background:var(--track);height:3px}.cadence-bars.hot i{background:var(--bad)}.cadence-axis{display:flex;align-items:baseline;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.cadence-axis b{margin-left:auto;font-weight:600}.runway{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:7px 8px 6px;margin:0 0 9px}.runway-head{display:flex;align-items:baseline;gap:7px}.runway-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.runway-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.runway-track{position:relative;height:25px;margin:6px 1px 2px;border-bottom:1px solid var(--line);background:none}.runway-tick{position:absolute;bottom:2px;width:2px;height:11px;background:var(--accent);border-radius:1px 1px 0 0}.runway-tick.break{height:18px;width:3px;background:var(--warn)}.runway-track.empty{background:none}.runway-track.empty::after{content:"No sends planned";position:absolute;left:0;bottom:5px;color:var(--muted);font:9px ui-monospace,monospace}.runway-axis{display:flex;justify-content:space-between;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.runway-detail{color:var(--muted);font-size:9px;line-height:1.35;margin:4px 0 0}.btn{min-height:33px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:700 11px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}.btn svg{width:12px;height:12px;fill:currentColor}.btn:hover:not(:disabled){background:var(--soft)}.btn:disabled{opacity:.4;cursor:default}.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.btn.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.notice{border:1px solid var(--warn);border-left-width:3px;color:var(--ink);background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:11px}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}.api-box{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px;margin-bottom:10px}.api-head{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:6px}.token-state{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--muted);font-size:9px;line-height:1.35}.token-state.ok{color:var(--accent)}.token-state.bad{color:var(--bad)}.token-state button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:4px;padding:3px 5px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.token-state button:hover{background:var(--soft)}.update-bar{display:flex;align-items:center;gap:7px;border:1px solid var(--accent);border-left-width:3px;background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:10px}.update-bar[hidden]{display:none}.update-bar span{min-width:0}.update-bar b{display:block;font-size:10px}.update-bar small{display:block;color:var(--muted);font-size:8px}.update-bar a{margin-left:auto;flex:0 0 auto;color:var(--on-accent);background:var(--accent);border-radius:4px;padding:4px 6px;font-weight:700;text-decoration:none}.preset-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:7px}.preset-head b{display:block;font-size:12px}.preset-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.preset-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.preset-head button:hover:not(:disabled){background:var(--soft)}.preset-head button:disabled{opacity:.4}.preset-group{margin:0 0 9px}.preset-group>span{display:block;color:var(--muted);font-size:8px;font-weight:800;letter-spacing:.1em;margin-bottom:4px}.preset-find{display:flex;align-items:flex-end;gap:8px;margin-bottom:9px}.preset-find .field{flex:1;min-width:0;margin-bottom:0}.preset-find>span{flex:0 0 auto;color:var(--muted);font:9px ui-monospace,monospace;padding-bottom:7px}.preset-grid{display:grid;grid-template-columns:1fr;gap:5px}.preset{display:block;width:100%;min-width:0;text-align:left;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink);padding:7px 8px;cursor:pointer}.preset:hover{border-color:var(--line-strong);background:var(--soft)}.preset b{display:flex;align-items:baseline;gap:6px;color:var(--muted);font-size:9px;font-weight:700;margin-bottom:3px}.preset b span{margin-left:auto;font-weight:500;font-size:8px;letter-spacing:0}.preset code,.preset pre{display:block;margin:0;color:var(--ink);font:10px/1.5 ui-monospace,"SFMono-Regular",Consolas,monospace;white-space:pre;overflow-x:auto;overflow-y:hidden;max-width:100%}.preset pre{max-height:none}.preset-empty{border:1px dashed var(--line-strong);border-radius:5px;color:var(--muted);font-size:10px;padding:12px 8px;text-align:center;margin:0}.preset-empty[hidden]{display:none}.preset-note{color:var(--muted);font-size:8px;line-height:1.4;margin:7px 0 0}.token-row{display:flex;gap:4px;margin-top:4px}.token-row input{flex:1;min-width:0;margin-top:0}.token-row button,.api-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;font:600 10px "Segoe UI",system-ui,sans-serif;padding:5px 7px;cursor:pointer}.token-row button:hover,.api-actions button:hover{background:var(--soft)}.api-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:2px 0 6px}.api-name{margin:0;font-size:10px;color:var(--muted)}.api-name.ok{color:var(--accent)}.api-name.bad{color:var(--bad)}.api-note{margin:5px 0 0;font-size:9px;color:var(--muted)}.tabs{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line);gap:2px}.tab{width:100%;min-height:34px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:700 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:8px 4px 7px;cursor:pointer}.tab:hover{color:var(--ink);background:var(--soft)}.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}.pane{padding-top:10px}.pane[hidden]{display:none}.field{display:block;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:8px}.field>span{float:right;font-weight:500;letter-spacing:0;color:var(--muted);text-transform:none}.field,.field>span,label.field{user-select:text;-webkit-user-select:text}#apiChannel,#apiToken,#messages{user-select:text;-webkit-user-select:text;pointer-events:auto;cursor:text}textarea,input[type="number"],input[type="text"],input[type="password"],input[type="search"]{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:7px 8px}textarea{resize:vertical;min-height:96px;max-height:190px}textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:29px}.meta-row{display:flex;justify-content:space-between;color:var(--muted);font:10px ui-monospace,monospace;margin:-3px 0 9px}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin-top:4px;float:none}.seg button{border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 9px "Segoe UI",system-ui,sans-serif;border-radius:5px;padding:5px 2px;cursor:pointer}.seg button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.tokens{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:1px 0 9px}.tokens>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px}.tokens button{border:1px dashed var(--line-strong);background:transparent;color:var(--muted);border-radius:4px;font:9px ui-monospace,monospace;padding:3px 5px;cursor:pointer}.tokens button:hover{color:var(--ink);border-style:solid}.preview{margin-top:4px;height:58px;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:4px 6px;font:10px/1.5 ui-monospace,monospace;color:var(--muted)}.preview p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview b{color:var(--ink);font-weight:600}.switch{display:flex;align-items:center;gap:7px;margin:2px 0 9px;cursor:pointer}.switch input{position:absolute;opacity:0;width:1px;height:1px}.switch i{width:29px;height:16px;flex:0 0 29px;border-radius:8px;background:var(--track);border:1px solid var(--line-strong);position:relative;transition:background .15s}.switch i::after{content:"";position:absolute;width:10px;height:10px;left:2px;top:2px;border-radius:50%;background:var(--muted);transition:left .15s,background .15s}.switch input:checked + i{background:var(--accent);border-color:var(--accent)}.switch input:checked + i::after{left:16px;background:var(--on-accent)}.switch input:focus-visible + i{outline:2px solid var(--accent);outline-offset:2px}.switch b{display:block;font-size:11px;color:var(--ink)}.switch small{display:block;font-size:9px;color:var(--muted)}.theme-row{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.theme-row span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto}.fineprint{color:var(--muted);font-size:9px;line-height:1.45;margin:8px 0 0;border-left:2px solid var(--line);padding-left:7px}.swatch{width:19px;height:19px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}.swatch[aria-pressed="true"]{border-color:var(--ink)}.swatch.paper{background:#f2efe6}.swatch.night{background:#171a18}.swatch.mint{background:#cfe6d8}.log-tools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:5px 7px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.log-tools button:hover{color:var(--ink);background:var(--soft)}.log{list-style:none;margin:0;padding:0;max-height:176px;overflow:auto;border-top:1px solid var(--line)}.log li{display:grid;grid-template-columns:36px 30px 1fr;gap:5px;padding:5px 1px;border-bottom:1px solid var(--line);align-items:start}.log time{color:var(--muted);font:9px ui-monospace,monospace;padding-top:1px}.log b{font-size:8px;letter-spacing:.05em;text-transform:uppercase;padding-top:2px}.log b.ok{color:var(--accent)}.log b.err{color:var(--bad)}.log b.warn{color:var(--warn)}.log p{margin:0;font-size:10px;overflow-wrap:anywhere}.log .empty{display:block;color:var(--muted);padding:10px 0;font-size:10px}.doctor-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}.doctor-head b{display:block;font-size:12px}.doctor-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.doctor-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.doctor-head button:hover:not(:disabled){background:var(--soft)}.doctor-head button:disabled{opacity:.45;cursor:default}.doctor-summary{border-left:2px solid var(--accent);padding-left:7px;color:var(--muted);font-size:10px;margin:0 0 5px}.doctor-next{color:var(--ink);font-size:9px;line-height:1.4;margin:0 0 7px}.doctor-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.doc-row{display:grid;grid-template-columns:31px minmax(0,1fr) minmax(72px,40%);gap:6px;align-items:start;padding:6px 1px;border-bottom:1px solid var(--line)}.doc-flag{font:800 8px ui-monospace,monospace;letter-spacing:.07em;border:1px solid currentColor;border-radius:3px;padding:2px 2px;text-align:center}.doc-flag.ok{color:var(--accent)}.doc-flag.warn{color:var(--warn)}.doc-flag.bad{color:var(--bad)}.doc-flag.info{color:var(--muted)}.doc-row b{display:block;font-size:10px;font-weight:700}.doc-row small{display:block;color:var(--muted);font-size:9px;line-height:1.35;margin-top:1px}.doc-value{color:var(--ink);font:600 9px/1.35 ui-monospace,monospace;overflow-wrap:anywhere;text-align:right}.doctor-foot{color:var(--muted);font-size:9px;line-height:1.4;margin:7px 0 0}footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:10px;padding-top:7px;color:var(--muted);font-size:9px}footer b{color:var(--ink);font-weight:600}footer span:last-child{margin-left:auto;font-family:ui-monospace,monospace}@keyframes ds-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes ds-pulse{0%,100%{opacity:1}50%{opacity:.35}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:10px}.preset code,.preset pre{font-size:9px}}@media (prefers-reduced-motion:reduce){.shell,.dot{animation:none !important}.track i,.switch i,.switch i::after{transition:none}}</style>
+<style>:host{all:initial;display:block}*{box-sizing:border-box}.shell{width:386px;max-width:calc(100vw - 28px);max-height:calc(100vh - 8px);overflow-x:hidden;overflow-y:auto;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:14px;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.4;color-scheme:light;animation:ds-in .28s cubic-bezier(.2,.8,.2,1) both}.shell[data-theme="night"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-theme="mint"]{color-scheme:light;--paper:#e5f0e9;--card:#f8fdf9;--soft:#d6e8dd;--ink:#17251d;--muted:#5e7467;--line:#c4d9ca;--line-strong:#9fbeac;--accent:#1f6b49;--on-accent:#f7fff9;--warn:#9b5c1a;--bad:#993b31;--track:#c8ddd0}.shell{--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#656b62;--line:#d9d3c5;--line-strong:#bdb6a6;--accent:#2f6b4f;--on-accent:#f8fff9;--warn:#9e5d22;--bad:#a13e34;--track:#ded9cc}.shell[data-minimized="true"] .content{display:none}.shell[data-minimized="true"] .bar{border-bottom:0}.bar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:10px;padding:11px 11px 11px 13px;background:var(--card);border-bottom:1px solid var(--line);cursor:grab;user-select:none}.bar:active{cursor:grabbing}.brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.logo{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);border-radius:8px}.logo svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.name{font:700 13px/1.2 Georgia,"Times New Roman",serif;letter-spacing:.04em;white-space:nowrap}.name em{font:600 9px/1 ui-monospace,monospace;color:var(--muted);letter-spacing:0}.sub{color:var(--muted);font-size:10px;letter-spacing:.04em}.sub .by{color:var(--accent);font-weight:600}.mini{display:none;margin-left:6px;color:var(--muted);font:600 11px ui-monospace,monospace}.shell[data-minimized="true"] .mini{display:inline}.top-actions{display:flex;gap:4px}.icon{width:29px;height:29px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center}.icon:hover{border-color:var(--line);color:var(--ink);background:var(--soft)}.content{padding:12px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.status-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 11px 9px}.readiness{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:8px;background:var(--card);margin:0 0 7px;overflow:hidden}.ready-step{min-width:0;min-height:44px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--ink);text-align:left;padding:6px 7px;cursor:pointer;font:inherit}.ready-step:last-child{border-right:0}.ready-step:hover{background:var(--soft)}.ready-step span{display:block;color:var(--muted);font:8px ui-monospace,monospace;letter-spacing:.06em}.ready-step b{display:block;margin-top:1px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.ready-step em{display:block;margin-top:1px;color:var(--muted);font:600 10px/1.2 ui-monospace,monospace;font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ready-step.ok em{color:var(--accent)}.ready-step.bad em{color:var(--bad)}.status-line{display:flex;align-items:center;gap:6px;min-width:0}.dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--muted)}.dot.running{background:var(--accent);animation:ds-pulse 1.3s ease-in-out infinite}.dot.paused{background:var(--warn)}.dot.done{background:var(--accent)}.dot.error{background:var(--bad)}.state{font-size:10px;font-weight:800;letter-spacing:.12em}.tag{font-size:9px;font-weight:800;letter-spacing:.08em;padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--muted)}.tag.live{color:var(--bad);border-color:var(--bad)}.chan{margin-left:auto;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44%}.count-row{display:flex;align-items:baseline;gap:6px;margin-top:7px}.count{font:800 34px/1 Georgia,"Times New Roman",serif;letter-spacing:-.03em}.of{color:var(--muted);font:600 12px ui-monospace,monospace}.eta{margin-left:auto;color:var(--muted);font-size:10px;text-align:right;max-width:45%}.track{height:4px;background:var(--track);border-radius:2px;margin:8px 0 9px;overflow:hidden}.track i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s ease}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.metrics div{border-left:2px solid var(--line);padding-left:7px}.metrics span{display:block;font-size:9px;font-weight:800;letter-spacing:.1em;color:var(--muted)}.metrics b{display:block;font:700 12px ui-monospace,monospace;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.transport{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:6px;margin:9px 0 7px}.mode-row{display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}.mode-row>span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.mode-options{display:flex;gap:3px}.mode-option{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:4px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.05em;padding:4px 7px;min-height:24px;cursor:pointer}.mode-option[aria-pressed="true"]{border-color:var(--accent);color:var(--ink);background:var(--soft)}.mode-option.rage[aria-pressed="true"]{border-color:var(--bad);color:var(--bad)}.mode-hint{margin-left:auto;color:var(--muted);font:8px ui-monospace,monospace;text-align:right}.cadence{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px 5px;margin:0 0 9px}.cadence-head{display:flex;align-items:baseline;gap:7px}.cadence-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.cadence-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.cadence-bars{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:4px;border-bottom:1px solid var(--line);padding-bottom:2px}.cadence-bars i{flex:1;min-width:3px;background:var(--accent);border-radius:1px 1px 0 0}.cadence-bars i.empty{background:var(--track);height:3px}.cadence-bars.hot i{background:var(--bad)}.cadence-axis{display:flex;align-items:baseline;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.cadence-axis b{margin-left:auto;font-weight:600}.runway{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:7px 8px 6px;margin:0 0 9px}.runway-head{display:flex;align-items:baseline;gap:7px}.runway-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.runway-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.runway-track{position:relative;height:25px;margin:6px 1px 2px;border-bottom:1px solid var(--line);background:none}.runway-tick{position:absolute;bottom:2px;width:2px;height:11px;background:var(--accent);border-radius:1px 1px 0 0}.runway-tick.break{height:18px;width:3px;background:var(--warn)}.runway-track.empty{background:none}.runway-track.empty::after{content:"No sends planned";position:absolute;left:0;bottom:5px;color:var(--muted);font:9px ui-monospace,monospace}.runway-axis{display:flex;justify-content:space-between;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.runway-detail{color:var(--muted);font-size:9px;line-height:1.35;margin:4px 0 0}.btn{min-height:33px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:700 11px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}.btn svg{width:12px;height:12px;fill:currentColor}.btn:hover:not(:disabled){background:var(--soft)}.btn:disabled{opacity:.4;cursor:default}.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.btn.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.notice{border:1px solid var(--warn);border-left-width:3px;color:var(--ink);background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:11px}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}.api-box{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px;margin-bottom:10px}.api-head{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:6px}.token-state{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--muted);font-size:9px;line-height:1.35}.token-state.ok{color:var(--accent)}.token-state.bad{color:var(--bad)}.token-state button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:4px;padding:3px 5px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.token-state button:hover{background:var(--soft)}.update-bar{display:flex;align-items:center;gap:7px;border:1px solid var(--accent);border-left-width:3px;background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:10px}.update-bar[hidden]{display:none}.update-bar span{min-width:0}.update-bar b{display:block;font-size:10px}.update-bar small{display:block;color:var(--muted);font-size:8px}.update-bar a{margin-left:auto;flex:0 0 auto;color:var(--on-accent);background:var(--accent);border-radius:4px;padding:4px 6px;min-height:24px;display:inline-flex;align-items:center;font-weight:700;text-decoration:none}.preset-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:7px}.preset-head b{display:block;font-size:12px}.preset-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.preset-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.preset-head button:hover:not(:disabled){background:var(--soft)}.preset-head button:disabled{opacity:.4}.preset-group{margin:0 0 9px}.preset-group>span{display:block;color:var(--muted);font-size:8px;font-weight:800;letter-spacing:.1em;margin-bottom:4px}.preset-find{display:flex;align-items:flex-end;gap:8px;margin-bottom:9px}.preset-find .field{flex:1;min-width:0;margin-bottom:0}.preset-find>span{flex:0 0 auto;color:var(--muted);font:9px ui-monospace,monospace;padding-bottom:7px}.preset-grid{display:grid;grid-template-columns:1fr;gap:5px}.preset{display:block;width:100%;min-width:0;text-align:left;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink);padding:7px 8px;cursor:pointer}.preset:hover{border-color:var(--line-strong);background:var(--soft)}.preset b{display:flex;align-items:baseline;gap:6px;color:var(--muted);font-size:9px;font-weight:700;margin-bottom:3px}.preset b span{margin-left:auto;font-weight:500;font-size:8px;letter-spacing:0}.preset code,.preset pre{display:block;margin:0;color:var(--ink);font:10px/1.5 ui-monospace,"SFMono-Regular",Consolas,monospace;white-space:pre;overflow-x:auto;overflow-y:hidden;max-width:100%}.preset pre{max-height:none}.preset-empty{border:1px dashed var(--line-strong);border-radius:5px;color:var(--muted);font-size:10px;padding:12px 8px;text-align:center;margin:0}.preset-empty[hidden]{display:none}.preset-note{color:var(--muted);font-size:8px;line-height:1.4;margin:7px 0 0}.token-row{display:flex;gap:4px;margin-top:4px}.token-row input{flex:1;min-width:0;margin-top:0}.token-row button,.api-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;font:600 10px "Segoe UI",system-ui,sans-serif;padding:5px 7px;min-height:26px;cursor:pointer}.token-row button:hover,.api-actions button:hover{background:var(--soft)}.api-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:2px 0 6px}.api-name{margin:0;font-size:10px;color:var(--muted)}.api-name.ok{color:var(--accent)}.api-name.bad{color:var(--bad)}.api-note{margin:5px 0 0;font-size:9px;color:var(--muted)}.tabs{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line);gap:2px}.tab{width:100%;min-height:38px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:700 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:8px 4px 7px;cursor:pointer}.tab:hover{color:var(--ink);background:var(--soft)}.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}.pane{padding-top:10px}.pane[hidden]{display:none}.field{display:block;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:8px}.field>span{float:right;font-weight:500;letter-spacing:0;color:var(--muted);text-transform:none}.field,.field>span,label.field{user-select:text;-webkit-user-select:text}#apiChannel,#apiToken,#messages{user-select:text;-webkit-user-select:text;pointer-events:auto;cursor:text}textarea,input[type="number"],input[type="text"],input[type="password"],input[type="search"]{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:7px 8px}textarea{resize:vertical;min-height:96px;max-height:190px}textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:29px}.meta-row{display:flex;justify-content:space-between;color:var(--muted);font:10px ui-monospace,monospace;margin:-3px 0 7px}.queue-board{border:1px solid var(--line);border-radius:6px;background:var(--card);margin:0 0 9px}.queue-head{display:flex;align-items:baseline;gap:7px;padding:6px 8px 5px;border-bottom:1px solid var(--line)}.queue-head span{color:var(--muted);font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.queue-head b{margin-left:auto;color:var(--muted);font:600 9px ui-monospace,monospace}.queue-list{list-style:none;margin:0;padding:0;max-height:96px;overflow:auto}.queue-row{display:grid;grid-template-columns:22px minmax(0,1fr) 38px;gap:6px;align-items:baseline;padding:4px 8px;border-bottom:1px solid var(--line)}.queue-row:last-child{border-bottom:0}.queue-num{color:var(--muted);font:600 8px ui-monospace,monospace}.queue-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10px/1.4 ui-monospace,monospace}.queue-len{color:var(--muted);font:600 9px ui-monospace,monospace;text-align:right}.queue-row.long .queue-len{color:var(--warn)}.queue-row.long .queue-text{color:var(--warn)}.queue-empty{color:var(--muted);font-size:9px;line-height:1.4;margin:0;padding:7px 8px}.queue-empty[hidden]{display:none}.queue-error{color:var(--bad);font-size:9px;line-height:1.4;margin:0;padding:0 8px 6px}.queue-error[hidden]{display:none}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin-top:4px;float:none}.seg button{border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 9px "Segoe UI",system-ui,sans-serif;border-radius:5px;padding:5px 2px;min-height:26px;cursor:pointer}.seg button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.tokens{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:1px 0 9px}.tokens>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px}.tokens button{border:1px dashed var(--line-strong);background:transparent;color:var(--muted);border-radius:4px;font:9px ui-monospace,monospace;padding:3px 5px;min-height:24px;cursor:pointer}.tokens button:hover{color:var(--ink);border-style:solid}.preview{margin-top:4px;height:58px;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:4px 6px;font:10px/1.5 ui-monospace,monospace;color:var(--muted)}.preview p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview b{color:var(--ink);font-weight:600}.switch{display:flex;align-items:center;gap:7px;margin:2px 0 9px;cursor:pointer}.switch input{position:absolute;opacity:0;width:1px;height:1px}.switch i{width:29px;height:16px;flex:0 0 29px;border-radius:8px;background:var(--track);border:1px solid var(--line-strong);position:relative;transition:background .15s}.switch i::after{content:"";position:absolute;width:10px;height:10px;left:2px;top:2px;border-radius:50%;background:var(--muted);transition:left .15s,background .15s}.switch input:checked + i{background:var(--accent);border-color:var(--accent)}.switch input:checked + i::after{left:16px;background:var(--on-accent)}.switch input:focus-visible + i{outline:2px solid var(--accent);outline-offset:2px}.switch b{display:block;font-size:11px;color:var(--ink)}.switch small{display:block;font-size:9px;color:var(--muted)}.theme-row{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.theme-row span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto}.fineprint{color:var(--muted);font-size:9px;line-height:1.45;margin:8px 0 0;border-left:2px solid var(--line);padding-left:7px}.swatch{width:24px;height:24px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}.swatch[aria-pressed="true"]{border-color:var(--ink)}.swatch.paper{background:#f2efe6}.swatch.night{background:#171a18}.swatch.mint{background:#cfe6d8}.log-tools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:5px 7px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.log-tools button:hover{color:var(--ink);background:var(--soft)}.log{list-style:none;margin:0;padding:0;max-height:176px;overflow:auto;border-top:1px solid var(--line)}.log li{display:grid;grid-template-columns:36px 30px 1fr;gap:5px;padding:5px 1px;border-bottom:1px solid var(--line);align-items:start}.log time{color:var(--muted);font:9px ui-monospace,monospace;padding-top:1px}.log b{font-size:8px;letter-spacing:.05em;text-transform:uppercase;padding-top:2px}.log b.ok{color:var(--accent)}.log b.err{color:var(--bad)}.log b.warn{color:var(--warn)}.log p{margin:0;font-size:10px;overflow-wrap:anywhere}.log .empty{display:block;color:var(--muted);padding:10px 0;font-size:10px}.doctor-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}.doctor-head b{display:block;font-size:12px}.doctor-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.doctor-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.doctor-head button:hover:not(:disabled){background:var(--soft)}.doctor-head button:disabled{opacity:.45;cursor:default}.mount-switch{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:6px 8px;margin:0 0 7px}.mount-switch b{display:block;font-size:10px}.mount-switch small{display:block;color:var(--muted);font-size:9px;line-height:1.35}.mount-switch button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.mount-switch button:hover{background:var(--soft)}.doctor-summary{border-left:2px solid var(--accent);padding-left:7px;color:var(--muted);font-size:10px;margin:0 0 5px}.doctor-next{color:var(--ink);font-size:9px;line-height:1.4;margin:0 0 7px}.doctor-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.doc-row{display:grid;grid-template-columns:31px minmax(0,1fr) minmax(72px,40%);gap:6px;align-items:start;padding:6px 1px;border-bottom:1px solid var(--line)}.doc-flag{font:800 8px ui-monospace,monospace;letter-spacing:.07em;border:1px solid currentColor;border-radius:3px;padding:2px 2px;text-align:center}.doc-flag.ok{color:var(--accent)}.doc-flag.warn{color:var(--warn)}.doc-flag.bad{color:var(--bad)}.doc-flag.info{color:var(--muted)}.doc-row b{display:block;font-size:10px;font-weight:700}.doc-row small{display:block;color:var(--muted);font-size:9px;line-height:1.35;margin-top:1px}.doc-value{color:var(--ink);font:600 9px/1.35 ui-monospace,monospace;overflow-wrap:anywhere;text-align:right}.doctor-foot{color:var(--muted);font-size:9px;line-height:1.4;margin:7px 0 0}footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:10px;padding-top:7px;color:var(--muted);font-size:9px}footer b{color:var(--ink);font-weight:600}footer span:last-child{margin-left:auto;font-family:ui-monospace,monospace}@keyframes ds-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes ds-pulse{0%,100%{opacity:1}50%{opacity:.35}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:10px}.preset code,.preset pre{font-size:9px}}@media (max-width:380px){.content{padding:9px}.name{font-size:12px}.count{font-size:30px}.metrics b{font-size:11px}.ready-step{padding:6px 5px}.ready-step b{font-size:8px}.ready-step em{font-size:9px}.two{grid-template-columns:1fr;gap:0}.seg button{min-height:28px}}@media (prefers-reduced-motion:reduce){.shell,.dot{animation:none !important}.track i,.switch i,.switch i::after{transition:none}}</style>
 <div class="shell" data-theme="paper" data-minimized="false" role="region" aria-label="Discord Spammer panel">
 <header class="bar" data-drag>
 <div class="brand">
@@ -1792,6 +1991,11 @@ return `
 <div><span>LEFT</span><b id="left">0</b></div>
 </div>
 </section>
+<nav class="readiness" aria-label="Setup readiness">
+<button class="ready-step" data-goto="apiToken" type="button"><span>01</span><b>TOKEN</b><em id="readyToken">missing</em></button>
+<button class="ready-step" data-goto="apiChannel" type="button"><span>02</span><b>CHANNEL</b><em id="readyChannel">missing</em></button>
+<button class="ready-step" data-goto="messages" type="button"><span>03</span><b>QUEUE</b><em id="readyQueue">0 lines</em></button>
+</nav>
 <div class="transport">
 <button class="btn primary" data-act="start" type="button">${icon('play')} Start</button>
 <button class="btn" data-act="pause" type="button" disabled>${icon('pause')} Pause</button>
@@ -1829,7 +2033,7 @@ return `
 </nav>
 <div class="panes">
 <section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
-<section class="api-box" aria-labelledby="apiTitle">
+<section class="api-box" id="apiBox" aria-labelledby="apiTitle">
 <div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
 <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
 <label class="field" for="apiToken">TOKEN</label>
@@ -1850,6 +2054,12 @@ return `
 <label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
 <textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
 <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
+<div class="queue-board" aria-labelledby="queueTitle">
+<div class="queue-head"><span id="queueTitle">QUEUE BOARD</span><b id="queueMeta">0 lines</b></div>
+<ol class="queue-list" id="queueBoard" aria-label="Queue lines"></ol>
+<p class="queue-empty" id="queueEmpty">Add one message per line. The board shows each line and its length.</p>
+<p class="queue-error" id="queueError" hidden></p>
+</div>
 <div class="two">
 <div class="field">ORDER
 <div class="seg" role="group" aria-label="Message order">
@@ -1868,10 +2078,7 @@ return `
 <button data-token="{random}" type="button">4 digits</button>
 <button data-token="{pick:a|b|c}" type="button">pick</button>
 </div>
-<div class="two">
 <label class="field" for="maxSends">RUN LIMIT <span id="maxHint">legit cap 200</span><input id="maxSends" type="number" min="1" max="200" step="1"></label>
-<div class="field">QUEUE PREVIEW<div class="preview" id="preview"><p>No messages yet.</p></div></div>
-</div>
 </section>
 <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
 <div class="two">
@@ -1888,7 +2095,6 @@ return `
 </div>
 <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
 <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
-<label class="switch"><input id="holdHidden" type="checkbox"><i></i><span><b>Hold when tab hidden</b><small>Pause at the next safe point. Resume by hand.</small></span></label>
 <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
 <div class="theme-row">
 <span>THEME</span>
@@ -1926,6 +2132,10 @@ return `
 <div class="doctor-head">
 <div><b>Check my setup</b><small>Read-only checks. The storage test writes one key, then removes it.</small></div>
 <button data-act="doctor" type="button">Run check</button>
+</div>
+<div class="mount-switch">
+<div><b>Panel mount</b><small id="mountNote">Shadow DOM. If the fields do not take keys in Discord, switch to light DOM. The page reloads.</small></div>
+<button data-act="mount" type="button">Use light DOM</button>
 </div>
 <p class="doctor-summary" id="doctorSummary" aria-live="polite">Press Run check.</p>
 <p class="doctor-next" id="doctorNext"></p>
@@ -2040,7 +2250,7 @@ mode: config.mode,
 paceMode: config.paceMode,
 typing: field('typing').checked,
 dryRun: field('dryRun').checked,
-holdHidden: field('holdHidden').checked,
+holdHidden: false,
 sound: field('sound').checked,
 });
 next.messages = messages;
@@ -2075,28 +2285,61 @@ paintRunway(count);
 paintPace();
 paintRate();
 paintMode();
-preview();
+paintBoard();
+paintReadiness();
 }
-function preview() {
-const node = field('preview');
-node.textContent = '';
-let messages;
-try {
-messages = C.parseMessages(field('messages').value);
-} catch (_) {
-const p = document.createElement('p');
-p.textContent = 'No messages yet.';
-node.appendChild(p);
-return;
+function paintBoard() {
+if (!refs.queueBoard) return;
+const board = C.queueBoard(field('messages').value);
+refs.queueMeta.textContent = board.label + (board.warnings ? ' · ' + board.warnings + ' long' : '');
+refs.queueBoard.textContent = '';
+for (const item of board.items) {
+const li = document.createElement('li');
+li.className = 'queue-row' + (item.long ? ' long' : '');
+li.setAttribute('aria-label', 'Line ' + item.index + ': ' + item.length + ' characters');
+const num = document.createElement('span');
+num.className = 'queue-num';
+num.textContent = String(item.index).padStart(2, '0');
+const text = document.createElement('span');
+text.className = 'queue-text';
+text.textContent = item.text.replace(/\n/g, ' / ');
+text.title = item.text.length > 120 ? item.text.slice(0, 117) + '...' : item.text;
+const len = document.createElement('span');
+len.className = 'queue-len';
+len.textContent = String(item.length);
+li.append(num, text, len);
+refs.queueBoard.appendChild(li);
 }
-for (const text of messages.slice(0, 3)) {
-const p = document.createElement('p');
-const n = document.createElement('b');
-n.textContent = '01 ';
-p.appendChild(n);
-p.appendChild(document.createTextNode(text.length > 58 ? text.slice(0, 55) + '...' : text));
-node.appendChild(p);
+refs.queueEmpty.hidden = board.items.length > 0;
+refs.queueError.hidden = !board.error;
+refs.queueError.textContent = board.error;
+field('messages').setAttribute('aria-invalid', String(Boolean(board.error)));
 }
+function paintReadiness() {
+if (!refs.readyToken) return;
+const tokenOk = Boolean(apiState.token && TOKEN && TOKEN.isToken(apiState.token));
+const channelOk = Boolean(apiState.channelId && API && API.channelId(apiState.channelId));
+const board = C.queueBoard(field('messages').value);
+const set = (node, ok, value, title) => {
+const step = node.parentElement;
+step.classList.toggle('ok', ok);
+step.classList.toggle('bad', !ok);
+step.title = title;
+node.textContent = value;
+};
+set(refs.readyToken, tokenOk, tokenOk ? 'ready' : 'missing',
+tokenOk ? 'A valid token is saved.' : 'Add a token in Compose.');
+set(refs.readyChannel, channelOk, channelOk ? 'ready' : 'missing',
+channelOk ? 'The channel ID has digits.' : 'Add a channel ID in Compose.');
+set(refs.readyQueue, board.count > 0, board.count ? board.count + (board.count === 1 ? ' line' : ' lines') : 'empty',
+board.count ? board.label : 'Add one message per line.');
+field('apiChannel').setAttribute('aria-invalid', String(Boolean(apiState.channelId) && !channelOk));
+field('apiToken').setAttribute('aria-invalid', String(Boolean(apiState.token) && !tokenOk));
+}
+function paintTokenAndApi() {
+paintToken();
+paintApi();
+paintReadiness();
 }
 function paintButtons() {
 const running = state === 'running' || state === 'waiting';
@@ -2143,6 +2386,7 @@ refs.eta.textContent = etaText();
 refs.next.textContent = nextText();
 paintRunway(total);
 paintMode();
+paintReadiness();
 const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
 if (announce !== lastAnnounce) {
 lastAnnounce = announce;
@@ -2241,7 +2485,6 @@ field('breakFor').value = String(config.breakFor);
 field('startDelay').value = String(config.startDelay);
 field('typing').checked = config.typing;
 field('dryRun').checked = config.dryRun;
-field('holdHidden').checked = config.holdHidden;
 field('sound').checked = config.sound;
 theme(config.theme);
 mode(config.mode);
@@ -2256,6 +2499,8 @@ function stop(reason) {
 if (state === 'idle' || state === 'done' || state === 'stopped') return;
 token += 1;
 nextAt = 0;
+stopClock();
+releaseAudio();
 runViaApi = false;
 setState(reason ? 'stopped' : 'done');
 if (reason) logEntry('warn', reason);
@@ -2333,25 +2578,17 @@ nextAt = 0;
 runStartedAt = Date.now();
 setState('waiting');
 logEntry('info', 'Run started. ' + apiTarget() + ' · ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
+startClock();
+keepAwake();
 run(token);
 }
-async function wait(ms, id) {
-let end = Date.now() + ms;
+function wait(ms, id) {
+const end = Date.now() + ms;
 nextAt = end;
-while (Date.now() < end) {
-if (id !== token) return false;
-if (state === 'paused') {
-const pausedAt = Date.now();
-await sleep(150);
-end += Date.now() - pausedAt;
-nextAt = end;
-continue;
-}
-if (state === 'stopped' || state === 'done' || state === 'error') return false;
-await sleep(Math.min(200, Math.max(20, end - Date.now())));
-}
-nextAt = 0;
-return id === token;
+return new Promise((resolve) => {
+if (!clock && !clockFallback) startClock();
+clockWaiters.add({ end, id, resolve });
+});
 }
 function appendBatch() {
 const size = Math.max(1, Math.min(config.maxSends, C.LIMITS.rageCap));
@@ -2471,14 +2708,10 @@ logEntry('info', 'Resumed.');
 }
 }
 function onVisibility() {
-if (C.shouldHold(config, document.hidden, state)) {
-visibilityHeld = true;
-setState('paused');
-setNotice('Tab hidden. The run is paused. Press Resume when you return.');
-logEntry('info', 'Paused because the tab is hidden.');
-return;
-}
-if (!document.hidden && visibilityHeld && state === 'paused') {
+// The worker clock owns the schedule. A hidden tab must not pause the run.
+if (document.hidden) {
+logEntry('info', 'Tab hidden. The worker clock keeps the run.');
+} else if (visibilityHeld && state === 'paused') {
 setNotice('Tab is visible again. Press Resume to continue.');
 }
 }
@@ -2815,6 +3048,18 @@ log = [];
 paintLog();
 });
 refs.doctorButton.addEventListener('click', () => runDoctor(true));
+refs.mountButton.addEventListener('click', switchMount);
+for (const step of shell.querySelectorAll('[data-goto]')) {
+step.addEventListener('click', () => {
+openTab('compose', false);
+const input = field(step.dataset.goto);
+if (!input) return;
+input.focus();
+if (typeof input.setSelectionRange === 'function') {
+input.setSelectionRange(input.value.length, input.value.length);
+}
+});
+}
 field('file').addEventListener('change', (event) => importConfig(event.target.files[0]));
 field('apiChannel').addEventListener('input', () => {
 readApiFields();
@@ -2895,6 +3140,27 @@ config.minimized = !config.minimized;
 paint();
 saveConfig();
 }
+function paintMount() {
+if (!refs.mountButton) return;
+refs.mountButton.textContent = mountMode === 'light' ? 'Use shadow DOM' : 'Use light DOM';
+if (refs.mountNote) {
+refs.mountNote.textContent = mountMode === 'light'
+? 'Light DOM fallback. The panel uses a normal container and prefixed CSS. Switch back if the page styles leak in.'
+: 'Shadow DOM. If the fields do not take keys in Discord, switch to light DOM. The page reloads.';
+}
+}
+// This is the escape path for a real Discord page that still cancels keys
+// before they reach the shadow field. The next load uses a normal container.
+function switchMount() {
+const next = mountMode === 'light' ? 'shadow' : 'light';
+try {
+localStorage.setItem(STORE_MOUNT, next);
+} catch (_) {
+setNotice('Browser storage is blocked. The panel cannot switch mount.', 'bad');
+return;
+}
+location.reload();
+}
 function setChannel(label, direct, key) {
 const nextLabel = label || 'no channel';
 const nextKey = key || '';
@@ -2906,18 +3172,47 @@ channelKey = nextKey;
 channelDirect = Boolean(direct);
 paint();
 }
+function savedMount() {
+try {
+return localStorage.getItem(STORE_MOUNT) === 'light' ? 'light' : 'shadow';
+} catch (_) {
+return 'shadow';
+}
+}
 function mount(opts) {
-if (host) return;
+if (host && document.documentElement.contains(host)) return;
 options = opts;
+mountMode = savedMount();
 config = loadConfig();
 host = document.createElement('div');
 host.id = 'discord-spammer-host';
 host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483000;';
+if (mountMode === 'light') {
+const template = document.createElement('template');
+template.innerHTML = markup();
+const style = template.content.querySelector('style');
+if (style) style.textContent = scopeCss(style.textContent);
+host.appendChild(template.content);
+shell = host.querySelector('.shell');
+} else {
 host.attachShadow({ mode: 'open' });
 host.shadowRoot.innerHTML = markup();
 shell = host.shadowRoot.querySelector('.shell');
+}
+shell.dataset.mount = mountMode;
 refs = {
 announce: $('#announce'),
+readyToken: $('#readyToken'),
+readyChannel: $('#readyChannel'),
+readyQueue: $('#readyQueue'),
+queueBoard: $('#queueBoard'),
+queueMeta: $('#queueMeta'),
+queueEmpty: $('#queueEmpty'),
+queueError: $('#queueError'),
+checkChannel: $('[data-act="checkChannel"]'),
+apiBox: $('#apiBox'),
+mountButton: $('[data-act="mount"]'),
+mountNote: $('#mountNote'),
 start: $('[data-act="start"]'),
 pause: $('[data-act="pause"]'),
 stop: $('[data-act="stop"]'),
@@ -2985,6 +3280,7 @@ paintPresets();
 paint();
 paintCadence();
 paintPace();
+paintMount();
 bind();
 openTab('compose', false);
 logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));

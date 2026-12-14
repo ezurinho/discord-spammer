@@ -119,13 +119,31 @@ Pass: focus moves between Compose, Timing, Presets, Log and Check. The charts sh
 
 Pass: the message box holds `hol` after Backspace and is empty after Ctrl+A and Backspace. Ctrl+V reads `copy me`; Ctrl+C copies it; Ctrl+X clears the field and keeps it on the clipboard. The multiline paste reads `one\ntwo\nthree`. The channel paste reads `123456789`. Tab moves to the token field. The document handler sees zero panel events. **Use open channel** fills `222`. The panel keeps dry run on and makes no API call.
 
+## 12c. Background tab (1.4.0)
+
+1. Open `preview.html?preview=1`, set a valid Channel ID and a test token, add two messages, set **Legit** to 1 second and keep dry run on.
+2. Press **Start**, then hide the tab. In Chromium, open another tab or minimize the window.
+3. Wait 4 seconds and return.
+
+Pass: the state is not `PAUSED`, the log says `Tab hidden. The worker clock keeps the run.`, the sent count grows, and the queue finishes. In DevTools, `window.__dsClock.mode` is `worker` and `ticks` grows. The run uses no `requestAnimationFrame`.
+
+The automated Chromium check forces `document.hidden` and asserts the worker mode, the tick count and the two sends. Headless Chromium keeps both tabs visible, so the check does not use a real OS tab switch. A real Windows or macOS hidden-tab run was not done.
+
+## 12d. Light DOM fallback (1.4.0)
+
+1. Open **CHECK**. Read **Panel mount**. It says `shadow DOM`.
+2. Press **Use light DOM**. The page reloads and the panel uses a normal prefixed container with prefixed CSS, not a shadow root.
+3. Press **Use shadow DOM** to return.
+
+Pass: the panel looks and works the same in both modes. Keyboard input, paste and **Use open channel** still work. The mount choice is saved in this browser. This is the escape path if a real Discord page still cancels keys before the shadow field. Use it before you report the keyboard bug again.
+
 ## Automated check
 
 ```sh
 npm run check
 ```
 
-Pass: the build is current, the userscript parses, and all 71 tests pass. The Chromium check covers a hostile document capture handler, the window guard, typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the hidden hold, PACE and CHECK:
+Pass: the build is current, the userscript parses, and all 75 tests pass. The Chromium check covers a hostile document capture handler, the window guard, typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the worker clock under a hidden visibility flag, the light DOM fallback, PACE and CHECK:
 
 ```sh
 npm run test:browser
