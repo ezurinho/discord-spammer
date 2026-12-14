@@ -10,20 +10,26 @@
     maxGap: 3600,
     maxMessages: 50,
     maxLength: 2000,
+    softLength: 1800,
     maxRepeat: 50,
     hardCap: 200,
+    rageCap: 500,
+    infiniteCap: 2000,
+    maxLegitDelay: 3600,
     minTyping: 120,
     maxTyping: 5000,
   };
 
   const MODES = ['sequence', 'shuffle', 'random'];
+  const PACES = ['legit', 'rage'];
   const THEMES = ['paper', 'night', 'mint'];
 
   const DEFAULTS = {
     messages: ['Hello chat.', 'This is a test message.', 'Dry run is on.'],
     mode: 'sequence',
+    paceMode: 'legit',
+    legitDelay: 3,
     repeat: 1,
-    infinite: false,
     maxSends: 30,
     minGap: 10,
     maxGap: 18,
@@ -34,6 +40,7 @@
     breakFor: 45,
     startDelay: 0,
     dryRun: true,
+    holdHidden: false,
     sound: false,
     theme: 'paper',
     minimized: false,
@@ -51,10 +58,35 @@
   }
 
   function parseMessages(text) {
-    const lines = String(text == null ? '' : text)
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const raw = String(text == null ? '' : text).split(/\r?\n/);
+    const lines = [];
+    let block = null;
+    // A message is either one trimmed line or a fenced block. The fence lines
+    // stay in the payload: Discord renders them as a code block.
+    for (const line of raw) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('```')) {
+        if (block) {
+          block.push(line.replace(/\s+$/, ''));
+          while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
+          lines.push(block.join('\n'));
+          block = null;
+        } else {
+          block = [trimmed];
+        }
+        continue;
+      }
+      if (block) {
+        block.push(line.replace(/\s+$/, ''));
+      } else if (trimmed) {
+        lines.push(trimmed);
+      }
+    }
+    // An unclosed block still becomes one message so a paste never scatters.
+    if (block) {
+      while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
+      lines.push(block.join('\n'));
+    }
     if (!lines.length) throw new Error('Add at least one message.');
     if (lines.length > LIMITS.maxMessages) {
       throw new Error('Use ' + LIMITS.maxMessages + ' messages or fewer.');
@@ -67,19 +99,47 @@
     return lines;
   }
 
+  // The queue board shows one row per message and the cost of each line.
+  // A line over 1800 characters is a warning; over 2000 is an error.
+  function queueBoard(text) {
+    const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+    let messages = [];
+    let error = '';
+    try {
+      messages = parseMessages(raw);
+    } catch (failure) {
+      error = failure && failure.message ? failure.message : 'The queue is not valid.';
+      messages = raw.split('\n').map((line) => line.trim()).filter(Boolean).slice(0, LIMITS.maxMessages);
+    }
+    const items = messages.map((message, at) => ({
+      index: at + 1,
+      text: message,
+      length: message.length,
+      lines: message.split('\n').length,
+      long: message.length > LIMITS.softLength,
+    }));
+    const totalChars = items.reduce((sum, item) => sum + item.length, 0);
+    const warnings = items.filter((item) => item.long).length;
+    return {
+      items,
+      count: items.length,
+      totalChars,
+      longest: items.reduce((most, item) => Math.max(most, item.length), 0),
+      warnings,
+      error,
+      label: items.length
+        ? items.length + (items.length === 1 ? ' line' : ' lines') + ' · ' + totalChars + ' chars'
+        : 'No messages yet.',
+    };
+  }
+
+  // Discord tokens have three non-empty parts separated by dots.
+  function isToken(value) {
+    return /^[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}$/.test(String(value || '').trim());
+  }
+
   function stripMassMentions(text) {
     return String(text).replace(/@(everyone|here)\b/gi, '@ $1');
-  }
-
-  function massMentionCount(text) {
-    const found = String(text == null ? '' : text).match(/@(everyone|here)\b/gi);
-    return found ? found.length : 0;
-  }
-
-  // The strip has to run after the template is filled: a {pick:...} choice can
-  // put "@everyone" in the text after the queue was already cleaned.
-  function renderMessage(text, context, random) {
-    return stripMassMentions(renderTemplate(text, context, random));
   }
 
   function normalizeConfig(raw) {
@@ -94,12 +154,15 @@
     } catch (_) {
       messages = DEFAULTS.messages;
     }
+    const paceMode = PACES.includes(value.paceMode) ? value.paceMode : DEFAULTS.paceMode;
+    const cap = paceMode === 'rage' ? LIMITS.rageCap : LIMITS.hardCap;
     return {
       messages,
       mode: MODES.includes(value.mode) ? value.mode : DEFAULTS.mode,
-      repeat: trimNumber(value.repeat, 1, LIMITS.maxRepeat, DEFAULTS.repeat),
-      infinite: value.infinite === true,
-      maxSends: trimNumber(value.maxSends, 1, LIMITS.hardCap, DEFAULTS.maxSends),
+      paceMode,
+      legitDelay: trimNumber(value.legitDelay, 1, LIMITS.maxLegitDelay, DEFAULTS.legitDelay),
+      repeat: trimNumber(value.repeat, 0, LIMITS.maxRepeat, DEFAULTS.repeat),
+      maxSends: trimNumber(value.maxSends, 1, cap, Math.min(DEFAULTS.maxSends, cap)),
       minGap: gap,
       maxGap,
       typing: value.typing !== false,
@@ -109,6 +172,7 @@
       breakFor: trimNumber(value.breakFor, 0, 3600, DEFAULTS.breakFor),
       startDelay: trimNumber(value.startDelay, 0, 3600, DEFAULTS.startDelay),
       dryRun: value.dryRun !== false,
+      holdHidden: value.holdHidden !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
       minimized: value.minimized === true,
@@ -148,6 +212,17 @@
     });
   }
 
+  // The strip has to run after the template is filled: a {pick:...} choice can
+  // put "@everyone" in the text after the queue was already cleaned.
+  function renderMessage(text, context, random) {
+    return stripMassMentions(renderTemplate(text, context, random));
+  }
+
+  function massMentionCount(text) {
+    const found = String(text == null ? '' : text).match(/@(everyone|here)\b/gi);
+    return found ? found.length : 0;
+  }
+
   function shuffled(list, random) {
     const out = list.slice();
     for (let i = out.length - 1; i > 0; i -= 1) {
@@ -157,20 +232,14 @@
     return out;
   }
 
-  // The panel stays editable while a run is in progress, so the loop must keep
-  // the settings it started with: turning dry run off mid-run used to start
-  // sending for real. The messages array needs its own freeze because
-  // Object.freeze only locks the top level.
-  function snapshotConfig(raw) {
-    const cfg = normalizeConfig(raw);
-    return Object.freeze({ ...cfg, messages: Object.freeze(cfg.messages.slice()) });
-  }
-
   function buildQueue(config, random) {
     const cfg = normalizeConfig(config);
     const rnd = typeof random === 'function' ? random : Math.random;
     const queue = [];
-    for (let cycle = 0; cycle < cfg.repeat; cycle += 1) {
+    const cycles = cfg.repeat === 0
+      ? Math.max(1, Math.ceil(cfg.maxSends / Math.max(1, cfg.messages.length)))
+      : cfg.repeat;
+    for (let cycle = 0; cycle < cycles; cycle += 1) {
       let order;
       if (cfg.mode === 'shuffle') order = shuffled(cfg.messages, rnd);
       else if (cfg.mode === 'random') {
@@ -178,9 +247,7 @@
       } else order = cfg.messages.slice();
       for (const text of order) {
         queue.push({ text: stripMassMentions(text), cycle, slot: queue.length });
-        // An infinite run is stopped by the user, not by the finite cap: the
-        // loop wraps this queue and goes around again.
-        if (!cfg.infinite && queue.length >= Math.min(cfg.maxSends, LIMITS.hardCap)) return queue;
+        if (queue.length >= cfg.maxSends) return queue;
       }
     }
     return queue;
@@ -188,41 +255,67 @@
 
   function nextGap(config, sentCount, random) {
     const cfg = normalizeConfig(config);
+    if (cfg.paceMode === 'rage') return 0;
     const rnd = typeof random === 'function' ? random : Math.random;
-    const base = cfg.minGap + rnd() * Math.max(0, cfg.maxGap - cfg.minGap);
+    const typing = cfg.typing ? cfg.typeMin + rnd() * Math.max(0, cfg.typeMax - cfg.typeMin) : 0;
     const sent = Number(sentCount) || 0;
-    const rest = cfg.breakEvery > 0 && sent > 0 && sent % cfg.breakEvery === 0 ? cfg.breakFor : 0;
-    return Math.round((base + rest) * 1000);
+    const rest = cfg.breakEvery > 0 && sent > 0 && sent % cfg.breakEvery === 0 ? cfg.breakFor * 1000 : 0;
+    return Math.round(cfg.legitDelay * 1000 + typing + rest);
   }
 
   function estimateSeconds(config, count) {
     const cfg = normalizeConfig(config);
     const sends = Math.max(0, Number(count) || 0);
     if (!sends) return 0;
-    const gap = (cfg.minGap + cfg.maxGap) / 2;
-    const typing = cfg.typing ? (cfg.typeMin + cfg.typeMax) / 2000 : 0;
+    const gap = cfg.paceMode === 'rage' ? 0 : cfg.legitDelay;
+    const typing = cfg.paceMode === 'rage' || !cfg.typing ? 0 : (cfg.typeMin + cfg.typeMax) / 2000;
     const breaks = cfg.breakEvery ? Math.floor((sends - 1) / cfg.breakEvery) * cfg.breakFor : 0;
     return Math.round((sends - 1) * (gap + typing) + breaks);
   }
 
-  function planSeconds(config, count) {
-    const cfg = normalizeConfig(config);
-    return cfg.startDelay + estimateSeconds(cfg, count);
+  function liveRate(sentCount, startedAt, now) {
+    const sent = Math.max(0, Number(sentCount) || 0);
+    const start = Number(startedAt) || 0;
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    if (!sent || !start || end <= start) return 0;
+    const minutes = Math.max(1 / 60, (end - start) / 60000);
+    return Math.round(sent / minutes);
   }
 
-  function finishClock(config, count, now) {
-    const cfg = normalizeConfig(config);
-    const base = now instanceof Date ? now : new Date();
-    const at = new Date(base.getTime() + planSeconds(cfg, count) * 1000);
-    const pad = (n) => String(n).padStart(2, '0');
-    const time = pad(at.getHours()) + ':' + pad(at.getMinutes());
-    const sameDay = at.getFullYear() === base.getFullYear()
-      && at.getMonth() === base.getMonth() && at.getDate() === base.getDate();
-    if (sameDay) return time;
-    const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1);
-    const tomorrow = at.getFullYear() === next.getFullYear()
-      && at.getMonth() === next.getMonth() && at.getDate() === next.getDate();
-    return time + (tomorrow ? ' tomorrow' : ' on ' + pad(at.getMonth() + 1) + '-' + pad(at.getDate()));
+  // Keep only the recent sends. Two windows of history let the 60 second
+  // meter stay correct after a reload without growing local storage.
+  function trimSendTimes(times, now, keepMs) {
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const span = Math.max(60000, Math.min(600000, Number(keepMs) || 120000));
+    const start = end - span;
+    return (Array.isArray(times) ? times : [])
+      .map((time) => Number(time))
+      .filter((time) => Number.isFinite(time) && time > start && time <= end)
+      .slice(-600);
+  }
+
+  // A trailing rate: number of real sends in the window, divided by the time
+  // they span. A short burst uses minSpanMs so the first two sends do not
+  // show an absurd number. The window length is part of the result.
+  function windowRate(times, now, options) {
+    const opts = options || {};
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const windowMs = Math.max(10000, Math.min(300000, Number(opts.windowMs) || 60000));
+    const minSpan = Math.max(1000, Math.min(windowMs, Number(opts.minSpanMs) || 3000));
+    const start = end - windowMs;
+    const clean = (Array.isArray(times) ? times : [])
+      .map((time) => Number(time))
+      .filter((time) => Number.isFinite(time) && time > start && time <= end)
+      .sort((a, b) => a - b);
+    const count = clean.length;
+    if (!count) return { count: 0, rate: 0, spanMs: 0, windowMs };
+    const span = Math.max(minSpan, Math.min(windowMs, end - clean[0]));
+    return {
+      count,
+      rate: Math.round((count * 60000) / span),
+      spanMs: span,
+      windowMs,
+    };
   }
 
   function formatDuration(totalSeconds) {
@@ -235,32 +328,309 @@
     return rest + 's';
   }
 
-  // What one channel did last time. The at stamp is optional: an old store
-  // without it still shows the totals instead of dropping the record.
-  function runSummaryText(record, now) {
-    if (!record || !Number.isFinite(record.sent) || record.sent < 0) return '';
-    const failed = Number.isFinite(record.failed) && record.failed > 0 ? record.failed : 0;
-    const runs = Number.isFinite(record.runs) && record.runs > 1 ? ' · ' + record.runs + ' runs' : '';
-    const at = Number(record.at);
-    const age = Number.isFinite(now) && Number.isFinite(at) && now > at
-      ? ' · ' + formatDuration((now - at) / 1000) + ' ago' : '';
-    return record.sent + ' sent · ' + failed + ' failed' + runs + age;
+  function cadenceStats(times, limit) {
+    const max = Math.max(2, Math.min(24, Number(limit) || 12));
+    const clean = (Array.isArray(times) ? times : [])
+      .map((time) => Number(time))
+      .filter((time) => Number.isFinite(time) && time > 0)
+      .slice(-(max + 1));
+    const gaps = [];
+    for (let i = 1; i < clean.length; i += 1) {
+      const gap = clean[i] - clean[i - 1];
+      if (gap > 0) gaps.push(gap);
+    }
+    const average = gaps.length ? gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length : 0;
+    const peak = gaps.length ? Math.max(...gaps) : 0;
+    const low = gaps.length ? Math.min(...gaps) : 0;
+    const last = gaps.length ? gaps[gaps.length - 1] : 0;
+    const bars = gaps.map((gap) => ({
+      ms: gap,
+      height: peak ? Math.max(3, Math.round((gap / peak) * 28)) : 3,
+      label: (gap / 1000).toFixed(1) + 's',
+    }));
+    return {
+      gaps,
+      average,
+      peak,
+      low,
+      last,
+      bars,
+      label: gaps.length
+        ? 'Avg ' + (average / 1000).toFixed(1) + 's · ' + gaps.length + (gaps.length === 1 ? ' gap' : ' gaps')
+        : 'First sends fill this chart.',
+      detail: gaps.length
+        ? 'Low ' + (low / 1000).toFixed(1) + 's. Last ' + (last / 1000).toFixed(1) + 's. Peak ' + (peak / 1000).toFixed(1) + 's.'
+        : 'No gaps recorded yet.',
+    };
   }
 
-  function channelFromPath(pathname) {
-    const parts = String(pathname || '').split('/').filter(Boolean);
-    if (parts[0] !== 'channels' || parts.length < 3) return null;
-    return { scope: parts[1], channel: parts[2], direct: parts[1] === '@me' };
+  function runwayPlan(config, count) {
+    const cfg = normalizeConfig(config);
+    const sends = Math.min(Math.max(0, Math.round(Number(count) || 0)), cfg.maxSends);
+    if (!sends) {
+      return {
+        sends: 0,
+        ticks: [],
+        breaks: 0,
+        totalSeconds: 0,
+        label: 'Queue a message.',
+        detail: 'The runway uses the current queue and timing.',
+      };
+    }
+    const gap = cfg.paceMode === 'rage' ? 0 : cfg.legitDelay;
+    const typing = cfg.paceMode === 'rage' || !cfg.typing ? 0 : (cfg.typeMin + cfg.typeMax) / 2000;
+    let at = cfg.startDelay;
+    let breaks = 0;
+    const ticks = [];
+    for (let i = 0; i < sends; i += 1) {
+      let breakBefore = false;
+      if (i > 0) {
+        at += gap;
+        if (cfg.breakEvery > 0 && i % cfg.breakEvery === 0) {
+          at += cfg.breakFor;
+          breaks += 1;
+          breakBefore = true;
+        }
+      }
+      at += typing;
+      ticks.push({ index: i, at: Math.round(at * 10) / 10, breakBefore });
+    }
+    const totalSeconds = Math.round(at);
+    return {
+      sends,
+      ticks,
+      breaks,
+      totalSeconds,
+      label: sends + (sends === 1 ? ' send' : ' sends') + ' · ~' + formatDuration(totalSeconds) + (breaks ? ' · ' + breaks + ' break' + (breaks === 1 ? '' : 's') : ''),
+      detail: (cfg.paceMode === 'rage'
+        ? 'Rage mode sends back to back and waits only for a 429.'
+        : 'Plan with a ' + cfg.legitDelay + 's legit delay')
+        + (cfg.paceMode !== 'rage' && cfg.typing ? ' and a typing pause' : '')
+        + (breaks ? '; ' + (cfg.breakEvery === 1 ? 'a break after every send' : 'a break after every ' + cfg.breakEvery + ' sends') : '')
+        + '.',
+    };
   }
 
-  function isDiscordHost(host) {
-    return /(^|\.)discord\.com$/i.test(String(host || ''));
+  function paceStats(times, now, windowMs) {
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const span = Math.max(10000, Math.min(120000, Number(windowMs) || 60000));
+    const bucketCount = 12;
+    const bucketMs = span / bucketCount;
+    const start = end - span;
+    const clean = (Array.isArray(times) ? times : [])
+      .map((time) => Number(time))
+      .filter((time) => Number.isFinite(time) && time > start && time <= end);
+    const buckets = Array.from({ length: bucketCount }, (_, index) => ({
+      from: Math.round(start + index * bucketMs),
+      count: 0,
+    }));
+    for (const time of clean) {
+      const at = Math.min(bucketCount - 1, Math.max(0, Math.floor((time - start) / bucketMs)));
+      buckets[at].count += 1;
+    }
+    const count = clean.length;
+    const peak = buckets.reduce((most, bucket) => Math.max(most, bucket.count), 0);
+    const cap = 20;
+    const level = count >= cap ? 'high' : count >= 10 ? 'warn' : 'ok';
+    return {
+      count,
+      peak,
+      buckets,
+      span,
+      cap,
+      level,
+      label: count
+        ? count + ' in the last ' + Math.round(span / 1000) + 's'
+        : 'No sends in the last ' + Math.round(span / 1000) + 's.',
+      detail: count
+        ? 'Soft cap ' + cap + ' per minute. ' + (level === 'high' ? 'Slow the queue down.' : 'Pace is under the cap.')
+        : 'The last minute is clear. The soft cap is ' + cap + ' per minute.',
+    };
   }
 
-  // A run belongs to the channel it started in. An empty key is never a match:
-  // the first 1.2 s tick may not have read the page yet.
-  function sameChannel(expected, current) {
-    return Boolean(expected) && expected === current;
+  function planPeak(config, count) {
+    const plan = runwayPlan(config, count);
+    const times = plan.ticks.map((tick) => tick.at);
+    // Sliding window: each index advances at most once, so a 500-send plan
+    // costs O(n) instead of rescanning the rest of the list per send.
+    let peak = 0;
+    let start = 0;
+    for (let end = 0; end < times.length; end += 1) {
+      while (times[end] - times[start] >= 60) start += 1;
+      const inWindow = end - start + 1;
+      if (inWindow > peak) peak = inWindow;
+    }
+    return { peak, sends: plan.sends, totalSeconds: plan.totalSeconds };
+  }
+
+  // The run budget is the pre-flight check: the queue size, the run limit and
+  // the busiest planned minute. A limit of 0 means no limit.
+  function runBudget(config, count) {
+    const cfg = config || {};
+    const total = Math.max(0, Math.round(Number(count) || 0));
+    const limit = Math.max(0, Math.round(Number(cfg.maxSends) || 0));
+    const plan = planPeak(cfg, total);
+    const over = limit > 0 && total > limit;
+    const hot = plan.peak >= 20;
+    const state = !total ? 'empty' : over ? 'over' : hot ? 'hot' : 'fits';
+    const label = state === 'empty' ? 'no queue' : state === 'over' ? 'over limit' : state === 'hot' ? 'hot pace' : 'fits';
+    return {
+      count: total,
+      limit,
+      peak: plan.peak,
+      state,
+      label,
+      limitLabel: limit > 0 ? String(limit) : 'no limit',
+      detail: total
+        ? total + ' queued · ' + (limit > 0 ? 'limit ' + limit : 'no run limit') + ' · peak ' + plan.peak + '/min'
+        : 'Queue a message to see the plan.',
+    };
+  }
+
+  // The run receipt is the visible end state of a run. It carries counts,
+  // timing, mode and the channel label. It never carries the token.
+  function runReceipt(input) {
+    const data = input && typeof input === 'object' ? input : {};
+    const sent = Math.max(0, Math.round(Number(data.sent) || 0));
+    const failed = Math.max(0, Math.round(Number(data.failed) || 0));
+    const startedAt = Number(data.startedAt) || 0;
+    const endedAt = Number(data.endedAt) || 0;
+    const elapsedMs = startedAt > 0 && endedAt > startedAt ? endedAt - startedAt : 0;
+    const seconds = Math.round(elapsedMs / 1000);
+    const outcome = ['done', 'stopped', 'error'].includes(data.outcome)
+      ? data.outcome
+      : failed ? 'error' : 'done';
+    const label = outcome === 'error' ? 'Error' : outcome === 'stopped' ? 'Stopped' : 'Complete';
+    const dryRun = data.dryRun !== false;
+    const paceMode = data.paceMode === 'rage' ? 'rage' : 'legit';
+    const channel = normalizeText(data.channel) || 'No channel';
+    const reason = normalizeText(data.reason)
+      || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
+    const rate = sent && seconds ? Math.round((sent * 60) / seconds) : 0;
+    const hasRun = sent > 0 || failed > 0 || outcome === 'error';
+    const when = endedAt ? new Date(endedAt).toISOString() : new Date().toISOString();
+    const stats = [
+      { label: 'SENT', value: String(sent) },
+      { label: 'FAILED', value: String(failed) },
+      { label: 'AVG', value: rate ? rate + '/min' : '—' },
+      { label: 'ELAPSED', value: formatDuration(seconds) },
+    ];
+    const summary = sent > 0 || failed > 0
+      ? sent + ' sent · ' + failed + ' failed · ' + formatDuration(seconds)
+      : 'No sends recorded.';
+    const text = [
+      'Discord Spammer run receipt',
+      'Channel: ' + channel,
+      'Mode: ' + (dryRun ? 'dry run' : 'live send') + ' · ' + paceMode,
+      'Sent: ' + sent,
+      'Failed: ' + failed,
+      'Elapsed: ' + formatDuration(seconds),
+      'Average: ' + (rate ? rate + ' per minute' : 'not enough data'),
+      'Result: ' + reason,
+      'Finished: ' + when,
+      'Version: ' + String(data.version || ''),
+      'Token: not included',
+    ].join('\n');
+    return {
+      hasRun,
+      outcome,
+      label,
+      summary,
+      sent,
+      failed,
+      elapsedSeconds: seconds,
+      rate,
+      channel,
+      dryRun,
+      paceMode,
+      reason,
+      stats,
+      text,
+    };
+  }
+
+  // Extra copies of a line are easy to miss in a long paste. A repeat is a
+  // real risk: the same message leaves twice. This reads parsed text only.
+  function duplicateLines(messages) {
+    const list = (Array.isArray(messages) ? messages : [])
+      .filter((line) => typeof line === 'string' && line.length > 0);
+    const seen = new Map();
+    let count = 0;
+    let first = 0;
+    let firstOf = 0;
+    list.forEach((line, at) => {
+      if (seen.has(line)) {
+        count += 1;
+        if (!first) { first = at + 1; firstOf = seen.get(line); }
+      } else {
+        seen.set(line, at + 1);
+      }
+    });
+    return {
+      count,
+      first,
+      firstOf,
+      label: count ? count + (count === 1 ? ' repeat' : ' repeats') : 'no repeats',
+      detail: count ? 'Line ' + first + ' repeats line ' + firstOf + '.' : 'Every line is different.',
+    };
+  }
+
+  // The next line that will send. It shows the text, its length and the
+  // repeat pass, so the reader can check the paste before Start. It reads
+  // saved queue data and never touches the token.
+  function nextUp(input) {
+    const data = input && typeof input === 'object' ? input : {};
+    const messages = (Array.isArray(data.messages) ? data.messages : [])
+      .filter((line) => typeof line === 'string' && line.length > 0);
+    const sent = Math.max(0, Math.round(Number(data.sent) || 0));
+    const repeat = Math.max(0, Math.round(Number(data.repeat) || 0));
+    const limit = Math.max(0, Math.round(Number(data.limit) || 0));
+    if (!messages.length) {
+      return { hasNext: false, text: '', chars: 0, index: 0, count: 0, pass: 0, passTotal: repeat, passLabel: '-', label: 'no next message', detail: 'Add one message per line in Compose.' };
+    }
+    if (limit > 0 && sent >= limit) {
+      return { hasNext: false, text: '', chars: 0, index: 0, count: messages.length, pass: 0, passTotal: repeat, passLabel: '-', label: 'run limit reached', detail: 'Raise the run limit or start again.' };
+    }
+    const index = sent % messages.length;
+    const pass = Math.floor(sent / messages.length) + 1;
+    const text = messages[index];
+    const passLabel = repeat > 0 ? pass + '/' + repeat : String(pass);
+    return {
+      hasNext: true,
+      text,
+      chars: text.length,
+      index: index + 1,
+      count: messages.length,
+      pass,
+      passTotal: repeat,
+      passLabel,
+      label: text.length + ' chars · line ' + (index + 1) + '/' + messages.length + ' · pass ' + passLabel,
+      detail: 'Next line in the queue.',
+    };
+  }
+
+  function shouldHold(config, hidden, state) {
+    const cfg = config || {};
+    return Boolean(hidden && cfg.holdHidden !== false && (state === 'running' || state === 'waiting'));
+  }
+
+  // A pasted value is cleaned before it enters a field. A channel ID keeps
+  // digits only. A token keeps its characters and loses whitespace. A message
+  // keeps its line breaks and uses one newline style.
+  function cleanPaste(kind, text) {
+    const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+    if (kind === 'channel') return raw.replace(/\D+/g, '');
+    if (kind === 'token') return raw.replace(/\s+/g, '');
+    return raw;
+  }
+
+  // The panel stays editable while a run is in progress, so the loop must keep
+  // the settings it started with: turning dry run off mid-run used to start
+  // sending for real. The messages array needs its own freeze because
+  // Object.freeze only locks the top level.
+  function snapshotConfig(raw) {
+    const cfg = normalizeConfig(raw);
+    return Object.freeze({ ...cfg, messages: Object.freeze(cfg.messages.slice()) });
   }
 
   const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
@@ -291,8 +661,8 @@
     return parseVersion(match[1]) ? match[1] : null;
   }
 
-  // The update panel names what changed instead of only a version. The
-  // changelog is the first heading and its bullet list, kept short.
+  // The update bar names what changed instead of only a version. The changelog
+  // is the first heading and its bullet list, kept short.
   function changelogFromText(text) {
     const lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
     const out = [];
@@ -304,12 +674,12 @@
         out.push(trimmed.replace(/^#+\s*/, ''));
       } else if (/^[-*]\s+/.test(trimmed)) {
         out.push(trimmed.replace(/^[-*]\s+/, ''));
-        if (out.length >= 4) break;
+        if (out.length >= 2) break;
       } else if (out.length) {
         break;
       }
     }
-    return out.join(' · ').slice(0, 180);
+    return out.join(' · ').slice(0, 160);
   }
 
   function freshUpdate(record, now, ttl) {
@@ -319,14 +689,27 @@
     return age >= 0 && age < (ttl == null ? UPDATE_TTL : ttl);
   }
 
+  function channelFromPath(pathname) {
+    const parts = String(pathname || '').split('/').filter(Boolean);
+    if (parts[0] !== 'channels' || parts.length < 3) return null;
+    return { scope: parts[1], channel: parts[2], direct: parts[1] === '@me' };
+  }
+
+  function isDiscordHost(host) {
+    return /(^|\.)discord\.com$/i.test(String(host || ''));
+  }
+
   return {
     LIMITS,
     MODES,
+    PACES,
     THEMES,
     DEFAULTS,
     normalizeConfig,
     snapshotConfig,
     parseMessages,
+    queueBoard,
+    isToken,
     stripMassMentions,
     massMentionCount,
     normalizeText,
@@ -335,13 +718,20 @@
     buildQueue,
     nextGap,
     estimateSeconds,
-    planSeconds,
-    finishClock,
     formatDuration,
-    runSummaryText,
-    channelFromPath,
-    isDiscordHost,
-    sameChannel,
+    liveRate,
+    trimSendTimes,
+    windowRate,
+    cadenceStats,
+    runwayPlan,
+    runReceipt,
+    runBudget,
+    nextUp,
+    duplicateLines,
+    paceStats,
+    planPeak,
+    shouldHold,
+    cleanPaste,
     UPDATE_URL,
     CHANGELOG_URL,
     UPDATE_TTL,
@@ -350,6 +740,8 @@
     versionFromScript,
     changelogFromText,
     freshUpdate,
+    channelFromPath,
+    isDiscordHost,
     shuffled,
   };
 });

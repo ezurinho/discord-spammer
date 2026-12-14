@@ -1,0 +1,151 @@
+# Changelog
+
+## 1.5.4 — 2026-12-14
+
+- Add **Queue repeats**. The board counts extra copies of a line and names the first pair, for example `1 repeat · Line 3 repeats line 1`. A repeated line sends the same message twice, so it is a warning.
+- Add **Queue repeats** to **Check my setup**, with the same rule.
+- Split the panel frame out of `src/ui.js`: `src/ui-shell.js` owns the flat stylesheet and the markup, `src/ui.js` keeps state, paint and the run loop. The build order and the 360 px layout stay the same.
+- Make queue rows easier to scan and the readiness words bolder.
+- Add core, doctor and Chromium checks for repeats. The panel header, the bundle and `package.json` all say 1.5.4.
+
+## 1.5.3 — 2026-12-14
+
+- Fix the panel version. The 1.5.2 build still said `1.5.1`, so the header showed the wrong version and the update notice never cleared. The header now says `1.5.3`.
+- Add a test that ties the panel version to `package.json`, so a release cannot ship a stale label again.
+
+## 1.5.2 — 2026-12-14
+
+- Add a **Next up** preview under the queue budget. It shows the next line, its character count, the line number and the repeat pass. An empty queue or a spent run limit shows a word state, not a made-up line.
+- Add **Next up** to **Check my setup**, with the same rule. It never includes the token.
+- Make the sent count and the budget numbers larger, so the count reads first at 360 px.
+- Add core, doctor and Chromium checks for the preview. Update README, VERIFY and ROUND57.
+
+## 1.5.1 — 2026-12-14
+
+- Add a **queue budget** band to the run monitor. It compares the queue size, the run limit and the busiest planned minute, with the named states `no queue`, `fits`, `hot pace` and `over limit`. It adds no request and never includes the token.
+- Add **Queue budget** to **Check my setup**, with the same rule as the band.
+- Make the narrow layout real: at 360 px the panel fits with no sideways scroll and no overlap. Add a 360x800 Chromium capture and a layout check that fails on scroll or overlap.
+- Fix the preview fixture label that pushed the page to 391 px at 360.
+- Add core, doctor and browser tests; 81 tests pass. Update README, VERIFY and ROUND56.
+
+## 1.5.0 — 2026-12-14
+
+- Add a **run receipt** after every run. It shows sent, failed, average rate, elapsed time, the channel, the mode and the reason. **Copy receipt** copies a short text with no token; **Dismiss** hides the card.
+- Add a `RUN MONITOR` head, a safe/live band, a 404 px flat card and text-only header and transport controls. At 360 px the receipt uses two columns and the buttons stay at least 26 px tall.
+- Add **Last run** to **Check my setup**. The doctor row shows the receipt counts and result and never includes the token.
+- Add the run receipt, its copy and the Last run row to the Chromium check. Add core and doctor tests; 79 tests pass. Update README, VERIFY and ROUND55.
+- Keep the 1.4.1 light-DOM mount, boot guard, retry, auto token, presets, worker clock and dry-run default.
+
+## 1.4.2 — 2026-12-13
+
+- Parse the message box once per edit. The form, the queue board, the readiness rail and the run count share one parse, cached by the textarea value.
+- Cache the queue count by text, order, repeat, run limit and pace. A repaint no longer rebuilds the queue.
+- **Start** ignores a second click while the live channel check is still waiting on the API.
+- A run that throws cleans up the worker clock, the keep-awake audio, the next-send time and the API flag before it paints the error.
+- `planPeak` uses a two-pointer sliding window, O(n) instead of O(n²) on a 500 send plan.
+- The end sound reuses the keep-awake `AudioContext` and closes the one it owns.
+- An unclosed fenced block drops its trailing blank lines before it becomes one message.
+- The minimized idle panel only updates the clock; the pace meter refreshes on the run tick.
+
+## 1.4.1 — 2026-12-14
+
+- Fix the panel that did not appear on Discord. The main mount is a normal container in `body` with prefixed CSS and its own id. Shadow DOM is only an option.
+- Add a boot guard. A mount error paints a small panel with the error text and **Copy error**, and writes the error to the console with the `[Discord Spammer]` prefix.
+- Wait for a channel path and the Discord app root with a MutationObserver and a 15 second top. A history hook starts the panel when a channel opens after the page load. No boot interval is left running.
+- Add `https://*.discord.com/channels/*` to `@match`.
+- Retry a network or 5xx send twice with a short wait. The run does not freeze and still stops after 3 failed sends.
+- Add a Chromium test on a fake `discord.com/channels/111/222` page with `#app-mount`, global CSS, light DOM, typing, Backspace, paste, dry run, retry and no unexpected console error. Add a late-channel `pushState` check and a clean-load test that fails on `SyntaxError`.
+- Add `npm run check:release` for unit checks plus both Chromium checks.
+- Keep the worker clock, silent AudioContext, `nextAt` catch-up, fetch fallback, keyboard guard, presets, repeat 0, dry run, DM block, 429 wait and **Use open channel**.
+
+## 1.4.0 — 2026-12-14
+
+- Keep the queue running when the tab is hidden. A Web Worker owns a 250 ms clock and posts each tick to the page. The page no longer pauses on `visibilitychange`.
+- Keep the page active with a silent AudioContext at gain 0. It starts on Start and closes on Stop.
+- Store `nextAt` in the scheduler. A late tick sends one message and sets the next time from now, so a late tab catches up without a burst above the rate cap. No `requestAnimationFrame` is used.
+- Fall back to a one second fetch when the worker cannot start. The same tick runs from the fetch path.
+- Add a flat queue board, a readiness rail and a light DOM fallback. Keep keyboard input, paste cleaning and **Use open channel**.
+- Test the hidden state in Chromium: the run stays out of PAUSED, the worker reports ticks and the queue finishes.
+
+## 1.3.3 — 2026-12-13
+
+- Guard the fields on window capture for `keydown`, `keypress`, `keyup`, `paste`, `cut` and `input`. A Discord document capture handler can no longer cancel a key before it reaches the field. The 1.3.2 shadow shell guard stays as the second line.
+- Add real Ctrl+V, Ctrl+C and Ctrl+X checks with the system clipboard, and a document capture handler, to the Chromium suite.
+- Keep the 1.3.2 paste cleaning and **Use open channel**.
+
+## 1.3.2 — 2026-12-13
+
+- Fix keyboard input in every panel field. The panel stops key, paste, cut and input events at the shadow shell before Discord sees them. It does not call `preventDefault`, so typing, Backspace, Ctrl+A, Ctrl+C, Tab, cut and paste work again.
+- Read pasted text in the panel. The channel field keeps digits only, the message box keeps line breaks, and the token field loses whitespace.
+- Add **Use open channel**. It reads the open channel ID with `channelFromPath` and fills the channel field. A direct message is refused.
+- Add a Chromium check with a hostile document key handler: type, Backspace, Ctrl+A, Ctrl+C, Tab, multiline paste and channel ID paste. 71 unit tests pass.
+
+## 1.3.1 — 2026-12-13
+
+- Show a real messages-per-minute value from a 60 second sliding window. Old marks drop off, and a `429` wait is not a send and does not raise the value.
+- Put the presets in one full-width column with a search field. The art stays whole at 360 px and at 1400 px, with no clipped letters and no horizontal scroll.
+- Add **Browser storage**, **Preset data** and **Update source** to **Check my setup**. The storage test writes one key and removes it.
+- Add 5 tests for the rate window, the preset search and the new setup rows. 70 tests pass.
+- Show **made by ezur** in the panel header.
+
+## 1.3.0 — 2026-12-13
+
+- Add **auto token**. A document-start hook saves the first `authorization` header from `fetch` and `XMLHttpRequest`, and a same-origin iframe reads `localStorage.token` and `.tokens` as the backup.
+- Show **Token detected** with the time, add **Detect again**, and make **Clear saved** remove the detected token too. A token must have three dot-separated parts.
+- Add **Legit** and **Rage** modes. Legit uses a delay of 1 second or more, default 3. Rage has no delay, waits on a `429` without counting a failure, and shows real messages per minute.
+- Keep dry run on load, block DMs, stop after 3 failures and keep a cap. The cap is 200 in Legit and 500 in Rage.
+- Make **repeat 0** run until Stop, with a 2000-send safety cap. The field label says `0 = until Stop`.
+- Add a **PRESETS** tab with 36 short pieces from messletters categories: dividers, frames, stars, arrows, spacers and block text. Multi-line pieces use a code block, every line is 40 columns or fewer, and EZUR is a block. Add **Send random order**.
+- Add an **Update** bar that reads `@updateURL`, compares the remote version and shows a download link only when it is newer.
+- Add 18 tests: repeat 0, modes, live rate, fenced messages, token hooks, iframe quoting, JSON map, invalid token, redaction, presets and update check. 65 tests pass.
+- Update README, VERIFY, the Chromium check and the panel screenshot.
+
+## 1.2.0 — 2026-12-13
+
+- Send by Discord API v9 with a **Channel ID** and a **token**. The target channel does not need to be open.
+- Save both in this browser under `ds.api.v1`, with **Show** and **Clear saved**.
+- Keep the token in the `Authorization` header only. It is never in the URL, the log, the panel text or the repo.
+- Add **Check channel**: `GET /channels/{id}` shows the name and blocks direct messages.
+- Add a red start gate for a missing token or a bad Channel ID. A live run checks an unchecked channel type before the first send, so a DM channel ID cannot receive a message.
+- Wait for `retry_after` on a `429` without counting it as a failure. Name `401` as token expired and `403` as no permission.
+- Log each try with channel, time, result and message. A 401 or 403 is also shown in the panel notice.
+- Add 8 API tests: header request, 429 wait, dry-run no call, start gate, live channel check, 401/403, channel name and bad ID. 47 tests pass.
+- Update README, VERIFY, the Chromium check and the CHECK report.
+
+## 1.1.3 — 2026-12-13
+
+- Add **PACE**: real sends in the last 60 seconds as twelve bars, next to the planned peak minute. A local soft cap of 20 per minute turns the bars red; the panel says it is not a Discord limit.
+- Add a pace row to CHECK, with the plan peak and the same local cap.
+- Cut the built userscript from 88,531 to 78,289 bytes. The build minifies the CSS and drops indentation and blank lines; the source stays readable.
+- Add tests for the pace window, the empty state, the soft cap and the planned peak. 38 tests pass.
+- Update README, VERIFY, RESEARCH-R52 and the Chromium check.
+
+## 1.1.2 — 2026-12-13
+
+- Add **RUNWAY**: a real plan of the current queue with sends, breaks and total time.
+- Add **HOLD**: pause at the next safe point when the tab is hidden. The switch is on by default and never auto-resumes.
+- Make the CADENCE chart accessible and useful: low, last, peak, bar titles and a full text summary.
+- Add keyboard control to the tabs: Left/Right Arrow, Home and End with a roving tab index.
+- Add the safety mode to CHECK and a next-step line for the first problem.
+- Update the browser checks, tests and VERIFY guide. 32 tests pass.
+
+## 1.1.1 — 2026-12-13
+
+- Test the GitHub release check through fetch and Tampermonkey paths.
+- Correct the banner: one on-demand release check, no chat data.
+
+## 1.1.0 — 2026-12-13
+
+- Add **CHECK**: a read-only setup report for installed version, newer release, browser, channel, queue and last error with a cause.
+- Add **CADENCE**: a flat chart of the last 12 real gaps between sends, with the average.
+- Ask GitHub for the latest release from Tampermonkey, with a 4 second timeout and a clear failure cause.
+- Cover the saved-data doctor, version comparison, error causes and cadence with 10 new tests.
+
+## 1.0.1 — 2026-12-13
+
+- Keep live mode off after reload and pin a run to the channel path.
+- Hold the remaining gap while paused.
+
+## 1.0.0 — 2026-12-13
+
+- First release: queue, templates, dry run, themes, log, import and export.

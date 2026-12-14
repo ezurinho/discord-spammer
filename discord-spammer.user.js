@@ -1,14 +1,16 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.1.0
-// @description  Queue and send chat messages from a small panel. Dry run is on by default.
+// @version      1.5.4
+// @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
+// @match        https://*.discord.com/channels/*
 // @match        https://ptb.discord.com/channels/*
 // @match        https://canary.discord.com/channels/*
-// @run-at       document-idle
-// @grant        GM_xmlhttpRequest
+// @run-at       document-start
+// @grant        GM.xmlHttpRequest
+// @connect      api.github.com
 // @connect      raw.githubusercontent.com
 // @homepageURL  https://github.com/ezurinho/discord-spammer
 // @supportURL   https://github.com/ezurinho/discord-spammer/issues
@@ -17,2063 +19,4057 @@
 // @license      MIT
 // ==/UserScript==
 /*
- * Discord Spammer 1.1.0
- * made by ezur
- * MIT. One GitHub release check. No tokens. The page DOM only.
- */
+* Discord Spammer 1.5.4
+* made by ezur
+* MIT. The token stays in this browser and is never logged.
+*/
 (function () {
-  'use strict';
-(function (root, factory) {
-  const api = factory();
-  if (typeof module === 'object' && module.exports) module.exports = api;
-  root.DS_CORE = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  'use strict';
-
-  const LIMITS = {
-    minGap: 3,
-    maxGap: 3600,
-    maxMessages: 50,
-    maxLength: 2000,
-    maxRepeat: 50,
-    hardCap: 200,
-    minTyping: 120,
-    maxTyping: 5000,
-  };
-
-  const MODES = ['sequence', 'shuffle', 'random'];
-  const THEMES = ['paper', 'night', 'mint'];
-
-  const DEFAULTS = {
-    messages: ['Hello chat.', 'This is a test message.', 'Dry run is on.'],
-    mode: 'sequence',
-    repeat: 1,
-    infinite: false,
-    maxSends: 30,
-    minGap: 10,
-    maxGap: 18,
-    typing: true,
-    typeMin: 450,
-    typeMax: 1300,
-    breakEvery: 8,
-    breakFor: 45,
-    startDelay: 0,
-    dryRun: true,
-    sound: false,
-    theme: 'paper',
-    minimized: false,
-  };
-
-  function clamp(value, low, high) {
-    const n = Number(value);
-    if (!Number.isFinite(n)) return low;
-    return Math.min(high, Math.max(low, n));
-  }
-
-  function trimNumber(value, low, high, fallback) {
-    if (value === '' || value == null) return fallback;
-    return Math.round(clamp(value, low, high));
-  }
-
-  function parseMessages(text) {
-    const lines = String(text == null ? '' : text)
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    if (!lines.length) throw new Error('Add at least one message.');
-    if (lines.length > LIMITS.maxMessages) {
-      throw new Error('Use ' + LIMITS.maxMessages + ' messages or fewer.');
-    }
-    for (const line of lines) {
-      if (line.length > LIMITS.maxLength) {
-        throw new Error('A message is longer than ' + LIMITS.maxLength + ' characters.');
-      }
-    }
-    return lines;
-  }
-
-  function stripMassMentions(text) {
-    return String(text).replace(/@(everyone|here)\b/gi, '@ $1');
-  }
-
-  function massMentionCount(text) {
-    const found = String(text == null ? '' : text).match(/@(everyone|here)\b/gi);
-    return found ? found.length : 0;
-  }
-
-  // The strip has to run after the template is filled: a {pick:...} choice can
-  // put "@everyone" in the text after the queue was already cleaned.
-  function renderMessage(text, context, random) {
-    return stripMassMentions(renderTemplate(text, context, random));
-  }
-
-  function normalizeConfig(raw) {
-    const value = raw && typeof raw === 'object' ? raw : {};
-    const gap = trimNumber(value.minGap, LIMITS.minGap, LIMITS.maxGap, DEFAULTS.minGap);
-    const maxGap = trimNumber(value.maxGap, gap, LIMITS.maxGap, Math.max(gap, DEFAULTS.maxGap));
-    const typeMin = trimNumber(value.typeMin, LIMITS.minTyping, LIMITS.maxTyping, DEFAULTS.typeMin);
-    const typeMax = trimNumber(value.typeMax, typeMin, LIMITS.maxTyping, Math.max(typeMin, DEFAULTS.typeMax));
-    let messages = DEFAULTS.messages;
-    try {
-      messages = parseMessages(Array.isArray(value.messages) ? value.messages.join('\n') : value.messages);
-    } catch (_) {
-      messages = DEFAULTS.messages;
-    }
-    return {
-      messages,
-      mode: MODES.includes(value.mode) ? value.mode : DEFAULTS.mode,
-      repeat: trimNumber(value.repeat, 1, LIMITS.maxRepeat, DEFAULTS.repeat),
-      infinite: value.infinite === true,
-      maxSends: trimNumber(value.maxSends, 1, LIMITS.hardCap, DEFAULTS.maxSends),
-      minGap: gap,
-      maxGap,
-      typing: value.typing !== false,
-      typeMin,
-      typeMax,
-      breakEvery: trimNumber(value.breakEvery, 0, 100, DEFAULTS.breakEvery),
-      breakFor: trimNumber(value.breakFor, 0, 3600, DEFAULTS.breakFor),
-      startDelay: trimNumber(value.startDelay, 0, 3600, DEFAULTS.startDelay),
-      dryRun: value.dryRun !== false,
-      sound: value.sound === true,
-      theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
-      minimized: value.minimized === true,
-    };
-  }
-
-  function normalizeText(text) {
-    return String(text == null ? '' : text)
-      .replace(/\r?\n/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-
-  function pick(list, random) {
-    if (!list.length) return '';
-    return list[Math.floor(random() * list.length) % list.length];
-  }
-
-  function renderTemplate(text, context, random) {
-    const ctx = context || {};
-    const rnd = typeof random === 'function' ? random : Math.random;
-    const now = ctx.now instanceof Date ? ctx.now : new Date();
-    const pad = (n) => String(n).padStart(2, '0');
-    const values = {
-      n: String((ctx.index || 0) + 1),
-      i: String(ctx.index || 0),
-      total: String(ctx.total || 0),
-      cycle: String((ctx.cycle || 0) + 1),
-      time: pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds()),
-      date: now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()),
-      random: String(Math.floor(rnd() * 9000) + 1000),
-    };
-    return String(text).replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (whole, name, arg) => {
-      const key = String(name).toLowerCase();
-      if (key === 'pick' && arg) return pick(arg.split('|'), rnd).trim();
-      return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : whole;
-    });
-  }
-
-  function shuffled(list, random) {
-    const out = list.slice();
-    for (let i = out.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(random() * (i + 1));
-      [out[i], out[j]] = [out[j], out[i]];
-    }
-    return out;
-  }
-
-  // The panel stays editable while a run is in progress, so the loop must keep
-  // the settings it started with: turning dry run off mid-run used to start
-  // sending for real. The messages array needs its own freeze because
-  // Object.freeze only locks the top level.
-  function snapshotConfig(raw) {
-    const cfg = normalizeConfig(raw);
-    return Object.freeze({ ...cfg, messages: Object.freeze(cfg.messages.slice()) });
-  }
-
-  function buildQueue(config, random) {
-    const cfg = normalizeConfig(config);
-    const rnd = typeof random === 'function' ? random : Math.random;
-    const queue = [];
-    for (let cycle = 0; cycle < cfg.repeat; cycle += 1) {
-      let order;
-      if (cfg.mode === 'shuffle') order = shuffled(cfg.messages, rnd);
-      else if (cfg.mode === 'random') {
-        order = Array.from({ length: cfg.messages.length }, () => pick(cfg.messages, rnd));
-      } else order = cfg.messages.slice();
-      for (const text of order) {
-        queue.push({ text: stripMassMentions(text), cycle, slot: queue.length });
-        // An infinite run is stopped by the user, not by the finite cap: the
-        // loop wraps this queue and goes around again.
-        if (!cfg.infinite && queue.length >= Math.min(cfg.maxSends, LIMITS.hardCap)) return queue;
-      }
-    }
-    return queue;
-  }
-
-  function nextGap(config, sentCount, random) {
-    const cfg = normalizeConfig(config);
-    const rnd = typeof random === 'function' ? random : Math.random;
-    const base = cfg.minGap + rnd() * Math.max(0, cfg.maxGap - cfg.minGap);
-    const sent = Number(sentCount) || 0;
-    const rest = cfg.breakEvery > 0 && sent > 0 && sent % cfg.breakEvery === 0 ? cfg.breakFor : 0;
-    return Math.round((base + rest) * 1000);
-  }
-
-  function estimateSeconds(config, count) {
-    const cfg = normalizeConfig(config);
-    const sends = Math.max(0, Number(count) || 0);
-    if (!sends) return 0;
-    const gap = (cfg.minGap + cfg.maxGap) / 2;
-    const typing = cfg.typing ? (cfg.typeMin + cfg.typeMax) / 2000 : 0;
-    const breaks = cfg.breakEvery ? Math.floor((sends - 1) / cfg.breakEvery) * cfg.breakFor : 0;
-    return Math.round((sends - 1) * (gap + typing) + breaks);
-  }
-
-  function planSeconds(config, count) {
-    const cfg = normalizeConfig(config);
-    return cfg.startDelay + estimateSeconds(cfg, count);
-  }
-
-  function finishClock(config, count, now) {
-    const cfg = normalizeConfig(config);
-    const base = now instanceof Date ? now : new Date();
-    const at = new Date(base.getTime() + planSeconds(cfg, count) * 1000);
-    const pad = (n) => String(n).padStart(2, '0');
-    const time = pad(at.getHours()) + ':' + pad(at.getMinutes());
-    const sameDay = at.getFullYear() === base.getFullYear()
-      && at.getMonth() === base.getMonth() && at.getDate() === base.getDate();
-    if (sameDay) return time;
-    const next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1);
-    const tomorrow = at.getFullYear() === next.getFullYear()
-      && at.getMonth() === next.getMonth() && at.getDate() === next.getDate();
-    return time + (tomorrow ? ' tomorrow' : ' on ' + pad(at.getMonth() + 1) + '-' + pad(at.getDate()));
-  }
-
-  function formatDuration(totalSeconds) {
-    const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
-    const hours = Math.floor(seconds / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    const rest = seconds % 60;
-    if (hours) return hours + 'h ' + String(minutes).padStart(2, '0') + 'm';
-    if (minutes) return minutes + 'm ' + String(rest).padStart(2, '0') + 's';
-    return rest + 's';
-  }
-
-  // What one channel did last time. The at stamp is optional: an old store
-  // without it still shows the totals instead of dropping the record.
-  function runSummaryText(record, now) {
-    if (!record || !Number.isFinite(record.sent) || record.sent < 0) return '';
-    const failed = Number.isFinite(record.failed) && record.failed > 0 ? record.failed : 0;
-    const runs = Number.isFinite(record.runs) && record.runs > 1 ? ' · ' + record.runs + ' runs' : '';
-    const at = Number(record.at);
-    const age = Number.isFinite(now) && Number.isFinite(at) && now > at
-      ? ' · ' + formatDuration((now - at) / 1000) + ' ago' : '';
-    return record.sent + ' sent · ' + failed + ' failed' + runs + age;
-  }
-
-  function channelFromPath(pathname) {
-    const parts = String(pathname || '').split('/').filter(Boolean);
-    if (parts[0] !== 'channels' || parts.length < 3) return null;
-    return { scope: parts[1], channel: parts[2], direct: parts[1] === '@me' };
-  }
-
-  function isDiscordHost(host) {
-    return /(^|\.)discord\.com$/i.test(String(host || ''));
-  }
-
-  // A run belongs to the channel it started in. An empty key is never a match:
-  // the first 1.2 s tick may not have read the page yet.
-  function sameChannel(expected, current) {
-    return Boolean(expected) && expected === current;
-  }
-
-  const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
-  const CHANGELOG_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/CHANGELOG.md';
-  const UPDATE_TTL = 6 * 60 * 60 * 1000;
-
-  function parseVersion(text) {
-    const raw = String(text == null ? '' : text).trim().replace(/^v/i, '');
-    if (!/^\d+(\.\d+){0,3}$/.test(raw)) return null;
-    const parts = raw.split('.').map(Number);
-    while (parts.length < 4) parts.push(0);
-    return parts;
-  }
-
-  function isNewer(latest, current) {
-    const a = parseVersion(latest);
-    const b = parseVersion(current);
-    if (!a || !b) return false;
-    for (let i = 0; i < 4; i += 1) {
-      if (a[i] !== b[i]) return a[i] > b[i];
-    }
-    return false;
-  }
-
-  function versionFromScript(text) {
-    const match = String(text == null ? '' : text).match(/^\/\/\s*@version\s+(\S+)\s*$/m);
-    if (!match) return null;
-    return parseVersion(match[1]) ? match[1] : null;
-  }
-
-  // The update panel names what changed instead of only a version. The
-  // changelog is the first heading and its bullet list, kept short.
-  function changelogFromText(text) {
-    const lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
-    const out = [];
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      if (trimmed.startsWith('#')) {
-        if (out.length) break;
-        out.push(trimmed.replace(/^#+\s*/, ''));
-      } else if (/^[-*]\s+/.test(trimmed)) {
-        out.push(trimmed.replace(/^[-*]\s+/, ''));
-        if (out.length >= 4) break;
-      } else if (out.length) {
-        break;
-      }
-    }
-    return out.join(' · ').slice(0, 180);
-  }
-
-  function freshUpdate(record, now, ttl) {
-    if (!record || typeof record !== 'object') return false;
-    if (!Number.isFinite(record.checkedAt)) return false;
-    const age = Number(now) - record.checkedAt;
-    return age >= 0 && age < (ttl == null ? UPDATE_TTL : ttl);
-  }
-
-  return {
-    LIMITS,
-    MODES,
-    THEMES,
-    DEFAULTS,
-    normalizeConfig,
-    snapshotConfig,
-    parseMessages,
-    stripMassMentions,
-    massMentionCount,
-    normalizeText,
-    renderTemplate,
-    renderMessage,
-    buildQueue,
-    nextGap,
-    estimateSeconds,
-    planSeconds,
-    finishClock,
-    formatDuration,
-    runSummaryText,
-    channelFromPath,
-    isDiscordHost,
-    sameChannel,
-    UPDATE_URL,
-    CHANGELOG_URL,
-    UPDATE_TTL,
-    parseVersion,
-    isNewer,
-    versionFromScript,
-    changelogFromText,
-    freshUpdate,
-    shuffled,
-  };
-});
-
-(function (root, factory) {
-  const api = factory();
-  if (typeof module === 'object' && module.exports) module.exports = api;
-  root.DS_RUNNER = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  'use strict';
-
-  // The scheduling loop lives here, away from the panel DOM, so a test can
-  // drive it with fake sends and a fake clock. Every effect (wait, send, stop,
-  // paint) arrives through the context, which keeps the UI wiring unchanged.
-  //
-  // Context:
-  //   id, cfg, queue, index, sent, failed
-  //   isActive()        true while this run still owns the token
-  //   isRunning()       state is running (not paused/error)
-  //   isPaused()
-  //   wait(ms)          resolves false when the run is no longer active
-  //   sleep(ms)
-  //   nextGap(cfg, i)
-  //   sameChannel()     the page is still on the run's channel
-  //   direct()          the current channel is a DM
-  //   stop(reason)      ends the run and records why
-  //   log(kind, text)
-  //   paint()
-  //   eta(text)
-  //   sendNext(item, meta) -> { ok, dry, error, text, skipped }
-  //   progress({ index, sent, failed })
-  //   setRunning()
-  async function run(ctx) {
-    const { id, cfg, queue } = ctx;
-    let index = Number(ctx.index) || 0;
-    let sent = Number(ctx.sent) || 0;
-    let failed = Number(ctx.failed) || 0;
-    const active = () => ctx.isActive(id);
-
-    const report = () => ctx.progress({ index, sent, failed });
-
-    try {
-      if (cfg.startDelay) {
-        const ok = await ctx.wait(cfg.startDelay * 1000, id);
-        if (!ok) return { index, sent, failed, stopped: true };
-      }
-      if (!active()) return { index, sent, failed, stopped: true };
-      ctx.setRunning();
-      while (active()
-        && (cfg.infinite || (index < queue.length && sent < cfg.maxSends))) {
-        // An infinite run wraps its one built queue and keeps going. Only
-        // the user's stop, a channel change or three failures end it.
-        if (cfg.infinite && index >= queue.length) index = 0;
-        // The first message of a wrapped infinite lap still waits: index
-        // resets to zero, and without sent the gap disappeared at the seam.
-        if (index > 0 || sent > 0) {
-          const ok = await ctx.wait(ctx.nextGap(cfg, index), id);
-          if (!ok) return { index, sent, failed, stopped: true };
-        }
-        while (ctx.isPaused() && active()) await ctx.sleep(150);
-        if (!active() || !ctx.isRunning()) return { index, sent, failed, stopped: true };
-        // The page watcher runs every 1.2 s. A channel change between two
-        // sends used to count as a failed send and retry the next item;
-        // stop as soon as the run is no longer in its own channel.
-        if (!ctx.sameChannel()) {
-          ctx.stop('Channel changed. Run stopped.');
-          return { index, sent, failed, stopped: true };
-        }
-        if (ctx.direct()) {
-          ctx.stop('Direct messages are blocked. Run stopped.');
-          return { index, sent, failed, stopped: true };
-        }
-        const item = queue[index];
-        const outcome = await ctx.sendNext(item, {
-          index,
-          total: queue.length,
-          cycle: item.cycle,
-        });
-        if (!active()) return { index, sent, failed, stopped: true };
-        if (outcome && outcome.skipped) {
-          failed += 1;
-          ctx.log('err', 'Empty message skipped.');
-          index += 1;
-        } else if (outcome && outcome.ok) {
-          index += 1;
-          sent += 1;
-          ctx.log('ok', (outcome.dry ? '[dry] ' : '') + outcome.text);
-        } else {
-          failed += 1;
-          ctx.log('err', (outcome && outcome.error) || 'Send failed.');
-          if (failed >= 3) {
-            report();
-            ctx.stop('Stopped after 3 failed sends.');
-            return { index, sent, failed, stopped: true };
-          }
-        }
-        report();
-        ctx.paint();
-      }
-      if (active()) {
-        // An infinite run only leaves the loop through stop(); calling stop
-        // again here would overwrite the reason with a plain finish.
-        if (cfg.infinite) return { index, sent, failed, stopped: true };
-        if (index >= queue.length) ctx.stop();
-        else if (sent >= cfg.maxSends) ctx.stop('Run limit reached.');
-        else ctx.stop();
-      }
-      return { index, sent, failed, stopped: !active() };
-    } finally {
-      report();
-    }
-  }
-
-  return { run };
-});
-
 'use strict';
-
+(function (root, factory) {
+const api = factory();
+if (typeof module === 'object' && module.exports) module.exports = api;
+root.DS_CORE = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+'use strict';
+const LIMITS = {
+minGap: 3,
+maxGap: 3600,
+maxMessages: 50,
+maxLength: 2000,
+softLength: 1800,
+maxRepeat: 50,
+hardCap: 200,
+rageCap: 500,
+infiniteCap: 2000,
+maxLegitDelay: 3600,
+minTyping: 120,
+maxTyping: 5000,
+};
+const MODES = ['sequence', 'shuffle', 'random'];
+const PACES = ['legit', 'rage'];
+const THEMES = ['paper', 'night', 'mint'];
+const DEFAULTS = {
+messages: ['Hello chat.', 'This is a test message.', 'Dry run is on.'],
+mode: 'sequence',
+paceMode: 'legit',
+legitDelay: 3,
+repeat: 1,
+maxSends: 30,
+minGap: 10,
+maxGap: 18,
+typing: true,
+typeMin: 450,
+typeMax: 1300,
+breakEvery: 8,
+breakFor: 45,
+startDelay: 0,
+dryRun: true,
+holdHidden: false,
+sound: false,
+theme: 'paper',
+minimized: false,
+};
+function clamp(value, low, high) {
+const n = Number(value);
+if (!Number.isFinite(n)) return low;
+return Math.min(high, Math.max(low, n));
+}
+function trimNumber(value, low, high, fallback) {
+if (value === '' || value == null) return fallback;
+return Math.round(clamp(value, low, high));
+}
+function parseMessages(text) {
+const raw = String(text == null ? '' : text).split(/\r?\n/);
+const lines = [];
+let block = null;
+// A message is either one trimmed line or a fenced block. The fence lines
+// stay in the payload: Discord renders them as a code block.
+for (const line of raw) {
+const trimmed = line.trim();
+if (trimmed.startsWith('```')) {
+if (block) {
+block.push(line.replace(/\s+$/, ''));
+while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
+lines.push(block.join('\n'));
+block = null;
+} else {
+block = [trimmed];
+}
+continue;
+}
+if (block) {
+block.push(line.replace(/\s+$/, ''));
+} else if (trimmed) {
+lines.push(trimmed);
+}
+}
+// An unclosed block still becomes one message so a paste never scatters.
+if (block) {
+while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
+lines.push(block.join('\n'));
+}
+if (!lines.length) throw new Error('Add at least one message.');
+if (lines.length > LIMITS.maxMessages) {
+throw new Error('Use ' + LIMITS.maxMessages + ' messages or fewer.');
+}
+for (const line of lines) {
+if (line.length > LIMITS.maxLength) {
+throw new Error('A message is longer than ' + LIMITS.maxLength + ' characters.');
+}
+}
+return lines;
+}
+// The queue board shows one row per message and the cost of each line.
+// A line over 1800 characters is a warning; over 2000 is an error.
+function queueBoard(text) {
+const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+let messages = [];
+let error = '';
+try {
+messages = parseMessages(raw);
+} catch (failure) {
+error = failure && failure.message ? failure.message : 'The queue is not valid.';
+messages = raw.split('\n').map((line) => line.trim()).filter(Boolean).slice(0, LIMITS.maxMessages);
+}
+const items = messages.map((message, at) => ({
+index: at + 1,
+text: message,
+length: message.length,
+lines: message.split('\n').length,
+long: message.length > LIMITS.softLength,
+}));
+const totalChars = items.reduce((sum, item) => sum + item.length, 0);
+const warnings = items.filter((item) => item.long).length;
+return {
+items,
+count: items.length,
+totalChars,
+longest: items.reduce((most, item) => Math.max(most, item.length), 0),
+warnings,
+error,
+label: items.length
+? items.length + (items.length === 1 ? ' line' : ' lines') + ' · ' + totalChars + ' chars'
+: 'No messages yet.',
+};
+}
+// Discord tokens have three non-empty parts separated by dots.
+function isToken(value) {
+return /^[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}$/.test(String(value || '').trim());
+}
+function stripMassMentions(text) {
+return String(text).replace(/@(everyone|here)\b/gi, '@ $1');
+}
+function normalizeConfig(raw) {
+const value = raw && typeof raw === 'object' ? raw : {};
+const gap = trimNumber(value.minGap, LIMITS.minGap, LIMITS.maxGap, DEFAULTS.minGap);
+const maxGap = trimNumber(value.maxGap, gap, LIMITS.maxGap, Math.max(gap, DEFAULTS.maxGap));
+const typeMin = trimNumber(value.typeMin, LIMITS.minTyping, LIMITS.maxTyping, DEFAULTS.typeMin);
+const typeMax = trimNumber(value.typeMax, typeMin, LIMITS.maxTyping, Math.max(typeMin, DEFAULTS.typeMax));
+let messages = DEFAULTS.messages;
+try {
+messages = parseMessages(Array.isArray(value.messages) ? value.messages.join('\n') : value.messages);
+} catch (_) {
+messages = DEFAULTS.messages;
+}
+const paceMode = PACES.includes(value.paceMode) ? value.paceMode : DEFAULTS.paceMode;
+const cap = paceMode === 'rage' ? LIMITS.rageCap : LIMITS.hardCap;
+return {
+messages,
+mode: MODES.includes(value.mode) ? value.mode : DEFAULTS.mode,
+paceMode,
+legitDelay: trimNumber(value.legitDelay, 1, LIMITS.maxLegitDelay, DEFAULTS.legitDelay),
+repeat: trimNumber(value.repeat, 0, LIMITS.maxRepeat, DEFAULTS.repeat),
+maxSends: trimNumber(value.maxSends, 1, cap, Math.min(DEFAULTS.maxSends, cap)),
+minGap: gap,
+maxGap,
+typing: value.typing !== false,
+typeMin,
+typeMax,
+breakEvery: trimNumber(value.breakEvery, 0, 100, DEFAULTS.breakEvery),
+breakFor: trimNumber(value.breakFor, 0, 3600, DEFAULTS.breakFor),
+startDelay: trimNumber(value.startDelay, 0, 3600, DEFAULTS.startDelay),
+dryRun: value.dryRun !== false,
+holdHidden: value.holdHidden !== false,
+sound: value.sound === true,
+theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
+minimized: value.minimized === true,
+};
+}
+function normalizeText(text) {
+return String(text == null ? '' : text)
+.replace(/\r?\n/g, ' ')
+.replace(/\s+/g, ' ')
+.trim();
+}
+function pick(list, random) {
+if (!list.length) return '';
+return list[Math.floor(random() * list.length) % list.length];
+}
+function renderTemplate(text, context, random) {
+const ctx = context || {};
+const rnd = typeof random === 'function' ? random : Math.random;
+const now = ctx.now instanceof Date ? ctx.now : new Date();
+const pad = (n) => String(n).padStart(2, '0');
+const values = {
+n: String((ctx.index || 0) + 1),
+i: String(ctx.index || 0),
+total: String(ctx.total || 0),
+cycle: String((ctx.cycle || 0) + 1),
+time: pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds()),
+date: now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()),
+random: String(Math.floor(rnd() * 9000) + 1000),
+};
+return String(text).replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (whole, name, arg) => {
+const key = String(name).toLowerCase();
+if (key === 'pick' && arg) return pick(arg.split('|'), rnd).trim();
+return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : whole;
+});
+}
+// The strip has to run after the template is filled: a {pick:...} choice can
+// put "@everyone" in the text after the queue was already cleaned.
+function renderMessage(text, context, random) {
+return stripMassMentions(renderTemplate(text, context, random));
+}
+function massMentionCount(text) {
+const found = String(text == null ? '' : text).match(/@(everyone|here)\b/gi);
+return found ? found.length : 0;
+}
+function shuffled(list, random) {
+const out = list.slice();
+for (let i = out.length - 1; i > 0; i -= 1) {
+const j = Math.floor(random() * (i + 1));
+[out[i], out[j]] = [out[j], out[i]];
+}
+return out;
+}
+function buildQueue(config, random) {
+const cfg = normalizeConfig(config);
+const rnd = typeof random === 'function' ? random : Math.random;
+const queue = [];
+const cycles = cfg.repeat === 0
+? Math.max(1, Math.ceil(cfg.maxSends / Math.max(1, cfg.messages.length)))
+: cfg.repeat;
+for (let cycle = 0; cycle < cycles; cycle += 1) {
+let order;
+if (cfg.mode === 'shuffle') order = shuffled(cfg.messages, rnd);
+else if (cfg.mode === 'random') {
+order = Array.from({ length: cfg.messages.length }, () => pick(cfg.messages, rnd));
+} else order = cfg.messages.slice();
+for (const text of order) {
+queue.push({ text: stripMassMentions(text), cycle, slot: queue.length });
+if (queue.length >= cfg.maxSends) return queue;
+}
+}
+return queue;
+}
+function nextGap(config, sentCount, random) {
+const cfg = normalizeConfig(config);
+if (cfg.paceMode === 'rage') return 0;
+const rnd = typeof random === 'function' ? random : Math.random;
+const typing = cfg.typing ? cfg.typeMin + rnd() * Math.max(0, cfg.typeMax - cfg.typeMin) : 0;
+const sent = Number(sentCount) || 0;
+const rest = cfg.breakEvery > 0 && sent > 0 && sent % cfg.breakEvery === 0 ? cfg.breakFor * 1000 : 0;
+return Math.round(cfg.legitDelay * 1000 + typing + rest);
+}
+function estimateSeconds(config, count) {
+const cfg = normalizeConfig(config);
+const sends = Math.max(0, Number(count) || 0);
+if (!sends) return 0;
+const gap = cfg.paceMode === 'rage' ? 0 : cfg.legitDelay;
+const typing = cfg.paceMode === 'rage' || !cfg.typing ? 0 : (cfg.typeMin + cfg.typeMax) / 2000;
+const breaks = cfg.breakEvery ? Math.floor((sends - 1) / cfg.breakEvery) * cfg.breakFor : 0;
+return Math.round((sends - 1) * (gap + typing) + breaks);
+}
+function liveRate(sentCount, startedAt, now) {
+const sent = Math.max(0, Number(sentCount) || 0);
+const start = Number(startedAt) || 0;
+const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+if (!sent || !start || end <= start) return 0;
+const minutes = Math.max(1 / 60, (end - start) / 60000);
+return Math.round(sent / minutes);
+}
+// Keep only the recent sends. Two windows of history let the 60 second
+// meter stay correct after a reload without growing local storage.
+function trimSendTimes(times, now, keepMs) {
+const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+const span = Math.max(60000, Math.min(600000, Number(keepMs) || 120000));
+const start = end - span;
+return (Array.isArray(times) ? times : [])
+.map((time) => Number(time))
+.filter((time) => Number.isFinite(time) && time > start && time <= end)
+.slice(-600);
+}
+// A trailing rate: number of real sends in the window, divided by the time
+// they span. A short burst uses minSpanMs so the first two sends do not
+// show an absurd number. The window length is part of the result.
+function windowRate(times, now, options) {
+const opts = options || {};
+const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+const windowMs = Math.max(10000, Math.min(300000, Number(opts.windowMs) || 60000));
+const minSpan = Math.max(1000, Math.min(windowMs, Number(opts.minSpanMs) || 3000));
+const start = end - windowMs;
+const clean = (Array.isArray(times) ? times : [])
+.map((time) => Number(time))
+.filter((time) => Number.isFinite(time) && time > start && time <= end)
+.sort((a, b) => a - b);
+const count = clean.length;
+if (!count) return { count: 0, rate: 0, spanMs: 0, windowMs };
+const span = Math.max(minSpan, Math.min(windowMs, end - clean[0]));
+return {
+count,
+rate: Math.round((count * 60000) / span),
+spanMs: span,
+windowMs,
+};
+}
+function formatDuration(totalSeconds) {
+const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
+const hours = Math.floor(seconds / 3600);
+const minutes = Math.floor((seconds % 3600) / 60);
+const rest = seconds % 60;
+if (hours) return hours + 'h ' + String(minutes).padStart(2, '0') + 'm';
+if (minutes) return minutes + 'm ' + String(rest).padStart(2, '0') + 's';
+return rest + 's';
+}
+function cadenceStats(times, limit) {
+const max = Math.max(2, Math.min(24, Number(limit) || 12));
+const clean = (Array.isArray(times) ? times : [])
+.map((time) => Number(time))
+.filter((time) => Number.isFinite(time) && time > 0)
+.slice(-(max + 1));
+const gaps = [];
+for (let i = 1; i < clean.length; i += 1) {
+const gap = clean[i] - clean[i - 1];
+if (gap > 0) gaps.push(gap);
+}
+const average = gaps.length ? gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length : 0;
+const peak = gaps.length ? Math.max(...gaps) : 0;
+const low = gaps.length ? Math.min(...gaps) : 0;
+const last = gaps.length ? gaps[gaps.length - 1] : 0;
+const bars = gaps.map((gap) => ({
+ms: gap,
+height: peak ? Math.max(3, Math.round((gap / peak) * 28)) : 3,
+label: (gap / 1000).toFixed(1) + 's',
+}));
+return {
+gaps,
+average,
+peak,
+low,
+last,
+bars,
+label: gaps.length
+? 'Avg ' + (average / 1000).toFixed(1) + 's · ' + gaps.length + (gaps.length === 1 ? ' gap' : ' gaps')
+: 'First sends fill this chart.',
+detail: gaps.length
+? 'Low ' + (low / 1000).toFixed(1) + 's. Last ' + (last / 1000).toFixed(1) + 's. Peak ' + (peak / 1000).toFixed(1) + 's.'
+: 'No gaps recorded yet.',
+};
+}
+function runwayPlan(config, count) {
+const cfg = normalizeConfig(config);
+const sends = Math.min(Math.max(0, Math.round(Number(count) || 0)), cfg.maxSends);
+if (!sends) {
+return {
+sends: 0,
+ticks: [],
+breaks: 0,
+totalSeconds: 0,
+label: 'Queue a message.',
+detail: 'The runway uses the current queue and timing.',
+};
+}
+const gap = cfg.paceMode === 'rage' ? 0 : cfg.legitDelay;
+const typing = cfg.paceMode === 'rage' || !cfg.typing ? 0 : (cfg.typeMin + cfg.typeMax) / 2000;
+let at = cfg.startDelay;
+let breaks = 0;
+const ticks = [];
+for (let i = 0; i < sends; i += 1) {
+let breakBefore = false;
+if (i > 0) {
+at += gap;
+if (cfg.breakEvery > 0 && i % cfg.breakEvery === 0) {
+at += cfg.breakFor;
+breaks += 1;
+breakBefore = true;
+}
+}
+at += typing;
+ticks.push({ index: i, at: Math.round(at * 10) / 10, breakBefore });
+}
+const totalSeconds = Math.round(at);
+return {
+sends,
+ticks,
+breaks,
+totalSeconds,
+label: sends + (sends === 1 ? ' send' : ' sends') + ' · ~' + formatDuration(totalSeconds) + (breaks ? ' · ' + breaks + ' break' + (breaks === 1 ? '' : 's') : ''),
+detail: (cfg.paceMode === 'rage'
+? 'Rage mode sends back to back and waits only for a 429.'
+: 'Plan with a ' + cfg.legitDelay + 's legit delay')
++ (cfg.paceMode !== 'rage' && cfg.typing ? ' and a typing pause' : '')
++ (breaks ? '; ' + (cfg.breakEvery === 1 ? 'a break after every send' : 'a break after every ' + cfg.breakEvery + ' sends') : '')
++ '.',
+};
+}
+function paceStats(times, now, windowMs) {
+const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+const span = Math.max(10000, Math.min(120000, Number(windowMs) || 60000));
+const bucketCount = 12;
+const bucketMs = span / bucketCount;
+const start = end - span;
+const clean = (Array.isArray(times) ? times : [])
+.map((time) => Number(time))
+.filter((time) => Number.isFinite(time) && time > start && time <= end);
+const buckets = Array.from({ length: bucketCount }, (_, index) => ({
+from: Math.round(start + index * bucketMs),
+count: 0,
+}));
+for (const time of clean) {
+const at = Math.min(bucketCount - 1, Math.max(0, Math.floor((time - start) / bucketMs)));
+buckets[at].count += 1;
+}
+const count = clean.length;
+const peak = buckets.reduce((most, bucket) => Math.max(most, bucket.count), 0);
+const cap = 20;
+const level = count >= cap ? 'high' : count >= 10 ? 'warn' : 'ok';
+return {
+count,
+peak,
+buckets,
+span,
+cap,
+level,
+label: count
+? count + ' in the last ' + Math.round(span / 1000) + 's'
+: 'No sends in the last ' + Math.round(span / 1000) + 's.',
+detail: count
+? 'Soft cap ' + cap + ' per minute. ' + (level === 'high' ? 'Slow the queue down.' : 'Pace is under the cap.')
+: 'The last minute is clear. The soft cap is ' + cap + ' per minute.',
+};
+}
+function planPeak(config, count) {
+const plan = runwayPlan(config, count);
+const times = plan.ticks.map((tick) => tick.at);
+// Sliding window: each index advances at most once, so a 500-send plan
+// costs O(n) instead of rescanning the rest of the list per send.
+let peak = 0;
+let start = 0;
+for (let end = 0; end < times.length; end += 1) {
+while (times[end] - times[start] >= 60) start += 1;
+const inWindow = end - start + 1;
+if (inWindow > peak) peak = inWindow;
+}
+return { peak, sends: plan.sends, totalSeconds: plan.totalSeconds };
+}
+// The run budget is the pre-flight check: the queue size, the run limit and
+// the busiest planned minute. A limit of 0 means no limit.
+function runBudget(config, count) {
+const cfg = config || {};
+const total = Math.max(0, Math.round(Number(count) || 0));
+const limit = Math.max(0, Math.round(Number(cfg.maxSends) || 0));
+const plan = planPeak(cfg, total);
+const over = limit > 0 && total > limit;
+const hot = plan.peak >= 20;
+const state = !total ? 'empty' : over ? 'over' : hot ? 'hot' : 'fits';
+const label = state === 'empty' ? 'no queue' : state === 'over' ? 'over limit' : state === 'hot' ? 'hot pace' : 'fits';
+return {
+count: total,
+limit,
+peak: plan.peak,
+state,
+label,
+limitLabel: limit > 0 ? String(limit) : 'no limit',
+detail: total
+? total + ' queued · ' + (limit > 0 ? 'limit ' + limit : 'no run limit') + ' · peak ' + plan.peak + '/min'
+: 'Queue a message to see the plan.',
+};
+}
+// The run receipt is the visible end state of a run. It carries counts,
+// timing, mode and the channel label. It never carries the token.
+function runReceipt(input) {
+const data = input && typeof input === 'object' ? input : {};
+const sent = Math.max(0, Math.round(Number(data.sent) || 0));
+const failed = Math.max(0, Math.round(Number(data.failed) || 0));
+const startedAt = Number(data.startedAt) || 0;
+const endedAt = Number(data.endedAt) || 0;
+const elapsedMs = startedAt > 0 && endedAt > startedAt ? endedAt - startedAt : 0;
+const seconds = Math.round(elapsedMs / 1000);
+const outcome = ['done', 'stopped', 'error'].includes(data.outcome)
+? data.outcome
+: failed ? 'error' : 'done';
+const label = outcome === 'error' ? 'Error' : outcome === 'stopped' ? 'Stopped' : 'Complete';
+const dryRun = data.dryRun !== false;
+const paceMode = data.paceMode === 'rage' ? 'rage' : 'legit';
+const channel = normalizeText(data.channel) || 'No channel';
+const reason = normalizeText(data.reason)
+|| (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
+const rate = sent && seconds ? Math.round((sent * 60) / seconds) : 0;
+const hasRun = sent > 0 || failed > 0 || outcome === 'error';
+const when = endedAt ? new Date(endedAt).toISOString() : new Date().toISOString();
+const stats = [
+{ label: 'SENT', value: String(sent) },
+{ label: 'FAILED', value: String(failed) },
+{ label: 'AVG', value: rate ? rate + '/min' : '—' },
+{ label: 'ELAPSED', value: formatDuration(seconds) },
+];
+const summary = sent > 0 || failed > 0
+? sent + ' sent · ' + failed + ' failed · ' + formatDuration(seconds)
+: 'No sends recorded.';
+const text = [
+'Discord Spammer run receipt',
+'Channel: ' + channel,
+'Mode: ' + (dryRun ? 'dry run' : 'live send') + ' · ' + paceMode,
+'Sent: ' + sent,
+'Failed: ' + failed,
+'Elapsed: ' + formatDuration(seconds),
+'Average: ' + (rate ? rate + ' per minute' : 'not enough data'),
+'Result: ' + reason,
+'Finished: ' + when,
+'Version: ' + String(data.version || ''),
+'Token: not included',
+].join('\n');
+return {
+hasRun,
+outcome,
+label,
+summary,
+sent,
+failed,
+elapsedSeconds: seconds,
+rate,
+channel,
+dryRun,
+paceMode,
+reason,
+stats,
+text,
+};
+}
+// Extra copies of a line are easy to miss in a long paste. A repeat is a
+// real risk: the same message leaves twice. This reads parsed text only.
+function duplicateLines(messages) {
+const list = (Array.isArray(messages) ? messages : [])
+.filter((line) => typeof line === 'string' && line.length > 0);
+const seen = new Map();
+let count = 0;
+let first = 0;
+let firstOf = 0;
+list.forEach((line, at) => {
+if (seen.has(line)) {
+count += 1;
+if (!first) { first = at + 1; firstOf = seen.get(line); }
+} else {
+seen.set(line, at + 1);
+}
+});
+return {
+count,
+first,
+firstOf,
+label: count ? count + (count === 1 ? ' repeat' : ' repeats') : 'no repeats',
+detail: count ? 'Line ' + first + ' repeats line ' + firstOf + '.' : 'Every line is different.',
+};
+}
+// The next line that will send. It shows the text, its length and the
+// repeat pass, so the reader can check the paste before Start. It reads
+// saved queue data and never touches the token.
+function nextUp(input) {
+const data = input && typeof input === 'object' ? input : {};
+const messages = (Array.isArray(data.messages) ? data.messages : [])
+.filter((line) => typeof line === 'string' && line.length > 0);
+const sent = Math.max(0, Math.round(Number(data.sent) || 0));
+const repeat = Math.max(0, Math.round(Number(data.repeat) || 0));
+const limit = Math.max(0, Math.round(Number(data.limit) || 0));
+if (!messages.length) {
+return { hasNext: false, text: '', chars: 0, index: 0, count: 0, pass: 0, passTotal: repeat, passLabel: '-', label: 'no next message', detail: 'Add one message per line in Compose.' };
+}
+if (limit > 0 && sent >= limit) {
+return { hasNext: false, text: '', chars: 0, index: 0, count: messages.length, pass: 0, passTotal: repeat, passLabel: '-', label: 'run limit reached', detail: 'Raise the run limit or start again.' };
+}
+const index = sent % messages.length;
+const pass = Math.floor(sent / messages.length) + 1;
+const text = messages[index];
+const passLabel = repeat > 0 ? pass + '/' + repeat : String(pass);
+return {
+hasNext: true,
+text,
+chars: text.length,
+index: index + 1,
+count: messages.length,
+pass,
+passTotal: repeat,
+passLabel,
+label: text.length + ' chars · line ' + (index + 1) + '/' + messages.length + ' · pass ' + passLabel,
+detail: 'Next line in the queue.',
+};
+}
+function shouldHold(config, hidden, state) {
+const cfg = config || {};
+return Boolean(hidden && cfg.holdHidden !== false && (state === 'running' || state === 'waiting'));
+}
+// A pasted value is cleaned before it enters a field. A channel ID keeps
+// digits only. A token keeps its characters and loses whitespace. A message
+// keeps its line breaks and uses one newline style.
+function cleanPaste(kind, text) {
+const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+if (kind === 'channel') return raw.replace(/\D+/g, '');
+if (kind === 'token') return raw.replace(/\s+/g, '');
+return raw;
+}
+// The panel stays editable while a run is in progress, so the loop must keep
+// the settings it started with: turning dry run off mid-run used to start
+// sending for real. The messages array needs its own freeze because
+// Object.freeze only locks the top level.
+function snapshotConfig(raw) {
+const cfg = normalizeConfig(raw);
+return Object.freeze({ ...cfg, messages: Object.freeze(cfg.messages.slice()) });
+}
+const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
+const CHANGELOG_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/CHANGELOG.md';
+const UPDATE_TTL = 6 * 60 * 60 * 1000;
+function parseVersion(text) {
+const raw = String(text == null ? '' : text).trim().replace(/^v/i, '');
+if (!/^\d+(\.\d+){0,3}$/.test(raw)) return null;
+const parts = raw.split('.').map(Number);
+while (parts.length < 4) parts.push(0);
+return parts;
+}
+function isNewer(latest, current) {
+const a = parseVersion(latest);
+const b = parseVersion(current);
+if (!a || !b) return false;
+for (let i = 0; i < 4; i += 1) {
+if (a[i] !== b[i]) return a[i] > b[i];
+}
+return false;
+}
+function versionFromScript(text) {
+const match = String(text == null ? '' : text).match(/^\/\/\s*@version\s+(\S+)\s*$/m);
+if (!match) return null;
+return parseVersion(match[1]) ? match[1] : null;
+}
+// The update bar names what changed instead of only a version. The changelog
+// is the first heading and its bullet list, kept short.
+function changelogFromText(text) {
+const lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
+const out = [];
+for (const line of lines) {
+const trimmed = line.trim();
+if (!trimmed) continue;
+if (trimmed.startsWith('#')) {
+if (out.length) break;
+out.push(trimmed.replace(/^#+\s*/, ''));
+} else if (/^[-*]\s+/.test(trimmed)) {
+out.push(trimmed.replace(/^[-*]\s+/, ''));
+if (out.length >= 2) break;
+} else if (out.length) {
+break;
+}
+}
+return out.join(' · ').slice(0, 160);
+}
+function freshUpdate(record, now, ttl) {
+if (!record || typeof record !== 'object') return false;
+if (!Number.isFinite(record.checkedAt)) return false;
+const age = Number(now) - record.checkedAt;
+return age >= 0 && age < (ttl == null ? UPDATE_TTL : ttl);
+}
+function channelFromPath(pathname) {
+const parts = String(pathname || '').split('/').filter(Boolean);
+if (parts[0] !== 'channels' || parts.length < 3) return null;
+return { scope: parts[1], channel: parts[2], direct: parts[1] === '@me' };
+}
+function isDiscordHost(host) {
+return /(^|\.)discord\.com$/i.test(String(host || ''));
+}
+return {
+LIMITS,
+MODES,
+PACES,
+THEMES,
+DEFAULTS,
+normalizeConfig,
+snapshotConfig,
+parseMessages,
+queueBoard,
+isToken,
+stripMassMentions,
+massMentionCount,
+normalizeText,
+renderTemplate,
+renderMessage,
+buildQueue,
+nextGap,
+estimateSeconds,
+formatDuration,
+liveRate,
+trimSendTimes,
+windowRate,
+cadenceStats,
+runwayPlan,
+runReceipt,
+runBudget,
+nextUp,
+duplicateLines,
+paceStats,
+planPeak,
+shouldHold,
+cleanPaste,
+UPDATE_URL,
+CHANGELOG_URL,
+UPDATE_TTL,
+parseVersion,
+isNewer,
+versionFromScript,
+changelogFromText,
+freshUpdate,
+channelFromPath,
+isDiscordHost,
+shuffled,
+};
+});
+(function (root, factory) {
+const api = factory();
+if (typeof module === 'object' && module.exports) module.exports = api;
+root.DS_TOKEN = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+'use strict';
+const STORE = 'ds.token.v1';
+function isToken(value) {
+return /^[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}$/.test(String(value == null ? '' : value).trim());
+}
+function storageOf(win) {
+try {
+return win && win.localStorage ? win.localStorage : null;
+} catch (_) {
+return null;
+}
+}
+function read(win) {
+const store = storageOf(win);
+if (!store) return null;
+try {
+const raw = store.getItem(STORE);
+if (!raw) return null;
+let value = raw;
+try {
+value = JSON.parse(raw);
+} catch (_) {
+value = raw;
+}
+if (typeof value === 'string') return isToken(value) ? { token: value, at: '' } : null;
+if (!value || !isToken(value.token)) return null;
+return { token: String(value.token), at: value.at ? String(value.at) : '' };
+} catch (_) {
+return null;
+}
+}
+function save(win, value, options) {
+const token = parseToken(value);
+if (!token) return null;
+const store = storageOf(win);
+if (!store) return null;
+const previous = read(win);
+if (previous && !(options && options.force)) return previous;
+const entry = { token, at: new Date().toISOString() };
+try {
+store.setItem(STORE, JSON.stringify(entry));
+return entry;
+} catch (_) {
+return null;
+}
+}
+function clear(win) {
+const store = storageOf(win);
+if (!store) return;
+try {
+store.removeItem(STORE);
+} catch (_) {
+/* Storage is optional. */
+}
+}
+function unquote(raw) {
+let text = String(raw == null ? '' : raw).trim();
+if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+text = text.slice(1, -1).trim();
+}
+return text;
+}
+// Reads a raw localStorage value. A quoted token and a JSON map of user ids
+// to tokens are both accepted. The result is never printed.
+function parseToken(raw) {
+let text = unquote(raw);
+if (!text) return '';
+if (isToken(text)) return text;
+try {
+const parsed = JSON.parse(text);
+if (typeof parsed === 'string' && isToken(parsed)) return parsed;
+if (parsed && typeof parsed === 'object') {
+const values = Object.values(parsed).map((value) => unquote(value)).filter(isToken);
+const unique = Array.from(new Set(values));
+if (unique.length === 1) return unique[0];
+}
+} catch (_) {
+/* Not JSON: the caller gets no token. */
+}
+return '';
+}
+function headerValue(headers) {
+if (!headers) return '';
+try {
+if (typeof headers.get === 'function') return String(headers.get('authorization') || '');
+if (Array.isArray(headers)) {
+for (const pair of headers) {
+if (Array.isArray(pair) && String(pair[0]).toLowerCase() === 'authorization') return String(pair[1] || '');
+}
+}
+if (typeof headers === 'object') {
+for (const key of Object.keys(headers)) {
+if (key.toLowerCase() === 'authorization') return String(headers[key] || '');
+}
+}
+} catch (_) {
+return '';
+}
+return '';
+}
+function fromFetch(input, init) {
+const fromInit = headerValue(init && init.headers);
+if (fromInit) return fromInit;
+return headerValue(input && input.headers);
+}
+function saveFromHeader(win, value) {
+if (!isToken(unquote(value))) return null;
+return save(win, value, { force: false });
+}
+// Hooks run at document-start. A failure here must never break Discord.
+function install(win) {
+if (!win || win.__dsTokenHook) return;
+win.__dsTokenHook = true;
+try {
+const nativeFetch = win.fetch;
+if (typeof nativeFetch === 'function') {
+win.fetch = function (input, init) {
+try {
+saveFromHeader(win, fromFetch(input, init));
+} catch (_) {
+/* Capture is optional. */
+}
+return nativeFetch.apply(this, arguments);
+};
+}
+} catch (_) {
+/* A locked fetch leaves the iframe fallback. */
+}
+try {
+const proto = win.XMLHttpRequest && win.XMLHttpRequest.prototype;
+const nativeHeader = proto && proto.setRequestHeader;
+if (typeof nativeHeader === 'function') {
+proto.setRequestHeader = function (name, value) {
+try {
+if (String(name).toLowerCase() === 'authorization') saveFromHeader(win, value);
+} catch (_) {
+/* Capture is optional. */
+}
+return nativeHeader.apply(this, arguments);
+};
+}
+} catch (_) {
+/* A locked XHR leaves the iframe fallback. */
+}
+}
+function readStorage(store, key) {
+try {
+return store ? store.getItem(key) : '';
+} catch (_) {
+return '';
+}
+}
+// Discord sometimes hides its own localStorage from the page. A same-origin
+// iframe is the backup path: read .token and .tokens from its window.
+function detect(doc, win, options) {
+const documentRef = doc || (win && win.document) || (typeof document !== 'undefined' ? document : null);
+if (!documentRef || !documentRef.createElement || !documentRef.documentElement) return null;
+let frame = null;
+try {
+frame = documentRef.createElement('iframe');
+if (frame.style) frame.style.display = 'none';
+if (typeof frame.setAttribute === 'function') frame.setAttribute('aria-hidden', 'true');
+frame.src = 'about:blank';
+documentRef.documentElement.appendChild(frame);
+const frameWindow = frame.contentWindow || (frame.contentDocument && frame.contentDocument.defaultView);
+if (!frameWindow) return null;
+const store = frameWindow.localStorage;
+const direct = parseToken(readStorage(store, 'token'));
+const tokens = parseToken(readStorage(store, 'tokens'));
+const found = direct || tokens;
+return found ? save(win || frameWindow, found, { force: !(options && options.keepFirst) }) : null;
+} catch (_) {
+return null;
+} finally {
+if (frame && frame.parentNode) {
+try {
+frame.parentNode.removeChild(frame);
+} catch (_) {
+/* The frame is harmless if removal fails. */
+}
+}
+}
+}
+function redact(text, token) {
+let out = String(text == null ? '' : text);
+if (token) out = out.split(String(token)).join('[token hidden]');
+return out;
+}
+return { STORE, isToken, parseToken, headerValue, fromFetch, read, save, clear, install, detect, redact };
+});
+// This runs before Discord draws the page. The UI loads much later.
+if (typeof window !== 'undefined' && window.document) {
+try {
+globalThis.DS_TOKEN.install(window);
+} catch (_) {
+/* The iframe fallback still works. */
+}
+}
+(function (root, factory) {
+const api = factory();
+if (typeof module === 'object' && module.exports) module.exports = api;
+root.DS_PRESETS = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+'use strict';
+// Short pieces in the style of messletters.com/es/text-art (Decorations,
+// Love, Various, Symbols) and messletters.com/es/big-text (block letters).
+// No kaomoji, no color emoji, and every line is 40 columns or fewer.
+const PRESETS = [
+{ id: 'div-dot', name: 'dot line', category: 'Dividers', text: '.·:*¨¨* ≈☆≈ *¨¨*:·.' },
+{ id: 'div-music', name: 'music line', category: 'Dividers', text: '.•♫•♬••♬•♫•.' },
+{ id: 'div-spark', name: 'spark line', category: 'Dividers', text: '*°:⋆ₓₒ    ₓₒ⋆:°*' },
+{ id: 'div-wave', name: 'wave line', category: 'Dividers', text: '.・゜゜・    ・゜゜・.' },
+{ id: 'div-dash', name: 'dash line', category: 'Dividers', text: '⋆ ---––——––--- ⋆' },
+{ id: 'div-cross', name: 'cross line', category: 'Dividers', text: '✧∭✧∭✧∰✧∭✧∭✧' },
+{ id: 'div-thin', name: 'thin line', category: 'Dividers', text: '•·.·´¯`·.·••·.·´¯`·.·•' },
+{ id: 'div-long', name: 'long line', category: 'Dividers', text: '»»-------------¤-------------««' },
+{ id: 'div-star', name: 'star line', category: 'Dividers', text: '»»————-　★　————-««' },
+{ id: 'div-heavy', name: 'heavy line', category: 'Dividers', text: '━━━━━━❰･❉･❱━━━━' },
+{ id: 'frame-round', name: 'round frame', category: 'Frames', block: true, text: '╭────╮\n\n╰────╯' },
+{ id: 'frame-double', name: 'double frame', category: 'Frames', block: true, text: '╔══════════╗\n\n╚══════════╝' },
+{ id: 'frame-cut', name: 'cut frame', category: 'Frames', block: true, text: '┍━━━━━✁━━━━━┑\n\n┕━━━━━✃━━━━━┙' },
+{ id: 'frame-star', name: 'star frame', category: 'Frames', block: true, text: '┍━━━━━★━━━━━┑\n\n┕━━━━━★━━━━━┙' },
+{ id: 'frame-heart', name: 'heart frame', category: 'Frames', block: true, text: '╭── ♡ ──╮\n\n╰── ♡ ──╯' },
+{ id: 'frame-small', name: 'small frame', category: 'Frames', block: true, text: '┏━━━━━━┓\n\n┗━━━━━━┛' },
+{ id: 'frame-brackets', name: 'bracket frame', category: 'Frames', block: true, text: '「 ──────── 」\n\n「 ──────── 」' },
+{ id: 'frame-slant', name: 'slant frame', category: 'Frames', block: true, text: '╱                       ╲\n\n╲                       ╱' },
+{ id: 'star-row', name: 'star row', category: 'Stars', text: '☆ ★ ✮ ★ ☆ ☆ ★ ✮ ★ ☆' },
+{ id: 'star-glow', name: 'glow stars', category: 'Stars', text: '✧･ﾟ: *✧･ﾟ:*  *:･ﾟ✧*:･ﾟ✧' },
+{ id: 'star-soft', name: 'soft stars', category: 'Stars', text: '⋆｡°✩ ⋆｡°✩ ⋆｡°✩' },
+{ id: 'star-arc', name: 'arc stars', category: 'Stars', text: '☆⌒★⌒☆⌒★⌒☆⌒★⌒☆' },
+{ id: 'star-pair', name: 'star pair', category: 'Stars', text: '*ੈ✩‧₊˚༺☆༻*ੈ✩‧₊˚' },
+{ id: 'arrow-feather', name: 'feather arrow', category: 'Arrows', text: '➳➳➳➳➳┄┄※┄┄➳➳➳➳➳' },
+{ id: 'arrow-wide', name: 'wide arrow', category: 'Arrows', text: '»»————-　➤　————-««' },
+{ id: 'arrow-dash', name: 'dash arrow', category: 'Arrows', text: '⇢ ⇢ ⇢ ⇢ ⇢ ⇢ ⇢ ⇢' },
+{ id: 'arrow-turn', name: 'turn arrow', category: 'Arrows', text: '↳ ↳ ↳ ↳ ↳ ↳ ↳ ↳' },
+{ id: 'space-dot', name: 'dot spacer', category: 'Spacers', text: '· • —– ٠ ✤ ٠ —– • ·' },
+{ id: 'space-mid', name: 'mid spacer', category: 'Spacers', text: '• · • · • · • · • · •' },
+{ id: 'space-wave', name: 'wave spacer', category: 'Spacers', text: '⌁  ⌁  ⌁  ⌁  ⌁  ⌁  ⌁' },
+{ id: 'text-ezur', name: 'EZUR block', category: 'Text', block: true, text: '█████  █████  █   █  ████\n█         █   █   █  █   █\n████      █   █   █  ████\n█        █    █   █  █  █\n█████  █████   ███   █   █' },
+{ id: 'text-gg', name: 'GG block', category: 'Text', block: true, text: '████   ████\n█      █\n█  ██  █ ██\n█   █  █   █\n████   ████' },
+{ id: 'text-made', name: 'made by', category: 'Text', text: 'm a d e   b y   e z u r' },
+{ id: 'text-ezur-star', name: 'EZUR star', category: 'Text', text: '☆ EZUR ☆' },
+{ id: 'text-bracket', name: 'bracket line', category: 'Text', text: '﹤⳾ ⳾ ⳾﹡⊹﹡⳾ ⳾ ⳾ ⳾﹥' },
+{ id: 'text-sign', name: 'sign line', category: 'Text', text: '«-(¯·v´¯)-« EZUR »-(¯·v´¯)-»' },
+];
+function width(item) {
+return Math.max(...String(item.text).split('\n').map((line) => [...line].length));
+}
+function list() {
+return PRESETS.map((item) => ({
+...item,
+payload: payload(item),
+width: width(item),
+lines: String(item.text).split('\n').length,
+}));
+}
+// The preset search matches a name, a category or the art itself.
+function search(query) {
+const term = String(query == null ? '' : query).trim().toLowerCase();
+if (!term) return list();
+return list().filter((item) => item.name.toLowerCase().includes(term)
+|| item.category.toLowerCase().includes(term)
+|| item.text.toLowerCase().includes(term));
+}
+function payload(item) {
+return item.block ? '```\n' + item.text + '\n```' : item.text;
+}
+function byId(id) {
+return list().find((item) => item.id === id) || null;
+}
+return { PRESETS: list(), byId, search, width };
+});
+(function (root, factory) {
+const api = factory();
+if (typeof module === 'object' && module.exports) module.exports = api;
+root.DS_DOCTOR = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+'use strict';
+function parts(value) {
+return String(value || '')
+.replace(/^v/i, '')
+.split(/[.+-]/)
+.map((part) => parseInt(part, 10))
+.filter((part) => Number.isFinite(part));
+}
+function compareVersions(left, right) {
+const a = parts(left);
+const b = parts(right);
+const size = Math.max(a.length, b.length, 3);
+for (let i = 0; i < size; i += 1) {
+const x = a[i] || 0;
+const y = b[i] || 0;
+if (x !== y) return x < y ? -1 : 1;
+}
+return 0;
+}
+function browserLabel(userAgent) {
+const ua = String(userAgent || '');
+const rules = [
+[/Edg\/([\d.]+)/, 'Edge'],
+[/OPR\/([\d.]+)/, 'Opera'],
+[/Firefox\/([\d.]+)/, 'Firefox'],
+[/Chrome\/([\d.]+)/, 'Chrome'],
+[/Version\/([\d.]+).*Safari/, 'Safari'],
+];
+for (const [pattern, name] of rules) {
+const match = pattern.exec(ua);
+if (match) return name + ' ' + match[1].split('.')[0];
+}
+return ua ? 'Unknown browser' : 'Not reported';
+}
+function metaValue(source, name) {
+const match = new RegExp('^//\\s*@' + name + '\\s+(.+)$', 'm').exec(String(source || ''));
+return match ? match[1].trim() : '';
+}
+// The script header is the source of truth for the Update button.
+function parseUpdateMeta(source, current) {
+const version = metaValue(source, 'version').replace(/^v/i, '');
+const updateURL = metaValue(source, 'updateURL');
+const downloadURL = metaValue(source, 'downloadURL');
+return {
+version,
+updateURL,
+downloadURL,
+newer: Boolean(version) && compareVersions(current, version) < 0,
+};
+}
+function updateText(url, opts) {
+const options = opts || {};
+const GM = options.GM || (typeof globalThis !== 'undefined' ? globalThis.GM : null);
+const fetchImpl = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (GM && typeof GM.xmlHttpRequest === 'function') {
+return new Promise((resolve, reject) => {
+GM.xmlHttpRequest({
+method: 'GET',
+url,
+timeout: Number(options.timeoutMs) || 4000,
+onload(response) {
+if (response.status < 200 || response.status >= 300) {
+reject(new Error('Update check returned ' + response.status + '.'));
+return;
+}
+resolve(String(response.responseText || ''));
+},
+onerror() { reject(new Error('Update check failed.')); },
+ontimeout() { reject(new Error('Update check timed out.')); },
+});
+});
+}
+if (!fetchImpl) return Promise.reject(new Error('fetch is not available.'));
+return fetchImpl(url, { cache: 'no-store' }).then(async (response) => {
+if (!response.ok) throw new Error('Update check returned ' + response.status + '.');
+return response.text();
+});
+}
+async function readUpdate(source, current, options) {
+const opts = options || {};
+const local = parseUpdateMeta(source, current);
+const url = opts.updateURL || local.updateURL;
+if (!url) return { ok: false, error: 'The script has no @updateURL.', local };
+try {
+const remote = parseUpdateMeta(await updateText(url, opts), current);
+return {
+ok: true,
+url,
+local,
+latest: remote.version,
+newer: remote.newer,
+downloadURL: remote.downloadURL || url,
+};
+} catch (error) {
+return { ok: false, error: error && error.message ? error.message : 'Update check failed.', local, url };
+}
+}
+function latestFromJson(data) {
+if (!data || !data.tag_name) throw new Error('GitHub returned no tag');
+return {
+tag: data.tag_name,
+url: data.html_url || '',
+checkedAt: new Date().toISOString(),
+at: Date.now(),
+};
+}
+function fetchLatest(options) {
+const opts = options || {};
+const url = 'https://api.github.com/repos/ezurinho/discord-spammer/releases/latest';
+const GM = opts.GM || (typeof globalThis !== 'undefined' ? globalThis.GM : null);
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+const timeoutMs = Number(opts.timeoutMs) || 4000;
+if (GM && typeof GM.xmlHttpRequest === 'function') {
+return new Promise((resolve, reject) => {
+GM.xmlHttpRequest({
+method: 'GET',
+url,
+headers: { accept: 'application/vnd.github+json' },
+timeout: timeoutMs,
+onload(response) {
+try {
+if (response.status < 200 || response.status >= 300) throw new Error('GitHub returned ' + response.status);
+resolve(latestFromJson(JSON.parse(response.responseText)));
+} catch (error) {
+reject(error);
+}
+},
+onerror() { reject(new Error('release check failed')); },
+ontimeout() { reject(new Error('GitHub check timed out')); },
+});
+});
+}
+if (!fetchImpl) return Promise.reject(new Error('fetch is not available'));
+const controller = typeof AbortController === 'function' ? new AbortController() : null;
+const timer = setTimeout(() => {
+if (controller) controller.abort();
+}, timeoutMs);
+return fetchImpl(url, {
+headers: { accept: 'application/vnd.github+json' },
+cache: 'no-store',
+signal: controller ? controller.signal : undefined,
+}).then(async (response) => {
+if (!response.ok) throw new Error('GitHub returned ' + response.status);
+return latestFromJson(await response.json());
+}).catch((error) => {
+throw new Error(error && error.message ? error.message : 'release check failed');
+}).finally(() => clearTimeout(timer));
+}
+function explainError(message) {
+const text = String(message || '');
+if (!text) return '';
+if (/direct message/i.test(text)) return 'Open a server channel. The panel blocks DMs.';
+if (/clear|did not send/i.test(text)) return 'Clear the draft in Discord and check the send permission.';
+if (/message box|composer/i.test(text)) return 'Open a channel and click its message box.';
+if (/slowmode|rate limit|too fast/i.test(text)) return 'Wait for slowmode or the rate limit, then start again.';
+if (/channel changed|run stopped/i.test(text)) return 'Keep the same channel open for the whole run.';
+return 'Read the log. Fix the cause, then run the check again.';
+}
+function buildReport(input) {
+const data = input || {};
+const version = String(data.version || '0.0.0');
+const latest = data.latest || null;
+const config = data.config || { messages: [], maxSends: 0, dryRun: true };
+const channel = data.channel || { label: 'no channel', direct: false };
+const messages = Array.isArray(config.messages) ? config.messages : [];
+const rows = [];
+rows.push({
+key: 'version',
+label: 'Installed script',
+value: 'v' + version,
+detail: data.userscript ? 'Host: ' + data.userscript : 'Version from the userscript header.',
+state: 'ok',
+});
+if (!latest || !latest.tag) {
+rows.push({
+key: 'release',
+label: 'Newer release',
+value: 'not checked',
+detail: latest && latest.error ? 'Last check failed: ' + latest.error : 'Press Run check to ask GitHub.',
+state: 'warn',
+});
+} else {
+const delta = compareVersions(version, latest.tag);
+rows.push({
+key: 'release',
+label: 'Newer release',
+value: delta < 0 ? latest.tag + ' available' : delta === 0 ? 'up to date' : 'local build ahead',
+detail: delta < 0
+? 'Open the raw install URL to update. The setup check never writes files.'
+: 'Latest published tag: ' + latest.tag + '.',
+state: delta < 0 ? 'warn' : 'ok',
+});
+}
+const browser = browserLabel(data.browser && data.browser.ua);
+rows.push({
+key: 'browser',
+label: 'Browser and userscript host',
+value: browser,
+detail: data.userscript || 'Tampermonkey or another userscript host.',
+state: browser === 'Not reported' ? 'warn' : 'ok',
+});
+const mount = data.mount === 'light' ? 'light' : 'shadow';
+rows.push({
+key: 'mount',
+label: 'Panel mount',
+value: mount === 'light' ? 'light DOM' : 'shadow DOM',
+detail: mount === 'light'
+? 'The panel uses a normal container with prefixed CSS. This is the main mount.'
+: 'Optional. The window guard and the shadow shell guard are active.',
+state: 'ok',
+});
+const storage = data.storage || null;
+rows.push({
+key: 'storage',
+label: 'Browser storage',
+value: storage == null ? 'not checked' : storage.ok ? 'writable' : 'blocked',
+detail: storage == null
+? 'Press Run check to test where settings and the token are saved.'
+: storage.ok
+? 'The panel can save settings and the token in this browser.'
+: 'The panel cannot save settings. ' + (storage.error || 'Browser storage is blocked.'),
+state: storage == null ? 'info' : storage.ok ? 'ok' : 'bad',
+});
+const presets = data.presets || null;
+rows.push({
+key: 'presets',
+label: 'Preset data',
+value: presets ? presets.count + ' pieces' : 'not checked',
+detail: presets
+? (Number(presets.maxWidth) <= 40
+? 'Every line is 40 columns or fewer.'
+: 'One piece is ' + Number(presets.maxWidth) + ' columns wide. It may clip in the panel.')
+: 'Press Run check to count the built-in pieces.',
+state: presets
+? (Number(presets.count) >= 30 && Number(presets.count) <= 40 && Number(presets.maxWidth) <= 40 ? 'ok' : 'bad')
+: 'info',
+});
+const update = data.update || null;
+const updateUrl = update && update.url ? String(update.url) : '';
+rows.push({
+key: 'update',
+label: 'Update source',
+value: !update ? 'not checked' : updateUrl ? 'set' : 'missing',
+detail: !update
+? 'Press Run check to read the @updateURL from the panel.'
+: updateUrl
+? (updateUrl.startsWith('https://') ? 'The update check reads this HTTPS URL.' : 'The update URL is not HTTPS.')
+: 'The script header has no @updateURL.',
+state: !update ? 'info' : !updateUrl ? 'bad' : updateUrl.startsWith('https://') ? 'ok' : 'warn',
+});
+const access = data.api || {};
+rows.push({
+key: 'account',
+label: 'API access',
+value: access.direct
+? 'direct message'
+: access.hasToken
+? (access.channelId ? 'token saved' : 'no channel ID')
+: 'no token',
+detail: access.direct
+? 'Direct messages are blocked.'
+: access.hasToken
+? 'The token stays in this browser and is never logged.'
+: 'Add a token in Compose. A run cannot start without it.',
+state: access.direct || !access.hasToken || !access.channelId ? 'bad' : 'ok',
+});
+const apiChannel = access.name
+? '#' + access.name
+: access.channelId
+? 'channel ' + String(access.channelId).slice(-6)
+: '';
+rows.push({
+key: 'channel',
+label: 'Send channel',
+value: access.direct ? 'direct message' : apiChannel || channel.label || 'no channel',
+detail: access.direct
+? 'Direct messages are blocked by design.'
+: access.channelId
+? 'The API run sends to this channel even when it is not open.'
+: 'Add a channel ID in Compose before a run.',
+state: access.direct || !access.channelId ? 'bad' : 'ok',
+});
+const board = data.queue || null;
+rows.push({
+key: 'messages',
+label: 'Queue data',
+value: messages.length ? messages.length + ' ready' : 'no messages',
+detail: messages.length
+? (board ? board.count + ' lines · ' + board.totalChars + ' chars · ' + (board.warnings ? board.warnings + ' long' : 'no long lines') + '. ' : '')
++ 'Run limit ' + Number(config.maxSends || 0) + '; ' + (config.dryRun ? 'dry run is on.' : 'live send is on.')
+: 'Add at least one message in Compose.',
+state: messages.length ? 'ok' : 'bad',
+});
+const repeats = data.repeats || null;
+rows.push({
+key: 'repeats',
+label: 'Queue repeats',
+value: repeats ? repeats.label : 'not checked',
+detail: repeats
+? repeats.detail + ' A repeated line sends the same message twice.'
+: 'Open the panel or add a message to count repeats.',
+state: !repeats ? 'info' : repeats.count ? 'warn' : 'ok',
+});
+const budget = data.budget || null;
+rows.push({
+key: 'budget',
+label: 'Queue budget',
+value: budget ? budget.count + ' queued · ' + (budget.limit > 0 ? 'limit ' + budget.limit : 'no limit') : 'not measured',
+detail: budget
+? 'Plan peak ' + budget.peak + ' per minute · ' + budget.label + '. ' + budget.detail
+: 'Open the panel or add a message to see the queue budget.',
+state: !budget ? 'info' : budget.state === 'over' || budget.state === 'hot' ? 'warn' : 'ok',
+});
+const nextUp = data.nextUp || null;
+rows.push({
+key: 'nextUp',
+label: 'Next up',
+value: nextUp && nextUp.hasNext ? nextUp.chars + ' chars · line ' + nextUp.index + '/' + nextUp.count : 'no next message',
+detail: nextUp && nextUp.hasNext
+? 'Pass ' + nextUp.passLabel + '. Starts with: ' + nextUp.text.slice(0, 80).replace(/\s+/g, ' ')
+: 'Add one message per line in Compose. The preview never includes the token.',
+state: nextUp && nextUp.hasNext ? 'ok' : 'info',
+});
+const receipt = data.receipt || null;
+rows.push({
+key: 'receipt',
+label: 'Last run',
+value: receipt && receipt.hasRun ? receipt.sent + ' sent · ' + receipt.failed + ' failed' : 'no run yet',
+detail: receipt && receipt.hasRun
+? receipt.label + ' · ' + (receipt.dryRun ? 'dry run' : 'live send') + ' · ' + receipt.reason + ' Copy the receipt from the run deck.'
+: 'Start a dry run. The run receipt appears after the run and never includes the token.',
+state: !receipt || !receipt.hasRun ? 'info' : (receipt.failed || receipt.outcome === 'error') ? 'warn' : 'ok',
+});
+const pace = data.pace || null;
+rows.push({
+key: 'pace',
+label: 'Send pace',
+value: pace ? pace.count + ' in 60s' : 'not measured',
+detail: pace
+? (Number(pace.planPeak) > 0 ? 'Plan peak ' + Number(pace.planPeak) + ' per minute. ' : '')
++ 'Local soft cap ' + (pace.cap || 20) + ' per minute; it is not a Discord limit. '
++ (pace.level === 'high' ? 'Slow the queue down.' : 'Pace is under the cap.')
+: 'Open the panel to measure the last minute.',
+state: !pace ? 'info' : pace.level === 'high' ? 'warn' : 'ok',
+});
+rows.push({
+key: 'mode',
+label: 'Safety mode',
+value: config.dryRun ? 'dry run' : 'live send',
+detail: config.dryRun
+? 'Messages fill the box and clear. Nothing is sent.'
+: 'Live send is on. A run writes to the open channel.',
+state: config.dryRun ? 'ok' : 'warn',
+});
+const errorText = data.lastError && (data.lastError.message || data.lastError);
+const cause = data.lastError && data.lastError.cause
+? data.lastError.cause
+: explainError(errorText);
+rows.push({
+key: 'error',
+label: 'Last error',
+value: errorText ? String(errorText) : 'none',
+detail: errorText ? cause : 'No error recorded in this panel session.',
+state: errorText ? 'warn' : 'ok',
+});
+const ok = rows.filter((row) => row.state === 'ok').length;
+const warnings = rows.filter((row) => row.state === 'warn' || row.state === 'bad').length;
+const issue = rows.find((row) => row.state === 'bad') || rows.find((row) => row.state === 'warn');
+return {
+version,
+rows,
+ok,
+warnings,
+summary: ok + ' ok · ' + warnings + ' to review',
+nextStep: issue ? issue.label + ': ' + issue.detail : 'All checks passed. Keep dry run on until the test channel is ready.',
+checkedAt: new Date().toISOString(),
+};
+}
+return {
+compareVersions,
+metaValue,
+parseUpdateMeta,
+readUpdate,
+browserLabel,
+explainError,
+buildReport,
+latestFromJson,
+fetchLatest,
+};
+});
+(function (root, factory) {
+const api = factory();
+if (typeof module === 'object' && module.exports) module.exports = api;
+root.DS_API = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+'use strict';
+const BASE = 'https://discord.com/api/v9';
+const DM_TYPES = [1, 3];
+function clean(value) {
+return String(value == null ? '' : value).trim();
+}
+function channelId(value) {
+const id = clean(value);
+return /^\d{15,22}$/.test(id) ? id : '';
+}
+function token(value) {
+return clean(value);
+}
+function messageUrl(id) {
+const cid = channelId(id);
+if (!cid) throw new Error('Channel ID is not valid.');
+return BASE + '/channels/' + cid + '/messages';
+}
+function channelUrl(id) {
+const cid = channelId(id);
+if (!cid) throw new Error('Channel ID is not valid.');
+return BASE + '/channels/' + cid;
+}
+// The token travels in the Authorization header and never in the URL.
+function buildRequest(id, value, content) {
+const cid = channelId(id);
+if (!cid) throw new Error('Channel ID is not valid.');
+const secret = token(value);
+if (!secret) throw new Error('Add a token.');
+return {
+url: messageUrl(cid),
+options: {
+method: 'POST',
+headers: {
+Authorization: secret,
+'Content-Type': 'application/json',
+},
+body: JSON.stringify({ content: String(content == null ? '' : content) }),
+},
+};
+}
+function retryAfter(json) {
+const raw = json && Number(json.retry_after);
+return Number.isFinite(raw) && raw >= 0 ? raw : 1;
+}
+function retryDelayMs(result) {
+const seconds = Math.max(1, Math.ceil(Number(result && result.retryAfter) || 1));
+return seconds * 1000 + 250;
+}
+function classify(status, json) {
+const code = Number(status) || 0;
+if (code >= 200 && code < 300) return { ok: true, kind: 'sent', status: code };
+if (code === 429) {
+return {
+ok: false,
+kind: '429',
+status: code,
+rateLimited: true,
+retryAfter: retryAfter(json),
+error: 'Discord rate limit.',
+};
+}
+if (code === 401) {
+return { ok: false, kind: '401', status: code, error: 'Token expired or invalid.' };
+}
+if (code === 403) {
+return { ok: false, kind: '403', status: code, error: 'No permission in that channel.' };
+}
+return {
+ok: false,
+kind: 'other',
+status: code,
+error: 'Discord answered ' + (code || 'no status') + '.',
+};
+}
+async function readJson(response) {
+try {
+return await response.json();
+} catch (_) {
+return null;
+}
+}
+async function send(options) {
+const opts = options || {};
+if (opts.dryRun) return { ok: true, dry: true, kind: 'dry' };
+let request;
+try {
+request = buildRequest(opts.channelId, opts.token, opts.content);
+} catch (error) {
+return { ok: false, kind: 'other', error: error.message };
+}
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, kind: 'other', error: 'fetch is not available.' };
+let response;
+try {
+response = await fetchImpl(request.url, request.options);
+} catch (_) {
+return { ok: false, kind: 'other', error: 'Network error. Check the connection.' };
+}
+return classify(response.status, await readJson(response));
+}
+async function channelInfo(options) {
+const opts = options || {};
+const id = channelId(opts.channelId);
+if (!id) return { ok: false, error: 'Channel ID is not valid.' };
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+let response;
+try {
+response = await fetchImpl(channelUrl(id), {
+headers: { Authorization: secret },
+cache: 'no-store',
+});
+} catch (_) {
+return { ok: false, error: 'Network error. Check the connection.' };
+}
+const json = await readJson(response);
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission in that channel.' };
+if (response.status < 200 || response.status >= 300) {
+return { ok: false, status: response.status, error: 'Discord answered ' + response.status + '.' };
+}
+const type = Number(json && json.type);
+return {
+ok: true,
+id,
+name: clean(json && json.name),
+type,
+direct: DM_TYPES.includes(type),
+};
+}
+// A live run must know the channel type. A checked channel is reused; an
+// unchecked one is read once before the first send.
+async function verifyChannel(options) {
+const opts = options || {};
+if (opts.channel && opts.channel.ok === true) return opts.channel;
+return channelInfo(opts);
+}
+function startCheck(options) {
+const opts = options || {};
+if (!channelId(opts.channelId)) {
+return { ok: false, message: 'Add a valid Channel ID before you start.' };
+}
+if (!token(opts.token)) {
+return { ok: false, message: 'Add a token before you start. The token is saved in this browser.' };
+}
+const channel = opts.channel || null;
+if (channel && channel.direct) {
+return { ok: false, message: 'Direct messages are blocked.' };
+}
+return { ok: true };
+}
+function target(options) {
+const opts = options || {};
+const id = channelId(opts.channelId);
+const name = clean(opts.name);
+if (name) return '#' + name;
+return id ? 'channel ' + id : 'no channel';
+}
+return {
+BASE,
+channelId,
+token,
+messageUrl,
+channelUrl,
+buildRequest,
+classify,
+retryDelayMs,
+send,
+channelInfo,
+verifyChannel,
+startCheck,
+target,
+};
+});
+'use strict';
+// The panel frame: the flat stylesheet and the markup that never changes.
+// ui.js owns state and paint. This module owns the shell for both mounts.
+const DS_UI_SHELL = (function () {
+function render(version) {
+return `
+<style>:host{all:initial;display:block}*{box-sizing:border-box}.shell{width:404px;max-width:calc(100vw - 28px);max-height:calc(100vh - 8px);overflow-x:hidden;overflow-y:auto;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:14px;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.4;color-scheme:light;animation:ds-in .28s cubic-bezier(.2,.8,.2,1) both}.shell[data-theme="night"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-theme="mint"]{color-scheme:light;--paper:#e5f0e9;--card:#f8fdf9;--soft:#d6e8dd;--ink:#17251d;--muted:#5e7467;--line:#c4d9ca;--line-strong:#9fbeac;--accent:#1f6b49;--on-accent:#f7fff9;--warn:#9b5c1a;--bad:#993b31;--track:#c8ddd0}.shell{--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#656b62;--line:#d9d3c5;--line-strong:#bdb6a6;--accent:#2f6b4f;--on-accent:#f8fff9;--warn:#9e5d22;--bad:#a13e34;--track:#ded9cc}.shell[data-minimized="true"] .content{display:none}.shell[data-minimized="true"] .bar{border-bottom:0}.bar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:10px;padding:11px 11px 11px 13px;background:var(--card);border-bottom:1px solid var(--line);cursor:grab;user-select:none}.bar:active{cursor:grabbing}.brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.logo{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);border-radius:8px;font:800 10px/1 ui-monospace,monospace;letter-spacing:.03em}.logo svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.name{font:700 13px/1.2 Georgia,"Times New Roman",serif;letter-spacing:.04em;white-space:nowrap}.name em{font:600 9px/1 ui-monospace,monospace;color:var(--muted);letter-spacing:0}.sub{color:var(--muted);font-size:10px;letter-spacing:.04em}.sub .by{color:var(--accent);font-weight:600}.mini{display:none;margin-left:6px;color:var(--muted);font:600 11px ui-monospace,monospace}.shell[data-minimized="true"] .mini{display:inline}.top-actions{display:flex;gap:4px}.icon{width:29px;height:29px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center}.icon:hover{border-color:var(--line);color:var(--ink);background:var(--soft)}.bar-button{min-height:28px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--muted);padding:0 7px;font:700 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.04em;cursor:pointer}.bar-button:hover{background:var(--soft);color:var(--ink)}.content{padding:14px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.status-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 11px 9px}.status-head{display:flex;align-items:baseline;gap:8px;margin:0 0 8px;padding-bottom:7px;border-bottom:1px solid var(--line)}.status-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.13em;color:var(--muted)}.status-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.receipt{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;background:var(--card);padding:9px 10px 8px;margin:0 0 9px}.receipt[hidden]{display:none}.receipt[data-state="warn"]{border-left-color:var(--warn)}.receipt-head{display:flex;align-items:baseline;gap:8px}.receipt-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}.receipt-head b{margin-left:auto;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;color:var(--accent)}.receipt[data-state="warn"] .receipt-head b{color:var(--warn)}.receipt-summary{margin:4px 0 6px;font:700 12px/1.3 "Segoe UI",system-ui,sans-serif;color:var(--ink)}.receipt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.receipt-grid div{border-left:2px solid var(--line);padding-left:6px;min-width:0}.receipt-grid span{display:block;font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em;color:var(--muted)}.receipt-grid b{display:block;margin-top:1px;font:700 11px ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.receipt-actions{display:flex;gap:5px;margin-top:7px}.receipt-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;padding:4px 7px;min-height:26px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.receipt-actions button:hover{background:var(--soft)}.receipt-note{margin:5px 0 0;color:var(--muted);font-size:8px;line-height:1.35}.readiness{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:8px;background:var(--card);margin:0 0 7px;overflow:hidden}.ready-step{min-width:0;min-height:44px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--ink);text-align:left;padding:6px 7px;cursor:pointer;font:inherit}.ready-step:last-child{border-right:0}.ready-step:hover{background:var(--soft)}.ready-step span{display:block;color:var(--muted);font:8px ui-monospace,monospace;letter-spacing:.06em}.ready-step b{display:block;margin-top:1px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.ready-step em{display:block;margin-top:1px;color:var(--muted);font:600 10px/1.2 ui-monospace,monospace;font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ready-step.ok em{color:var(--accent)}.ready-step.bad em{color:var(--bad)}.status-line{display:flex;align-items:center;gap:6px;min-width:0}.dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--muted)}.dot.running{background:var(--accent);animation:ds-pulse 1.3s ease-in-out infinite}.dot.paused{background:var(--warn)}.dot.done{background:var(--accent)}.dot.error{background:var(--bad)}.state{font-size:10px;font-weight:800;letter-spacing:.12em}.tag{font-size:9px;font-weight:800;letter-spacing:.08em;padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--muted)}.tag.live{color:var(--bad);border-color:var(--bad)}.chan{margin-left:auto;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44%}.count-row{display:flex;align-items:baseline;gap:6px;margin-top:7px}.count{font:800 40px/1 Georgia,"Times New Roman",serif;letter-spacing:-.03em}.of{color:var(--muted);font:600 12px ui-monospace,monospace}.eta{margin-left:auto;color:var(--muted);font-size:10px;text-align:right;max-width:45%}.track{height:4px;background:var(--track);border-radius:2px;margin:8px 0 9px;overflow:hidden}.track i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s ease}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.metrics div{border-left:2px solid var(--line);padding-left:7px}.metrics span{display:block;font-size:9px;font-weight:800;letter-spacing:.1em;color:var(--muted)}.metrics b{display:block;font:700 12px ui-monospace,monospace;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.transport{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:6px;margin:9px 0 7px}.mode-row{display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}.mode-row>span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.mode-options{display:flex;gap:3px}.mode-option{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:4px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.05em;padding:4px 7px;min-height:24px;cursor:pointer}.mode-option[aria-pressed="true"]{border-color:var(--accent);color:var(--ink);background:var(--soft)}.mode-option.rage[aria-pressed="true"]{border-color:var(--bad);color:var(--bad)}.mode-hint{margin-left:auto;color:var(--muted);font:8px ui-monospace,monospace;text-align:right}.budget{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:6px;background:var(--card);margin:8px 0 0;overflow:hidden}.budget>div{min-width:0;padding:6px 7px;border-right:1px solid var(--line)}.budget>div:last-child{border-right:0}.budget span{display:block;color:var(--muted);font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.1em}.budget b{display:block;margin-top:1px;font:700 17px/1.1 ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.budget-state{margin:5px 0 0;color:var(--muted);font-size:9px;line-height:1.35}.budget-state b{color:var(--ink);font-weight:700}.budget[data-state="fits"] .budget-state b{color:var(--accent)}.budget[data-state="hot"] .budget-state b{color:var(--warn)}.budget[data-state="over"] .budget-state b{color:var(--bad)}.nextup{border-top:1px solid var(--line);margin-top:8px;padding-top:7px}.nextup-head{display:flex;align-items:baseline;gap:7px}.nextup-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}.nextup-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.nextup-text{margin:4px 0 0;font:600 11px/1.4 ui-monospace,monospace;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nextup-meta{margin:2px 0 0;color:var(--muted);font-size:9px;line-height:1.35}.nextup[data-state="empty"] .nextup-text{color:var(--muted);font-weight:400}.cadence{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px 5px;margin:0 0 9px}.cadence-head{display:flex;align-items:baseline;gap:7px}.cadence-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.cadence-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.cadence-bars{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:4px;border-bottom:1px solid var(--line);padding-bottom:2px}.cadence-bars i{flex:1;min-width:3px;background:var(--accent);border-radius:1px 1px 0 0}.cadence-bars i.empty{background:var(--track);height:3px}.cadence-bars.hot i{background:var(--bad)}.cadence-axis{display:flex;align-items:baseline;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.cadence-axis b{margin-left:auto;font-weight:600}.runway{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:7px 8px 6px;margin:0 0 9px}.runway-head{display:flex;align-items:baseline;gap:7px}.runway-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.runway-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.runway-track{position:relative;height:25px;margin:6px 1px 2px;border-bottom:1px solid var(--line);background:none}.runway-tick{position:absolute;bottom:2px;width:2px;height:11px;background:var(--accent);border-radius:1px 1px 0 0}.runway-tick.break{height:18px;width:3px;background:var(--warn)}.runway-track.empty{background:none}.runway-track.empty::after{content:"No sends planned";position:absolute;left:0;bottom:5px;color:var(--muted);font:9px ui-monospace,monospace}.runway-axis{display:flex;justify-content:space-between;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.runway-detail{color:var(--muted);font-size:9px;line-height:1.35;margin:4px 0 0}.btn{min-height:33px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:700 11px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}.btn svg{width:12px;height:12px;fill:currentColor}.btn:hover:not(:disabled){background:var(--soft)}.btn:disabled{opacity:.4;cursor:default}.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.btn.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.notice{border:1px solid var(--warn);border-left-width:3px;color:var(--ink);background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:11px}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}.api-box{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px;margin-bottom:10px}.api-head{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:6px}.token-state{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--muted);font-size:9px;line-height:1.35}.token-state.ok{color:var(--accent)}.token-state.bad{color:var(--bad)}.token-state button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:4px;padding:3px 5px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.token-state button:hover{background:var(--soft)}.update-bar{display:flex;align-items:center;gap:7px;border:1px solid var(--accent);border-left-width:3px;background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:10px}.update-bar[hidden]{display:none}.update-bar span{min-width:0}.update-bar b{display:block;font-size:10px}.update-bar small{display:block;color:var(--muted);font-size:8px}.update-bar a{margin-left:auto;flex:0 0 auto;color:var(--on-accent);background:var(--accent);border-radius:4px;padding:4px 6px;min-height:24px;display:inline-flex;align-items:center;font-weight:700;text-decoration:none}.preset-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:7px}.preset-head b{display:block;font-size:12px}.preset-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.preset-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.preset-head button:hover:not(:disabled){background:var(--soft)}.preset-head button:disabled{opacity:.4}.preset-group{margin:0 0 9px}.preset-group>span{display:block;color:var(--muted);font-size:8px;font-weight:800;letter-spacing:.1em;margin-bottom:4px}.preset-find{display:flex;align-items:flex-end;gap:8px;margin-bottom:9px}.preset-find .field{flex:1;min-width:0;margin-bottom:0}.preset-find>span{flex:0 0 auto;color:var(--muted);font:9px ui-monospace,monospace;padding-bottom:7px}.preset-grid{display:grid;grid-template-columns:1fr;gap:5px}.preset{display:block;width:100%;min-width:0;text-align:left;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink);padding:7px 8px;cursor:pointer}.preset:hover{border-color:var(--line-strong);background:var(--soft)}.preset b{display:flex;align-items:baseline;gap:6px;color:var(--muted);font-size:9px;font-weight:700;margin-bottom:3px}.preset b span{margin-left:auto;font-weight:500;font-size:8px;letter-spacing:0}.preset code,.preset pre{display:block;margin:0;color:var(--ink);font:10px/1.5 ui-monospace,"SFMono-Regular",Consolas,monospace;white-space:pre;overflow-x:auto;overflow-y:hidden;max-width:100%}.preset pre{max-height:none}.preset-empty{border:1px dashed var(--line-strong);border-radius:5px;color:var(--muted);font-size:10px;padding:12px 8px;text-align:center;margin:0}.preset-empty[hidden]{display:none}.preset-note{color:var(--muted);font-size:8px;line-height:1.4;margin:7px 0 0}.token-row{display:flex;gap:4px;margin-top:4px}.token-row input{flex:1;min-width:0;margin-top:0}.token-row button,.api-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;font:600 10px "Segoe UI",system-ui,sans-serif;padding:5px 7px;min-height:26px;cursor:pointer}.token-row button:hover,.api-actions button:hover{background:var(--soft)}.api-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:2px 0 6px}.api-name{margin:0;font-size:10px;color:var(--muted)}.api-name.ok{color:var(--accent)}.api-name.bad{color:var(--bad)}.api-note{margin:5px 0 0;font-size:9px;color:var(--muted)}.tabs{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line);gap:2px}.tab{width:100%;min-height:38px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:700 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:8px 4px 7px;cursor:pointer}.tab:hover{color:var(--ink);background:var(--soft)}.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}.pane{padding-top:10px}.pane[hidden]{display:none}.field{display:block;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:8px}.field>span{float:right;font-weight:500;letter-spacing:0;color:var(--muted);text-transform:none}.field,.field>span,label.field{user-select:text;-webkit-user-select:text}#apiChannel,#apiToken,#messages{user-select:text;-webkit-user-select:text;pointer-events:auto;cursor:text}textarea,input[type="number"],input[type="text"],input[type="password"],input[type="search"]{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:7px 8px}textarea{resize:vertical;min-height:96px;max-height:190px}textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:29px}.meta-row{display:flex;justify-content:space-between;color:var(--muted);font:10px ui-monospace,monospace;margin:-3px 0 7px}.queue-board{border:1px solid var(--line);border-radius:6px;background:var(--card);margin:0 0 9px}.queue-head{display:flex;align-items:baseline;gap:7px;padding:6px 8px 5px;border-bottom:1px solid var(--line)}.queue-head span{color:var(--muted);font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.queue-head b{margin-left:auto;color:var(--muted);font:600 9px ui-monospace,monospace}.queue-list{list-style:none;margin:0;padding:0;max-height:96px;overflow:auto}.queue-row{display:grid;grid-template-columns:22px minmax(0,1fr) 38px;gap:6px;align-items:baseline;padding:4px 8px;border-bottom:1px solid var(--line)}.queue-row:last-child{border-bottom:0}.queue-num{color:var(--muted);font:600 8px ui-monospace,monospace}.queue-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10px/1.4 ui-monospace,monospace}.queue-len{color:var(--muted);font:600 9px ui-monospace,monospace;text-align:right}.queue-row.long .queue-len{color:var(--warn)}.queue-row.long .queue-text{color:var(--warn)}.queue-empty{color:var(--muted);font-size:9px;line-height:1.4;margin:0;padding:7px 8px}.queue-empty[hidden]{display:none}.queue-error{color:var(--bad);font-size:9px;line-height:1.4;margin:0;padding:0 8px 6px}.queue-error[hidden]{display:none}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin-top:4px;float:none}.seg button{border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 9px "Segoe UI",system-ui,sans-serif;border-radius:5px;padding:5px 2px;min-height:26px;cursor:pointer}.seg button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.tokens{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:1px 0 9px}.tokens>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px}.tokens button{border:1px dashed var(--line-strong);background:transparent;color:var(--muted);border-radius:4px;font:9px ui-monospace,monospace;padding:3px 5px;min-height:24px;cursor:pointer}.tokens button:hover{color:var(--ink);border-style:solid}.preview{margin-top:4px;height:58px;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:4px 6px;font:10px/1.5 ui-monospace,monospace;color:var(--muted)}.preview p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview b{color:var(--ink);font-weight:600}.switch{display:flex;align-items:center;gap:7px;margin:2px 0 9px;cursor:pointer}.switch input{position:absolute;opacity:0;width:1px;height:1px}.switch i{width:29px;height:16px;flex:0 0 29px;border-radius:8px;background:var(--track);border:1px solid var(--line-strong);position:relative;transition:background .15s}.switch i::after{content:"";position:absolute;width:10px;height:10px;left:2px;top:2px;border-radius:50%;background:var(--muted);transition:left .15s,background .15s}.switch input:checked + i{background:var(--accent);border-color:var(--accent)}.switch input:checked + i::after{left:16px;background:var(--on-accent)}.switch input:focus-visible + i{outline:2px solid var(--accent);outline-offset:2px}.switch b{display:block;font-size:11px;color:var(--ink)}.switch small{display:block;font-size:9px;color:var(--muted)}.theme-row{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.theme-row span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto}.fineprint{color:var(--muted);font-size:9px;line-height:1.45;margin:8px 0 0;border-left:2px solid var(--line);padding-left:7px}.swatch{width:24px;height:24px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0}.swatch[aria-pressed="true"]{border-color:var(--ink)}.swatch.paper{background:#f2efe6}.swatch.night{background:#171a18}.swatch.mint{background:#cfe6d8}.log-tools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:5px 7px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.log-tools button:hover{color:var(--ink);background:var(--soft)}.log{list-style:none;margin:0;padding:0;max-height:176px;overflow:auto;border-top:1px solid var(--line)}.log li{display:grid;grid-template-columns:36px 30px 1fr;gap:5px;padding:5px 1px;border-bottom:1px solid var(--line);align-items:start}.log time{color:var(--muted);font:9px ui-monospace,monospace;padding-top:1px}.log b{font-size:8px;letter-spacing:.05em;text-transform:uppercase;padding-top:2px}.log b.ok{color:var(--accent)}.log b.err{color:var(--bad)}.log b.warn{color:var(--warn)}.log p{margin:0;font-size:10px;overflow-wrap:anywhere}.log .empty{display:block;color:var(--muted);padding:10px 0;font-size:10px}.doctor-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}.doctor-head b{display:block;font-size:12px}.doctor-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.doctor-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.doctor-head button:hover:not(:disabled){background:var(--soft)}.doctor-head button:disabled{opacity:.45;cursor:default}.mount-switch{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:6px 8px;margin:0 0 7px}.mount-switch b{display:block;font-size:10px}.mount-switch small{display:block;color:var(--muted);font-size:9px;line-height:1.35}.mount-switch button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.mount-switch button:hover{background:var(--soft)}.doctor-summary{border-left:2px solid var(--accent);padding-left:7px;color:var(--muted);font-size:10px;margin:0 0 5px}.doctor-next{color:var(--ink);font-size:9px;line-height:1.4;margin:0 0 7px}.doctor-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.doc-row{display:grid;grid-template-columns:31px minmax(0,1fr) minmax(72px,40%);gap:6px;align-items:start;padding:6px 1px;border-bottom:1px solid var(--line)}.doc-flag{font:800 8px ui-monospace,monospace;letter-spacing:.07em;border:1px solid currentColor;border-radius:3px;padding:2px 2px;text-align:center}.doc-flag.ok{color:var(--accent)}.doc-flag.warn{color:var(--warn)}.doc-flag.bad{color:var(--bad)}.doc-flag.info{color:var(--muted)}.doc-row b{display:block;font-size:10px;font-weight:700}.doc-row small{display:block;color:var(--muted);font-size:9px;line-height:1.35;margin-top:1px}.doc-value{color:var(--ink);font:600 9px/1.35 ui-monospace,monospace;overflow-wrap:anywhere;text-align:right}.doctor-foot{color:var(--muted);font-size:9px;line-height:1.4;margin:7px 0 0}footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:10px;padding-top:7px;color:var(--muted);font-size:9px}footer b{color:var(--ink);font-weight:600}footer span:last-child{margin-left:auto;font-family:ui-monospace,monospace}@keyframes ds-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes ds-pulse{0%,100%{opacity:1}50%{opacity:.35}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:10px}.preset code,.preset pre{font-size:9px}}@media (max-width:380px){.content{padding:9px}.name{font-size:12px}.count{font-size:34px}.metrics b{font-size:11px}.receipt-grid{grid-template-columns:1fr 1fr}.receipt-actions{display:grid;grid-template-columns:1fr 1fr}.ready-step{padding:6px 5px}.ready-step b{font-size:8px}.ready-step em{font-size:9px}.two{grid-template-columns:1fr;gap:0}.seg button{min-height:28px}}@media (prefers-reduced-motion:reduce){.shell,.dot{animation:none !important}.track i,.switch i,.switch i::after{transition:none}}.queue-repeats{margin:5px 0 0;color:var(--warn);font:600 10px/1.35 ui-monospace,monospace}.queue-row .queue-text{font-size:12px}.ready-step em{font-weight:700;letter-spacing:.02em}</style>
+<div class="shell" data-theme="paper" data-minimized="false" role="region" aria-label="Discord Spammer panel">
+<header class="bar" data-drag>
+<div class="brand">
+<span class="logo" aria-hidden="true">DS</span>
+<div>
+<div class="name">DISCORD SPAMMER <em>v${version}</em><span class="mini" id="mini">0/0</span></div>
+<div class="sub">queue · repeat · log · <span class="by">made by ezur</span></div>
+</div>
+</div>
+<div class="top-actions">
+<button class="bar-button" data-act="theme" type="button" title="Change theme" aria-label="Change theme">Theme</button>
+<button class="bar-button" data-act="minimize" type="button" title="Minimize panel" aria-label="Minimize panel">Hide</button>
+</div>
+</header>
+<div class="content">
+<section class="status-card" aria-label="Run monitor">
+<span class="sr-only" id="announce" aria-live="polite"></span>
+<div class="status-head"><span>RUN MONITOR</span><b id="statusMode">SAFE MODE</b></div>
+<div class="status-line">
+<span class="dot" id="dot"></span>
+<span class="state" id="state">STANDBY</span>
+<span class="tag" id="dry">DRY RUN</span>
+<span class="chan" id="channel">no channel</span>
+</div>
+<div class="count-row">
+<span class="count" id="sent">0</span>
+<span class="of">/ <b id="total">0</b> sent</span>
+<span class="eta" id="eta">ready when you are</span>
+</div>
+<div class="track" id="progressTrack" role="progressbar" aria-label="Run progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="progress"></i></div>
+<div class="mode-row">
+<span>MODE</span>
+<div class="mode-options" role="group" aria-label="Send mode">
+<button class="mode-option" data-pace="legit" type="button" aria-pressed="true">LEGIT</button>
+<button class="mode-option rage" data-pace="rage" type="button" aria-pressed="false">RAGE</button>
+</div>
+<span class="mode-hint" id="modeHint">3s delay</span>
+</div>
+<div class="budget" id="budget" data-state="empty" aria-label="Queue budget">
+<div><span>QUEUE</span><b id="budgetQueue">0</b></div>
+<div><span>RUN LIMIT</span><b id="budgetLimit">no limit</b></div>
+<div><span>PEAK/MIN</span><b id="budgetPeak">0</b></div>
+</div>
+<p class="budget-state" id="budgetState" aria-live="polite"><b id="budgetLabel">no queue</b> <span id="budgetDetail">Queue a message to see the plan.</span></p>
+<div class="nextup" id="nextUp" data-state="empty">
+<div class="nextup-head"><span>NEXT UP</span><b id="nextUpPass">no queue</b></div>
+<p class="nextup-text" id="nextUpText">Add one message per line.</p>
+<p class="nextup-meta" id="nextUpMeta">The preview never includes the token.</p>
+</div>
+<div class="metrics">
+<div><span>NEXT IN</span><b id="next">—</b></div>
+<div><span>GAP</span><b id="gap">3s</b></div>
+<div><span>RATE · 60S</span><b id="rate" title="Real sends in the last 60 seconds">—</b></div>
+<div><span>LEFT</span><b id="left">0</b></div>
+</div>
+</section>
+<section class="receipt" id="receiptCard" hidden aria-labelledby="receiptTitle" role="status" aria-live="polite" aria-atomic="true">
+<div class="receipt-head"><span id="receiptTitle">RUN RECEIPT</span><b id="receiptHead">Complete</b></div>
+<p class="receipt-summary" id="receiptSummary"></p>
+<div class="receipt-grid">
+<div><span>SENT</span><b id="receiptSent">0</b></div>
+<div><span>FAILED</span><b id="receiptFailed">0</b></div>
+<div><span>AVG</span><b id="receiptRate">—</b></div>
+<div><span>ELAPSED</span><b id="receiptElapsed">0s</b></div>
+</div>
+<div class="receipt-actions">
+<button data-act="copyReceipt" type="button">Copy receipt</button>
+<button data-act="dismissReceipt" type="button">Dismiss</button>
+</div>
+<p class="receipt-note" id="receiptNote">The receipt never includes the token.</p>
+</section>
+<nav class="readiness" aria-label="Setup readiness">
+<button class="ready-step" data-goto="apiToken" type="button"><span>01</span><b>TOKEN</b><em id="readyToken">missing</em></button>
+<button class="ready-step" data-goto="apiChannel" type="button"><span>02</span><b>CHANNEL</b><em id="readyChannel">missing</em></button>
+<button class="ready-step" data-goto="messages" type="button"><span>03</span><b>QUEUE</b><em id="readyQueue">0 lines</em></button>
+</nav>
+<div class="transport">
+<button class="btn primary" data-act="start" type="button">Start</button>
+<button class="btn" data-act="pause" type="button" disabled>Pause</button>
+<button class="btn danger" data-act="stop" type="button" disabled>Stop</button>
+</div>
+<section class="cadence" aria-label="Send cadence">
+<div class="cadence-head"><span>CADENCE</span><b id="cadenceAvg">First sends fill this chart.</b></div>
+<div class="cadence-bars" id="cadenceBars" role="img" aria-label="No cadence data yet"></div>
+<div class="cadence-axis"><span>oldest</span><b id="cadencePeak">peak —</b><span>now</span></div>
+<p class="sr-only" id="cadenceData"></p>
+</section>
+<section class="cadence pace" aria-labelledby="paceTitle">
+<div class="cadence-head"><span id="paceTitle">PACE</span><b id="paceLabel">No sends in the last 60s.</b></div>
+<div class="cadence-bars" id="paceBars" role="img" aria-label="No pace data yet"></div>
+<div class="cadence-axis"><span>60s ago</span><b id="pacePlan">plan peak —</b><span>now</span></div>
+<p class="sr-only" id="paceData"></p>
+</section>
+<section class="runway" aria-labelledby="runwayTitle">
+<div class="runway-head"><span id="runwayTitle">RUNWAY</span><b id="runwayLabel">Queue a message.</b></div>
+<div class="runway-track empty" id="runwayTrack" role="img" aria-label="No runway yet"></div>
+<div class="runway-axis"><span>planned start</span><span id="runwayEnd">—</span></div>
+<p class="runway-detail" id="runwayDetail">The runway uses the current queue and timing.</p>
+</section>
+<div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+<div class="update-bar" id="updateBar" hidden>
+<span><b>Update available <span id="updateVersion"></span></b><small id="updateNote">Open the raw script and install it again.</small></span>
+<a id="updateLink" href="#" target="_blank" rel="noopener noreferrer">Download</a>
+</div>
+<nav class="tabs" role="tablist" aria-label="Panel sections">
+<button class="tab" data-tab="compose" role="tab" aria-selected="true" tabindex="0" aria-controls="pane-compose" id="tab-compose">COMPOSE</button>
+<button class="tab" data-tab="timing" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-timing" id="tab-timing">TIMING</button>
+<button class="tab" data-tab="presets" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-presets" id="tab-presets">PRESETS</button>
+<button class="tab" data-tab="log" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-log" id="tab-log">LOG</button>
+<button class="tab" data-tab="check" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-check" id="tab-check">CHECK</button>
+</nav>
+<div class="panes">
+<section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
+<section class="api-box" id="apiBox" aria-labelledby="apiTitle">
+<div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
+<label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="apiToken">TOKEN</label>
+<p class="token-state" id="tokenState">No token detected. Paste one by hand or press Detect again.</p>
+<div class="token-row">
+<input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="Your Discord token">
+<button data-act="showToken" type="button" aria-pressed="false">Show</button>
+</div>
+<div class="api-actions">
+<button data-act="detect" type="button">Detect again</button>
+<button data-act="checkChannel" type="button">Check channel</button>
+<button data-act="useChannel" type="button">Use open channel</button>
+<button data-act="clearApi" type="button">Clear saved</button>
+</div>
+<p class="api-name" id="apiName" aria-live="polite">Add a channel ID and a token.</p>
+<p class="api-note">The token stays in this browser and is never logged. Dry run makes no API call.</p>
+</section>
+<label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
+<textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
+<div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
+<div class="queue-board" aria-labelledby="queueTitle">
+<div class="queue-head"><span id="queueTitle">QUEUE BOARD</span><b id="queueMeta">0 lines</b></div>
+<ol class="queue-list" id="queueBoard" aria-label="Queue lines"></ol>
+<p class="queue-empty" id="queueEmpty">Add one message per line. The board shows each line and its length.</p>
+<p class="queue-repeats" id="queueRepeats" role="status" hidden></p>
+<p class="queue-error" id="queueError" hidden></p>
+</div>
+<div class="two">
+<div class="field">ORDER
+<div class="seg" role="group" aria-label="Message order">
+<button data-mode="sequence" type="button">IN ORDER</button>
+<button data-mode="shuffle" type="button">SHUFFLE</button>
+<button data-mode="random" type="button">RANDOM</button>
+</div>
+</div>
+<label class="field" for="repeat">REPEAT <span>0 = until Stop</span><input id="repeat" type="number" min="0" max="50" step="1"></label>
+</div>
+<div class="tokens">
+<span>INSERT</span>
+<button data-token="{n}" type="button">#n</button>
+<button data-token="{total}" type="button">total</button>
+<button data-token="{time}" type="button">time</button>
+<button data-token="{random}" type="button">4 digits</button>
+<button data-token="{pick:a|b|c}" type="button">pick</button>
+</div>
+<label class="field" for="maxSends">RUN LIMIT <span id="maxHint">legit cap 200</span><input id="maxSends" type="number" min="1" max="200" step="1"></label>
+</section>
+<section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
+<div class="two">
+<label class="field" for="legitDelay">LEGIT DELAY (S)<input id="legitDelay" type="number" min="1" max="3600" step="1"></label>
+<label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
+</div>
+<div class="two">
+<label class="field" for="typeMin">TYPE MIN (MS)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
+<label class="field" for="typeMax">TYPE MAX (MS)<input id="typeMax" type="number" min="120" max="5000" step="10"></label>
+</div>
+<div class="two">
+<label class="field" for="breakEvery">BREAK EVERY<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
+<label class="field" for="breakFor">BREAK (S)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
+</div>
+<label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
+<label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
+<label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
+<div class="theme-row">
+<span>THEME</span>
+<button class="swatch paper" data-theme="paper" type="button" aria-label="Paper theme" title="Paper"></button>
+<button class="swatch night" data-theme="night" type="button" aria-label="Night theme" title="Night"></button>
+<button class="swatch mint" data-theme="mint" type="button" aria-label="Mint theme" title="Mint"></button>
+<button class="bar-button" data-act="theme" type="button" title="Next theme">Next</button>
+</div>
+<p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. Legit delay is 1 second or more. Rage sends back to back and still stops on a 429 or after 3 failures.</p>
+</section>
+<section class="pane" data-pane="presets" id="pane-presets" role="tabpanel" aria-labelledby="tab-presets" hidden>
+<div class="preset-head">
+<div><b>Block presets</b><small>Click one to add it. Multi-line pieces use a code block.</small></div>
+<button data-act="randomPresets" type="button">Send random order</button>
+</div>
+<div class="preset-find">
+<label class="field" for="presetSearch">FIND A PIECE<input id="presetSearch" type="search" placeholder="star, frame, divider" autocomplete="off" spellcheck="false"></label>
+<span id="presetCount">36 pieces</span>
+</div>
+<div id="presetGrid"></div>
+<p class="preset-empty" id="presetEmpty" hidden>No piece matches that word. Try star, frame or divider.</p>
+<p class="preset-note">36 short pieces. No kaomoji, no color emoji. Each line is 40 columns or fewer. The art uses the full panel width, so no line is cut off.</p>
+</section>
+<section class="pane" data-pane="log" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden>
+<div class="log-tools">
+<button data-act="export" type="button">Export config</button>
+<button data-act="import" type="button">Import</button>
+<button data-act="copy" type="button">Copy log</button>
+<button data-act="clear" type="button">Clear log</button>
+</div>
+<input id="file" type="file" accept="application/json,.json" hidden>
+<ol class="log" id="log"><li class="empty">Nothing yet. The first run writes here.</li></ol>
+</section>
+<section class="pane" data-pane="check" id="pane-check" role="tabpanel" aria-labelledby="tab-check" hidden>
+<div class="doctor-head">
+<div><b>Check my setup</b><small>Read-only checks. The storage test writes one key, then removes it.</small></div>
+<button data-act="doctor" type="button">Run check</button>
+</div>
+<div class="mount-switch">
+<div><b>Panel mount</b><small id="mountNote">Light DOM is the main mount. The panel uses a normal container and prefixed CSS.</small></div>
+<button data-act="mount" type="button">Use shadow DOM</button>
+</div>
+<p class="doctor-summary" id="doctorSummary" aria-live="polite">Press Run check.</p>
+<p class="doctor-next" id="doctorNext"></p>
+<ul class="doctor-list" id="doctorList"></ul>
+<p class="doctor-foot">Only this check asks GitHub for the latest release. It sends no messages, changes no setting and never shows the token. The storage test removes its key.</p>
+<p class="preset-note">Auto token: the fetch and XHR hooks save the first token. The iframe backup reads the browser copy.</p>
+</section>
+</div>
+<footer>
+<b>made by ezur</b>
+<span>token stays here</span>
+<span>Alt+Shift+S</span>
+<span id="clock">--:--</span>
+</footer>
+</div>
+</div>
+`;
+}
+return { render };
+})();
+'use strict';
 const DS_UI = (function () {
-  const C = globalThis.DS_CORE;
-  const VERSION = '1.1.0';
-  const STORE_CONFIG = 'ds.config.v1';
-  const STORE_POS = 'ds.pos.v1';
-  const STORE_UPDATE = 'ds.update.v1';
-  const STORE_RUNS = 'ds.runs.v1';
-
-  let options = null;
-  let host = null;
-  let shell = null;
-  let refs = {};
-  let config = null;
-  let state = 'idle';
-  let queue = [];
-  let index = 0;
-  let sent = 0;
-  let failed = 0;
-  let nextAt = 0;
-  let token = 0;
-  let log = [];
-  let channelLabel = 'no channel';
-  let channelKey = '';
-  let channelDirect = false;
-  let runKey = '';
-  let runs = {};
-  let activeConfig = null;
-  let lastAnnounce = '';
-  let drag = null;
-  let update = null;
-  let updateState = 'idle';
-  let updateHidden = false;
-
-  function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-  }
-
-  function loadConfig() {
-    const preview = options && options.preview;
-    let saved = null;
-    try {
-      saved = JSON.parse(localStorage.getItem(STORE_CONFIG) || 'null');
-    } catch (_) {
-      saved = null;
-    }
-    const cfg = C.normalizeConfig(saved || {});
-    cfg.dryRun = true;
-    if (!saved && preview) {
-      cfg.messages = [
-        'gm chat, the panel is awake',
-        'three lines in, one queue ready',
-        'dry run keeps this safe',
-      ];
-    }
-    return cfg;
-  }
-
-  function saveConfig() {
-    try {
-      localStorage.setItem(STORE_CONFIG, JSON.stringify(config));
-    } catch (_) {
-      /* The panel still works without storage. */
-    }
-  }
-
-  function loadPos() {
-    try {
-      return JSON.parse(localStorage.getItem(STORE_POS) || 'null');
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function savePos() {
-    if (!host) return;
-    try {
-      localStorage.setItem(STORE_POS, JSON.stringify({
-        left: parseInt(host.style.left, 10),
-        top: parseInt(host.style.top, 10),
-      }));
-    } catch (_) {
-      /* Position is optional. */
-    }
-  }
-
-  function loadRuns() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORE_RUNS) || '{}');
-      return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
-    } catch (_) {
-      return {};
-    }
-  }
-
-  function saveRuns() {
-    try {
-      localStorage.setItem(STORE_RUNS, JSON.stringify(runs));
-    } catch (_) {
-      /* The summary is optional. */
-    }
-  }
-
-  function recordRun() {
-    // A run that sent nothing is not a run for this summary.
-    if (!runKey || !sent) return;
-    const prev = runs[runKey] || {};
-    runs[runKey] = {
-      sent: (Number(prev.sent) || 0) + sent,
-      failed: (Number(prev.failed) || 0) + failed,
-      runs: (Number(prev.runs) || 0) + 1,
-      at: Date.now(),
-    };
-    saveRuns();
-  }
-
-  function icon(name) {
-    if (name === 'plane') {
-      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 21 4l-7.5 18-2.4-7.1L3 11.5Z"/><path d="m11.1 14.9 4.2-4.2"/></svg>';
-    }
-    if (name === 'play') {
-      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5Z"/></svg>';
-    }
-    if (name === 'pause') {
-      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM14 5h4v14h-4z"/></svg>';
-    }
-    if (name === 'stop') {
-      return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>';
-    }
-    return '';
-  }
-
-  function markup() {
-    return `
-      <style>
-        :host { all: initial; }
-        * { box-sizing: border-box; }
-        .shell {
-          width: 386px;
-          max-width: calc(100vw - 28px);
-          max-height: calc(100vh - 8px);
-          overflow-x: hidden;
-          overflow-y: auto;
-          color: var(--ink);
-          background: var(--paper);
-          border: 1px solid var(--line-strong);
-          border-radius: 14px;
-          font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-          font-size: 13px;
-          line-height: 1.4;
-          color-scheme: light;
-          animation: ds-in .28s cubic-bezier(.2,.8,.2,1) both;
-        }
-        .shell[data-theme="night"] {
-          color-scheme: dark;
-          --paper: #171a18;
-          --card: #1e2220;
-          --soft: #242925;
-          --ink: #edf2ec;
-          --muted: #9ca59d;
-          --line: #333a35;
-          --line-strong: #485149;
-          --accent: #63d69b;
-          --on-accent: #0b1a11;
-          --warn: #e6ad63;
-          --bad: #ef8b80;
-          --track: #2a302c;
-        }
-        .shell[data-theme="mint"] {
-          color-scheme: light;
-          --paper: #e5f0e9;
-          --card: #f8fdf9;
-          --soft: #d6e8dd;
-          --ink: #17251d;
-          --muted: #5e7467;
-          --line: #c4d9ca;
-          --line-strong: #9fbeac;
-          --accent: #1f6b49;
-          --on-accent: #f7fff9;
-          --warn: #9b5c1a;
-          --bad: #993b31;
-          --track: #c8ddd0;
-        }
-        .shell {
-          --paper: #f2efe6;
-          --card: #fffdf7;
-          --soft: #e9e4d8;
-          --ink: #1b201c;
-          --muted: #656b62;
-          --line: #d9d3c5;
-          --line-strong: #bdb6a6;
-          --accent: #2f6b4f;
-          --on-accent: #f8fff9;
-          --warn: #9e5d22;
-          --bad: #a13e34;
-          --track: #ded9cc;
-        }
-        .shell[data-minimized="true"] .content { display: none; }
-        .shell[data-minimized="true"] .bar { border-bottom: 0; }
-        .bar {
-          position: sticky;
-          top: 0;
-          z-index: 4;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          padding: 11px 11px 11px 13px;
-          background: var(--card);
-          border-bottom: 1px solid var(--line);
-          cursor: grab;
-          user-select: none;
-        }
-        .bar:active { cursor: grabbing; }
-        .brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
-        .logo {
-          width: 30px; height: 30px; flex: 0 0 30px;
-          display: grid; place-items: center;
-          background: var(--accent); color: var(--on-accent);
-          border-radius: 8px;
-        }
-        .logo svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-        .name { font-weight: 800; font-size: 12px; letter-spacing: .09em; white-space: nowrap; }
-        .name em { font-style: normal; color: var(--muted); font-weight: 600; letter-spacing: 0; }
-        .sub { color: var(--muted); font-size: 10px; letter-spacing: .04em; }
-        .mini { display: none; margin-left: 6px; color: var(--muted); font: 600 11px ui-monospace, monospace; }
-        .shell[data-minimized="true"] .mini { display: inline; }
-        .top-actions { display: flex; gap: 4px; }
-        .icon {
-          width: 29px; height: 29px; border: 1px solid transparent; border-radius: 7px;
-          background: transparent; color: var(--muted); font: inherit; font-size: 15px;
-          cursor: pointer; display: grid; place-items: center;
-        }
-        .icon:hover { border-color: var(--line); color: var(--ink); background: var(--soft); }
-        .content { padding: 12px; }
-        .sr-only {
-          position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-          overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
-        }
-        .status-card {
-          background: var(--card); border: 1px solid var(--line); border-radius: 10px;
-          padding: 10px 11px 9px;
-        }
-        .status-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-        .dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--muted); }
-        .dot.running { background: var(--accent); animation: ds-pulse 1.3s ease-in-out infinite; }
-        .dot.paused { background: var(--warn); }
-        .dot.done { background: var(--accent); }
-        .dot.error { background: var(--bad); }
-        .state { font-size: 10px; font-weight: 800; letter-spacing: .12em; }
-        .tag {
-          font-size: 9px; font-weight: 800; letter-spacing: .08em; padding: 2px 5px;
-          border: 1px solid var(--line); border-radius: 4px; color: var(--muted);
-        }
-        .tag.live { color: var(--bad); border-color: var(--bad); }
-        .chan { margin-left: auto; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 44%; }
-        .count-row { display: flex; align-items: baseline; gap: 6px; margin-top: 7px; }
-        .count { font: 800 32px/1 ui-monospace, "SFMono-Regular", Consolas, monospace; letter-spacing: -.05em; }
-        .of { color: var(--muted); font: 600 12px ui-monospace, monospace; }
-        .eta { margin-left: auto; color: var(--muted); font-size: 10px; text-align: right; max-width: 45%; }
-        .last-run { margin-top: 6px; color: var(--muted); font: 10px/1.4 ui-monospace, monospace; }
-        .last-run b { color: var(--text); font-weight: 600; }
-        .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-        .metrics div { border-left: 2px solid var(--line); padding-left: 7px; }
-        .metrics span { display: block; font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
-        .metrics b { display: block; font: 700 12px ui-monospace, monospace; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .transport { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 6px; margin: 9px 0; }
-        .btn {
-          min-height: 33px; border: 1px solid var(--line-strong); border-radius: 7px;
-          background: var(--card); color: var(--ink); font: 700 11px "Segoe UI", system-ui, sans-serif;
-          cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px;
-        }
-        .btn svg { width: 12px; height: 12px; fill: currentColor; }
-        .btn, .icon, .tab, .seg button, .log-tools button, .swatch {
-          transition: background-color .16s ease, color .16s ease, border-color .16s ease;
-        }
-        .btn:hover:not(:disabled) { background: var(--soft); }
-        .btn:disabled { opacity: .4; cursor: default; }
-        .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-        .btn.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
-        .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
-        .notice {
-          border: 1px solid var(--warn); border-left-width: 3px; color: var(--ink);
-          background: var(--card); border-radius: 6px; padding: 7px 8px; margin-bottom: 9px;
-          font-size: 11px;
-        }
-        .notice.bad { border-color: var(--bad); }
-        .notice[hidden] { display: none; }
-        .update {
-          display: flex; align-items: center; gap: 8px; margin-bottom: 9px;
-          border: 1px solid var(--accent); border-left-width: 3px; border-radius: 6px;
-          background: var(--card); padding: 7px 7px 7px 9px;
-        }
-        .update[hidden] { display: none; }
-        .update-text { min-width: 0; margin-right: auto; }
-        .update-text b { display: block; font-size: 11px; color: var(--ink); }
-        .update-text small { display: block; font-size: 9px; color: var(--muted); }
-        .update .btn { min-height: 27px; padding: 0 9px; }
-        .update .icon { width: 24px; height: 24px; font-size: 14px; }
-        .ver {
-          border: 0; background: transparent; color: var(--muted); padding: 0; cursor: pointer;
-          font: 9px "Segoe UI", system-ui, sans-serif; text-decoration: underline dotted;
-        }
-        .ver:hover { color: var(--ink); }
-        .tabs { display: flex; border-bottom: 1px solid var(--line); gap: 2px; }
-        .tab {
-          border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted);
-          font: 700 10px "Segoe UI", system-ui, sans-serif; letter-spacing: .07em;
-          padding: 8px 9px 7px; cursor: pointer;
-        }
-        .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-        .pane { padding-top: 10px; }
-        .pane[hidden] { display: none; }
-        .field { display: block; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 8px; }
-        .field > span { float: right; font-weight: 500; letter-spacing: 0; color: var(--muted); text-transform: none; }
-        textarea, input[type="number"] {
-          display: block; width: 100%; margin-top: 4px; border: 1px solid var(--line);
-          border-radius: 6px; background: var(--card); color: var(--ink);
-          font: 12px/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace; padding: 7px 8px;
-        }
-        textarea { resize: vertical; min-height: 96px; max-height: 190px; }
-        textarea:focus, input:focus, button:focus-visible {
-          outline: 2px solid var(--accent); outline-offset: 1px;
-        }
-        input[type="number"] { height: 29px; }
-        .meta-row { display: flex; justify-content: space-between; color: var(--muted); font: 10px ui-monospace, monospace; margin: -3px 0 9px; }
-        .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-        .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 4px; float: none; }
-        .seg button {
-          border: 1px solid var(--line); background: var(--card); color: var(--muted);
-          font: 600 9px "Segoe UI", system-ui, sans-serif; border-radius: 5px; padding: 5px 2px; cursor: pointer;
-        }
-        .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); border-color: var(--line-strong); }
-        .tokens { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 1px 0 9px; }
-        .tokens > span { font-size: 8px; font-weight: 800; letter-spacing: .1em; color: var(--muted); margin-right: 2px; }
-        .tokens button {
-          border: 1px dashed var(--line-strong); background: transparent; color: var(--muted);
-          border-radius: 4px; font: 9px ui-monospace, monospace; padding: 3px 5px; cursor: pointer;
-        }
-        .tokens button:hover { color: var(--ink); border-style: solid; }
-        .preview {
-          margin-top: 4px; height: 58px; overflow: hidden; border: 1px solid var(--line);
-          border-radius: 6px; background: var(--card); padding: 4px 6px;
-          font: 10px/1.5 ui-monospace, monospace; color: var(--muted);
-        }
-        .preview p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .preview b { color: var(--ink); font-weight: 600; }
-        .switch { display: flex; align-items: center; gap: 7px; margin: 2px 0 9px; cursor: pointer; }
-        .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-        .switch i {
-          width: 29px; height: 16px; flex: 0 0 29px; border-radius: 8px; background: var(--track);
-          border: 1px solid var(--line-strong); position: relative; transition: background .15s;
-        }
-        .switch i::after {
-          content: ""; position: absolute; width: 10px; height: 10px; left: 2px; top: 2px;
-          border-radius: 50%; background: var(--muted); transition: left .15s, background .15s;
-        }
-        .switch input:checked + i { background: var(--accent); border-color: var(--accent); }
-        .switch input:checked + i::after { left: 16px; background: var(--on-accent); }
-        .switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
-        .switch b { display: block; font-size: 11px; color: var(--ink); }
-        .switch small { display: block; font-size: 9px; color: var(--muted); }
-        .theme-row { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding-top: 9px; margin-top: 2px; }
-        .theme-row span { font-size: 9px; font-weight: 800; letter-spacing: .08em; color: var(--muted); margin-right: auto; }
-        .fineprint { color: var(--muted); font-size: 9px; line-height: 1.45; margin: 8px 0 0; border-left: 2px solid var(--line); padding-left: 7px; }
-        .swatch { width: 19px; height: 19px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
-        .swatch[aria-pressed="true"] { border-color: var(--ink); }
-        .swatch.paper { background: #f2efe6; }
-        .swatch.night { background: #171a18; }
-        .swatch.mint { background: #cfe6d8; }
-        .log-tools { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 7px; }
-        .log-tools button {
-          border: 1px solid var(--line); background: var(--card); color: var(--muted);
-          border-radius: 5px; padding: 5px 7px; font: 600 9px "Segoe UI", system-ui, sans-serif; cursor: pointer;
-        }
-        .log-tools button:hover { color: var(--ink); background: var(--soft); }
-        .log { list-style: none; margin: 0; padding: 0; max-height: 176px; overflow: auto; border-top: 1px solid var(--line); }
-        .log li { display: grid; grid-template-columns: 36px 30px 1fr; gap: 5px; padding: 5px 1px; border-bottom: 1px solid var(--line); align-items: start; }
-        .log time { color: var(--muted); font: 9px ui-monospace, monospace; padding-top: 1px; }
-        .log b { font-size: 8px; letter-spacing: .05em; text-transform: uppercase; padding-top: 2px; }
-        .log b.ok { color: var(--accent); }
-        .log b.err { color: var(--bad); }
-        .log b.warn { color: var(--warn); }
-        .log p { margin: 0; font-size: 10px; overflow-wrap: anywhere; }
-        .log .empty { display: block; color: var(--muted); padding: 10px 0; font-size: 10px; }
-        footer {
-          display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line);
-          margin-top: 10px; padding-top: 7px; color: var(--muted); font-size: 9px;
-        }
-        footer b { color: var(--ink); font-weight: 600; }
-        footer span:last-child { margin-left: auto; font-family: ui-monospace, monospace; }
-        @keyframes ds-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-        @keyframes ds-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-        @media (max-width: 460px) {
-          .shell { width: calc(100vw - 20px); }
-          .content { padding: 10px; }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .shell, .dot { animation: none !important; }
-          .switch i, .switch i::after { transition: none; }
-          .btn, .icon, .tab, .seg button, .log-tools button, .swatch { transition: none; }
-        }
-      </style>
-      <div class="shell" data-theme="paper" data-minimized="false">
-        <header class="bar" data-drag>
-          <div class="brand">
-            <span class="logo">${icon('plane')}</span>
-            <div>
-              <div class="name">discord spammer <em>v${VERSION}</em><span class="mini" id="mini">0/0</span></div>
-              <div class="sub">queue · repeat · log</div>
-            </div>
-          </div>
-          <div class="top-actions">
-            <button class="icon" data-act="theme" type="button" title="change theme" aria-label="change theme">◐</button>
-            <button class="icon" data-act="minimize" type="button" title="minimize panel" aria-label="minimize panel">−</button>
-          </div>
-        </header>
-        <div class="content">
-          <section class="status-card">
-            <span class="sr-only" id="announce" aria-live="polite"></span>
-            <div class="status-line">
-              <span class="dot" id="dot"></span>
-              <span class="state" id="state">standby</span>
-              <span class="tag" id="dry">dry run</span>
-              <span class="chan" id="channel">no channel</span>
-            </div>
-            <div class="count-row">
-              <span class="count" id="sent">0</span>
-              <span class="of">/ <b id="total">0</b> sent</span>
-              <span class="eta" id="eta">ready when you are</span>
-            </div>
-            <div class="metrics">
-              <div><span>next in</span><b id="next">—</b></div>
-              <div><span>gap</span><b id="gap">10–18s</b></div>
-              <div><span>left</span><b id="left">0</b></div>
-            </div>
-            <div class="last-run" id="lastRun">no runs in this channel</div>
-          </section>
-          <div class="update" id="update" hidden>
-            <div class="update-text">
-              <b id="update-title">update available</b>
-              <small id="update-note"></small>
-            </div>
-            <button class="btn primary" data-act="update" type="button">update</button>
-            <button class="icon" data-act="later" type="button" title="later" aria-label="hide until the next page load">×</button>
-          </div>
-          <div class="transport">
-            <button class="btn primary" data-act="start" type="button">${icon('play')} start</button>
-            <button class="btn" data-act="pause" type="button" disabled>${icon('pause')} pause</button>
-            <button class="btn danger" data-act="stop" type="button" disabled>${icon('stop')} stop</button>
-          </div>
-          <div class="notice" id="notice" hidden></div>
-          <nav class="tabs" role="tablist" aria-label="panel sections">
-            <button class="tab" data-tab="compose" role="tab" aria-selected="true" aria-controls="pane-compose" id="tab-compose">compose</button>
-            <button class="tab" data-tab="timing" role="tab" aria-selected="false" aria-controls="pane-timing" id="tab-timing">timing</button>
-            <button class="tab" data-tab="log" role="tab" aria-selected="false" aria-controls="pane-log" id="tab-log">log</button>
-          </nav>
-          <div class="panes">
-            <section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
-              <label class="field" for="messages">messages <span>one per line · 50 max</span></label>
-              <textarea id="messages" rows="5" spellcheck="false" placeholder="hello chat.&#10;this is a test message."></textarea>
-              <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
-              <div class="two">
-                <div class="field">order
-                  <div class="seg" role="group" aria-label="message order">
-                    <button data-mode="sequence" type="button">in order</button>
-                    <button data-mode="shuffle" type="button">shuffle</button>
-                    <button data-mode="random" type="button">random</button>
-                  </div>
-                </div>
-                <label class="field" for="repeat">repeat<input id="repeat" type="number" min="1" max="50" step="1"></label>
-              </div>
-              <div class="tokens">
-                <span>insert</span>
-                <button data-token="{n}" type="button">#n</button>
-                <button data-token="{total}" type="button">total</button>
-                <button data-token="{time}" type="button">time</button>
-                <button data-token="{random}" type="button">4 digits</button>
-                <button data-token="{pick:a|b|c}" type="button">pick</button>
-              </div>
-              <div class="two">
-                <label class="field" for="maxSends">run limit<input id="maxSends" type="number" min="1" max="200" step="1"></label>
-                <div class="field">queue preview<div class="preview" id="preview"><p>no messages yet.</p></div></div>
-              </div>
-              <label class="switch"><input id="infinite" type="checkbox"><i></i><span><b>infinite run</b><small>ignore the run limit and repeat until stop.</small></span></label>
-            </section>
-            <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
-              <div class="two">
-                <label class="field" for="minGap">min gap (s)<input id="minGap" type="number" min="3" max="3600" step="1"></label>
-                <label class="field" for="maxGap">max gap (s)<input id="maxGap" type="number" min="3" max="3600" step="1"></label>
-              </div>
-              <div class="two">
-                <label class="field" for="typeMin">type min (ms)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
-                <label class="field" for="typeMax">type max (ms)<input id="typeMax" type="number" min="120" max="5000" step="10"></label>
-              </div>
-              <div class="two">
-                <label class="field" for="breakEvery">break every<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
-                <label class="field" for="breakFor">break (s)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
-              </div>
-              <label class="field" for="startDelay">start delay (s)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
-              <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>typing pause</b><small>wait like a person before enter.</small></span></label>
-              <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>dry run</b><small>fill the message box. do not send.</small></span></label>
-              <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>end sound</b><small>one short beep when the run ends.</small></span></label>
-              <div class="theme-row">
-                <span>theme</span>
-                <button class="swatch paper" data-theme="paper" type="button" aria-label="paper theme" title="paper"></button>
-                <button class="swatch night" data-theme="night" type="button" aria-label="night theme" title="night"></button>
-                <button class="swatch mint" data-theme="mint" type="button" aria-label="mint theme" title="mint"></button>
-                <button class="icon" data-act="theme" type="button" title="next theme" aria-label="next theme">→</button>
-              </div>
-              <p class="fineprint">mentions for @everyone and @here are always defused. direct messages are blocked. the minimum gap is 3 seconds.</p>
-            </section>
-            <section class="pane" data-pane="log" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden>
-              <div class="log-tools">
-                <button data-act="export" type="button">export config</button>
-                <button data-act="import" type="button">import</button>
-                <button data-act="copy" type="button">copy log</button>
-                <button data-act="clear" type="button">clear log</button>
-              </div>
-              <input id="file" type="file" accept="application/json,.json" hidden>
-              <ol class="log" id="log"><li class="empty">nothing yet. the first run writes here.</li></ol>
-            </section>
-          </div>
-          <footer>
-            <b>made by ezur</b>
-            <button class="ver" data-act="check" type="button" title="check for updates">v${VERSION} · check</button>
-            <span>Alt+Shift+S</span>
-            <span id="clock">--:--</span>
-          </footer>
-        </div>
-      </div>
-    `;
-  }
-
-  function $(selector) {
-    return shell.querySelector(selector);
-  }
-
-  function field(id) {
-    return shell.querySelector('#' + id);
-  }
-
-  function setNotice(text, kind) {
-    const node = refs.notice;
-    if (!text) {
-      node.hidden = true;
-      node.textContent = '';
-      return;
-    }
-    node.hidden = false;
-    node.textContent = text;
-    node.className = 'notice' + (kind === 'bad' ? ' bad' : '');
-  }
-
-  function logEntry(kind, text) {
-    log.unshift({ kind, text: String(text), at: new Date() });
-    if (log.length > 80) log.pop();
-    paintLog();
-  }
-
-  function paintLog() {
-    const node = refs.log;
-    node.textContent = '';
-    if (!log.length) {
-      const empty = document.createElement('li');
-      empty.className = 'empty';
-      empty.textContent = 'Nothing yet. The first run writes here.';
-      node.appendChild(empty);
-      return;
-    }
-    const frag = document.createDocumentFragment();
-    for (const item of log) {
-      const li = document.createElement('li');
-      const time = document.createElement('time');
-      time.dateTime = item.at.toISOString();
-      time.textContent = item.at.toTimeString().slice(0, 5);
-      const kind = document.createElement('b');
-      kind.className = item.kind;
-      kind.textContent = item.kind === 'ok' ? 'sent' : item.kind;
-      const body = document.createElement('p');
-      body.textContent = item.text;
-      li.append(time, kind, body);
-      frag.appendChild(li);
-    }
-    node.appendChild(frag);
-  }
-
-  function theme(name) {
-    if (!C.THEMES.includes(name)) return;
-    config.theme = name;
-    shell.dataset.theme = name;
-    for (const button of shell.querySelectorAll('[data-theme]')) {
-      if (button.classList.contains('swatch')) {
-        button.setAttribute('aria-pressed', String(button.dataset.theme === name));
-      }
-    }
-    saveConfig();
-  }
-
-  function cycleTheme() {
-    const at = C.THEMES.indexOf(config.theme);
-    theme(C.THEMES[(at + 1) % C.THEMES.length]);
-  }
-
-  function mode(value) {
-    if (!C.MODES.includes(value)) return;
-    config.mode = value;
-    for (const button of shell.querySelectorAll('[data-mode]')) {
-      button.setAttribute('aria-pressed', String(button.dataset.mode === value));
-    }
-    summary();
-  }
-
-  function readForm() {
-    const numbers = {
-      repeat: field('repeat').value,
-      maxSends: field('maxSends').value,
-      infinite: field('infinite').checked,
-      minGap: field('minGap').value,
-      maxGap: field('maxGap').value,
-      typeMin: field('typeMin').value,
-      typeMax: field('typeMax').value,
-      breakEvery: field('breakEvery').value,
-      breakFor: field('breakFor').value,
-      startDelay: field('startDelay').value,
-    };
-    let messages = [];
-    try {
-      messages = C.parseMessages(field('messages').value);
-    } catch (_) {
-      messages = [];
-    }
-    const next = C.normalizeConfig({
-      ...config,
-      ...numbers,
-      messages: messages.length ? messages : config.messages,
-      mode: config.mode,
-      typing: field('typing').checked,
-      dryRun: field('dryRun').checked,
-      sound: field('sound').checked,
-    });
-    next.messages = messages;
-    return next;
-  }
-
-  function commitForm() {
-    const next = readForm();
-    if (!next.messages.length) {
-      next.messages = config.messages;
-    }
-    config = next;
-    field('maxSends').disabled = config.infinite === true;
-    saveConfig();
-    summary();
-    paint();
-  }
-
-  function summary() {
-    const text = field('messages').value;
-    field('chars').textContent = text.length + ' chars';
-    let count = 0;
-    try {
-      const messages = C.parseMessages(text);
-      count = C.buildQueue({ ...config, messages }).length;
-    } catch (_) {
-      count = 0;
-    }
-    field('queueCount').textContent = count + ' in queue';
-    field('total').textContent = String(count);
-    field('left').textContent = String(Math.max(0, count - sent));
-    field('gap').textContent = config.minGap + '–' + config.maxGap + 's';
-    refs.mini.textContent = sent + '/' + count;
-    preview();
-  }
-
-  function preview() {
-    const node = field('preview');
-    node.textContent = '';
-    let messages;
-    try {
-      messages = C.parseMessages(field('messages').value);
-    } catch (_) {
-      const p = document.createElement('p');
-      p.textContent = 'No messages yet.';
-      node.appendChild(p);
-      return;
-    }
-    for (const text of messages.slice(0, 3)) {
-      const p = document.createElement('p');
-      const n = document.createElement('b');
-      n.textContent = '01 ';
-      p.appendChild(n);
-      p.appendChild(document.createTextNode(text.length > 58 ? text.slice(0, 55) + '...' : text));
-      node.appendChild(p);
-    }
-  }
-
-  function paintButtons() {
-    const running = state === 'running' || state === 'waiting';
-    const paused = state === 'paused';
-    const stopped = state === 'idle' || state === 'done' || state === 'error';
-    refs.start.disabled = running || paused;
-    refs.pause.disabled = !running && !paused;
-    refs.stop.disabled = !running && !paused;
-    if (paused) {
-      refs.pause.innerHTML = icon('play') + ' resume';
-    } else {
-      refs.pause.innerHTML = icon('pause') + ' pause';
-    }
-    refs.start.innerHTML = stopped && sent ? icon('play') + ' again' : icon('play') + ' start';
-  }
-
-  const LABELS = {
-    idle: 'standby',
-    waiting: 'starting',
-    running: 'running',
-    paused: 'paused',
-    done: 'done',
-    stopped: 'stopped',
-    error: 'error',
-  };
-
-  function paint() {
-    shell.dataset.minimized = String(config.minimized);
-    refs.dot.className = 'dot' + (state === 'running' || state === 'waiting' ? ' running' : state === 'paused' ? ' paused' : state === 'done' ? ' done' : state === 'error' ? ' error' : '');
-    refs.state.textContent = LABELS[state] || state;
-    // The tag follows the run while one is active, not the editable form:
-    // switching dry run mid-run used to say LIVE while the run stayed dry.
-    const shown = activeConfig && (state === 'running' || state === 'waiting' || state === 'paused')
-      ? activeConfig : config;
-    refs.dry.textContent = shown.dryRun ? 'dry run' : 'live';
-    refs.dry.className = 'tag' + (shown.dryRun ? '' : ' live');
-    refs.sent.textContent = String(sent);
-    refs.total.textContent = String(queue.length || countQueue());
-    refs.left.textContent = String(Math.max(0, (queue.length || countQueue()) - sent));
-    refs.channel.textContent = channelDirect ? 'direct message blocked' : channelLabel;
-    refs.channel.title = channelLabel;
-    refs.mini.textContent = sent + '/' + (queue.length || countQueue());
-    refs.eta.textContent = etaText();
-    refs.next.textContent = nextText();
-    const last = C.runSummaryText(runs[channelKey], Date.now());
-    refs.lastRun.textContent = last ? 'last: ' + last : 'no runs in this channel';
-    const announce = LABELS[state] + '. ' + sent + ' of ' + (queue.length || countQueue()) + ' sent.';
-    if (announce !== lastAnnounce) {
-      lastAnnounce = announce;
-      refs.announce.textContent = announce;
-    }
-    paintButtons();
-  }
-
-  function countQueue() {
-    try {
-      return C.buildQueue({ ...config, messages: C.parseMessages(field('messages').value) }).length;
-    } catch (_) {
-      return 0;
-    }
-  }
-
-  function etaText() {
-    if (state === 'done') return 'run complete';
-    if (state === 'stopped') return 'stopped';
-    if (state === 'paused') return 'paused';
-    if (state === 'running' || state === 'waiting') {
-      const left = Math.max(0, queue.length - sent);
-      const cfg = activeConfig || config;
-      return left ? '~' + C.formatDuration(C.estimateSeconds(cfg, left)) + ' left' : 'finishing';
-    }
-    const count = countQueue();
-    if (!count) return 'ready when you are';
-    return '~' + C.formatDuration(C.planSeconds(config, count))
-      + ' · by ' + C.finishClock(config, count);
-  }
-
-  function nextText() {
-    if (state === 'paused') return 'paused';
-    if (state === 'waiting' && nextAt) return Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)) + 's';
-    if (state === 'running' && nextAt) return Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)) + 's';
-    return '—';
-  }
-
-  function tick() {
-    refs.next.textContent = nextText();
-    const clock = field('clock');
-    if (clock) clock.textContent = new Date().toTimeString().slice(0, 5);
-    if (state === 'running') refs.eta.textContent = etaText();
-  }
-
-  function fillForm() {
-    field('messages').value = config.messages.join('\n');
-    field('repeat').value = String(config.repeat);
-    field('maxSends').value = String(config.maxSends);
-    field('infinite').checked = config.infinite === true;
-    field('maxSends').disabled = config.infinite === true;
-    field('minGap').value = String(config.minGap);
-    field('maxGap').value = String(config.maxGap);
-    field('typeMin').value = String(config.typeMin);
-    field('typeMax').value = String(config.typeMax);
-    field('breakEvery').value = String(config.breakEvery);
-    field('breakFor').value = String(config.breakFor);
-    field('startDelay').value = String(config.startDelay);
-    field('typing').checked = config.typing;
-    field('dryRun').checked = config.dryRun;
-    field('sound').checked = config.sound;
-    theme(config.theme);
-    mode(config.mode);
-    summary();
-  }
-
-  function setState(next) {
-    state = next;
-    paint();
-  }
-
-  function stop(reason) {
-    if (state === 'idle' || state === 'done' || state === 'stopped') return;
-    recordRun();
-    token += 1;
-    nextAt = 0;
-    setTimeout(() => { activeConfig = null; paint(); }, 0);
-    setState(reason ? 'stopped' : 'done');
-    if (reason) logEntry('warn', reason);
-    else logEntry('ok', 'Run complete. ' + sent + ' sent, ' + failed + ' failed.');
-    beep();
-  }
-
-  function start() {
-    if (state === 'running' || state === 'paused' || state === 'waiting') return;
-    if (!options) return;
-    const candidate = readForm();
-    if (!candidate.messages.length) {
-      setNotice('Add at least one message.', 'bad');
-      return;
-    }
-    config = candidate;
-    saveConfig();
-    summary();
-    setNotice('');
-    if (channelDirect) {
-      setNotice('Direct messages are blocked. Open a server channel.', 'bad');
-      return;
-    }
-    if (!options.hasComposer()) {
-      setNotice('No Discord message box found. Open a channel and try again.', 'bad');
-      return;
-    }
-    if (options.composerEmpty && !options.composerEmpty()) {
-      setNotice('The message box has text. Clear it first.', 'bad');
-      return;
-    }
-    if (!channelKey) {
-      setNotice('Open a server channel first.', 'bad');
-      return;
-    }
-    runKey = channelKey;
-    // Edits during the run change the form and the next run, never this one.
-    const snapshot = C.snapshotConfig(config);
-    activeConfig = snapshot;
-    try {
-      queue = C.buildQueue(snapshot);
-    } catch (error) {
-      setNotice(error.message, 'bad');
-      return;
-    }
-    if (!queue.length) {
-      setNotice('Add at least one message.', 'bad');
-      return;
-    }
-    sent = 0;
-    failed = 0;
-    index = 0;
-    token += 1;
-    nextAt = 0;
-    setState('waiting');
-    logEntry('info', 'Run started. ' + queue.length + ' in queue. '
-      + (snapshot.dryRun ? 'Dry run.' : 'Live send.') + ' Edits apply to the next run.');
-    run(token, snapshot);
-  }
-
-  async function wait(ms, id) {
-    let end = Date.now() + ms;
-    nextAt = end;
-    while (Date.now() < end) {
-      if (id !== token) return false;
-      if (state === 'paused') {
-        const pausedAt = Date.now();
-        await sleep(150);
-        end += Date.now() - pausedAt;
-        nextAt = end;
-        continue;
-      }
-      if (state === 'stopped' || state === 'done' || state === 'error') return false;
-      await sleep(Math.min(200, Math.max(20, end - Date.now())));
-    }
-    nextAt = 0;
-    return id === token;
-  }
-
-  async function run(id, cfg) {
-    try {
-      // The scheduler is DOM-free (src/runner.js) so tests drive the real
-      // infinite/seam/failure loop with fake sends and a fake clock.
-      await DS_RUNNER.run({
-        id,
-        cfg,
-        queue,
-        index,
-        sent,
-        failed,
-        isActive: (runId) => runId === token,
-        isRunning: () => state === 'running',
-        isPaused: () => state === 'paused',
-        wait,
-        sleep,
-        nextGap: C.nextGap,
-        sameChannel: () => C.sameChannel(runKey, channelKey),
-        direct: () => channelDirect,
-        stop,
-        log: logEntry,
-        paint,
-        eta: (text) => { refs.eta.textContent = text; },
-        setRunning: () => setState('running'),
-        progress: (next) => {
-          index = next.index;
-          sent = next.sent;
-          failed = next.failed;
-        },
-        sendNext: async (item, meta) => {
-          const drafted = C.renderTemplate(item.text, meta);
-          if (C.massMentionCount(drafted)) {
-            logEntry('info', 'Mass mention neutralized. The template tried to ping everyone or here.');
-          }
-          const text = C.stripMassMentions(drafted);
-          if (!C.normalizeText(text)) return { skipped: true };
-          refs.eta.textContent = 'sending...';
-          try {
-            const result = await options.send(text, cfg, runKey);
-            return { ...(result || {}), text };
-          } catch (error) {
-            return { ok: false, error: error.message || 'Send failed.', text };
-          }
-        },
-      });
-    } catch (error) {
-      logEntry('err', error.message || 'Run stopped.');
-      token += 1;
-      activeConfig = null;
-      setState('error');
-      setNotice(error.message || 'Run stopped.', 'bad');
-      beep();
-    }
-  }
-
-  function pause() {
-    if (state === 'running' || state === 'waiting') {
-      setState('paused');
-      logEntry('info', 'Paused.');
-    } else if (state === 'paused') {
-      setState('running');
-      logEntry('info', 'Resumed.');
-    }
-  }
-
-  function beep() {
-    if (!config.sound) return;
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.frequency.value = 660;
-      gain.gain.value = 0.04;
-      osc.connect(gain).connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.09);
-    } catch (_) {
-      /* Sound is optional. */
-    }
-  }
-
-  function exportConfig() {
-    const payload = JSON.stringify({ app: 'discord-spammer', version: VERSION, config }, null, 2);
-    const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'discord-spammer-config.json';
-    shell.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    logEntry('info', 'Config exported.');
-  }
-
-  async function importConfig(file) {
-    if (!file) return;
-    try {
-      const data = JSON.parse(await file.text());
-      const raw = data && data.config ? data.config : data;
-      if (!raw || !Array.isArray(raw.messages) || !raw.messages.length) throw new Error('The file has no messages.');
-      const next = C.normalizeConfig(raw);
-      next.dryRun = true;
-      config = next;
-      saveConfig();
-      fillForm();
-      logEntry('info', 'Config imported from ' + file.name + '.');
-    } catch (error) {
-      setNotice('Import failed: ' + error.message, 'bad');
-    }
-  }
-
-  async function copyLog() {
-    const text = log.map((item) => item.at.toTimeString().slice(0, 8) + ' ' + item.kind + ' ' + item.text).join('\n');
-    try {
-      await navigator.clipboard.writeText(text);
-      logEntry('info', 'Log copied.');
-    } catch (_) {
-      setNotice('Copy failed. Select the log text instead.', 'bad');
-    }
-  }
-
-  function insertToken(value) {
-    const area = field('messages');
-    const start = area.selectionStart || area.value.length;
-    const end = area.selectionEnd == null ? start : area.selectionEnd;
-    area.setRangeText(value, start, end, 'end');
-    area.focus();
-    commitForm();
-  }
-
-  function openTab(name) {
-    for (const tab of shell.querySelectorAll('[data-tab]')) {
-      tab.setAttribute('aria-selected', String(tab.dataset.tab === name));
-    }
-    for (const pane of shell.querySelectorAll('[data-pane]')) {
-      pane.hidden = pane.dataset.pane !== name;
-    }
-  }
-
-  function bind() {
-    refs.start.addEventListener('click', start);
-    refs.pause.addEventListener('click', pause);
-    refs.stop.addEventListener('click', () => stop('Stopped by you.'));
-    for (const button of shell.querySelectorAll('[data-mode]')) {
-      button.addEventListener('click', () => mode(button.dataset.mode));
-    }
-    for (const button of shell.querySelectorAll('[data-token]')) {
-      button.addEventListener('click', () => insertToken(button.dataset.token));
-    }
-    for (const button of shell.querySelectorAll('.swatch')) {
-      button.addEventListener('click', () => theme(button.dataset.theme));
-    }
-    for (const button of shell.querySelectorAll('[data-tab]')) {
-      button.addEventListener('click', () => openTab(button.dataset.tab));
-    }
-    for (const button of shell.querySelectorAll('[data-act="theme"]')) {
-      button.addEventListener('click', cycleTheme);
-    }
-    shell.querySelector('[data-act="minimize"]').addEventListener('click', toggleMinimize);
-    shell.querySelector('[data-act="export"]').addEventListener('click', exportConfig);
-    shell.querySelector('[data-act="import"]').addEventListener('click', () => field('file').click());
-    shell.querySelector('[data-act="copy"]').addEventListener('click', copyLog);
-    shell.querySelector('[data-act="clear"]').addEventListener('click', () => {
-      log = [];
-      paintLog();
-    });
-    refs.updateBtn.addEventListener('click', installUpdate);
-    shell.querySelector('[data-act="later"]').addEventListener('click', () => {
-      updateHidden = true;
-      paintUpdate();
-    });
-    refs.check.addEventListener('click', () => {
-      if (update && C.isNewer(update.version, VERSION)) {
-        updateHidden = false;
-        paintUpdate();
-        return;
-      }
-      checkUpdate(true);
-    });
-    field('file').addEventListener('change', (event) => importConfig(event.target.files[0]));
-    for (const input of shell.querySelectorAll('input, textarea')) {
-      input.addEventListener('input', commitForm);
-      input.addEventListener('change', commitForm);
-      if (input.type === 'number') input.addEventListener('blur', () => {
-        input.value = String(readForm()[input.id]);
-        commitForm();
-      });
-    }
-    shell.querySelector('[data-drag]').addEventListener('pointerdown', startDrag);
-    window.addEventListener('pointermove', onDrag);
-    window.addEventListener('pointerup', endDrag);
-    window.addEventListener('resize', clampHost);
-    document.addEventListener('keydown', (event) => {
-      if (event.altKey && event.shiftKey && event.code === 'KeyS') {
-        event.preventDefault();
-        toggleMinimize();
-      }
-      if (event.altKey && event.shiftKey && event.code === 'KeyX') {
-        event.preventDefault();
-        stop('Stopped by keyboard.');
-      }
-    });
-  }
-
-  function paintUpdate() {
-    const available = Boolean(update && C.isNewer(update.version, VERSION));
-    refs.update.hidden = !available || updateHidden;
-    if (available) {
-      refs.updateTitle.textContent = 'update v' + update.version + ' is out';
-      const notes = update.notes ? ' · ' + update.notes : '';
-      refs.updateNote.textContent = 'you have v' + VERSION + notes + '. the button opens the install page.';
-    }
-    let tail = ' · check';
-    if (updateState === 'checking') tail = ' · checking';
-    else if (updateState === 'error') tail = ' · check failed';
-    else if (available) tail = ' · update ready';
-    else if (updateState === 'done') tail = ' · up to date';
-    refs.check.textContent = 'v' + VERSION + tail;
-    refs.check.title = available ? 'update v' + update.version + ' is ready' : 'check GitHub for a newer release';
-  }
-
-  function readUpdateCache() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORE_UPDATE) || 'null');
-      if (!saved || !C.freshUpdate(saved, Date.now()) || !C.parseVersion(saved.version)) return null;
-      return saved;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function saveUpdateCache(version, notes) {
-    try {
-      localStorage.setItem(STORE_UPDATE, JSON.stringify({ checkedAt: Date.now(), version, notes }));
-    } catch (_) {
-      /* The check still works without storage. */
-    }
-  }
-
-  function requestText(url) {
-    return new Promise((resolve, reject) => {
-      const gm = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : null;
-      if (gm) {
-        gm({
-          method: 'GET',
-          url,
-          timeout: 8000,
-          onload: (response) => {
-            if (response.status >= 200 && response.status < 300) resolve(response.responseText);
-            else reject(new Error('HTTP ' + response.status));
-          },
-          onerror: () => reject(new Error('network error')),
-          ontimeout: () => reject(new Error('timeout')),
-        });
-        return;
-      }
-      if (typeof fetch !== 'function') {
-        reject(new Error('no transport'));
-        return;
-      }
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = setTimeout(() => { if (controller) controller.abort(); }, 8000);
-      fetch(url, { cache: 'no-store', signal: controller ? controller.signal : undefined })
-        .then((response) => {
-          if (!response.ok) throw new Error('HTTP ' + response.status);
-          return response.text();
-        })
-        .then(resolve, reject)
-        .finally(() => clearTimeout(timer));
-    });
-  }
-
-  function showUpdate(release) {
-    update = release && C.isNewer(release.version, VERSION) ? release : null;
-    paintUpdate();
-  }
-
-  async function checkUpdate(force) {
-    if (updateState === 'checking') return;
-    const cached = readUpdateCache();
-    if (!force && cached) {
-      updateState = 'done';
-      showUpdate({ version: cached.version, notes: cached.notes });
-      return;
-    }
-    if (typeof fetch !== 'function') {
-      updateState = 'error';
-      paintUpdate();
-      if (force) setNotice('This browser cannot check for updates.', 'bad');
-      return;
-    }
-    updateState = 'checking';
-    paintUpdate();
-    try {
-      const version = C.versionFromScript(await requestText(C.UPDATE_URL));
-      if (!version) throw new Error('The published script has no version.');
-      let notes = '';
-      try {
-        notes = C.changelogFromText(await requestText(C.CHANGELOG_URL));
-      } catch (_) {
-        // The changelog is a nicety; the version check already succeeded.
-      }
-      saveUpdateCache(version, notes);
-      updateState = 'done';
-      showUpdate({ version, notes: notes || update && update.notes });
-      if (force) {
-        logEntry('info', C.isNewer(version, VERSION)
-          ? 'Update v' + version + ' is ready.'
-          : 'The script is up to date.');
-      }
-    } catch (error) {
-      updateState = 'error';
-      paintUpdate();
-      if (force) logEntry('warn', 'Update check failed: ' + (error && error.message ? error.message : 'network error'));
-    }
-  }
-
-  function installUpdate() {
-    try {
-      // `noopener` in the feature string makes window.open return null even
-      // when the tab opens, so the old check reported a blocked popup every
-      // time. Open, check, then sever the opener.
-      const opened = window.open(C.UPDATE_URL, '_blank');
-      if (!opened) throw new Error('popup blocked');
-      try {
-        opened.opener = null;
-      } catch (_) {
-        /* The tab is already open; the link target is trusted. */
-      }
-      logEntry('info', 'Opened the update page.');
-    } catch (_) {
-      setNotice('Could not open the update page. Allow popups, then press Update again.', 'bad');
-    }
-  }
-
-  function startDrag(event) {
-    if (event.button !== 0 || event.target.closest('button')) return;
-    const rect = host.getBoundingClientRect();
-    drag = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top, moved: false };
-    event.preventDefault();
-  }
-
-  function onDrag(event) {
-    if (!drag) return;
-    const dx = event.clientX - drag.x;
-    const dy = event.clientY - drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
-    if (!drag.moved) return;
-    host.style.left = Math.max(4, Math.min(window.innerWidth - host.offsetWidth - 4, drag.left + dx)) + 'px';
-    host.style.top = Math.max(4, Math.min(window.innerHeight - 44, drag.top + dy)) + 'px';
-    host.style.right = 'auto';
-    host.style.bottom = 'auto';
-  }
-
-  function endDrag() {
-    if (!drag) return;
-    const moved = drag.moved;
-    drag = null;
-    if (moved) savePos();
-  }
-
-  function clampHost() {
-    const rect = host.getBoundingClientRect();
-    if (rect.right > window.innerWidth) host.style.left = Math.max(4, window.innerWidth - rect.width - 4) + 'px';
-    if (rect.bottom > window.innerHeight) host.style.top = Math.max(4, window.innerHeight - Math.min(rect.height, window.innerHeight - 4) - 4) + 'px';
-    if (rect.left < 0) host.style.left = '4px';
-    if (rect.top < 0) host.style.top = '4px';
-  }
-
-  function toggleMinimize() {
-    config.minimized = !config.minimized;
-    paint();
-    saveConfig();
-  }
-
-  function setChannel(label, direct, key) {
-    const nextLabel = label || 'no channel';
-    const nextKey = key || '';
-    if (!C.sameChannel(runKey, nextKey) && (state === 'running' || state === 'waiting' || state === 'paused')) {
-      stop('Channel changed. Run stopped.');
-    }
-    channelLabel = nextLabel;
-    channelKey = nextKey;
-    channelDirect = Boolean(direct);
-    if (channelDirect) setNotice('Direct messages are blocked. Open a server channel.', 'bad');
-    else if (!refs.notice.hidden && refs.notice.textContent.indexOf('Direct messages') === 0) setNotice('');
-    paint();
-  }
-
-  function mount(opts) {
-    if (host) return;
-    options = opts;
-    config = loadConfig();
-    runs = loadRuns();
-    host = document.createElement('div');
-    host.id = 'discord-spammer-host';
-    host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483000;';
-    host.attachShadow({ mode: 'open' });
-    host.shadowRoot.innerHTML = markup();
-    shell = host.shadowRoot.querySelector('.shell');
-    refs = {
-      announce: $('#announce'),
-      start: $('[data-act="start"]'),
-      pause: $('[data-act="pause"]'),
-      stop: $('[data-act="stop"]'),
-      notice: $('#notice'),
-      dot: $('#dot'),
-      state: $('#state'),
-      dry: $('#dry'),
-      channel: $('#channel'),
-      sent: $('#sent'),
-      total: $('#total'),
-      eta: $('#eta'),
-      next: $('#next'),
-      left: $('#left'),
-      lastRun: $('#lastRun'),
-      mini: $('#mini'),
-      log: $('#log'),
-      update: $('#update'),
-      updateTitle: $('#update-title'),
-      updateNote: $('#update-note'),
-      updateBtn: $('[data-act="update"]'),
-      check: $('[data-act="check"]'),
-    };
-    document.documentElement.appendChild(host);
-    const pos = loadPos();
-    if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
-      host.style.left = pos.left + 'px';
-      host.style.top = pos.top + 'px';
-      host.style.right = 'auto';
-      host.style.bottom = 'auto';
-      clampHost();
-    }
-    fillForm();
-    paint();
-    paintUpdate();
-    bind();
-    logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
-    if (options.preview && options.demoUpdate) showUpdate({ version: String(options.demoUpdate) });
-    else checkUpdate(false);
-    setInterval(() => checkUpdate(false), C.UPDATE_TTL);
-    setInterval(tick, 250);
-    clampHost();
-  }
-
-  return {
-    mount,
-    setChannel,
-    toggleMinimize,
-    stop: () => stop('Stopped by keyboard.'),
-  };
+const C = globalThis.DS_CORE;
+const DOCTOR = globalThis.DS_DOCTOR;
+const API = globalThis.DS_API;
+const TOKEN = globalThis.DS_TOKEN;
+const PRESETS = globalThis.DS_PRESETS;
+const VERSION = '1.5.4';
+const STORE_CONFIG = 'ds.config.v1';
+const STORE_API = 'ds.api.v1';
+const STORE_POS = 'ds.pos.v1';
+const STORE_CADENCE = 'ds.cadence.v1';
+const STORE_LATEST = 'ds.latest.v1';
+const STORE_ERROR = 'ds.lastError.v1';
+const STORE_MOUNT = 'ds.mount.v1';
+const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
+const LATEST_TTL = 6 * 60 * 60 * 1000;
+let options = null;
+let host = null;
+let shell = null;
+let refs = {};
+let config = null;
+let state = 'idle';
+let queue = [];
+let index = 0;
+let sent = 0;
+let failed = 0;
+let nextAt = 0;
+let token = 0;
+let log = [];
+let channelLabel = 'no channel';
+let channelKey = '';
+let channelDirect = false;
+let runKey = '';
+let lastAnnounce = '';
+let drag = null;
+let sendTimes = [];
+let latest = null;
+let lastError = null;
+let doctorBusy = false;
+let visibilityHeld = false;
+let apiState = { channelId: '', token: '' };
+let apiChannel = null;
+let runViaApi = false;
+let detectedToken = null;
+let runStartedAt = 0;
+let lastReceipt = null;
+let updateUrl = '';
+let runwayKey = '';
+let mountMode = 'light';
+let uiTimer = 0;
+let cleanupBound = false;
+let starting = false;
+let parseCache = { text: null, board: null, messages: [] };
+let queueCache = { key: '', count: 0 };
+function sleep(ms) {
+return new Promise((resolve) => setTimeout(resolve, ms));
+}
+// The run clock lives in a worker. A hidden tab slows document timers, but a
+// worker keeps its own interval and posts a tick. If the worker cannot start,
+// a one second fetch keeps the page alive and the same tick runs.
+let clock = null;
+let clockFallback = null;
+let clockWaiters = new Set();
+let audioCtx = null;
+let audioOsc = null;
+function onClock() {
+if (window.__dsClock) window.__dsClock.ticks += 1;
+const now = Date.now();
+for (const entry of Array.from(clockWaiters)) {
+if (state === 'paused') {
+entry.end += 250;
+nextAt = entry.end;
+continue;
+}
+if (now >= entry.end) {
+clockWaiters.delete(entry);
+nextAt = 0;
+entry.resolve(entry.id === token);
+}
+}
+}
+function startFetchClock() {
+if (clockFallback) return;
+window.__dsClock = { mode: 'fetch', ticks: 0 };
+clockFallback = setInterval(() => {
+onClock();
+try {
+fetch(location.href, { method: 'HEAD', cache: 'no-store' }).catch(() => {});
+} catch (_) {
+/* The tick still runs. */
+}
+}, 1000);
+}
+function startClock() {
+if (clock || clockFallback) return;
+try {
+const source = "let t=0;onmessage=function(e){if(e.data==='start'){clearInterval(t);t=setInterval(function(){postMessage('tick')},250)}else if(e.data==='stop'){clearInterval(t)}}";
+const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+clock = new Worker(url);
+window.__dsClock = { mode: 'worker', ticks: 0 };
+clock.onmessage = onClock;
+clock.onerror = () => {
+try { clock.terminate(); } catch (_) { /* already gone */ }
+clock = null;
+startFetchClock();
+};
+clock.postMessage('start');
+} catch (_) {
+startFetchClock();
+}
+}
+function stopClock() {
+for (const entry of Array.from(clockWaiters)) entry.resolve(false);
+clockWaiters.clear();
+if (clock) {
+try { clock.postMessage('stop'); clock.terminate(); } catch (_) { /* already gone */ }
+clock = null;
+}
+if (clockFallback) {
+clearInterval(clockFallback);
+clockFallback = null;
+}
+}
+function keepAwake() {
+if (audioCtx) {
+if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+return;
+}
+const AudioCtor = window.AudioContext || window.webkitAudioContext;
+if (!AudioCtor) return;
+try {
+audioCtx = new AudioCtor();
+const gain = audioCtx.createGain();
+gain.gain.value = 0;
+audioOsc = audioCtx.createOscillator();
+audioOsc.connect(gain).connect(audioCtx.destination);
+audioOsc.start();
+if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+} catch (_) {
+audioCtx = null;
+audioOsc = null;
+}
+}
+function releaseAudio() {
+if (audioOsc) {
+try { audioOsc.stop(); } catch (_) { /* already stopped */ }
+audioOsc = null;
+}
+if (audioCtx) {
+try { audioCtx.close(); } catch (_) { /* already closed */ }
+audioCtx = null;
+}
+}
+function loadJson(key, fallback) {
+try {
+const value = JSON.parse(localStorage.getItem(key) || 'null');
+return value == null ? fallback : value;
+} catch (_) {
+return fallback;
+}
+}
+function saveJson(key, value) {
+try {
+localStorage.setItem(key, JSON.stringify(value));
+} catch (_) {
+/* The panel still works without storage. */
+}
+}
+function userscriptHost() {
+try {
+if (typeof GM_info !== 'undefined' && GM_info) {
+return [GM_info.scriptHandler, GM_info.version].filter(Boolean).join(' ') || 'Userscript host';
+}
+} catch (_) {
+/* GM_info is optional. */
+}
+return 'Tampermonkey or compatible host';
+}
+function storageProbe() {
+const key = 'ds.doctor.v1';
+try {
+const value = 'ok-' + Date.now();
+localStorage.setItem(key, value);
+const read = localStorage.getItem(key);
+localStorage.removeItem(key);
+if (read !== value) return { ok: false, error: 'The saved value did not come back.' };
+return { ok: true };
+} catch (error) {
+return { ok: false, error: error && error.message ? error.message : 'Browser storage is blocked.' };
+}
+}
+function presetSummary() {
+if (!PRESETS || !Array.isArray(PRESETS.PRESETS)) return null;
+const items = PRESETS.PRESETS;
+return {
+count: items.length,
+maxWidth: items.reduce((max, item) => Math.max(max, Number(item.width) || 0), 0),
+};
+}
+function doctorInput() {
+const pace = C.paceStats(sendTimes, Date.now());
+pace.planPeak = C.planPeak(config, countQueue()).peak;
+return {
+version: VERSION,
+storage: storageProbe(),
+presets: presetSummary(),
+mount: mountMode,
+queue: C.queueBoard(field('messages').value),
+update: { url: UPDATE_URL },
+pace,
+userscript: userscriptHost(),
+browser: { ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' },
+channel: { label: channelLabel, direct: channelDirect, key: channelKey },
+api: {
+channelId: apiState.channelId,
+hasToken: Boolean(apiState.token),
+name: apiChannel && apiChannel.name,
+direct: Boolean(apiChannel && apiChannel.direct),
+},
+config,
+receipt: lastReceipt,
+budget: C.runBudget(config, countQueue()),
+nextUp: C.nextUp({ messages: parsed().messages, sent, repeat: config.repeat, limit: config.maxSends }),
+repeats: C.duplicateLines(parsed().messages),
+latest,
+lastError,
+};
+}
+function renderDoctor(report) {
+refs.doctorSummary.textContent = report.summary + ' · checked ' + new Date(report.checkedAt).toTimeString().slice(0, 5);
+refs.doctorNext.textContent = report.nextStep || '';
+refs.doctorList.textContent = '';
+const frag = document.createDocumentFragment();
+for (const row of report.rows) {
+const li = document.createElement('li');
+li.className = 'doc-row';
+const flag = document.createElement('span');
+flag.className = 'doc-flag ' + row.state;
+flag.textContent = row.state === 'ok' ? 'OK' : row.state === 'warn' ? 'WARN' : row.state === 'bad' ? 'BAD' : 'INFO';
+const body = document.createElement('div');
+const label = document.createElement('b');
+label.textContent = row.label;
+const detail = document.createElement('small');
+detail.textContent = row.detail;
+body.append(label, detail);
+const value = document.createElement('span');
+value.className = 'doc-value';
+value.textContent = row.value;
+li.append(flag, body, value);
+frag.appendChild(li);
+}
+refs.doctorList.appendChild(frag);
+}
+async function runDoctor(force) {
+if (!DOCTOR || doctorBusy) return;
+doctorBusy = true;
+refs.doctorButton.disabled = true;
+refs.doctorButton.textContent = 'Checking...';
+if (refs.doctorList) refs.doctorList.setAttribute('aria-busy', 'true');
+try {
+const cached = loadJson(STORE_LATEST, null);
+if (cached && cached.tag) latest = cached;
+renderDoctor(DOCTOR.buildReport(doctorInput()));
+const stale = !latest || !latest.at || Date.now() - latest.at > LATEST_TTL;
+if (force || stale) {
+try {
+latest = await DOCTOR.fetchLatest();
+saveJson(STORE_LATEST, latest);
+} catch (error) {
+latest = { tag: '', error: error.message, checkedAt: new Date().toISOString() };
+}
+}
+renderDoctor(DOCTOR.buildReport(doctorInput()));
+} finally {
+refs.doctorButton.disabled = false;
+refs.doctorButton.textContent = 'Run check';
+if (refs.doctorList) refs.doctorList.removeAttribute('aria-busy');
+doctorBusy = false;
+}
+}
+function safeText(text) {
+return TOKEN ? TOKEN.redact(text, apiState.token) : String(text == null ? '' : text);
+}
+function rememberError(message) {
+lastError = {
+message: safeText(message || 'Unknown error'),
+cause: DOCTOR ? DOCTOR.explainError(message) : '',
+at: new Date().toISOString(),
+};
+saveJson(STORE_ERROR, lastError);
+}
+function paintCadence() {
+const stats = C.cadenceStats(sendTimes, 12);
+refs.cadenceAvg.textContent = stats.label;
+refs.cadencePeak.textContent = stats.bars.length ? 'peak ' + (stats.peak / 1000).toFixed(1) + 's' : 'peak —';
+refs.cadenceData.textContent = stats.detail;
+refs.cadenceBars.textContent = '';
+const slots = Math.max(12, stats.bars.length);
+const start = Math.max(0, stats.bars.length - 12);
+for (let i = 0; i < slots; i += 1) {
+const bar = document.createElement('i');
+const data = stats.bars[start + i];
+if (data) {
+bar.style.height = data.height + 'px';
+bar.title = data.label;
+} else bar.className = 'empty';
+refs.cadenceBars.appendChild(bar);
+}
+refs.cadenceBars.setAttribute('aria-label', stats.bars.length
+? 'Send cadence: ' + stats.bars.length + ' gaps, average ' + (stats.average / 1000).toFixed(1) + ' seconds. ' + stats.detail
+: 'No send cadence yet. First sends fill this chart.');
+}
+function paintRunway(count) {
+if (!refs.runwayTrack) return;
+const total = Number.isFinite(Number(count)) ? Math.max(0, Number(count)) : countQueue();
+const plan = C.runwayPlan(config, total);
+// A Rage run paints after every send. The plan is the same each time, so
+// one key skips hundreds of needless DOM writes.
+const key = plan.sends + '|' + plan.totalSeconds + '|' + plan.breaks + '|' + plan.detail;
+if (key === runwayKey) return;
+runwayKey = key;
+refs.runwayLabel.textContent = plan.label;
+refs.runwayDetail.textContent = plan.detail;
+refs.runwayEnd.textContent = plan.sends ? '~' + C.formatDuration(plan.totalSeconds) : '—';
+refs.runwayTrack.textContent = '';
+refs.runwayTrack.classList.toggle('empty', !plan.sends);
+const span = Math.max(1, plan.totalSeconds);
+for (const tick of plan.ticks) {
+const mark = document.createElement('i');
+mark.className = 'runway-tick' + (tick.breakBefore ? ' break' : '');
+const left = plan.sends === 1 ? 50 : 3 + (tick.at / span) * 94;
+mark.style.left = left + '%';
+mark.title = 'Send ' + (tick.index + 1) + ' at ' + C.formatDuration(tick.at)
++ (tick.breakBefore ? ', after a planned break' : '');
+refs.runwayTrack.appendChild(mark);
+}
+refs.runwayTrack.setAttribute('aria-label', plan.sends
+? 'Planned runway: ' + plan.label + '. ' + plan.detail
+: 'No sends planned. Queue a message to preview the run.');
+}
+function paintBudget() {
+if (!refs.budget) return;
+const plan = C.runBudget(config, countQueue());
+refs.budget.dataset.state = plan.state;
+refs.budgetQueue.textContent = String(plan.count);
+refs.budgetLimit.textContent = plan.limitLabel;
+refs.budgetPeak.textContent = String(plan.peak);
+refs.budgetLabel.textContent = plan.label;
+refs.budgetDetail.textContent = plan.detail;
+refs.budget.setAttribute('aria-label', 'Queue budget: ' + plan.detail + '. ' + plan.label + '.');
+}
+function paintNextUp() {
+if (!refs.nextUp) return;
+const plan = C.nextUp({
+messages: parsed().messages,
+sent,
+repeat: config.repeat,
+limit: config.maxSends,
+});
+refs.nextUp.dataset.state = plan.hasNext ? 'ready' : 'empty';
+refs.nextUpPass.textContent = plan.hasNext
+? 'line ' + plan.index + '/' + plan.count + ' · pass ' + plan.passLabel
+: plan.label;
+refs.nextUpText.textContent = plan.hasNext ? plan.text.replace(/\s+/g, ' ') : plan.detail;
+refs.nextUpText.title = plan.hasNext ? plan.text : plan.detail;
+refs.nextUpMeta.textContent = plan.hasNext
+? plan.chars + ' chars at the next send.'
+: 'The preview never includes the token.';
+refs.nextUp.setAttribute('aria-label', 'Next up: ' + (plan.hasNext ? plan.label + '. ' + plan.text : plan.label + '. ' + plan.detail));
+}
+function paintPace() {
+if (!refs.paceBars) return;
+const stats = C.paceStats(sendTimes, Date.now());
+const plan = C.planPeak(config, countQueue());
+refs.paceLabel.textContent = stats.label;
+refs.pacePlan.textContent = plan.sends ? 'plan peak ' + plan.peak + '/min' : 'plan peak —';
+refs.paceData.textContent = stats.detail
++ (plan.sends ? ' The plan peaks at ' + plan.peak + ' sends in one minute.' : '');
+refs.paceBars.textContent = '';
+refs.paceBars.classList.toggle('hot', stats.level === 'high');
+for (const bucket of stats.buckets) {
+const bar = document.createElement('i');
+if (bucket.count) {
+bar.style.height = Math.min(28, 5 + bucket.count * 4) + 'px';
+bar.title = bucket.count + (bucket.count === 1 ? ' send' : ' sends') + ' in 5s';
+} else bar.className = 'empty';
+refs.paceBars.appendChild(bar);
+}
+refs.paceBars.setAttribute('aria-label', 'Pace: ' + stats.label + '. ' + stats.detail
++ (plan.sends ? ' Plan peak ' + plan.peak + ' per minute.' : ''));
+}
+function recordSend() {
+const now = Date.now();
+sendTimes = C.trimSendTimes([...sendTimes, now], now, 120000);
+saveJson(STORE_CADENCE, sendTimes);
+paintCadence();
+paintPace();
+paintRate();
+}
+function loadConfig() {
+const preview = options && options.preview;
+let saved = null;
+try {
+saved = JSON.parse(localStorage.getItem(STORE_CONFIG) || 'null');
+} catch (_) {
+saved = null;
+}
+const cfg = C.normalizeConfig(saved || {});
+cfg.dryRun = true;
+if (!saved && preview) {
+cfg.messages = [
+'gm chat, the panel is awake',
+'three lines in, one queue ready',
+'dry run keeps this safe',
+];
+}
+return cfg;
+}
+function saveConfig() {
+try {
+localStorage.setItem(STORE_CONFIG, JSON.stringify(config));
+} catch (_) {
+/* The panel still works without storage. */
+}
+}
+function readApiFields() {
+apiState = {
+channelId: String(field('apiChannel').value || '').trim(),
+token: String(field('apiToken').value || '').trim(),
+};
+}
+function loadApi() {
+const saved = loadJson(STORE_API, null);
+detectedToken = TOKEN ? TOKEN.read(window) : null;
+apiState = {
+channelId: saved && saved.channelId ? String(saved.channelId) : '',
+token: saved && saved.token
+? String(saved.token)
+: detectedToken
+? detectedToken.token
+: '',
+};
+}
+function saveApi() {
+saveJson(STORE_API, { channelId: apiState.channelId, token: apiState.token });
+}
+function tokenTime(entry) {
+if (!entry || !entry.at) return 'now';
+const date = new Date(entry.at);
+return Number.isNaN(date.getTime()) ? 'now' : date.toTimeString().slice(0, 5);
+}
+function paintToken() {
+if (!refs.tokenState) return;
+const hasToken = Boolean(apiState.token);
+if (!hasToken) {
+refs.tokenState.textContent = 'No token detected. Paste one by hand or press Detect again.';
+refs.tokenState.className = 'token-state';
+return;
+}
+if (detectedToken && detectedToken.token === apiState.token) {
+refs.tokenState.textContent = 'Token detected at ' + tokenTime(detectedToken) + ' · saved in this browser';
+refs.tokenState.className = 'token-state ok';
+return;
+}
+refs.tokenState.textContent = TOKEN && TOKEN.isToken(apiState.token)
+? 'Manual token saved. Press Detect again to try the browser copy.'
+: 'The token must have three parts separated by dots.';
+refs.tokenState.className = 'token-state' + (TOKEN && TOKEN.isToken(apiState.token) ? '' : ' bad');
+}
+function syncDetected(force) {
+if (!TOKEN || !field('apiToken')) return;
+const found = TOKEN.read(window);
+if (!found) {
+paintToken();
+return;
+}
+detectedToken = found;
+if (force || !apiState.token) {
+apiState.token = found.token;
+field('apiToken').value = found.token;
+saveApi();
+}
+paintApi();
+}
+function detectToken() {
+if (!TOKEN) return;
+const found = TOKEN.detect(document, window, { keepFirst: false });
+if (!found) {
+detectedToken = TOKEN.read(window);
+paintToken();
+setNotice('No token found. Paste one by hand.');
+return;
+}
+detectedToken = found;
+apiState.token = found.token;
+field('apiToken').value = found.token;
+saveApi();
+paintApi();
+setNotice('Token detected at ' + tokenTime(found) + '.');
+logEntry('info', 'Token detected. The value stays hidden.');
+}
+function fillApi() {
+field('apiChannel').value = apiState.channelId;
+field('apiToken').value = apiState.token;
+syncDetected(false);
+paintTokenAndApi();
+}
+function apiTarget() {
+return API.target({ channelId: apiState.channelId, name: apiChannel && apiChannel.name });
+}
+function paintApi() {
+const node = refs.apiName;
+if (!node) return;
+const hasId = Boolean(API.channelId(apiState.channelId));
+const hasToken = Boolean(API.token(apiState.token));
+if (apiChannel && apiChannel.direct) {
+node.textContent = 'Direct messages are blocked.';
+node.className = 'api-name bad';
+return;
+}
+if (apiChannel && apiChannel.name) {
+node.textContent = '#' + apiChannel.name + ' · channel ready';
+node.className = 'api-name ok';
+return;
+}
+node.className = 'api-name';
+node.textContent = !hasId || !hasToken
+? 'Add a channel ID and a token.'
+: 'Not checked. Press Check channel to read its name.';
+}
+async function checkChannel() {
+readApiFields();
+saveApi();
+const gate = API.startCheck({ channelId: apiState.channelId, token: apiState.token });
+if (!gate.ok) {
+apiChannel = null;
+refs.apiName.textContent = gate.message;
+refs.apiName.className = 'api-name bad';
+setNotice(gate.message, 'bad');
+return;
+}
+const button = refs.checkChannel;
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Checking...';
+}
+if (refs.apiBox) refs.apiBox.setAttribute('aria-busy', 'true');
+refs.apiName.textContent = 'Checking...';
+refs.apiName.className = 'api-name';
+try {
+const info = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token });
+if (!info.ok) {
+apiChannel = null;
+refs.apiName.textContent = info.error;
+refs.apiName.className = 'api-name bad';
+setNotice(info.error, 'bad');
+return;
+}
+apiChannel = info;
+paintApi();
+setNotice(info.direct
+? 'Direct messages are blocked.'
+: 'Channel checked: ' + (info.name ? '#' + info.name : info.id) + '.');
+paint();
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'Check channel';
+}
+if (refs.apiBox) refs.apiBox.removeAttribute('aria-busy');
+}
+}
+function toggleToken() {
+const input = field('apiToken');
+const show = input.type === 'password';
+input.type = show ? 'text' : 'password';
+const button = shell.querySelector('[data-act="showToken"]');
+button.textContent = show ? 'Hide' : 'Show';
+button.setAttribute('aria-pressed', String(show));
+input.focus();
+}
+function clearApi() {
+if (state === 'running' || state === 'waiting' || state === 'paused') {
+stop('Saved token cleared. Run stopped.');
+}
+try {
+localStorage.removeItem(STORE_API);
+} catch (_) {
+/* Storage is optional. */
+}
+if (TOKEN) TOKEN.clear(window);
+detectedToken = null;
+apiState = { channelId: '', token: '' };
+apiChannel = null;
+field('apiChannel').value = '';
+field('apiToken').value = '';
+field('apiToken').type = 'password';
+const button = shell.querySelector('[data-act="showToken"]');
+button.textContent = 'Show';
+button.setAttribute('aria-pressed', 'false');
+paintTokenAndApi();
+setNotice('Saved token and channel cleared.');
+logEntry('info', 'Saved token and channel cleared.');
+}
+function loadPos() {
+try {
+return JSON.parse(localStorage.getItem(STORE_POS) || 'null');
+} catch (_) {
+return null;
+}
+}
+function savePos() {
+if (!host) return;
+try {
+localStorage.setItem(STORE_POS, JSON.stringify({
+left: parseInt(host.style.left, 10),
+top: parseInt(host.style.top, 10),
+}));
+} catch (_) {
+/* Position is optional. */
+}
+}
+function icon(name) {
+if (name === 'plane') {
+return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 21 4l-7.5 18-2.4-7.1L3 11.5Z"/><path d="m11.1 14.9 4.2-4.2"/></svg>';
+}
+if (name === 'play') {
+return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5Z"/></svg>';
+}
+if (name === 'pause') {
+return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM14 5h4v14h-4z"/></svg>';
+}
+if (name === 'stop') {
+return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6h12v12H6z"/></svg>';
+}
+return '';
+}
+// A light DOM mount keeps the same panel, but every selector needs the
+// host prefix. Shadow DOM style isolation is not available in that mode.
+function scopeCss(css) {
+const scope = '#discord-spammer-host';
+const prefix = (selector) => selector.split(',').map((part) => {
+const value = part.trim();
+if (!value) return value;
+if (value === ':host') return scope;
+if (value.startsWith(':host')) return scope + value.slice(5);
+if (value.startsWith(scope)) return value;
+return scope + ' ' + value;
+}).join(', ');
+let out = '';
+let at = 0;
+while (at < css.length) {
+const open = css.indexOf('{', at);
+if (open < 0) {
+out += css.slice(at);
+break;
+}
+const prelude = css.slice(at, open).trim();
+let depth = 1;
+let end = open + 1;
+while (end < css.length && depth) {
+if (css[end] === '{') depth += 1;
+else if (css[end] === '}') depth -= 1;
+end += 1;
+}
+const body = css.slice(open + 1, end - 1);
+if (/^@(media|supports|layer)/.test(prelude)) out += prelude + '{' + scopeCss(body) + '}';
+else if (/^@/.test(prelude)) out += prelude + '{' + body + '}';
+else out += prefix(prelude) + '{' + body + '}';
+at = end;
+}
+return out;
+}
+function markup() {
+return DS_UI_SHELL.render(VERSION);
+}
+function $(selector) {
+return shell.querySelector(selector);
+}
+function field(id) {
+return shell.querySelector('#' + id);
+}
+function setNotice(text, kind) {
+const node = refs.notice;
+if (!text) {
+node.hidden = true;
+node.textContent = '';
+return;
+}
+node.hidden = false;
+node.textContent = safeText(text);
+node.className = 'notice' + (kind === 'bad' ? ' bad' : '');
+}
+function logEntry(kind, text) {
+log.unshift({ kind, text: safeText(text), at: new Date() });
+if (log.length > 80) log.pop();
+paintLog();
+}
+function paintLog() {
+const node = refs.log;
+node.textContent = '';
+if (!log.length) {
+const empty = document.createElement('li');
+empty.className = 'empty';
+empty.textContent = 'Nothing yet. The first run writes here.';
+node.appendChild(empty);
+return;
+}
+const frag = document.createDocumentFragment();
+for (const item of log) {
+const li = document.createElement('li');
+const time = document.createElement('time');
+time.dateTime = item.at.toISOString();
+time.textContent = item.at.toTimeString().slice(0, 5);
+const kind = document.createElement('b');
+kind.className = item.kind;
+kind.textContent = item.kind === 'ok' ? 'sent' : item.kind;
+const body = document.createElement('p');
+body.textContent = item.text;
+li.append(time, kind, body);
+frag.appendChild(li);
+}
+node.appendChild(frag);
+}
+function theme(name) {
+if (!C.THEMES.includes(name)) return;
+config.theme = name;
+shell.dataset.theme = name;
+for (const button of shell.querySelectorAll('[data-theme]')) {
+if (button.classList.contains('swatch')) {
+button.setAttribute('aria-pressed', String(button.dataset.theme === name));
+}
+}
+saveConfig();
+}
+function cycleTheme() {
+const at = C.THEMES.indexOf(config.theme);
+theme(C.THEMES[(at + 1) % C.THEMES.length]);
+}
+function mode(value) {
+if (!C.MODES.includes(value)) return;
+config.mode = value;
+for (const button of shell.querySelectorAll('[data-mode]')) {
+button.setAttribute('aria-pressed', String(button.dataset.mode === value));
+}
+summary();
+}
+// One parse per textarea value serves the form, the board, the readiness
+// rail and the queue count. Invalid input yields no messages, which is what
+// readForm and countQueue did when parseMessages threw.
+function parsed() {
+const text = field('messages').value;
+if (parseCache.text === text) return parseCache;
+const board = C.queueBoard(text);
+const messages = board.error ? [] : board.items.map((item) => item.text);
+parseCache = { text, board, messages };
+return parseCache;
+}
+function readForm() {
+const numbers = {
+repeat: field('repeat').value,
+maxSends: field('maxSends').value,
+legitDelay: field('legitDelay').value,
+typeMin: field('typeMin').value,
+typeMax: field('typeMax').value,
+breakEvery: field('breakEvery').value,
+breakFor: field('breakFor').value,
+startDelay: field('startDelay').value,
+};
+const messages = parsed().messages;
+const next = C.normalizeConfig({
+...config,
+...numbers,
+messages: messages.length ? messages : config.messages,
+mode: config.mode,
+paceMode: config.paceMode,
+typing: field('typing').checked,
+dryRun: field('dryRun').checked,
+holdHidden: false,
+sound: field('sound').checked,
+});
+next.messages = messages;
+return next;
+}
+function commitForm() {
+const next = readForm();
+if (!next.messages.length) {
+next.messages = config.messages;
+}
+config = next;
+saveConfig();
+summary();
+paint();
+}
+function summary() {
+const text = field('messages').value;
+field('chars').textContent = text.length + ' chars';
+const count = countQueue();
+field('queueCount').textContent = config.repeat === 0 ? 'until Stop' : count + ' in queue';
+field('total').textContent = String(count);
+field('left').textContent = String(Math.max(0, count - sent));
+field('gap').textContent = config.paceMode === 'rage' ? 'none' : config.legitDelay + 's';
+refs.mini.textContent = sent + '/' + count;
+paintRunway(count);
+paintPace();
+paintRate();
+paintMode();
+paintBoard();
+paintReadiness();
+}
+function paintBoard() {
+if (!refs.queueBoard) return;
+const board = parsed().board;
+refs.queueMeta.textContent = board.label + (board.warnings ? ' · ' + board.warnings + ' long' : '');
+refs.queueBoard.textContent = '';
+for (const item of board.items) {
+const li = document.createElement('li');
+li.className = 'queue-row' + (item.long ? ' long' : '');
+li.setAttribute('aria-label', 'Line ' + item.index + ': ' + item.length + ' characters');
+const num = document.createElement('span');
+num.className = 'queue-num';
+num.textContent = String(item.index).padStart(2, '0');
+const text = document.createElement('span');
+text.className = 'queue-text';
+text.textContent = item.text.replace(/\n/g, ' / ');
+text.title = item.text.length > 120 ? item.text.slice(0, 117) + '...' : item.text;
+const len = document.createElement('span');
+len.className = 'queue-len';
+len.textContent = String(item.length);
+li.append(num, text, len);
+refs.queueBoard.appendChild(li);
+}
+const repeats = C.duplicateLines(board.items.map((item) => item.text));
+refs.queueRepeats.hidden = !repeats.count;
+refs.queueRepeats.textContent = repeats.count ? repeats.label + ' · ' + repeats.detail : '';
+refs.queueEmpty.hidden = board.items.length > 0;
+refs.queueError.hidden = !board.error;
+refs.queueError.textContent = board.error;
+field('messages').setAttribute('aria-invalid', String(Boolean(board.error)));
+}
+function paintReadiness() {
+if (!refs.readyToken) return;
+const tokenOk = Boolean(apiState.token && TOKEN && TOKEN.isToken(apiState.token));
+const channelOk = Boolean(apiState.channelId && API && API.channelId(apiState.channelId));
+const board = parsed().board;
+const set = (node, ok, value, title) => {
+const step = node.parentElement;
+step.classList.toggle('ok', ok);
+step.classList.toggle('bad', !ok);
+step.title = title;
+node.textContent = value;
+};
+set(refs.readyToken, tokenOk, tokenOk ? 'ready' : 'missing',
+tokenOk ? 'A valid token is saved.' : 'Add a token in Compose.');
+set(refs.readyChannel, channelOk, channelOk ? 'ready' : 'missing',
+channelOk ? 'The channel ID has digits.' : 'Add a channel ID in Compose.');
+set(refs.readyQueue, board.count > 0, board.count ? board.count + (board.count === 1 ? ' line' : ' lines') : 'empty',
+board.count ? board.label : 'Add one message per line.');
+field('apiChannel').setAttribute('aria-invalid', String(Boolean(apiState.channelId) && !channelOk));
+field('apiToken').setAttribute('aria-invalid', String(Boolean(apiState.token) && !tokenOk));
+}
+function paintTokenAndApi() {
+paintToken();
+paintApi();
+paintReadiness();
+}
+function paintButtons() {
+const running = state === 'running' || state === 'waiting';
+const paused = state === 'paused';
+const stopped = state === 'idle' || state === 'done' || state === 'error';
+refs.start.disabled = running || paused;
+refs.pause.disabled = !running && !paused;
+refs.stop.disabled = !running && !paused;
+if (refs.randomPresets) refs.randomPresets.disabled = running || paused;
+refs.pause.textContent = paused ? 'Resume' : 'Pause';
+refs.start.textContent = stopped && sent ? 'Again' : 'Start';
+}
+const LABELS = {
+idle: 'STANDBY',
+waiting: 'STARTING',
+running: 'RUNNING',
+paused: 'PAUSED',
+done: 'DONE',
+stopped: 'STOPPED',
+error: 'ERROR',
+};
+function paint() {
+shell.dataset.minimized = String(config.minimized);
+refs.dot.className = 'dot' + (state === 'running' || state === 'waiting' ? ' running' : state === 'paused' ? ' paused' : state === 'done' ? ' done' : state === 'error' ? ' error' : '');
+refs.state.textContent = LABELS[state] || state.toUpperCase();
+refs.dry.textContent = config.dryRun ? 'DRY RUN' : 'LIVE';
+refs.dry.className = 'tag' + (config.dryRun ? '' : ' live');
+if (refs.statusMode) refs.statusMode.textContent = config.dryRun ? 'SAFE MODE' : 'LIVE SEND';
+const total = queue.length || countQueue();
+const percent = total ? Math.min(100, Math.round((sent / total) * 100)) : 0;
+refs.sent.textContent = String(sent);
+refs.total.textContent = String(total);
+refs.left.textContent = String(Math.max(0, total - sent));
+paintRate();
+refs.progress.style.width = percent + '%';
+refs.progressTrack.setAttribute('aria-valuenow', String(percent));
+refs.channel.textContent = apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel;
+refs.channel.title = channelLabel;
+refs.mini.textContent = sent + '/' + (queue.length || countQueue());
+refs.eta.textContent = etaText();
+refs.next.textContent = nextText();
+paintRunway(total);
+paintMode();
+paintReadiness();
+paintBudget();
+paintNextUp();
+const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
+if (announce !== lastAnnounce) {
+lastAnnounce = announce;
+refs.announce.textContent = announce;
+}
+paintButtons();
+}
+function countQueue() {
+const key = [
+field('messages').value,
+config.mode,
+config.repeat,
+config.maxSends,
+config.paceMode,
+].join('\u0000');
+if (key === queueCache.key) return queueCache.count;
+const messages = parsed().messages;
+let count = 0;
+// buildQueue falls back to the default messages on bad input; an empty
+// parse must stay at zero here.
+if (messages.length) {
+try {
+count = C.buildQueue({ ...config, messages }).length;
+} catch (_) {
+count = 0;
+}
+}
+queueCache = { key, count };
+return count;
+}
+function etaText() {
+if (state === 'done') return 'run complete';
+if (state === 'stopped') return 'stopped';
+if (state === 'paused') return 'paused';
+if (config.repeat === 0 && (state === 'running' || state === 'waiting')) return 'until Stop';
+if (state === 'running' || state === 'waiting') {
+const left = Math.max(0, queue.length - sent);
+return left ? '~' + C.formatDuration(C.estimateSeconds(config, left)) + ' left' : 'finishing';
+}
+return C.estimateSeconds(config, countQueue()) ? '~' + C.formatDuration(C.estimateSeconds(config, countQueue())) + ' planned' : 'ready when you are';
+}
+function nextText() {
+if (state === 'paused') return 'paused';
+if (state === 'waiting' && nextAt) return Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)) + 's';
+if (state === 'running' && nextAt) return Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)) + 's';
+return '—';
+}
+function tick() {
+const clock = field('clock');
+const now = new Date().toTimeString().slice(0, 5);
+if (clock && clock.textContent !== now) clock.textContent = now;
+// A minimized idle panel only needs the clock. Skip the rest of the DOM
+// writes until there is a run to watch.
+if (config && config.minimized && state === 'idle') return;
+const next = nextText();
+if (refs.next.textContent !== next) refs.next.textContent = next;
+if (state === 'running') refs.eta.textContent = etaText();
+if (state === 'running' || state === 'waiting') {
+paintRate();
+paintPace();
+}
+if (!apiState.token && TOKEN && TOKEN.read(window)) syncDetected(false);
+}
+function rateWindow() {
+return C.windowRate(sendTimes, Date.now(), { windowMs: 60000, minSpanMs: 3000 });
+}
+function rateText() {
+const stats = rateWindow();
+if (!stats.count) {
+if (state === 'running' || state === 'waiting') return '0/min';
+return sent ? 'last run' : '—';
+}
+return stats.rate + '/min';
+}
+function paintRate() {
+if (!refs.rate) return;
+const stats = rateWindow();
+const label = rateText();
+refs.rate.textContent = label;
+const detail = stats.count
+? stats.count + (stats.count === 1 ? ' send' : ' sends') + ' in the last ' + Math.round(stats.spanMs / 1000) + 's. The rate uses a 60s sliding window.'
+: 'No sends in the last 60 seconds.';
+refs.rate.title = detail;
+refs.rate.setAttribute('aria-label', label + '. ' + detail);
+}
+function paintMode() {
+if (!config) return;
+for (const button of shell.querySelectorAll('[data-pace]')) {
+button.setAttribute('aria-pressed', String(button.dataset.pace === config.paceMode));
+}
+if (refs.modeHint) {
+refs.modeHint.textContent = config.paceMode === 'rage'
+? 'no delay · 429 aware'
+: config.legitDelay + 's delay';
+}
+if (refs.maxHint) refs.maxHint.textContent = config.paceMode === 'rage' ? 'rage cap 500' : 'legit cap 200';
+if (refs.maxSends) refs.maxSends.max = String(config.paceMode === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap);
+}
+function setRunMode(value) {
+if (!C.PACES.includes(value) || state === 'running' || state === 'waiting' || state === 'paused') return;
+config.paceMode = value;
+const cap = value === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap;
+config.maxSends = Math.min(config.maxSends, cap);
+field('maxSends').value = String(config.maxSends);
+saveConfig();
+summary();
+paint();
+}
+function fillForm() {
+field('messages').value = config.messages.join('\n');
+field('repeat').value = String(config.repeat);
+field('maxSends').value = String(config.maxSends);
+field('legitDelay').value = String(config.legitDelay);
+field('typeMin').value = String(config.typeMin);
+field('typeMax').value = String(config.typeMax);
+field('breakEvery').value = String(config.breakEvery);
+field('breakFor').value = String(config.breakFor);
+field('startDelay').value = String(config.startDelay);
+field('typing').checked = config.typing;
+field('dryRun').checked = config.dryRun;
+field('sound').checked = config.sound;
+theme(config.theme);
+mode(config.mode);
+paintMode();
+summary();
+}
+function setState(next) {
+state = next;
+paint();
+}
+function paintReceipt(receipt) {
+if (!refs.receipt) return;
+refs.receipt.hidden = false;
+refs.receipt.dataset.state = receipt.failed || receipt.outcome === 'error' ? 'warn' : 'ok';
+refs.receiptHead.textContent = receipt.label;
+refs.receiptSummary.textContent = receipt.summary;
+refs.receiptSent.textContent = String(receipt.sent);
+refs.receiptFailed.textContent = String(receipt.failed);
+refs.receiptRate.textContent = receipt.rate ? receipt.rate + '/min' : '—';
+refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
+refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
++ ' · the receipt never includes the token.';
+}
+function showReceipt(outcome, reason) {
+if (!C || typeof C.runReceipt !== 'function') return;
+lastReceipt = C.runReceipt({
+sent,
+failed,
+startedAt: runStartedAt,
+endedAt: Date.now(),
+outcome,
+reason,
+dryRun: config.dryRun,
+paceMode: config.paceMode,
+channel: apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel,
+version: VERSION,
+});
+paintReceipt(lastReceipt);
+}
+function hideReceipt() {
+lastReceipt = null;
+if (refs.receipt) {
+refs.receipt.hidden = true;
+refs.receipt.removeAttribute('data-state');
+}
+}
+async function copyReceipt() {
+if (!lastReceipt) return;
+const text = lastReceipt.text;
+try {
+await navigator.clipboard.writeText(text);
+setNotice('Run receipt copied.');
+} catch (_) {
+try {
+const area = document.createElement('textarea');
+area.value = text;
+area.className = 'sr-only';
+shell.appendChild(area);
+area.select();
+document.execCommand('copy');
+area.remove();
+setNotice('Run receipt copied.');
+} catch (_) {
+setNotice('Copy failed. The receipt stays in the panel.', 'bad');
+}
+}
+}
+function dismissReceipt() {
+hideReceipt();
+setNotice('Run receipt dismissed.');
+}
+function stop(reason) {
+if (state === 'idle' || state === 'done' || state === 'stopped') return;
+token += 1;
+nextAt = 0;
+stopClock();
+releaseAudio();
+runViaApi = false;
+setState(reason ? 'stopped' : 'done');
+if (reason) logEntry('warn', reason);
+else logEntry('ok', 'Run complete. ' + sent + ' sent, ' + failed + ' failed.');
+showReceipt(reason ? 'stopped' : 'done', reason || 'Run complete.');
+beep();
+}
+// The live channel check is async. The flag stops a second click from
+// starting a second loop while the first one still waits on the API.
+async function start() {
+if (starting || state === 'running' || state === 'paused' || state === 'waiting') return;
+if (!options) return;
+starting = true;
+try {
+await startRun();
+} finally {
+starting = false;
+}
+}
+async function startRun() {
+const candidate = readForm();
+if (!candidate.messages.length) {
+setNotice('Add at least one message.', 'bad');
+return;
+}
+config = candidate;
+saveConfig();
+summary();
+setNotice('');
+readApiFields();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+const gate = API.startCheck({
+channelId: apiState.channelId,
+token: apiState.token,
+channel: apiChannel,
+});
+if (!gate.ok) {
+setNotice(gate.message, 'bad');
+refs.apiName.textContent = gate.message;
+refs.apiName.className = 'api-name bad';
+return;
+}
+saveApi();
+if (!config.dryRun) {
+const info = await API.verifyChannel({
+channelId: apiState.channelId,
+token: apiState.token,
+channel: apiChannel,
+});
+if (!info.ok) {
+setNotice(info.error, 'bad');
+refs.apiName.textContent = info.error;
+refs.apiName.className = 'api-name bad';
+return;
+}
+apiChannel = info;
+paintApi();
+if (info.direct) {
+setNotice('Direct messages are blocked.', 'bad');
+refs.apiName.textContent = 'Direct messages are blocked.';
+refs.apiName.className = 'api-name bad';
+return;
+}
+}
+runViaApi = true;
+runKey = 'api:' + API.channelId(apiState.channelId);
+try {
+queue = C.buildQueue(config);
+} catch (error) {
+setNotice(error.message, 'bad');
+return;
+}
+if (!queue.length) {
+setNotice('Add at least one message.', 'bad');
+return;
+}
+hideReceipt();
+sent = 0;
+failed = 0;
+index = 0;
+token += 1;
+nextAt = 0;
+runStartedAt = Date.now();
+setState('waiting');
+logEntry('info', 'Run started. ' + apiTarget() + ' · ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
+startClock();
+keepAwake();
+run(token, C.snapshotConfig(config));
+}
+function wait(ms, id) {
+const end = Date.now() + ms;
+nextAt = end;
+return new Promise((resolve) => {
+if (!clock && !clockFallback) startClock();
+clockWaiters.add({ end, id, resolve });
+});
+}
+function appendBatch(cfg) {
+const size = Math.max(1, Math.min(cfg.maxSends, C.LIMITS.rageCap));
+const cycles = Math.max(1, Math.ceil(size / Math.max(1, cfg.messages.length)));
+const batch = C.buildQueue({ ...cfg, repeat: cycles, maxSends: size });
+const offset = queue.length ? queue[queue.length - 1].cycle + 1 : 0;
+for (const item of batch) {
+queue.push({ ...item, cycle: item.cycle + offset, slot: queue.length });
+}
+return batch.length > 0;
+}
+async function run(id, frozen) {
+// The form stays editable during a run. Every send reads this frozen copy,
+// so a mid-run edit cannot turn a dry run into a live one.
+const cfg = frozen || C.snapshotConfig(config);
+try {
+const endless = cfg.repeat === 0;
+if (cfg.startDelay) {
+const ok = await wait(cfg.startDelay * 1000, id);
+if (!ok) return;
+}
+if (id !== token) return;
+setState('running');
+runStartedAt = Date.now();
+while (id === token && (endless || index < queue.length) && (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)) {
+if (index >= queue.length) {
+if (!endless || !appendBatch(cfg)) break;
+paint();
+}
+if (index > 0) {
+const gap = C.nextGap(cfg, index);
+if (gap > 0) {
+const ok = await wait(gap, id);
+if (!ok) return;
+}
+}
+while (state === 'paused' && id === token) await sleep(150);
+if (id !== token || state !== 'running') return;
+const item = queue[index];
+const text = C.renderMessage(item.text, {
+index,
+total: queue.length,
+cycle: item.cycle,
+});
+if (!C.normalizeText(text)) {
+failed += 1;
+logEntry('err', 'Empty message skipped.');
+index += 1;
+paint();
+continue;
+}
+refs.eta.textContent = 'sending...';
+let result;
+let attempt = 0;
+while (true) {
+try {
+result = await options.send(text, cfg, runKey, {
+channelId: apiState.channelId,
+token: apiState.token,
+});
+} catch (error) {
+result = { ok: false, kind: 'other', error: error.message || 'Send failed.' };
+}
+if (!result || result.ok || result.rateLimited) break;
+if (result.kind === '401' || result.kind === '403') break;
+if (attempt >= 2) break;
+attempt += 1;
+const retryMs = 800 * attempt;
+logEntry('warn', apiTarget() + ' · retry ' + attempt + ' in ' + Math.ceil(retryMs / 1000) + 's');
+setNotice('Send failed. Retrying in ' + Math.ceil(retryMs / 1000) + ' second' + (retryMs > 1000 ? 's.' : '.'), 'bad');
+const ready = await wait(retryMs, id);
+if (!ready) return;
+if (id !== token || state !== 'running') return;
+}
+if (id !== token) return;
+if (result && result.ok) {
+index += 1;
+sent += 1;
+recordSend();
+setNotice('');
+logEntry('ok', apiTarget() + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
+} else if (result && result.rateLimited) {
+const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
+logEntry('warn', apiTarget() + ' · 429 · wait ' + seconds + 's');
+setNotice('Discord rate limit. Waiting ' + seconds + ' seconds before the next try.', 'bad');
+paint();
+const ok = await wait(API.retryDelayMs(result), id);
+if (!ok) return;
+continue;
+} else {
+failed += 1;
+const kind = (result && result.kind) || 'other';
+const label = kind === '401'
+? '401 token expired'
+: kind === '403'
+? '403 no permission'
+: 'other';
+const errorText = (result && result.error) || 'Send failed.';
+rememberError(errorText);
+setNotice(errorText, 'bad');
+logEntry('err', apiTarget() + ' · ' + label + ' · ' + errorText);
+if (failed >= 3) {
+stop('Stopped after 3 failed sends.');
+return;
+}
+}
+paint();
+}
+if (id === token) {
+if (endless && sent >= C.LIMITS.infiniteCap) stop('Safety cap reached (' + C.LIMITS.infiniteCap + ' sends).');
+else if (index >= queue.length) stop();
+else if (sent >= cfg.maxSends) stop('Run limit reached.');
+else stop();
+}
+} catch (error) {
+rememberError(error.message || 'Run stopped.');
+logEntry('err', error.message || 'Run stopped.');
+token += 1;
+nextAt = 0;
+stopClock();
+releaseAudio();
+runViaApi = false;
+setState('error');
+setNotice(error.message || 'Run stopped.', 'bad');
+showReceipt('error', error.message || 'Run stopped.');
+beep();
+}
+}
+function pause() {
+if (state === 'running' || state === 'waiting') {
+setState('paused');
+logEntry('info', 'Paused.');
+} else if (state === 'paused') {
+visibilityHeld = false;
+if (!refs.notice.hidden && /Tab hidden|Tab is visible/.test(refs.notice.textContent)) setNotice('');
+setState('running');
+logEntry('info', 'Resumed.');
+}
+}
+function onVisibility() {
+// The worker clock owns the schedule. A hidden tab must not pause the run.
+if (document.hidden) {
+logEntry('info', 'Tab hidden. The worker clock keeps the run.');
+} else if (visibilityHeld && state === 'paused') {
+setNotice('Tab is visible again. Press Resume to continue.');
+}
+}
+function beep() {
+if (!config.sound) return;
+try {
+const AudioCtx = window.AudioContext || window.webkitAudioContext;
+if (!AudioCtx) return;
+// Reuse the keep-awake context when it is alive. A fresh one is closed
+// after the tone: a context per run leaves the browser holding them.
+const own = !audioCtx;
+const ctx = audioCtx || new AudioCtx();
+if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+const osc = ctx.createOscillator();
+const gain = ctx.createGain();
+osc.frequency.value = 660;
+gain.gain.value = 0.04;
+osc.connect(gain).connect(ctx.destination);
+osc.start();
+osc.stop(ctx.currentTime + 0.09);
+if (own) {
+setTimeout(() => {
+try {
+ctx.close();
+} catch (_) {
+/* already closed */
+}
+}, 400);
+}
+} catch (_) {
+/* Sound is optional. */
+}
+}
+function exportConfig() {
+const payload = JSON.stringify({ app: 'discord-spammer', version: VERSION, config }, null, 2);
+const blob = new Blob([payload], { type: 'application/json' });
+const url = URL.createObjectURL(blob);
+const link = document.createElement('a');
+link.href = url;
+link.download = 'discord-spammer-config.json';
+shell.appendChild(link);
+link.click();
+link.remove();
+setTimeout(() => URL.revokeObjectURL(url), 1000);
+logEntry('info', 'Config exported.');
+}
+async function importConfig(file) {
+if (!file) return;
+try {
+const data = JSON.parse(await file.text());
+const raw = data && data.config ? data.config : data;
+if (!raw || !Array.isArray(raw.messages) || !raw.messages.length) throw new Error('The file has no messages.');
+const next = C.normalizeConfig(raw);
+next.dryRun = true;
+config = next;
+saveConfig();
+fillForm();
+logEntry('info', 'Config imported from ' + file.name + '.');
+} catch (error) {
+setNotice('Import failed: ' + error.message, 'bad');
+}
+}
+async function copyLog() {
+const text = log.map((item) => item.at.toTimeString().slice(0, 8) + ' ' + item.kind + ' ' + item.text).join('\n');
+try {
+await navigator.clipboard.writeText(text);
+logEntry('info', 'Log copied.');
+} catch (_) {
+setNotice('Copy failed. Select the log text instead.', 'bad');
+}
+}
+function insertToken(value) {
+const area = field('messages');
+const start = area.selectionStart == null ? area.value.length : area.selectionStart;
+const end = area.selectionEnd == null ? start : area.selectionEnd;
+area.setRangeText(value, start, end, 'end');
+area.focus();
+commitForm();
+}
+function openTab(name, focusTab) {
+let active = null;
+for (const tab of shell.querySelectorAll('[data-tab]')) {
+const selected = tab.dataset.tab === name;
+tab.setAttribute('aria-selected', String(selected));
+tab.tabIndex = selected ? 0 : -1;
+if (selected) active = tab;
+}
+for (const pane of shell.querySelectorAll('[data-pane]')) {
+pane.hidden = pane.dataset.pane !== name;
+}
+if (focusTab && active) active.focus();
+if (name === 'check') runDoctor(false);
+}
+function moveTab(event) {
+const tabs = Array.from(shell.querySelectorAll('[data-tab]'));
+const at = tabs.indexOf(event.currentTarget);
+let next = at;
+if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (at + 1) % tabs.length;
+else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (at - 1 + tabs.length) % tabs.length;
+else if (event.key === 'Home') next = 0;
+else if (event.key === 'End') next = tabs.length - 1;
+else return;
+event.preventDefault();
+openTab(tabs[next].dataset.tab, true);
+}
+function paintPresets() {
+if (!refs.presetGrid || !PRESETS) return;
+const term = refs.presetSearch ? String(refs.presetSearch.value || '').trim() : '';
+const items = typeof PRESETS.search === 'function' ? PRESETS.search(term) : PRESETS.PRESETS;
+refs.presetGrid.textContent = '';
+if (refs.presetCount) {
+refs.presetCount.textContent = term
+? items.length + ' of ' + PRESETS.PRESETS.length
+: PRESETS.PRESETS.length + ' pieces';
+}
+if (refs.presetEmpty) refs.presetEmpty.hidden = items.length > 0;
+const order = ['Dividers', 'Frames', 'Stars', 'Arrows', 'Spacers', 'Text'];
+for (const category of order) {
+const groupItems = items.filter((item) => item.category === category);
+if (!groupItems.length) continue;
+const group = document.createElement('div');
+group.className = 'preset-group';
+const label = document.createElement('span');
+label.textContent = category.toUpperCase();
+const grid = document.createElement('div');
+grid.className = 'preset-grid';
+for (const item of groupItems) {
+const button = document.createElement('button');
+button.className = 'preset';
+button.type = 'button';
+button.dataset.preset = item.id;
+button.setAttribute('aria-label', 'Add ' + category.toLowerCase() + ' piece: ' + item.name);
+const name = document.createElement('b');
+name.textContent = item.name;
+const size = document.createElement('span');
+size.textContent = item.lines > 1 ? item.lines + ' lines' : item.width + ' cols';
+name.appendChild(size);
+const preview = document.createElement(item.block ? 'pre' : 'code');
+preview.textContent = item.text;
+preview.setAttribute('aria-hidden', 'true');
+button.append(name, preview);
+grid.appendChild(button);
+}
+group.append(label, grid);
+refs.presetGrid.appendChild(group);
+}
+}
+function insertPreset(id) {
+const item = PRESETS && PRESETS.byId(id);
+if (!item) return;
+const area = field('messages');
+const value = String(area.value || '');
+const spacer = value && !value.endsWith('\n') ? '\n' : '';
+const start = area.selectionStart == null ? value.length : area.selectionStart;
+const end = area.selectionEnd == null ? start : area.selectionEnd;
+area.setRangeText(spacer + item.payload, start, end, 'end');
+area.focus();
+commitForm();
+setNotice('Added ' + item.name + ' to the message list.');
+}
+function sendRandomPresets() {
+if (!PRESETS || state === 'running' || state === 'waiting' || state === 'paused') return;
+const items = C.shuffled(PRESETS.PRESETS, Math.random);
+config.mode = 'sequence';
+mode('sequence');
+field('messages').value = items.map((item) => item.payload).join('\n');
+field('repeat').value = '1';
+field('maxSends').value = String(items.length);
+commitForm();
+setNotice('All presets are queued in random order.');
+start();
+}
+async function checkUpdate() {
+if (!DOCTOR || !refs.updateBar) return;
+let meta = '';
+let hint = '';
+try {
+if (typeof GM_info !== 'undefined' && GM_info) {
+meta = GM_info.scriptMetaStr || (GM_info.script && GM_info.script.meta) || '';
+hint = (GM_info.script && GM_info.script.updateURL) || '';
+}
+} catch (_) {
+/* The fallback URL below is enough. */
+}
+const result = await DOCTOR.readUpdate(meta, VERSION, {
+updateURL: hint || UPDATE_URL,
+GM: globalThis.GM || null,
+});
+if (!result.ok || !result.newer) return;
+updateUrl = result.downloadURL || result.url;
+refs.updateVersion.textContent = 'v' + result.latest;
+refs.updateLink.href = updateUrl;
+refs.updateBar.hidden = false;
+// A short changelog names what changed. The install still belongs to
+// Tampermonkey: the note only reads the published file.
+if (refs.updateNote) {
+refs.updateNote.textContent = 'Open the raw script and install it again.';
+DOCTOR.updateText(C.CHANGELOG_URL, { GM: globalThis.GM || null, timeoutMs: 5000 })
+.then((text) => {
+const notes = C.changelogFromText(text);
+if (notes) refs.updateNote.textContent = notes;
+})
+.catch(() => {
+/* The install line stays. */
+});
+}
+}
+// Discord listens for keys on document. The panel sits in a shadow root, so
+// Discord sees the host as the target and cancels the key. Stop the key at
+// the panel shell before it leaves the shadow tree. Do not preventDefault:
+// the browser still types, deletes, selects and copies in the field.
+function panelFieldFrom(path) {
+const node = path && path[0];
+if (!node) return null;
+return node === field('apiChannel') || node === field('apiToken') || node === field('messages')
+? node
+: null;
+}
+function syncFieldInput(input) {
+if (input.id === 'apiChannel' || input.id === 'apiToken') {
+readApiFields();
+apiChannel = null;
+paintTokenAndApi();
+return;
+}
+commitForm();
+}
+function writePaste(input, raw) {
+const kind = input.id === 'apiChannel' ? 'channel' : input.id === 'apiToken' ? 'token' : 'message';
+const clean = C.cleanPaste(kind, raw);
+if (!clean) return false;
+const start = input.selectionStart == null ? input.value.length : input.selectionStart;
+const end = input.selectionEnd == null ? start : input.selectionEnd;
+input.setRangeText(clean, start, end, 'end');
+input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+return true;
+}
+function pasteAtWindow(event) {
+const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
+if (!input) return;
+const raw = event.clipboardData ? event.clipboardData.getData('text') : '';
+event.stopPropagation();
+if (!raw) return;
+event.preventDefault();
+writePaste(input, raw);
+}
+let keysBound = false;
+// Discord listens for keys on document. A document capture handler runs
+// before a shadow root listener, so the first guard sits on window capture.
+// The shell listeners below are the second guard for the bubble path.
+function guardPanelKeys() {
+const isTyping = (node) => node && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA');
+if (!keysBound) {
+keysBound = true;
+for (const type of ['keydown', 'keypress', 'keyup']) {
+window.addEventListener(type, (event) => {
+const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
+if (input) event.stopPropagation();
+}, true);
+}
+window.addEventListener('paste', pasteAtWindow, true);
+window.addEventListener('cut', (event) => {
+if (panelFieldFrom(event.composedPath ? event.composedPath() : [])) event.stopPropagation();
+}, true);
+window.addEventListener('input', (event) => {
+const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
+if (!input) return;
+event.stopPropagation();
+syncFieldInput(input);
+}, true);
+}
+for (const type of ['keydown', 'keypress', 'keyup']) {
+shell.addEventListener(type, (event) => {
+const path = event.composedPath ? event.composedPath() : [];
+if (path.indexOf(shell) < 0) return;
+// Tab must reach the next field. The other edit keys are stopped here.
+if (isTyping(path[0]) && event.key !== 'Tab') event.stopPropagation();
+}, true);
+// A key on a tab or a button must reach its own handler first. Stop it
+// after that handler, before the Discord document listener.
+shell.addEventListener(type, (event) => {
+if (event.composedPath && event.composedPath().indexOf(shell) >= 0) event.stopPropagation();
+}, false);
+}
+for (const type of ['paste', 'cut', 'input']) {
+shell.addEventListener(type, (event) => {
+if (event.composedPath && event.composedPath().indexOf(shell) >= 0) event.stopPropagation();
+}, false);
+}
+}
+// A paste is read from the clipboard and written by the panel. The channel
+// field keeps digits only, and the message box keeps its line breaks.
+function pasteIntoField(event) {
+const raw = event.clipboardData ? event.clipboardData.getData('text') : '';
+if (!raw) return;
+event.preventDefault();
+event.stopPropagation();
+writePaste(event.currentTarget, raw);
+}
+function openChannelPath() {
+if (options && options.preview) {
+const override = new URLSearchParams(location.search).get('path');
+if (override) return override;
+}
+return location.pathname;
+}
+function useOpenChannel() {
+const info = C.channelFromPath(openChannelPath());
+if (!info) {
+setNotice('Open a server channel first.', 'bad');
+return;
+}
+if (info.direct) {
+setNotice('Direct messages are blocked.', 'bad');
+return;
+}
+const input = field('apiChannel');
+input.value = String(info.channel || '');
+input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+input.dispatchEvent(new Event('change', { bubbles: true }));
+setNotice('Channel ID filled from the open channel.');
+input.focus();
+}
+function bind() {
+refs.start.addEventListener('click', start);
+refs.pause.addEventListener('click', pause);
+refs.stop.addEventListener('click', () => stop('Stopped by you.'));
+const copyReceiptButton = shell.querySelector('[data-act="copyReceipt"]');
+if (copyReceiptButton) copyReceiptButton.addEventListener('click', copyReceipt);
+const dismissButton = shell.querySelector('[data-act="dismissReceipt"]');
+if (dismissButton) dismissButton.addEventListener('click', dismissReceipt);
+for (const button of shell.querySelectorAll('[data-mode]')) {
+button.addEventListener('click', () => mode(button.dataset.mode));
+}
+for (const button of shell.querySelectorAll('[data-token]')) {
+button.addEventListener('click', () => insertToken(button.dataset.token));
+}
+for (const button of shell.querySelectorAll('[data-pace]')) {
+button.addEventListener('click', () => setRunMode(button.dataset.pace));
+}
+refs.presetGrid.addEventListener('click', (event) => {
+const button = event.target.closest('[data-preset]');
+if (button) insertPreset(button.dataset.preset);
+});
+if (refs.presetSearch) refs.presetSearch.addEventListener('input', paintPresets);
+refs.randomPresets.addEventListener('click', sendRandomPresets);
+shell.querySelector('[data-act="detect"]').addEventListener('click', detectToken);
+for (const button of shell.querySelectorAll('.swatch')) {
+button.addEventListener('click', () => theme(button.dataset.theme));
+}
+for (const button of shell.querySelectorAll('[data-tab]')) {
+button.addEventListener('click', () => openTab(button.dataset.tab));
+button.addEventListener('keydown', moveTab);
+}
+for (const button of shell.querySelectorAll('[data-act="theme"]')) {
+button.addEventListener('click', cycleTheme);
+}
+shell.querySelector('[data-act="minimize"]').addEventListener('click', toggleMinimize);
+shell.querySelector('[data-act="export"]').addEventListener('click', exportConfig);
+shell.querySelector('[data-act="import"]').addEventListener('click', () => field('file').click());
+shell.querySelector('[data-act="copy"]').addEventListener('click', copyLog);
+shell.querySelector('[data-act="clear"]').addEventListener('click', () => {
+log = [];
+paintLog();
+});
+refs.doctorButton.addEventListener('click', () => runDoctor(true));
+refs.mountButton.addEventListener('click', switchMount);
+for (const step of shell.querySelectorAll('[data-goto]')) {
+step.addEventListener('click', () => {
+openTab('compose', false);
+const input = field(step.dataset.goto);
+if (!input) return;
+input.focus();
+if (typeof input.setSelectionRange === 'function') {
+input.setSelectionRange(input.value.length, input.value.length);
+}
+});
+}
+field('file').addEventListener('change', (event) => importConfig(event.target.files[0]));
+field('apiChannel').addEventListener('input', () => {
+readApiFields();
+apiChannel = null;
+paintTokenAndApi();
+});
+field('apiChannel').addEventListener('change', saveApi);
+field('apiToken').addEventListener('input', () => {
+readApiFields();
+paintTokenAndApi();
+});
+field('apiToken').addEventListener('change', saveApi);
+shell.querySelector('[data-act="showToken"]').addEventListener('click', toggleToken);
+shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
+shell.querySelector('[data-act="useChannel"]').addEventListener('click', useOpenChannel);
+for (const id of ['apiChannel', 'apiToken', 'messages']) {
+field(id).addEventListener('paste', pasteIntoField);
+}
+guardPanelKeys();
+shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
+for (const input of shell.querySelectorAll('input, textarea')) {
+if (input.id === 'apiChannel' || input.id === 'apiToken') continue;
+input.addEventListener('input', commitForm);
+input.addEventListener('change', commitForm);
+if (input.type === 'number') input.addEventListener('blur', () => {
+input.value = String(readForm()[input.id]);
+commitForm();
+});
+}
+shell.querySelector('[data-drag]').addEventListener('pointerdown', startDrag);
+window.addEventListener('pointermove', onDrag);
+window.addEventListener('pointerup', endDrag);
+window.addEventListener('resize', clampHost);
+document.addEventListener('visibilitychange', onVisibility);
+document.addEventListener('keydown', (event) => {
+if (event.altKey && event.shiftKey && event.code === 'KeyS') {
+event.preventDefault();
+toggleMinimize();
+}
+if (event.altKey && event.shiftKey && event.code === 'KeyX') {
+event.preventDefault();
+stop('Stopped by keyboard.');
+}
+});
+}
+function startDrag(event) {
+if (event.button !== 0 || event.target.closest('button')) return;
+const rect = host.getBoundingClientRect();
+drag = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top, moved: false };
+event.preventDefault();
+}
+function onDrag(event) {
+if (!drag) return;
+const dx = event.clientX - drag.x;
+const dy = event.clientY - drag.y;
+if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+if (!drag.moved) return;
+host.style.left = Math.max(4, Math.min(window.innerWidth - host.offsetWidth - 4, drag.left + dx)) + 'px';
+host.style.top = Math.max(4, Math.min(window.innerHeight - 44, drag.top + dy)) + 'px';
+host.style.right = 'auto';
+host.style.bottom = 'auto';
+}
+function endDrag() {
+if (!drag) return;
+const moved = drag.moved;
+drag = null;
+if (moved) savePos();
+}
+function clampHost() {
+const rect = host.getBoundingClientRect();
+if (rect.right > window.innerWidth) host.style.left = Math.max(4, window.innerWidth - rect.width - 4) + 'px';
+if (rect.bottom > window.innerHeight) host.style.top = Math.max(4, window.innerHeight - Math.min(rect.height, window.innerHeight - 4) - 4) + 'px';
+if (rect.left < 0) host.style.left = '4px';
+if (rect.top < 0) host.style.top = '4px';
+}
+function toggleMinimize() {
+config.minimized = !config.minimized;
+paint();
+saveConfig();
+}
+function paintMount() {
+if (!refs.mountButton) return;
+refs.mountButton.textContent = mountMode === 'light' ? 'Use shadow DOM' : 'Use light DOM';
+if (refs.mountNote) {
+refs.mountNote.textContent = mountMode === 'light'
+? 'Light DOM is the main mount. The panel uses a normal container and prefixed CSS. Use shadow DOM only if the page CSS leaks in.'
+: 'Shadow DOM is optional. Use light DOM if the panel disappears or the page hides it. The page reloads.';
+}
+}
+// This is the escape path for a real Discord page that still cancels keys
+// before they reach the shadow field. The next load uses a normal container.
+function switchMount() {
+const next = mountMode === 'light' ? 'shadow' : 'light';
+try {
+localStorage.setItem(STORE_MOUNT, next);
+} catch (_) {
+setNotice('Browser storage is blocked. The panel cannot switch mount.', 'bad');
+return;
+}
+location.reload();
+}
+function setChannel(label, direct, key) {
+const nextLabel = label || 'no channel';
+const nextKey = key || '';
+if (!runViaApi && runKey && nextKey !== runKey && (state === 'running' || state === 'waiting' || state === 'paused')) {
+stop('Channel changed. Run stopped.');
+}
+channelLabel = nextLabel;
+channelKey = nextKey;
+channelDirect = Boolean(direct);
+paint();
+}
+function savedMount() {
+try {
+return localStorage.getItem(STORE_MOUNT) === 'shadow' ? 'shadow' : 'light';
+} catch (_) {
+return 'light';
+}
+}
+function mount(opts) {
+if (host && document.documentElement.contains(host)) return;
+options = opts;
+mountMode = savedMount();
+config = loadConfig();
+host = document.createElement('div');
+host.id = 'discord-spammer-host';
+host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483000;';
+if (mountMode === 'light') {
+const template = document.createElement('template');
+template.innerHTML = markup();
+const style = template.content.querySelector('style');
+if (style) style.textContent = scopeCss(style.textContent);
+host.appendChild(template.content);
+shell = host.querySelector('.shell');
+} else {
+host.attachShadow({ mode: 'open' });
+host.shadowRoot.innerHTML = markup();
+shell = host.shadowRoot.querySelector('.shell');
+}
+shell.dataset.mount = mountMode;
+refs = {
+announce: $('#announce'),
+statusMode: $('#statusMode'),
+receipt: $('#receiptCard'),
+receiptHead: $('#receiptHead'),
+receiptSummary: $('#receiptSummary'),
+receiptSent: $('#receiptSent'),
+receiptFailed: $('#receiptFailed'),
+receiptRate: $('#receiptRate'),
+receiptElapsed: $('#receiptElapsed'),
+receiptNote: $('#receiptNote'),
+readyToken: $('#readyToken'),
+readyChannel: $('#readyChannel'),
+readyQueue: $('#readyQueue'),
+queueBoard: $('#queueBoard'),
+queueMeta: $('#queueMeta'),
+queueEmpty: $('#queueEmpty'),
+queueRepeats: $('#queueRepeats'),
+queueError: $('#queueError'),
+checkChannel: $('[data-act="checkChannel"]'),
+apiBox: $('#apiBox'),
+mountButton: $('[data-act="mount"]'),
+mountNote: $('#mountNote'),
+start: $('[data-act="start"]'),
+pause: $('[data-act="pause"]'),
+stop: $('[data-act="stop"]'),
+notice: $('#notice'),
+dot: $('#dot'),
+state: $('#state'),
+dry: $('#dry'),
+channel: $('#channel'),
+sent: $('#sent'),
+total: $('#total'),
+eta: $('#eta'),
+next: $('#next'),
+progress: $('#progress'),
+left: $('#left'),
+rate: $('#rate'),
+budget: $('#budget'),
+budgetQueue: $('#budgetQueue'),
+budgetLimit: $('#budgetLimit'),
+budgetPeak: $('#budgetPeak'),
+budgetLabel: $('#budgetLabel'),
+budgetDetail: $('#budgetDetail'),
+nextUp: $('#nextUp'),
+nextUpPass: $('#nextUpPass'),
+nextUpText: $('#nextUpText'),
+nextUpMeta: $('#nextUpMeta'),
+modeHint: $('#modeHint'),
+maxHint: $('#maxHint'),
+maxSends: $('#maxSends'),
+mini: $('#mini'),
+log: $('#log'),
+cadenceAvg: $('#cadenceAvg'),
+cadenceBars: $('#cadenceBars'),
+cadencePeak: $('#cadencePeak'),
+cadenceData: $('#cadenceData'),
+paceLabel: $('#paceLabel'),
+paceBars: $('#paceBars'),
+pacePlan: $('#pacePlan'),
+paceData: $('#paceData'),
+runwayLabel: $('#runwayLabel'),
+runwayTrack: $('#runwayTrack'),
+runwayEnd: $('#runwayEnd'),
+runwayDetail: $('#runwayDetail'),
+progressTrack: $('#progressTrack'),
+doctorSummary: $('#doctorSummary'),
+doctorNext: $('#doctorNext'),
+doctorList: $('#doctorList'),
+doctorButton: $('[data-act="doctor"]'),
+apiName: $('#apiName'),
+tokenState: $('#tokenState'),
+presetGrid: $('#presetGrid'),
+presetSearch: $('#presetSearch'),
+presetCount: $('#presetCount'),
+presetEmpty: $('#presetEmpty'),
+randomPresets: $('[data-act="randomPresets"]'),
+updateBar: $('#updateBar'),
+updateVersion: $('#updateVersion'),
+updateNote: $('#updateNote'),
+updateLink: $('#updateLink'),
+};
+sendTimes = C.trimSendTimes(loadJson(STORE_CADENCE, []), Date.now(), 120000);
+latest = loadJson(STORE_LATEST, null);
+lastError = loadJson(STORE_ERROR, null);
+document.body.appendChild(host);
+const pos = loadPos();
+if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
+host.style.left = pos.left + 'px';
+host.style.top = pos.top + 'px';
+host.style.right = 'auto';
+host.style.bottom = 'auto';
+clampHost();
+}
+loadApi();
+fillForm();
+fillApi();
+paintPresets();
+paint();
+paintCadence();
+paintPace();
+paintMount();
+bind();
+openTab('compose', false);
+logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
+if (uiTimer) clearInterval(uiTimer);
+uiTimer = setInterval(tick, 500);
+if (!cleanupBound) {
+cleanupBound = true;
+window.addEventListener('pagehide', () => {
+if (uiTimer) clearInterval(uiTimer);
+uiTimer = 0;
+stopClock();
+releaseAudio();
+});
+}
+if (!options.preview) setTimeout(checkUpdate, 1500);
+clampHost();
+}
+return {
+mount,
+setChannel,
+toggleMinimize,
+stop: () => stop('Stopped by keyboard.'),
+};
 })();
-
 'use strict';
-
 (function boot() {
-  const C = globalThis.DS_CORE;
-  const params = new URLSearchParams(location.search);
-  const preview = params.has('preview');
-  const demoUpdate = preview ? params.get('update') : null;
-  if (!C.isDiscordHost(location.host) && !preview) return;
-
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-  function visible(node) {
-    if (!node || !node.getClientRects().length) return false;
-    const style = getComputedStyle(node);
-    return style.visibility !== 'hidden' && style.display !== 'none';
-  }
-
-  function findComposer() {
-    const boxes = Array.from(document.querySelectorAll('div[role="textbox"][contenteditable="true"]')).filter(visible);
-    return boxes.find((box) => box.closest('form')) || boxes[0] || null;
-  }
-
-  function hasComposer() {
-    return Boolean(findComposer());
-  }
-
-  function composerEmpty() {
-    const box = findComposer();
-    return Boolean(box) && !C.normalizeText(box.textContent);
-  }
-
-  function channelKey() {
-    return preview ? 'preview' : location.pathname;
-  }
-
-  function channel() {
-    if (preview) return { label: '#general', direct: false, key: 'preview' };
-    const info = C.channelFromPath(location.pathname);
-    if (!info) return { label: 'no channel', direct: false, key: channelKey() };
-    if (info.direct) return { label: 'direct message', direct: true, key: channelKey() };
-    const title = String(document.title || '').split('|').pop().trim();
-    return {
-      label: title && title.indexOf('#') === 0 ? title : '#' + info.channel.slice(-6),
-      direct: false,
-      key: channelKey(),
-    };
-  }
-
-  function selectAll(box) {
-    box.focus();
-    const range = document.createRange();
-    range.selectNodeContents(box);
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-  }
-
-  function insertText(box, text) {
-    selectAll(box);
-    let ok = false;
-    try {
-      ok = document.execCommand('insertText', false, text);
-    } catch (_) {
-      ok = false;
-    }
-    if (!ok || C.normalizeText(box.textContent) !== C.normalizeText(text)) {
-      selectAll(box);
-      try {
-        document.execCommand('delete', false);
-      } catch (_) {
-        /* The next step still tries an input event. */
-      }
-      box.dispatchEvent(new InputEvent('beforeinput', {
-        inputType: 'insertText',
-        data: text,
-        bubbles: true,
-        cancelable: true,
-      }));
-      box.dispatchEvent(new InputEvent('input', {
-        inputType: 'insertText',
-        data: text,
-        bubbles: true,
-      }));
-    }
-    return C.normalizeText(box.textContent) === C.normalizeText(text);
-  }
-
-  function clearBox(box) {
-    selectAll(box);
-    try {
-      document.execCommand('delete', false);
-    } catch (_) {
-      /* The return value tells the caller if text remains. */
-    }
-    return !C.normalizeText(box.textContent);
-  }
-
-  function sendButton(box) {
-    const form = box.closest('form');
-    if (!form) return null;
-    const buttons = Array.from(form.querySelectorAll('button')).filter(visible);
-    return buttons.find((button) => {
-      const label = String(button.getAttribute('aria-label') || button.title || '');
-      return /send/i.test(label) && !button.disabled;
-    }) || buttons.find((button) => button.type === 'submit' && !button.disabled) || null;
-  }
-
-  function pressEnter(box) {
-    for (const type of ['keydown', 'keypress', 'keyup']) {
-      box.dispatchEvent(new KeyboardEvent(type, {
-        key: 'Enter',
-        code: 'Enter',
-        keyCode: 13,
-        which: 13,
-        bubbles: true,
-        cancelable: true,
-      }));
-    }
-  }
-
-  function alertText() {
-    const nodes = Array.from(document.querySelectorAll('[role="alert"], [class*="toast"]'));
-    for (const node of nodes) {
-      const text = C.normalizeText(node.textContent);
-      if (/slowmode|rate limit|too fast|try again/i.test(text)) return text;
-    }
-    return '';
-  }
-
-  async function send(text, config, expectedKey) {
-    if (expectedKey && channelKey() !== expectedKey) {
-      throw new Error('Channel changed before send. Run stopped.');
-    }
-    const info = preview ? { direct: false } : C.channelFromPath(location.pathname);
-    if (!info) throw new Error('Open a server channel first.');
-    if (info.direct) throw new Error('Direct messages are blocked.');
-    const box = findComposer();
-    if (!box) throw new Error('No message box found. Open a channel and try again.');
-    if (C.normalizeText(box.textContent)) throw new Error('The message box has text. Clear it first.');
-    if (text.length > 2000) throw new Error('Discord accepts 2000 characters or fewer.');
-    const startPath = location.pathname;
-
-    if (!insertText(box, text)) {
-      clearBox(box);
-      throw new Error('Discord did not accept the text. Click the message box and try again.');
-    }
-
-    if (config.typing) {
-      const wait = config.typeMin + Math.random() * Math.max(0, config.typeMax - config.typeMin);
-      await sleep(wait);
-    } else {
-      await sleep(120);
-    }
-
-    if (!preview && location.pathname !== startPath) {
-      clearBox(box);
-      throw new Error('Channel changed before send. Run stopped.');
-    }
-
-    if (config.dryRun) {
-      if (!clearBox(box)) return { ok: false, error: 'Could not clear the message box after dry run.' };
-      return { ok: true, dry: true };
-    }
-
-    const button = sendButton(box);
-    if (button) button.click();
-    else pressEnter(box);
-
-    let empty = false;
-    let lost = false;
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      await sleep(200);
-      const liveBox = findComposer();
-      if (!liveBox) {
-        lost = true;
-        break;
-      }
-      if (!C.normalizeText(liveBox.textContent)) {
-        empty = true;
-        break;
-      }
-      if (attempt === 4) {
-        const retry = sendButton(liveBox);
-        if (retry) retry.click();
-      }
-    }
-
-    if (lost) return { ok: false, error: 'Lost the message box after send. Check the channel.' };
-
-    if (!empty) {
-      const warning = alertText();
-      const liveBox = findComposer();
-      if (liveBox) clearBox(liveBox);
-      return {
-        ok: false,
-        error: warning || 'Discord did not send. Check slowmode, permissions or the channel.',
-      };
-    }
-
-    return { ok: true, dry: false };
-  }
-
-  function mount() {
-    if (!document.documentElement) return;
-    DS_UI.mount({
-      send,
-      hasComposer,
-      composerEmpty,
-      preview,
-      demoUpdate,
-    });
-    updateChannel();
-  }
-
-  function updateChannel() {
-    const info = channel();
-    DS_UI.setChannel(info.label, info.direct, info.key);
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', mount, { once: true });
-  } else {
-    mount();
-  }
-
-  setInterval(() => {
-    const host = document.getElementById('discord-spammer-host');
-    if (!host) mount();
-    else updateChannel();
-  }, 1200);
+const PREFIX = '[Discord Spammer]';
+const C = globalThis.DS_CORE;
+const API = globalThis.DS_API;
+const params = new URLSearchParams(location.search);
+const preview = params.has('preview');
+if (!C || (!C.isDiscordHost(location.host) && !preview)) return;
+let panelMounted = false;
+let observer = null;
+let deadlineTimer = 0;
+let waiting = false;
+let navigationHooked = false;
+function channelInfo() {
+if (preview) return { scope: 'preview', channel: 'preview', direct: false };
+return C.channelFromPath(location.pathname);
+}
+function channel() {
+if (preview) return { label: '#general', direct: false, key: 'preview' };
+const info = channelInfo();
+if (!info) return { label: 'no channel', direct: false, key: location.pathname };
+if (info.direct) return { label: 'direct message', direct: true, key: location.pathname };
+const title = String(document.title || '').split('|').pop().trim();
+return {
+label: title && title.indexOf('#') === 0 ? title : '#' + info.channel.slice(-6),
+direct: false,
+key: location.pathname,
+};
+}
+function appReady() {
+return Boolean(document.querySelector('#app-mount, [data-list-item-id^="channels___"], main'));
+}
+function channelReady() {
+return preview || (Boolean(channelInfo()) && appReady());
+}
+function updateChannel() {
+try {
+const info = channel();
+DS_UI.setChannel(info.label, info.direct, info.key);
+} catch (error) {
+console.error(PREFIX, 'channel update failed', error);
+}
+}
+// The send path is the Discord API, not the page DOM. A throw here must not
+// stop the run loop; return a failed result and let the scheduler retry.
+function send(text, config, expectedKey, api) {
+try {
+if (!api || !api.channelId || !api.token) {
+return { ok: false, kind: 'other', error: 'Add a channel ID and a token before you send.' };
+}
+if (config.dryRun) return API.send({ dryRun: true });
+return API.send({
+channelId: api.channelId,
+token: api.token,
+content: text,
+dryRun: false,
+});
+} catch (error) {
+console.error(PREFIX, 'send failed', error);
+return {
+ok: false,
+kind: 'other',
+error: error && error.message ? error.message : 'Send failed.',
+};
+}
+}
+function errorText(error) {
+if (!error) return 'Unknown boot error.';
+if (error.stack) return String(error.stack);
+return String(error.message || error);
+}
+// A mount failure must leave a visible panel. This path uses plain DOM and
+// inline styles, so it works even when the main panel CSS or shadow root fails.
+function showBootError(error) {
+try {
+if (observer) observer.disconnect();
+observer = null;
+waiting = false;
+if (deadlineTimer) clearTimeout(deadlineTimer);
+deadlineTimer = 0;
+const old = document.getElementById('discord-spammer-host');
+if (old) old.remove();
+if (!document.body) {
+document.addEventListener('DOMContentLoaded', () => showBootError(error), { once: true });
+return;
+}
+const text = errorText(error);
+const box = document.createElement('div');
+box.id = 'discord-spammer-host';
+box.setAttribute('data-boot-error', '1');
+box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;width:min(380px,calc(100vw - 24px));background:#1b1d1f;color:#f3f4f5;border:1px solid #d05a4f;border-radius:8px;padding:14px;font:13px/1.45 "Segoe UI",system-ui,sans-serif;';
+const title = document.createElement('b');
+title.textContent = 'Discord Spammer did not start';
+title.style.cssText = 'display:block;font-size:14px;margin-bottom:6px;';
+const note = document.createElement('p');
+note.textContent = 'Copy the error and open the browser console. The prefix is ' + PREFIX + '.';
+note.style.cssText = 'margin:0 0 8px;color:#c9ced4;font-size:12px;';
+const pre = document.createElement('pre');
+pre.id = 'ds-boot-error-text';
+pre.textContent = text;
+pre.style.cssText = 'margin:0 0 10px;padding:8px;max-height:180px;overflow:auto;background:#111315;border:1px solid #34383c;border-radius:5px;color:#ffd8d4;font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word;';
+const row = document.createElement('div');
+row.style.cssText = 'display:flex;gap:8px;';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.textContent = 'Copy error';
+copy.style.cssText = 'min-height:30px;padding:5px 10px;border:1px solid #63d69b;border-radius:5px;background:#63d69b;color:#0b1a11;font:700 12px "Segoe UI",system-ui,sans-serif;cursor:pointer;';
+copy.addEventListener('click', async () => {
+try {
+await navigator.clipboard.writeText(text);
+copy.textContent = 'Copied';
+setTimeout(() => { copy.textContent = 'Copy error'; }, 1200);
+} catch (_) {
+const range = document.createRange();
+range.selectNodeContents(pre);
+const selection = window.getSelection();
+selection.removeAllRanges();
+selection.addRange(range);
+copy.textContent = 'Selected below';
+}
+});
+const close = document.createElement('button');
+close.type = 'button';
+close.textContent = 'Dismiss';
+close.style.cssText = 'min-height:30px;padding:5px 10px;border:1px solid #5a6168;border-radius:5px;background:transparent;color:#f3f4f5;font:700 12px "Segoe UI",system-ui,sans-serif;cursor:pointer;';
+close.addEventListener('click', () => box.remove());
+row.append(copy, close);
+box.append(title, note, pre, row);
+document.body.appendChild(box);
+console.error(PREFIX, 'boot failed', error);
+} catch (nested) {
+console.error(PREFIX, 'error panel failed', nested);
+}
+}
+function mountPanel() {
+if (observer) observer.disconnect();
+observer = null;
+waiting = false;
+if (deadlineTimer) clearTimeout(deadlineTimer);
+deadlineTimer = 0;
+if (!document.body) {
+document.addEventListener('DOMContentLoaded', mountPanel, { once: true });
+return;
+}
+try {
+const existing = document.getElementById('discord-spammer-host');
+if (existing) {
+panelMounted = true;
+updateChannel();
+return;
+}
+DS_UI.mount({ send, preview });
+panelMounted = true;
+updateChannel();
+console.log(PREFIX, 'panel mounted in the normal DOM.');
+} catch (error) {
+panelMounted = false;
+showBootError(error);
+}
+}
+// Wait for a real channel path and the Discord app root, but never forever.
+// Discord can open a channel after the page load; the navigation hook and
+// this observer both catch it.
+function waitForChannel() {
+if (waiting || panelMounted) return;
+if (channelReady()) {
+mountPanel();
+return;
+}
+waiting = true;
+const deadline = Date.now() + 15000;
+const finish = () => {
+if (!waiting) return;
+waiting = false;
+if (observer) observer.disconnect();
+observer = null;
+if (deadlineTimer) clearTimeout(deadlineTimer);
+deadlineTimer = 0;
+mountPanel();
+};
+const check = () => {
+if (channelReady()) finish();
+else if (Date.now() >= deadline) finish();
+};
+try {
+observer = new MutationObserver(check);
+observer.observe(document.documentElement, { childList: true, subtree: true });
+} catch (error) {
+console.error(PREFIX, 'channel observer failed', error);
+finish();
+return;
+}
+deadlineTimer = setTimeout(finish, Math.max(0, deadline - Date.now()));
+check();
+}
+function onNavigation() {
+try {
+const existing = document.getElementById('discord-spammer-host');
+if (existing) {
+panelMounted = true;
+updateChannel();
+return;
+}
+panelMounted = false;
+if (channelReady()) mountPanel();
+else waitForChannel();
+} catch (error) {
+showBootError(error);
+}
+}
+// Discord is a single page app. It changes the path with pushState, so a
+// load listener alone misses a channel that opens later.
+function hookNavigation() {
+if (navigationHooked) return;
+navigationHooked = true;
+for (const name of ['pushState', 'replaceState']) {
+try {
+const original = history[name];
+if (typeof original !== 'function') continue;
+history[name] = function patchedHistory() {
+const result = original.apply(this, arguments);
+window.dispatchEvent(new Event('ds:navigation'));
+return result;
+};
+} catch (error) {
+console.error(PREFIX, 'history hook failed', error);
+}
+}
+window.addEventListener('ds:navigation', onNavigation);
+window.addEventListener('popstate', onNavigation);
+window.addEventListener('hashchange', onNavigation);
+}
+function start() {
+try {
+hookNavigation();
+if (channelReady()) mountPanel();
+else waitForChannel();
+} catch (error) {
+showBootError(error);
+}
+}
+if (document.readyState === 'loading') {
+document.addEventListener('DOMContentLoaded', start, { once: true });
+} else {
+start();
+}
 })();
-
 })();

@@ -1,43 +1,45 @@
 # Verify Discord Spammer
 
-Use a test server you own. Keep dry run on for the first checks.
+Use a test server you own. Keep dry run on for the first checks. Do not paste a real token in a screenshot or a report.
 
 ## 1. Install
 
 1. Install the userscript from the raw URL in the README.
-2. Open `https://discord.com/channels/` and pick a server channel.
-3. The panel shows `#channel` and `DRY RUN`. If it is hidden, press `Alt+Shift+S`.
+2. Open any `https://discord.com/channels/` page. The target channel does not need to be open.
+3. The panel shows `DRY RUN` and the **SEND BY API** box. If it is hidden, press `Alt+Shift+S`.
 
-Pass: the panel is visible and the channel name matches the open channel.
+Pass: the panel is visible, the token status is **No token detected** or **Token detected**, and **Channel ID** is empty on the first load.
 
-## 2. Dry run
+## 2. Start gate
 
-1. Put two lines in **Messages**.
-2. Set **Max gap** to 3 seconds.
-3. Press **Start**.
-4. Watch the Discord message box.
+1. Add two messages.
+2. Press **Start** with both fields empty.
 
-Pass: the box fills with the first line, stays for the typing pause, clears, and the log shows `[dry]` entries. No message appears in the chat. The run ends at `DONE`.
+Pass: the panel stays `STANDBY`, the notice is red, and it asks for a Channel ID or a token. No run starts.
 
-## 3. Templates
+## 3. Auto token
 
-1. Set the message to `test {n}/{total} {time}`.
-2. Run two messages in dry run.
+1. Open DevTools > **Network** and click a Discord channel.
+2. Watch the token status. If the page already sent a request, the hook saved the first `authorization` header.
+3. Press **Detect again** to try the iframe copy.
+4. Press **Clear saved**, then reload. The detected token and channel ID are gone.
 
-Pass: the box shows `test 1/2` with the current time, then `test 2/2`.
+Pass: the status shows **Token detected** with a time. The token never appears in the log, a notice, a tooltip or a saved config. An invalid value such as `one.two` is rejected and does not start a run.
 
-## 4. Mentions
+## 4. Dry run
 
-1. Set the message to `hello @everyone and @here`.
-2. Run it in dry run.
+1. Paste a valid Channel ID. Use the detected token, or a test token with three dot-separated parts.
+2. Keep **Dry run** on. Press **Start**.
+3. Open DevTools > **Network** and filter `api/v9`.
 
-Pass: the box shows `hello @ everyone and @ here`. The panel does not create a mass mention.
+Pass: the log shows `channel … · dry run · message` for each line. The Network panel shows no request to `discord.com/api/v9`. The run ends at `DONE`.
 
-## 5. Direct messages
+## 5. Channel name
 
-1. Open a direct message at `/channels/@me/...`.
+1. Press **Check channel**.
+2. Read the line under the fields.
 
-Pass: the panel shows `DM blocked` and Start does not run.
+Pass: it shows `#name · channel ready`. If it shows `Token expired or invalid` or `No permission in that channel`, stop and fix the token or the permission. A direct message channel shows `Direct messages are blocked`. A live start with an unchecked DM channel ID also shows that message and does not send.
 
 ## 6. Live send
 
@@ -46,17 +48,130 @@ Use a private test channel.
 1. Turn dry run off. The tag changes to `LIVE`.
 2. Queue one short message.
 3. Press **Start**.
-4. Press **Stop** during the next gap, then start again.
+4. Read the log and the channel.
 
-Pass: one message appears, the log shows `sent`, and Stop ends the run before the next send. The message box is empty at the end.
+Pass: one message appears in the target channel even when another channel or a DM is open in the window. The log shows the channel, the time and `sent`. The token is not in the log. When the channel was not checked, one GET reads its type before the first send.
 
-## 7. Pause and channel change
+## 7. 401 and 403
 
-1. Start a run with a 10 second gap.
-2. Press **Pause**. Wait 5 seconds. Press **Resume**.
-3. Start again and switch to another channel.
+1. Paste a wrong token. Press **Check channel** or start a run.
 
-Pass: pause holds the countdown, resume sends the next line, and a channel change stops the run with a warning.
+Pass: the panel says `Token expired or invalid` and the log shows `401 token expired`. A token without Send Messages in that channel shows `No permission in that channel` and `403 no permission`.
+
+## 8. 429
+
+This is hard to force by hand. If a run gets a `429`:
+
+Pass: the log shows `429 · wait Ns`, the run stays active, the same message is tried after the wait, and the failed count does not grow. The next real send appears after the wait.
+
+## 9. Clear saved
+
+1. Press **Clear saved**.
+
+Pass: both fields are empty, the token input is back to `password`, the channel name line asks for a channel ID and a token, and the log says the saved token and channel were cleared. A reload keeps them empty.
+
+## 10. Modes, repeat and presets
+
+1. Put three lines in **Messages** and keep dry run on.
+2. Set **Legit** with a 1 second delay. Start, pause, resume, then stop.
+3. Set **Rage**. Start again and read **RATE** while it runs.
+4. Set **Repeat** to `0`, **Run limit** to `1`, and start. Wait for one send, then press **Stop**.
+5. Open **PRESETS**. Click a divider and the EZUR block. Press **Send random order** with dry run on.
+6. Type `star` in **FIND A PIECE**. Clear it. Set the browser width to 360 px, then to 1400 px.
+
+Pass: Legit waits at least 1 second. Rage sends back to back and shows a real messages-per-minute value. Repeat 0 does not end after the first queue; only Stop ends it. A preset with several lines stays in one code block. Every preset line is 40 columns or fewer. At both widths the art is whole: no letter is cut, the panel does not scroll sideways, and the search finds a piece by name or by the art text.
+
+## 10b. Rate window
+
+1. Use a test channel with dry run off, or the preview page for the layout only.
+2. Set **Rage**. Send for 20 seconds, then wait 30 seconds, then send again.
+3. Read **RATE · 60S** during the run and after the wait.
+
+Pass: the value counts only sends in the last 60 seconds. It falls after the wait, because old marks drop off. A `429` wait does not add a mark and does not raise the value. The title says `Real sends in the last 60 seconds`.
+
+## 11. Update
+
+1. Read the `@version` in the installed script.
+2. Open the script header and read `@updateURL`.
+3. When a newer release exists, reload Discord.
+
+Pass: a newer version shows **Update available** with a **Download** link. The same version shows no bar. The check sends no message and never shows the token.
+
+## 12. Existing UI checks
+
+1. Press Right Arrow, End and Home on the tabs.
+2. Look at **CADENCE**, **PACE** and **RUNWAY** after two dry-run sends.
+3. Switch to another browser tab during a run.
+4. Open **CHECK** and press **Run check**.
+
+Pass: focus moves between Compose, Timing, Presets, Log and Check. The charts show real numbers. A hidden tab pauses the run. CHECK shows fifteen rows, including `Browser storage`, `Preset data`, `Update source`, `API access`, `Send channel` and `Queue budget`, and names the first item to fix. It never shows the token.
+
+## 12b. Keyboard and paste (1.3.3)
+
+1. Open `preview.html?preview=1&path=%2Fchannels%2F111%2F222` in Chromium with clipboard permission.
+2. Add a document listener in **capture** for keydown, keypress, keyup, paste, cut and input. It calls `preventDefault` when `event.composedPath()[0]` is the channel field, token field or message box. This copies the worst Discord handler that broke the fields.
+3. Click **Message** box and type `hola`. Press Backspace. Press Ctrl+A, then Backspace.
+4. Copy `copy me` to the clipboard and press Ctrl+V. Press Ctrl+A and Ctrl+C, then Ctrl+X.
+5. Copy `one\r\ntwo\nthree` and press Ctrl+V in the message box.
+6. Click **Channel ID**, type `hola`, press Ctrl+A and Backspace, then paste ` 123 456 789 `.
+7. Press Tab in **Channel ID**. Press Ctrl+C on a selection.
+8. Press **Use open channel**.
+
+Pass: the message box holds `hol` after Backspace and is empty after Ctrl+A and Backspace. Ctrl+V reads `copy me`; Ctrl+C copies it; Ctrl+X clears the field and keeps it on the clipboard. The multiline paste reads `one\ntwo\nthree`. The channel paste reads `123456789`. Tab moves to the token field. The document handler sees zero panel events. **Use open channel** fills `222`. The panel keeps dry run on and makes no API call.
+
+## 12c. Background tab (1.4.0)
+
+1. Open `preview.html?preview=1`, set a valid Channel ID and a test token, add two messages, set **Legit** to 1 second and keep dry run on.
+2. Press **Start**, then hide the tab. In Chromium, open another tab or minimize the window.
+3. Wait 4 seconds and return.
+
+Pass: the state is not `PAUSED`, the log says `Tab hidden. The worker clock keeps the run.`, the sent count grows, and the queue finishes. In DevTools, `window.__dsClock.mode` is `worker` and `ticks` grows. The run uses no `requestAnimationFrame`.
+
+The automated Chromium check forces `document.hidden` and asserts the worker mode, the tick count and the two sends. Headless Chromium keeps both tabs visible, so the check does not use a real OS tab switch. A real Windows or macOS hidden-tab run was not done.
+
+## 12d. Main mount (1.4.1)
+
+1. Open a Discord channel. In Elements, `#discord-spammer-host` is a child of `body`. It has no `#shadow-root`.
+2. Open **CHECK**. Read **Panel mount**. It says `light DOM` and names the main mount.
+3. Press **Use shadow DOM**. The page reloads and the panel has a shadow root. **CHECK** says `shadow DOM`.
+4. Press **Use light DOM**. The page reloads and the panel returns to the normal container.
+
+Pass: the panel looks and works the same in both modes. Keyboard input, paste and **Use open channel** still work. Light DOM is the main mount. Shadow DOM is only an option if page CSS leaks into the panel.
+
+## 12e. Boot guard (1.4.1)
+
+1. Open a Discord channel. The panel must appear in less than 2 seconds.
+2. If it does not appear, open DevTools and filter the console for `[Discord Spammer]`.
+3. A failed mount paints a small panel with the error text and **Copy error**. Press it and paste the text in the report.
+4. In the console, check for a `SyntaxError` first. A syntax error stops the whole userscript. Run `npm run test:discord` to check the built file in an empty page.
+5. Check the URL. The panel waits for `/channels/<guild>/<channel>` and mounts after a 15 second top even when the channel path is missing. A channel opened later fires the history hook.
+
+Pass: the console has no `[Discord Spammer]` error. The panel is in the normal DOM. The error panel is readable and **Copy error** copies the text.
+
+## 13. Run receipt and last run (1.5.0)
+
+1. Keep dry run on. Add two messages and set **Run limit** to 2. Press **Start**.
+2. Wait for `DONE`. Read the card under the run monitor.
+3. Press **Copy receipt** and paste the text in a text editor.
+4. Open **CHECK** and press **Run check**. Read **Last run**.
+5. Press **Dismiss** on the card. Set the width to 360 px.
+
+Pass: the card shows `2 sent · 0 failed`, a real elapsed time and the average rate. The copy has the header, channel, mode, counts, elapsed, average, result, finish time, version and `Token: not included`; it has no token. CHECK shows `2 sent · 0 failed` and the result. Dismiss hides the card. At 360 px the four stats use two columns, the buttons stay at least 26 px tall and the panel has no side scroll.
+
+The automated `npm run test:browser` checks the card, the copy and the Last run row. The copy fallback for a blocked clipboard was not tested by hand. A live run with a real token and a real 429 was not tested.
+
+## 14. Queue budget (1.5.1)
+
+1. Keep dry run on. Add eight lines and set **Run limit** to 20.
+2. Read the band under the mode row. It shows `8`, `20` and the plan peak.
+3. Set **Run limit** to 3. Read the band again.
+4. Set **Run limit** to 0. Read the band again.
+5. Open **CHECK** and press **Run check**. Read **Queue budget**.
+6. Set the width to 360 px and open `docs/panel-360x800.png` for the recorded layout.
+
+Pass: the state reads `fits` with 8 of 20, `over limit` with 8 of 3, and `no limit` with 0. The detail names the queue, the limit and the peak per minute. **Check my setup** shows the same counts and state. At 360 px the panel fits inside 360, the page has no sideways scroll, and no section overlaps another.
+
+The automated check `npm run test:browser` sets a 360x800 viewport, writes `docs/panel-360x800.png`, and fails when `document.documentElement.scrollWidth` is over 360, when a section leaves the panel, or when two sections overlap. The core and doctor tests cover `no queue`, `fits`, `over limit`, `no limit` and the warn state.
 
 ## Automated check
 
@@ -64,4 +179,51 @@ Pass: pause holds the countdown, resume sends the next line, and a channel chang
 npm run check
 ```
 
-Pass: build is current, the userscript parses, and all core tests pass. The browser send path is not covered by these tests. Checks 2 and 6 are the real send checks.
+Pass: the build is current, the userscript parses, and all 81 tests pass. The Chromium check covers a hostile document capture handler, the window guard, typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the worker clock under a hidden visibility flag, the light DOM main mount, the optional shadow mount, the run receipt with its copy, the Last run row, PACE and CHECK:
+
+```sh
+npm run check:release
+npm run test:browser
+npm run test:discord
+```
+
+The Discord check loads the built userscript in an empty page and fails on `SyntaxError`. It loads a fake `https://discord.com/channels/111/222` page with `#app-mount` and global CSS, asserts that the panel appears in under 2 seconds, checks the normal container, types, deletes and pastes in the fields, runs a dry send, then forces one `500` and checks the retry and the console. It opens `/channels/111` and pushes `/channels/111/222` to check the late channel. It needs Playwright and Chromium.
+
+Checks 5, 6, 7, 8 and 10b need a real Discord account and token. Use a test server. The auto token check needs a Discord page that has sent a request. This round did not use a real token or a real Discord account. The template writer did not force a real `429`; the wait path is covered by fixtures.
+
+## 15. Next up (1.5.2)
+
+1. Put three lines in **Messages** and keep dry run on.
+2. Read the **NEXT UP** line under the queue budget.
+
+Pass: it shows the first line, `line 1/3 · pass 1` and the character count. The header says `v1.5.3`.
+The title of the line holds the full text. The token is not in the line.
+3. Start a dry run. After one send, the line shows the second message. After
+   the third send, it wraps to `line 1/3 · pass 2`.
+4. Clear **Messages**.
+
+Pass: the line says `no next message` and asks for one message per line.
+5. Set **Run limit** to `1`, add two lines and send one.
+
+Pass: the line says `run limit reached`.
+6. Set the browser width to 360 px.
+
+Pass: the line stays on one row with an ellipsis, the panel has no sideways
+scroll and no section overlaps. The Chromium check covers this path.
+
+## 16. Queue repeats (1.5.4)
+
+1. Put two different lines in **Messages**.
+2. Repeat one line, so the queue has three lines and one pair.
+
+Pass: the board shows `1 repeat · Line 3 repeats line 1.` The line is amber.
+3. Open **Check my setup**.
+
+Pass: **Queue repeats** says `1 repeat` and the detail names the pair.
+4. Remove the repeated line.
+
+Pass: the warning disappears and the doctor row says `no repeats`.
+5. Set the browser width to 360 px.
+
+Pass: the warning stays on one row, the panel has no sideways scroll and no
+section overlaps. The Chromium check covers this path.

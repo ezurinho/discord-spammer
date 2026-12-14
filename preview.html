@@ -73,7 +73,7 @@
     .box:empty::before { content: "Message #general"; color: #8d949c; }
     .send { background: #2f6b4f; color: #f0fff7; border: 0; border-radius: 4px; height: 26px; padding: 0 9px; font-weight: 700; font-size: 11px; }
     .preview-tag {
-      position: absolute; left: 328px; top: 61px; z-index: 2; border: 1px solid #495057;
+      position: absolute; left: clamp(8px, 328px, calc(100vw - 72px)); top: 61px; z-index: 2; border: 1px solid #495057;
       color: #aab1b8; background: #25282c; border-radius: 4px; padding: 4px 7px;
       font: 700 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .11em; pointer-events: none;
     }
@@ -116,7 +116,7 @@
           <p>This is the start of the channel. The panel is a userscript. No real messages leave this page.</p>
         </div>
         <article class="msg"><div class="ava" style="background:#805a3d">M</div><div><div class="who">mira <time>today at 03:12</time></div><p>who keeps posting the same line</p></div></article>
-        <article class="msg"><div class="ava" style="background:#4b5d80">K</div><div><div class="who">kaito <time>today at 03:13</time></div><p>the queue says it is a dry run, relax</p><div class="code">3 queued · 10–18s gap · 1 break</div></div></article>
+        <article class="msg"><div class="ava" style="background:#4b5d80">K</div><div><div class="who">kaito <time>today at 03:13</time></div><p>the queue says it is a dry run, relax</p><div class="code">3 queued · 3s legit delay · 1 break</div></div></article>
         <article class="msg"><div class="ava" style="background:#6d4d78">R</div><div><div class="who">rin <time>today at 03:13</time></div><p>ok the panel does look clean though</p></div></article>
       </section>
       <form class="composer" onsubmit="return false">

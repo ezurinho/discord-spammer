@@ -13,19 +13,43 @@ test('parseMessages keeps one message per line and drops empty lines', () => {
   assert.throws(() => core.parseMessages('   '), /at least one/);
 });
 
+test('parseMessages keeps a fenced multi-line preset as one message', () => {
+  const messages = core.parseMessages('one\n```\n╭────╮\n\n╰────╯\n```\ntwo');
+  assert.equal(messages.length, 3);
+  assert.equal(messages[0], 'one');
+  assert.match(messages[1], /^```\n╭────╮/);
+  assert.match(messages[1], /╰────╯\n```$/);
+  assert.equal(messages[2], 'two');
+});
+
 test('parseMessages enforces the message and length limits', () => {
   const many = Array.from({ length: 51 }, (_, i) => 'message ' + i).join('\n');
   assert.throws(() => core.parseMessages(many), /50 messages or fewer/);
   assert.throws(() => core.parseMessages('x'.repeat(2001)), /longer than 2000/);
 });
 
-test('a template cannot put a mass mention back in a message', () => {
-  // The queue is cleaned before it runs, and a pick choice is only filled at
-  // send time. Discord treats the literal @everyone as a ping.
-  assert.equal(core.renderMessage('{pick:@everyone|hello}', {}, fixed(0)), '@ everyone');
-  assert.equal(core.renderMessage('{pick:hi|@here}', {}, fixed(0.9)), '@ here');
-  assert.equal(core.massMentionCount('@everyone and @Here'), 2);
-  assert.equal(core.massMentionCount('@ everyone and @ here'), 0);
+test('the queue board counts each message and warns before the hard limit', () => {
+  const board = core.queueBoard('one\ntwo\nthree');
+  assert.equal(board.count, 3);
+  assert.equal(board.totalChars, 11);
+  assert.equal(board.longest, 5);
+  assert.equal(board.warnings, 0);
+  assert.deepEqual(board.items.map((item) => item.length), [3, 3, 5]);
+  assert.equal(board.label, '3 lines · 11 chars');
+
+  const long = core.queueBoard('ok\n' + 'x'.repeat(1801));
+  assert.equal(long.warnings, 1);
+  assert.equal(long.items[1].long, true);
+});
+
+test('the queue board keeps a fenced preset as one row and reports a bad queue', () => {
+  const board = core.queueBoard('```\nA\nB\n```\nchange');
+  assert.equal(board.count, 2);
+  assert.equal(board.items[0].lines, 4);
+  const bad = core.queueBoard('x'.repeat(2001));
+  assert.match(bad.error, /longer than 2000/);
+  assert.equal(bad.count, 1);
+  assert.equal(bad.items[0].long, true);
 });
 
 test('config clamps gaps, typing time, repeat and hard cap', () => {
@@ -46,7 +70,60 @@ test('config clamps gaps, typing time, repeat and hard cap', () => {
   assert.equal(cfg.repeat, 50);
   assert.equal(cfg.maxSends, 200);
   assert.equal(cfg.mode, 'sequence');
+  assert.equal(cfg.paceMode, 'legit');
+  assert.equal(cfg.legitDelay, 3);
   assert.equal(cfg.dryRun, true);
+});
+
+test('repeat 0 queues a batch and keeps cycling until a stop', () => {
+  const queue = core.buildQueue({ messages: ['a', 'b'], repeat: 0, maxSends: 5 });
+  assert.equal(queue.length, 5);
+  assert.deepEqual(queue.map((item) => item.text), ['a', 'b', 'a', 'b', 'a']);
+  assert.equal(queue[4].cycle, 2);
+  assert.equal(core.normalizeConfig({ repeat: 0 }).repeat, 0);
+});
+
+test('rage has no gap and a higher send cap', () => {
+  assert.equal(core.nextGap({ paceMode: 'rage', legitDelay: 3 }, 2), 0);
+  assert.equal(core.normalizeConfig({ paceMode: 'rage', maxSends: 500 }).maxSends, 500);
+  assert.equal(core.normalizeConfig({ paceMode: 'legit', maxSends: 500 }).maxSends, 200);
+});
+
+test('the live rate counts sends in real time', () => {
+  assert.equal(core.liveRate(10, 1000, 61000), 10);
+  assert.equal(core.liveRate(0, 1000, 61000), 0);
+  assert.equal(core.liveRate(3, 1000, 11000), 18);
+});
+
+test('the window rate uses the real send times and labels its window', () => {
+  const burst = core.windowRate([1000, 2000, 3000], 3500, { windowMs: 60000, minSpanMs: 3000 });
+  assert.equal(burst.count, 3);
+  assert.equal(burst.rate, 60);
+  assert.equal(burst.spanMs, 3000);
+  assert.equal(burst.windowMs, 60000);
+
+  const slow = core.windowRate([1000, 2000, 3000], 34000);
+  assert.equal(slow.count, 3);
+  assert.equal(slow.rate, 5);
+  assert.equal(slow.spanMs, 33000);
+
+  assert.equal(core.windowRate([1000], 70000).count, 0);
+  assert.equal(core.windowRate([], 70000).rate, 0);
+});
+
+test('send time trim keeps two minutes and caps the saved list', () => {
+  const now = 200000;
+  const times = [1000, now - 59000, now - 1000, now + 1];
+  assert.deepEqual(core.trimSendTimes(times, now, 120000), [now - 59000, now - 1000]);
+  const many = Array.from({ length: 700 }, (_, index) => now - index * 100);
+  assert.equal(core.trimSendTimes(many, now, 120000).length, 600);
+});
+
+test('a token needs exactly three dot-separated parts', () => {
+  assert.equal(core.isToken('aaa.bbb.ccc'), true);
+  assert.equal(core.isToken('aaa.bbb'), false);
+  assert.equal(core.isToken('aaa.bbb.ccc.ddd'), false);
+  assert.equal(core.isToken('aaa bbb.ccc'), false);
 });
 
 test('mass mentions are stripped before a message enters the queue', () => {
@@ -72,24 +149,6 @@ test('unknown templates stay untouched', () => {
   assert.equal(core.renderTemplate('keep {other} and {pick}', {}, fixed(0)), 'keep {other} and {pick}');
 });
 
-test('an infinite queue ignores the finite send limit', () => {
-  const queue = core.buildQueue({ messages: ['a', 'b', 'c'], repeat: 3, maxSends: 2, infinite: true }, fixed(0));
-  assert.equal(queue.length, 9);
-  assert.deepEqual(queue.map((item) => item.text), ['a', 'b', 'c', 'a', 'b', 'c', 'a', 'b', 'c']);
-});
-
-test('the infinite flag is off by default and survives a snapshot', () => {
-  assert.equal(core.normalizeConfig({}).infinite, false);
-  const snapshot = core.snapshotConfig({ infinite: true, maxSends: 2 });
-  assert.equal(snapshot.infinite, true);
-});
-
-test('the changelog is a short heading and its first bullets', () => {
-  const text = '# 1.2.0\n\n- faster queue\n- safer stop\n- new panel\n- extra\n\n## 1.1.0\n- old';
-  assert.equal(core.changelogFromText(text), '1.2.0 · faster queue · safer stop · new panel');
-  assert.equal(core.changelogFromText(''), '');
-});
-
 test('sequence queue repeats in order and stops at maxSends', () => {
   const queue = core.buildQueue({ messages: ['a', 'b'], repeat: 3, maxSends: 4 }, fixed(0));
   assert.deepEqual(queue.map((item) => item.text), ['a', 'b', 'a', 'b']);
@@ -108,56 +167,32 @@ test('random mode is bounded by repeat and maxSends', () => {
   assert.ok(queue.every((item) => item.text === 'b'));
 });
 
-test('nextGap stays in range and adds the planned break', () => {
-  const cfg = { minGap: 5, maxGap: 9, breakEvery: 4, breakFor: 30 };
+test('legit delay is exact and adds the planned break', () => {
+  const cfg = { legitDelay: 5, typing: false, breakEvery: 4, breakFor: 30 };
   assert.equal(core.nextGap(cfg, 0, fixed(0)), 5000);
-  assert.equal(core.nextGap(cfg, 1, fixed(1)), 9000);
-  assert.equal(core.nextGap(cfg, 4, fixed(0.5)), 37000);
+  assert.equal(core.nextGap(cfg, 1, fixed(1)), 5000);
+  assert.equal(core.nextGap(cfg, 4, fixed(0.5)), 35000);
 });
 
 test('estimate and duration are stable', () => {
   const cfg = {
-    minGap: 10,
-    maxGap: 10,
-    typing: true,
+    legitDelay: 10,
+    typing: false,
     typeMin: 1000,
     typeMax: 1000,
     breakEvery: 5,
     breakFor: 60,
   };
-  assert.equal(core.estimateSeconds(cfg, 6), 115);
+  assert.equal(core.estimateSeconds(cfg, 6), 110);
   assert.equal(core.formatDuration(115), '1m 55s');
   assert.equal(core.formatDuration(3725), '1h 02m');
 });
 
-test('the planned finish names the clock, including the start delay', () => {
-  const cfg = { minGap: 10, maxGap: 10, typing: false, startDelay: 600, breakEvery: 0 };
-  assert.equal(core.planSeconds(cfg, 4), 630);
-  const now = new Date(2026, 0, 2, 23, 55, 0);
-  assert.equal(core.finishClock(cfg, 4, now), '00:05 tomorrow');
-  const day = new Date(2026, 0, 2, 12, 0, 0);
-  assert.equal(core.finishClock(cfg, 4, day), '12:10');
-  const far = { ...cfg, startDelay: 0, minGap: 3600, maxGap: 3600 };
-  assert.equal(core.finishClock(far, 60, new Date(2026, 0, 3, 22, 0, 0)), '09:00 on 01-06');
-});
-
-
-test('a channel keeps what its last run did', () => {
-  assert.equal(core.runSummaryText(null, 0), '');
-  assert.equal(core.runSummaryText({ sent: 'x' }, 0), '');
-  const now = 10 * 60 * 1000;
-  assert.equal(
-    core.runSummaryText({ sent: 12, failed: 0, runs: 3, at: now - 65000 }, now),
-    '12 sent · 0 failed · 3 runs · 1m 05s ago'
-  );
-  assert.equal(
-    core.runSummaryText({ sent: 2, failed: 1, runs: 1 }, now),
-    '2 sent · 1 failed'
-  );
-  assert.equal(
-    core.runSummaryText({ sent: 0, failed: 0, runs: 1, at: now }, now),
-    '0 sent · 0 failed'
-  );
+test('pasted values are cleaned for each field', () => {
+  assert.equal(core.cleanPaste('channel', ' 123 456a 789 '), '123456789');
+  assert.equal(core.cleanPaste('token', ' abc . def '), 'abc.def');
+  assert.equal(core.cleanPaste('message', 'one\r\ntwo\rthree\nfour'), 'one\ntwo\nthree\nfour');
+  assert.equal(core.cleanPaste('channel', 'no digits'), '');
 });
 
 test('channel parsing blocks direct messages', () => {
@@ -168,45 +203,200 @@ test('channel parsing blocks direct messages', () => {
   assert.equal(core.isDiscordHost('discord.com.evil.test'), false);
 });
 
-test('a run only matches the channel it started in', () => {
-  // The first tick can arrive before the page is read: an empty current key
-  // must never equal the key of the run.
-  assert.equal(core.sameChannel('/channels/1/2', '/channels/1/2'), true);
-  assert.equal(core.sameChannel('/channels/1/2', '/channels/1/3'), false);
-  assert.equal(core.sameChannel('/channels/1/2', ''), false);
-  assert.equal(core.sameChannel('', ''), false);
+test('the queue budget compares the queue with the run limit and the plan peak', () => {
+  const base = { maxSends: 20, repeat: 0, pace: 'legit', delayMs: 3000, mode: 'sequence' };
+  const empty = core.runBudget(base, 0);
+  assert.equal(empty.state, 'empty');
+  assert.equal(empty.label, 'no queue');
+  assert.equal(empty.peak, 0);
+  const fits = core.runBudget(base, 8);
+  assert.equal(fits.state, 'fits');
+  assert.equal(fits.limitLabel, '20');
+  assert.match(fits.detail, /8 queued · limit 20 · peak/);
+  const over = core.runBudget({ ...base, maxSends: 3 }, 8);
+  assert.equal(over.state, 'over');
+  assert.equal(over.label, 'over limit');
+  assert.match(over.detail, /limit 3/);
+  const none = core.runBudget({ ...base, maxSends: 0 }, 8);
+  assert.equal(none.limitLabel, 'no limit');
 });
-
-test('a run snapshot keeps the settings it started with', () => {
-  // The form stays editable during a run. Turning dry run off used to change
-  // the live loop, so the next message went out for real.
-  const live = {
-    messages: ['one', 'two'],
-    dryRun: true,
-    maxSends: 2,
-    minGap: 10,
-    maxGap: 10,
-  };
-  const snapshot = core.snapshotConfig(live);
-  live.dryRun = false;
-  live.messages.push('three');
-  live.maxSends = 50;
-  assert.equal(snapshot.dryRun, true);
-  assert.deepEqual(snapshot.messages, ['one', 'two']);
-  assert.equal(snapshot.maxSends, 2);
-  assert.equal(Object.isFrozen(snapshot), true);
-  assert.equal(Object.isFrozen(snapshot.messages), true);
-  assert.throws(() => { snapshot.dryRun = false; }, TypeError);
-});
-
 
 test('userscript metadata is installable and points at this repo', () => {
-  const pkg = require('../package.json');
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
   assert.match(source, /\/\/ @match\s+https:\/\/discord\.com\/channels\/\*/);
-  assert.match(source, /\/\/ @grant\s+GM_xmlhttpRequest/);
-  assert.match(source, /\/\/ @connect\s+raw\.githubusercontent\.com/);
+  assert.match(source, /\/\/ @match\s+https:\/\/\*\.discord\.com\/channels\/\*/);
+  assert.match(source, /\/\/ @grant\s+GM\.xmlHttpRequest/);
+  // The header version comes from package.json through the build. Reading it
+  // here keeps a release from needing a second hard-coded edit.
   assert.match(source, new RegExp('// @version\\s+' + pkg.version.replace(/\./g, '\\.')));
+  assert.match(source, /\/\/ @run-at\s+document-start/);
+  assert.match(source, /@connect\s+api\.github\.com/);
   assert.match(source, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/ezurinho\/discord-spammer\/main\//);
   assert.ok(source.includes('made by ezur'));
+});
+
+test('the run receipt summarizes a dry run without the token', () => {
+  const receipt = core.runReceipt({
+    sent: 2,
+    failed: 0,
+    startedAt: 1000,
+    endedAt: 7000,
+    outcome: 'done',
+    dryRun: true,
+    paceMode: 'legit',
+    channel: '#general',
+    version: '1.5.0',
+  });
+  assert.equal(receipt.hasRun, true);
+  assert.equal(receipt.label, 'Complete');
+  assert.equal(receipt.summary, '2 sent · 0 failed · 6s');
+  assert.equal(receipt.rate, 20);
+  assert.equal(receipt.stats[0].value, '2');
+  assert.match(receipt.text, /Discord Spammer run receipt/);
+  assert.match(receipt.text, /Channel: #general/);
+  assert.match(receipt.text, /Mode: dry run · legit/);
+  assert.match(receipt.text, /Token: not included/);
+  assert.ok(!receipt.text.includes('test-token'));
+});
+
+test('the run receipt records an error with no sends', () => {
+  const receipt = core.runReceipt({
+    sent: 0,
+    failed: 0,
+    outcome: 'error',
+    reason: 'Token expired or invalid.',
+    dryRun: false,
+    paceMode: 'rage',
+    channel: 'channel 123456',
+    version: '1.5.0',
+  });
+  assert.equal(receipt.hasRun, true);
+  assert.equal(receipt.label, 'Error');
+  assert.equal(receipt.summary, 'No sends recorded.');
+  assert.match(receipt.reason, /Token expired/);
+  assert.match(receipt.text, /Mode: live send · rage/);
+});
+
+test('runway plans real sends and marks the breaks', () => {
+  const plan = core.runwayPlan({
+    messages: ['one'],
+    legitDelay: 10,
+    typing: false,
+    breakEvery: 2,
+    breakFor: 30,
+    startDelay: 0,
+  }, 6);
+  assert.deepEqual(plan.ticks.map((tick) => tick.at), [0, 10, 50, 60, 100, 110]);
+  assert.deepEqual(plan.ticks.map((tick) => tick.breakBefore), [false, false, true, false, true, false]);
+  assert.equal(plan.breaks, 2);
+  assert.equal(plan.totalSeconds, 110);
+  assert.match(plan.label, /6 sends · ~1m 50s · 2 breaks/);
+  assert.equal(core.runwayPlan({ messages: ['one'] }, 0).sends, 0);
+});
+
+test('pace counts only the last minute and fills twelve buckets', () => {
+  const stats = core.paceStats([30000, 45000, 45500, 99000, 101000], 100000);
+  assert.equal(stats.buckets.length, 12);
+  assert.equal(stats.count, 3);
+  assert.equal(stats.buckets[1].count, 2);
+  assert.equal(stats.buckets[11].count, 1);
+  assert.equal(stats.peak, 2);
+  assert.equal(stats.level, 'ok');
+  assert.match(stats.label, /3 in the last 60s/);
+});
+
+test('pace excludes a send at the exact window edge and has a calm empty state', () => {
+  const stats = core.paceStats([40000], 100000);
+  assert.equal(stats.count, 0);
+  assert.equal(stats.peak, 0);
+  assert.match(stats.label, /No sends/);
+  assert.match(stats.detail, /soft cap is 20/);
+});
+
+test('pace flags a minute at the local soft cap', () => {
+  const times = Array.from({ length: 20 }, (_, index) => 99000 - index * 1000);
+  const stats = core.paceStats(times, 100000);
+  assert.equal(stats.count, 20);
+  assert.equal(stats.level, 'high');
+  assert.match(stats.detail, /Slow the queue/);
+});
+
+test('planned peak counts sends in any one minute', () => {
+  const plan = core.planPeak({ legitDelay: 10, typing: false, breakEvery: 0, startDelay: 0 }, 13);
+  assert.equal(plan.sends, 13);
+  assert.equal(plan.peak, 6);
+  assert.equal(core.planPeak({ legitDelay: 10, typing: false }, 0).peak, 0);
+  assert.equal(core.planPeak({ legitDelay: 30, typing: false }, 3).peak, 2);
+});
+
+test('hidden tab hold only applies to a run and can be disabled', () => {
+  assert.equal(core.shouldHold({ holdHidden: true }, true, 'running'), true);
+  assert.equal(core.shouldHold({ holdHidden: true }, true, 'waiting'), true);
+  assert.equal(core.shouldHold({ holdHidden: true }, false, 'running'), false);
+  assert.equal(core.shouldHold({ holdHidden: true }, true, 'idle'), false);
+  assert.equal(core.shouldHold({ holdHidden: false }, true, 'running'), false);
+});
+
+test('nextUp names the next line, its length and the pass', () => {
+  const one = core.nextUp({ messages: ['alpha', 'bravo'], sent: 0, repeat: 3, limit: 0 });
+  assert.equal(one.hasNext, true);
+  assert.equal(one.text, 'alpha');
+  assert.equal(one.index, 1);
+  assert.equal(one.count, 2);
+  assert.equal(one.passLabel, '1/3');
+  assert.match(one.label, /5 chars · line 1\/2 · pass 1\/3/);
+
+  const wrapped = core.nextUp({ messages: ['alpha', 'bravo'], sent: 2, repeat: 0, limit: 0 });
+  assert.equal(wrapped.text, 'alpha');
+  assert.equal(wrapped.index, 1);
+  assert.equal(wrapped.passLabel, '2');
+});
+
+test('nextUp keeps an empty queue and a spent run limit inactive', () => {
+  const empty = core.nextUp({ messages: [], sent: 0, repeat: 1, limit: 10 });
+  assert.equal(empty.hasNext, false);
+  assert.equal(empty.label, 'no next message');
+  assert.match(empty.detail, /one message per line/);
+
+  const spent = core.nextUp({ messages: ['alpha'], sent: 4, repeat: 0, limit: 4 });
+  assert.equal(spent.hasNext, false);
+  assert.equal(spent.label, 'run limit reached');
+  assert.match(spent.detail, /Raise the run limit/);
+});
+
+test('nextUp keeps the full text and counts its characters', () => {
+  const line = '  hello **world**  ';
+  const plan = core.nextUp({ messages: [line], sent: 0, repeat: 1, limit: 50 });
+  assert.equal(plan.text, line);
+  assert.equal(plan.chars, line.length);
+  assert.equal(plan.passLabel, '1/1');
+});
+
+test('the panel version matches package.json', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui.js'), 'utf8');
+  assert.match(ui, new RegExp("const VERSION = '" + pkg.version.replace(/\./g, '\\.') + "';"));
+});
+
+test('duplicateLines names extra copies and the first pair', () => {
+  const one = core.duplicateLines(['alpha', 'bravo', 'alpha']);
+  assert.equal(one.count, 1);
+  assert.equal(one.first, 3);
+  assert.equal(one.firstOf, 1);
+  assert.equal(one.label, '1 repeat');
+  assert.equal(one.detail, 'Line 3 repeats line 1.');
+  const many = core.duplicateLines(['a', 'b', 'a', 'b', 'a']);
+  assert.equal(many.count, 3);
+  assert.equal(many.first, 3);
+});
+
+test('duplicateLines keeps unique and empty queues clean', () => {
+  const unique = core.duplicateLines(['one', 'two']);
+  assert.equal(unique.count, 0);
+  assert.equal(unique.label, 'no repeats');
+  assert.equal(unique.detail, 'Every line is different.');
+  const empty = core.duplicateLines([]);
+  assert.equal(empty.count, 0);
+  assert.equal(empty.label, 'no repeats');
 });

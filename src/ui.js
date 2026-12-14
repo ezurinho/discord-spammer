@@ -2,11 +2,20 @@
 
 const DS_UI = (function () {
   const C = globalThis.DS_CORE;
-  const VERSION = '1.1.0';
+  const DOCTOR = globalThis.DS_DOCTOR;
+  const API = globalThis.DS_API;
+  const TOKEN = globalThis.DS_TOKEN;
+  const PRESETS = globalThis.DS_PRESETS;
+  const VERSION = '1.5.4';
   const STORE_CONFIG = 'ds.config.v1';
+  const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
-  const STORE_UPDATE = 'ds.update.v1';
-  const STORE_RUNS = 'ds.runs.v1';
+  const STORE_CADENCE = 'ds.cadence.v1';
+  const STORE_LATEST = 'ds.latest.v1';
+  const STORE_ERROR = 'ds.lastError.v1';
+  const STORE_MOUNT = 'ds.mount.v1';
+  const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
+  const LATEST_TTL = 6 * 60 * 60 * 1000;
 
   let options = null;
   let host = null;
@@ -25,16 +34,395 @@ const DS_UI = (function () {
   let channelKey = '';
   let channelDirect = false;
   let runKey = '';
-  let runs = {};
-  let activeConfig = null;
   let lastAnnounce = '';
   let drag = null;
-  let update = null;
-  let updateState = 'idle';
-  let updateHidden = false;
+  let sendTimes = [];
+  let latest = null;
+  let lastError = null;
+  let doctorBusy = false;
+  let visibilityHeld = false;
+  let apiState = { channelId: '', token: '' };
+  let apiChannel = null;
+  let runViaApi = false;
+  let detectedToken = null;
+  let runStartedAt = 0;
+  let lastReceipt = null;
+  let updateUrl = '';
+  let runwayKey = '';
+  let mountMode = 'light';
+  let uiTimer = 0;
+  let cleanupBound = false;
+  let starting = false;
+  let parseCache = { text: null, board: null, messages: [] };
+  let queueCache = { key: '', count: 0 };
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  // The run clock lives in a worker. A hidden tab slows document timers, but a
+  // worker keeps its own interval and posts a tick. If the worker cannot start,
+  // a one second fetch keeps the page alive and the same tick runs.
+  let clock = null;
+  let clockFallback = null;
+  let clockWaiters = new Set();
+  let audioCtx = null;
+  let audioOsc = null;
+
+  function onClock() {
+    if (window.__dsClock) window.__dsClock.ticks += 1;
+    const now = Date.now();
+    for (const entry of Array.from(clockWaiters)) {
+      if (state === 'paused') {
+        entry.end += 250;
+        nextAt = entry.end;
+        continue;
+      }
+      if (now >= entry.end) {
+        clockWaiters.delete(entry);
+        nextAt = 0;
+        entry.resolve(entry.id === token);
+      }
+    }
+  }
+
+  function startFetchClock() {
+    if (clockFallback) return;
+    window.__dsClock = { mode: 'fetch', ticks: 0 };
+    clockFallback = setInterval(() => {
+      onClock();
+      try {
+        fetch(location.href, { method: 'HEAD', cache: 'no-store' }).catch(() => {});
+      } catch (_) {
+        /* The tick still runs. */
+      }
+    }, 1000);
+  }
+
+  function startClock() {
+    if (clock || clockFallback) return;
+    try {
+      const source = "let t=0;onmessage=function(e){if(e.data==='start'){clearInterval(t);t=setInterval(function(){postMessage('tick')},250)}else if(e.data==='stop'){clearInterval(t)}}";
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      clock = new Worker(url);
+      window.__dsClock = { mode: 'worker', ticks: 0 };
+      clock.onmessage = onClock;
+      clock.onerror = () => {
+        try { clock.terminate(); } catch (_) { /* already gone */ }
+        clock = null;
+        startFetchClock();
+      };
+      clock.postMessage('start');
+    } catch (_) {
+      startFetchClock();
+    }
+  }
+
+  function stopClock() {
+    for (const entry of Array.from(clockWaiters)) entry.resolve(false);
+    clockWaiters.clear();
+    if (clock) {
+      try { clock.postMessage('stop'); clock.terminate(); } catch (_) { /* already gone */ }
+      clock = null;
+    }
+    if (clockFallback) {
+      clearInterval(clockFallback);
+      clockFallback = null;
+    }
+  }
+
+  function keepAwake() {
+    if (audioCtx) {
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return;
+    }
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return;
+    try {
+      audioCtx = new AudioCtor();
+      const gain = audioCtx.createGain();
+      gain.gain.value = 0;
+      audioOsc = audioCtx.createOscillator();
+      audioOsc.connect(gain).connect(audioCtx.destination);
+      audioOsc.start();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    } catch (_) {
+      audioCtx = null;
+      audioOsc = null;
+    }
+  }
+
+  function releaseAudio() {
+    if (audioOsc) {
+      try { audioOsc.stop(); } catch (_) { /* already stopped */ }
+      audioOsc = null;
+    }
+    if (audioCtx) {
+      try { audioCtx.close(); } catch (_) { /* already closed */ }
+      audioCtx = null;
+    }
+  }
+
+  function loadJson(key, fallback) {
+    try {
+      const value = JSON.parse(localStorage.getItem(key) || 'null');
+      return value == null ? fallback : value;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function saveJson(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (_) {
+      /* The panel still works without storage. */
+    }
+  }
+
+  function userscriptHost() {
+    try {
+      if (typeof GM_info !== 'undefined' && GM_info) {
+        return [GM_info.scriptHandler, GM_info.version].filter(Boolean).join(' ') || 'Userscript host';
+      }
+    } catch (_) {
+      /* GM_info is optional. */
+    }
+    return 'Tampermonkey or compatible host';
+  }
+
+  function storageProbe() {
+    const key = 'ds.doctor.v1';
+    try {
+      const value = 'ok-' + Date.now();
+      localStorage.setItem(key, value);
+      const read = localStorage.getItem(key);
+      localStorage.removeItem(key);
+      if (read !== value) return { ok: false, error: 'The saved value did not come back.' };
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: error && error.message ? error.message : 'Browser storage is blocked.' };
+    }
+  }
+
+  function presetSummary() {
+    if (!PRESETS || !Array.isArray(PRESETS.PRESETS)) return null;
+    const items = PRESETS.PRESETS;
+    return {
+      count: items.length,
+      maxWidth: items.reduce((max, item) => Math.max(max, Number(item.width) || 0), 0),
+    };
+  }
+
+  function doctorInput() {
+    const pace = C.paceStats(sendTimes, Date.now());
+    pace.planPeak = C.planPeak(config, countQueue()).peak;
+    return {
+      version: VERSION,
+      storage: storageProbe(),
+      presets: presetSummary(),
+      mount: mountMode,
+      queue: C.queueBoard(field('messages').value),
+      update: { url: UPDATE_URL },
+      pace,
+      userscript: userscriptHost(),
+      browser: { ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' },
+      channel: { label: channelLabel, direct: channelDirect, key: channelKey },
+      api: {
+        channelId: apiState.channelId,
+        hasToken: Boolean(apiState.token),
+        name: apiChannel && apiChannel.name,
+        direct: Boolean(apiChannel && apiChannel.direct),
+      },
+      config,
+      receipt: lastReceipt,
+      budget: C.runBudget(config, countQueue()),
+      nextUp: C.nextUp({ messages: parsed().messages, sent, repeat: config.repeat, limit: config.maxSends }),
+      repeats: C.duplicateLines(parsed().messages),
+      latest,
+      lastError,
+    };
+  }
+
+  function renderDoctor(report) {
+    refs.doctorSummary.textContent = report.summary + ' · checked ' + new Date(report.checkedAt).toTimeString().slice(0, 5);
+    refs.doctorNext.textContent = report.nextStep || '';
+    refs.doctorList.textContent = '';
+    const frag = document.createDocumentFragment();
+    for (const row of report.rows) {
+      const li = document.createElement('li');
+      li.className = 'doc-row';
+      const flag = document.createElement('span');
+      flag.className = 'doc-flag ' + row.state;
+      flag.textContent = row.state === 'ok' ? 'OK' : row.state === 'warn' ? 'WARN' : row.state === 'bad' ? 'BAD' : 'INFO';
+      const body = document.createElement('div');
+      const label = document.createElement('b');
+      label.textContent = row.label;
+      const detail = document.createElement('small');
+      detail.textContent = row.detail;
+      body.append(label, detail);
+      const value = document.createElement('span');
+      value.className = 'doc-value';
+      value.textContent = row.value;
+      li.append(flag, body, value);
+      frag.appendChild(li);
+    }
+    refs.doctorList.appendChild(frag);
+  }
+
+  async function runDoctor(force) {
+    if (!DOCTOR || doctorBusy) return;
+    doctorBusy = true;
+    refs.doctorButton.disabled = true;
+    refs.doctorButton.textContent = 'Checking...';
+    if (refs.doctorList) refs.doctorList.setAttribute('aria-busy', 'true');
+    try {
+      const cached = loadJson(STORE_LATEST, null);
+      if (cached && cached.tag) latest = cached;
+      renderDoctor(DOCTOR.buildReport(doctorInput()));
+      const stale = !latest || !latest.at || Date.now() - latest.at > LATEST_TTL;
+      if (force || stale) {
+        try {
+          latest = await DOCTOR.fetchLatest();
+          saveJson(STORE_LATEST, latest);
+        } catch (error) {
+          latest = { tag: '', error: error.message, checkedAt: new Date().toISOString() };
+        }
+      }
+      renderDoctor(DOCTOR.buildReport(doctorInput()));
+    } finally {
+      refs.doctorButton.disabled = false;
+      refs.doctorButton.textContent = 'Run check';
+      if (refs.doctorList) refs.doctorList.removeAttribute('aria-busy');
+      doctorBusy = false;
+    }
+  }
+
+  function safeText(text) {
+    return TOKEN ? TOKEN.redact(text, apiState.token) : String(text == null ? '' : text);
+  }
+
+  function rememberError(message) {
+    lastError = {
+      message: safeText(message || 'Unknown error'),
+      cause: DOCTOR ? DOCTOR.explainError(message) : '',
+      at: new Date().toISOString(),
+    };
+    saveJson(STORE_ERROR, lastError);
+  }
+
+  function paintCadence() {
+    const stats = C.cadenceStats(sendTimes, 12);
+    refs.cadenceAvg.textContent = stats.label;
+    refs.cadencePeak.textContent = stats.bars.length ? 'peak ' + (stats.peak / 1000).toFixed(1) + 's' : 'peak —';
+    refs.cadenceData.textContent = stats.detail;
+    refs.cadenceBars.textContent = '';
+    const slots = Math.max(12, stats.bars.length);
+    const start = Math.max(0, stats.bars.length - 12);
+    for (let i = 0; i < slots; i += 1) {
+      const bar = document.createElement('i');
+      const data = stats.bars[start + i];
+      if (data) {
+        bar.style.height = data.height + 'px';
+        bar.title = data.label;
+      } else bar.className = 'empty';
+      refs.cadenceBars.appendChild(bar);
+    }
+    refs.cadenceBars.setAttribute('aria-label', stats.bars.length
+      ? 'Send cadence: ' + stats.bars.length + ' gaps, average ' + (stats.average / 1000).toFixed(1) + ' seconds. ' + stats.detail
+      : 'No send cadence yet. First sends fill this chart.');
+  }
+
+  function paintRunway(count) {
+    if (!refs.runwayTrack) return;
+    const total = Number.isFinite(Number(count)) ? Math.max(0, Number(count)) : countQueue();
+    const plan = C.runwayPlan(config, total);
+    // A Rage run paints after every send. The plan is the same each time, so
+    // one key skips hundreds of needless DOM writes.
+    const key = plan.sends + '|' + plan.totalSeconds + '|' + plan.breaks + '|' + plan.detail;
+    if (key === runwayKey) return;
+    runwayKey = key;
+    refs.runwayLabel.textContent = plan.label;
+    refs.runwayDetail.textContent = plan.detail;
+    refs.runwayEnd.textContent = plan.sends ? '~' + C.formatDuration(plan.totalSeconds) : '—';
+    refs.runwayTrack.textContent = '';
+    refs.runwayTrack.classList.toggle('empty', !plan.sends);
+    const span = Math.max(1, plan.totalSeconds);
+    for (const tick of plan.ticks) {
+      const mark = document.createElement('i');
+      mark.className = 'runway-tick' + (tick.breakBefore ? ' break' : '');
+      const left = plan.sends === 1 ? 50 : 3 + (tick.at / span) * 94;
+      mark.style.left = left + '%';
+      mark.title = 'Send ' + (tick.index + 1) + ' at ' + C.formatDuration(tick.at)
+        + (tick.breakBefore ? ', after a planned break' : '');
+      refs.runwayTrack.appendChild(mark);
+    }
+    refs.runwayTrack.setAttribute('aria-label', plan.sends
+      ? 'Planned runway: ' + plan.label + '. ' + plan.detail
+      : 'No sends planned. Queue a message to preview the run.');
+  }
+
+  function paintBudget() {
+    if (!refs.budget) return;
+    const plan = C.runBudget(config, countQueue());
+    refs.budget.dataset.state = plan.state;
+    refs.budgetQueue.textContent = String(plan.count);
+    refs.budgetLimit.textContent = plan.limitLabel;
+    refs.budgetPeak.textContent = String(plan.peak);
+    refs.budgetLabel.textContent = plan.label;
+    refs.budgetDetail.textContent = plan.detail;
+    refs.budget.setAttribute('aria-label', 'Queue budget: ' + plan.detail + '. ' + plan.label + '.');
+  }
+
+  function paintNextUp() {
+    if (!refs.nextUp) return;
+    const plan = C.nextUp({
+      messages: parsed().messages,
+      sent,
+      repeat: config.repeat,
+      limit: config.maxSends,
+    });
+    refs.nextUp.dataset.state = plan.hasNext ? 'ready' : 'empty';
+    refs.nextUpPass.textContent = plan.hasNext
+      ? 'line ' + plan.index + '/' + plan.count + ' · pass ' + plan.passLabel
+      : plan.label;
+    refs.nextUpText.textContent = plan.hasNext ? plan.text.replace(/\s+/g, ' ') : plan.detail;
+    refs.nextUpText.title = plan.hasNext ? plan.text : plan.detail;
+    refs.nextUpMeta.textContent = plan.hasNext
+      ? plan.chars + ' chars at the next send.'
+      : 'The preview never includes the token.';
+    refs.nextUp.setAttribute('aria-label', 'Next up: ' + (plan.hasNext ? plan.label + '. ' + plan.text : plan.label + '. ' + plan.detail));
+  }
+
+  function paintPace() {
+    if (!refs.paceBars) return;
+    const stats = C.paceStats(sendTimes, Date.now());
+    const plan = C.planPeak(config, countQueue());
+    refs.paceLabel.textContent = stats.label;
+    refs.pacePlan.textContent = plan.sends ? 'plan peak ' + plan.peak + '/min' : 'plan peak —';
+    refs.paceData.textContent = stats.detail
+      + (plan.sends ? ' The plan peaks at ' + plan.peak + ' sends in one minute.' : '');
+    refs.paceBars.textContent = '';
+    refs.paceBars.classList.toggle('hot', stats.level === 'high');
+    for (const bucket of stats.buckets) {
+      const bar = document.createElement('i');
+      if (bucket.count) {
+        bar.style.height = Math.min(28, 5 + bucket.count * 4) + 'px';
+        bar.title = bucket.count + (bucket.count === 1 ? ' send' : ' sends') + ' in 5s';
+      } else bar.className = 'empty';
+      refs.paceBars.appendChild(bar);
+    }
+    refs.paceBars.setAttribute('aria-label', 'Pace: ' + stats.label + '. ' + stats.detail
+      + (plan.sends ? ' Plan peak ' + plan.peak + ' per minute.' : ''));
+  }
+
+  function recordSend() {
+    const now = Date.now();
+    sendTimes = C.trimSendTimes([...sendTimes, now], now, 120000);
+    saveJson(STORE_CADENCE, sendTimes);
+    paintCadence();
+    paintPace();
+    paintRate();
   }
 
   function loadConfig() {
@@ -65,6 +453,200 @@ const DS_UI = (function () {
     }
   }
 
+  function readApiFields() {
+    apiState = {
+      channelId: String(field('apiChannel').value || '').trim(),
+      token: String(field('apiToken').value || '').trim(),
+    };
+  }
+
+  function loadApi() {
+    const saved = loadJson(STORE_API, null);
+    detectedToken = TOKEN ? TOKEN.read(window) : null;
+    apiState = {
+      channelId: saved && saved.channelId ? String(saved.channelId) : '',
+      token: saved && saved.token
+        ? String(saved.token)
+        : detectedToken
+          ? detectedToken.token
+          : '',
+    };
+  }
+
+  function saveApi() {
+    saveJson(STORE_API, { channelId: apiState.channelId, token: apiState.token });
+  }
+
+  function tokenTime(entry) {
+    if (!entry || !entry.at) return 'now';
+    const date = new Date(entry.at);
+    return Number.isNaN(date.getTime()) ? 'now' : date.toTimeString().slice(0, 5);
+  }
+
+  function paintToken() {
+    if (!refs.tokenState) return;
+    const hasToken = Boolean(apiState.token);
+    if (!hasToken) {
+      refs.tokenState.textContent = 'No token detected. Paste one by hand or press Detect again.';
+      refs.tokenState.className = 'token-state';
+      return;
+    }
+    if (detectedToken && detectedToken.token === apiState.token) {
+      refs.tokenState.textContent = 'Token detected at ' + tokenTime(detectedToken) + ' · saved in this browser';
+      refs.tokenState.className = 'token-state ok';
+      return;
+    }
+    refs.tokenState.textContent = TOKEN && TOKEN.isToken(apiState.token)
+      ? 'Manual token saved. Press Detect again to try the browser copy.'
+      : 'The token must have three parts separated by dots.';
+    refs.tokenState.className = 'token-state' + (TOKEN && TOKEN.isToken(apiState.token) ? '' : ' bad');
+  }
+
+  function syncDetected(force) {
+    if (!TOKEN || !field('apiToken')) return;
+    const found = TOKEN.read(window);
+    if (!found) {
+      paintToken();
+      return;
+    }
+    detectedToken = found;
+    if (force || !apiState.token) {
+      apiState.token = found.token;
+      field('apiToken').value = found.token;
+      saveApi();
+    }
+    paintApi();
+  }
+
+  function detectToken() {
+    if (!TOKEN) return;
+    const found = TOKEN.detect(document, window, { keepFirst: false });
+    if (!found) {
+      detectedToken = TOKEN.read(window);
+      paintToken();
+      setNotice('No token found. Paste one by hand.');
+      return;
+    }
+    detectedToken = found;
+    apiState.token = found.token;
+    field('apiToken').value = found.token;
+    saveApi();
+    paintApi();
+    setNotice('Token detected at ' + tokenTime(found) + '.');
+    logEntry('info', 'Token detected. The value stays hidden.');
+  }
+
+  function fillApi() {
+    field('apiChannel').value = apiState.channelId;
+    field('apiToken').value = apiState.token;
+    syncDetected(false);
+    paintTokenAndApi();
+  }
+
+  function apiTarget() {
+    return API.target({ channelId: apiState.channelId, name: apiChannel && apiChannel.name });
+  }
+
+  function paintApi() {
+    const node = refs.apiName;
+    if (!node) return;
+    const hasId = Boolean(API.channelId(apiState.channelId));
+    const hasToken = Boolean(API.token(apiState.token));
+    if (apiChannel && apiChannel.direct) {
+      node.textContent = 'Direct messages are blocked.';
+      node.className = 'api-name bad';
+      return;
+    }
+    if (apiChannel && apiChannel.name) {
+      node.textContent = '#' + apiChannel.name + ' · channel ready';
+      node.className = 'api-name ok';
+      return;
+    }
+    node.className = 'api-name';
+    node.textContent = !hasId || !hasToken
+      ? 'Add a channel ID and a token.'
+      : 'Not checked. Press Check channel to read its name.';
+  }
+
+
+  async function checkChannel() {
+    readApiFields();
+    saveApi();
+    const gate = API.startCheck({ channelId: apiState.channelId, token: apiState.token });
+    if (!gate.ok) {
+      apiChannel = null;
+      refs.apiName.textContent = gate.message;
+      refs.apiName.className = 'api-name bad';
+      setNotice(gate.message, 'bad');
+      return;
+    }
+    const button = refs.checkChannel;
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Checking...';
+    }
+    if (refs.apiBox) refs.apiBox.setAttribute('aria-busy', 'true');
+    refs.apiName.textContent = 'Checking...';
+    refs.apiName.className = 'api-name';
+    try {
+      const info = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token });
+      if (!info.ok) {
+        apiChannel = null;
+        refs.apiName.textContent = info.error;
+        refs.apiName.className = 'api-name bad';
+        setNotice(info.error, 'bad');
+        return;
+      }
+      apiChannel = info;
+      paintApi();
+      setNotice(info.direct
+        ? 'Direct messages are blocked.'
+        : 'Channel checked: ' + (info.name ? '#' + info.name : info.id) + '.');
+      paint();
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'Check channel';
+      }
+      if (refs.apiBox) refs.apiBox.removeAttribute('aria-busy');
+    }
+  }
+
+  function toggleToken() {
+    const input = field('apiToken');
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    const button = shell.querySelector('[data-act="showToken"]');
+    button.textContent = show ? 'Hide' : 'Show';
+    button.setAttribute('aria-pressed', String(show));
+    input.focus();
+  }
+
+  function clearApi() {
+    if (state === 'running' || state === 'waiting' || state === 'paused') {
+      stop('Saved token cleared. Run stopped.');
+    }
+    try {
+      localStorage.removeItem(STORE_API);
+    } catch (_) {
+      /* Storage is optional. */
+    }
+    if (TOKEN) TOKEN.clear(window);
+    detectedToken = null;
+    apiState = { channelId: '', token: '' };
+    apiChannel = null;
+    field('apiChannel').value = '';
+    field('apiToken').value = '';
+    field('apiToken').type = 'password';
+    const button = shell.querySelector('[data-act="showToken"]');
+    button.textContent = 'Show';
+    button.setAttribute('aria-pressed', 'false');
+    paintTokenAndApi();
+    setNotice('Saved token and channel cleared.');
+    logEntry('info', 'Saved token and channel cleared.');
+  }
+
   function loadPos() {
     try {
       return JSON.parse(localStorage.getItem(STORE_POS) || 'null');
@@ -85,36 +667,6 @@ const DS_UI = (function () {
     }
   }
 
-  function loadRuns() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORE_RUNS) || '{}');
-      return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
-    } catch (_) {
-      return {};
-    }
-  }
-
-  function saveRuns() {
-    try {
-      localStorage.setItem(STORE_RUNS, JSON.stringify(runs));
-    } catch (_) {
-      /* The summary is optional. */
-    }
-  }
-
-  function recordRun() {
-    // A run that sent nothing is not a run for this summary.
-    if (!runKey || !sent) return;
-    const prev = runs[runKey] || {};
-    runs[runKey] = {
-      sent: (Number(prev.sent) || 0) + sent,
-      failed: (Number(prev.failed) || 0) + failed,
-      runs: (Number(prev.runs) || 0) + 1,
-      at: Date.now(),
-    };
-    saveRuns();
-  }
-
   function icon(name) {
     if (name === 'plane') {
       return '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 21 4l-7.5 18-2.4-7.1L3 11.5Z"/><path d="m11.1 14.9 4.2-4.2"/></svg>';
@@ -131,405 +683,45 @@ const DS_UI = (function () {
     return '';
   }
 
+  // A light DOM mount keeps the same panel, but every selector needs the
+  // host prefix. Shadow DOM style isolation is not available in that mode.
+  function scopeCss(css) {
+    const scope = '#discord-spammer-host';
+    const prefix = (selector) => selector.split(',').map((part) => {
+      const value = part.trim();
+      if (!value) return value;
+      if (value === ':host') return scope;
+      if (value.startsWith(':host')) return scope + value.slice(5);
+      if (value.startsWith(scope)) return value;
+      return scope + ' ' + value;
+    }).join(', ');
+    let out = '';
+    let at = 0;
+    while (at < css.length) {
+      const open = css.indexOf('{', at);
+      if (open < 0) {
+        out += css.slice(at);
+        break;
+      }
+      const prelude = css.slice(at, open).trim();
+      let depth = 1;
+      let end = open + 1;
+      while (end < css.length && depth) {
+        if (css[end] === '{') depth += 1;
+        else if (css[end] === '}') depth -= 1;
+        end += 1;
+      }
+      const body = css.slice(open + 1, end - 1);
+      if (/^@(media|supports|layer)/.test(prelude)) out += prelude + '{' + scopeCss(body) + '}';
+      else if (/^@/.test(prelude)) out += prelude + '{' + body + '}';
+      else out += prefix(prelude) + '{' + body + '}';
+      at = end;
+    }
+    return out;
+  }
+
   function markup() {
-    return `
-      <style>
-        :host { all: initial; }
-        * { box-sizing: border-box; }
-        .shell {
-          width: 386px;
-          max-width: calc(100vw - 28px);
-          max-height: calc(100vh - 8px);
-          overflow-x: hidden;
-          overflow-y: auto;
-          color: var(--ink);
-          background: var(--paper);
-          border: 1px solid var(--line-strong);
-          border-radius: 14px;
-          font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-          font-size: 13px;
-          line-height: 1.4;
-          color-scheme: light;
-          animation: ds-in .28s cubic-bezier(.2,.8,.2,1) both;
-        }
-        .shell[data-theme="night"] {
-          color-scheme: dark;
-          --paper: #171a18;
-          --card: #1e2220;
-          --soft: #242925;
-          --ink: #edf2ec;
-          --muted: #9ca59d;
-          --line: #333a35;
-          --line-strong: #485149;
-          --accent: #63d69b;
-          --on-accent: #0b1a11;
-          --warn: #e6ad63;
-          --bad: #ef8b80;
-          --track: #2a302c;
-        }
-        .shell[data-theme="mint"] {
-          color-scheme: light;
-          --paper: #e5f0e9;
-          --card: #f8fdf9;
-          --soft: #d6e8dd;
-          --ink: #17251d;
-          --muted: #5e7467;
-          --line: #c4d9ca;
-          --line-strong: #9fbeac;
-          --accent: #1f6b49;
-          --on-accent: #f7fff9;
-          --warn: #9b5c1a;
-          --bad: #993b31;
-          --track: #c8ddd0;
-        }
-        .shell {
-          --paper: #f2efe6;
-          --card: #fffdf7;
-          --soft: #e9e4d8;
-          --ink: #1b201c;
-          --muted: #656b62;
-          --line: #d9d3c5;
-          --line-strong: #bdb6a6;
-          --accent: #2f6b4f;
-          --on-accent: #f8fff9;
-          --warn: #9e5d22;
-          --bad: #a13e34;
-          --track: #ded9cc;
-        }
-        .shell[data-minimized="true"] .content { display: none; }
-        .shell[data-minimized="true"] .bar { border-bottom: 0; }
-        .bar {
-          position: sticky;
-          top: 0;
-          z-index: 4;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          padding: 11px 11px 11px 13px;
-          background: var(--card);
-          border-bottom: 1px solid var(--line);
-          cursor: grab;
-          user-select: none;
-        }
-        .bar:active { cursor: grabbing; }
-        .brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
-        .logo {
-          width: 30px; height: 30px; flex: 0 0 30px;
-          display: grid; place-items: center;
-          background: var(--accent); color: var(--on-accent);
-          border-radius: 8px;
-        }
-        .logo svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-        .name { font-weight: 800; font-size: 12px; letter-spacing: .09em; white-space: nowrap; }
-        .name em { font-style: normal; color: var(--muted); font-weight: 600; letter-spacing: 0; }
-        .sub { color: var(--muted); font-size: 10px; letter-spacing: .04em; }
-        .mini { display: none; margin-left: 6px; color: var(--muted); font: 600 11px ui-monospace, monospace; }
-        .shell[data-minimized="true"] .mini { display: inline; }
-        .top-actions { display: flex; gap: 4px; }
-        .icon {
-          width: 29px; height: 29px; border: 1px solid transparent; border-radius: 7px;
-          background: transparent; color: var(--muted); font: inherit; font-size: 15px;
-          cursor: pointer; display: grid; place-items: center;
-        }
-        .icon:hover { border-color: var(--line); color: var(--ink); background: var(--soft); }
-        .content { padding: 12px; }
-        .sr-only {
-          position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-          overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
-        }
-        .status-card {
-          background: var(--card); border: 1px solid var(--line); border-radius: 10px;
-          padding: 10px 11px 9px;
-        }
-        .status-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-        .dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: var(--muted); }
-        .dot.running { background: var(--accent); animation: ds-pulse 1.3s ease-in-out infinite; }
-        .dot.paused { background: var(--warn); }
-        .dot.done { background: var(--accent); }
-        .dot.error { background: var(--bad); }
-        .state { font-size: 10px; font-weight: 800; letter-spacing: .12em; }
-        .tag {
-          font-size: 9px; font-weight: 800; letter-spacing: .08em; padding: 2px 5px;
-          border: 1px solid var(--line); border-radius: 4px; color: var(--muted);
-        }
-        .tag.live { color: var(--bad); border-color: var(--bad); }
-        .chan { margin-left: auto; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 44%; }
-        .count-row { display: flex; align-items: baseline; gap: 6px; margin-top: 7px; }
-        .count { font: 800 32px/1 ui-monospace, "SFMono-Regular", Consolas, monospace; letter-spacing: -.05em; }
-        .of { color: var(--muted); font: 600 12px ui-monospace, monospace; }
-        .eta { margin-left: auto; color: var(--muted); font-size: 10px; text-align: right; max-width: 45%; }
-        .last-run { margin-top: 6px; color: var(--muted); font: 10px/1.4 ui-monospace, monospace; }
-        .last-run b { color: var(--text); font-weight: 600; }
-        .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-        .metrics div { border-left: 2px solid var(--line); padding-left: 7px; }
-        .metrics span { display: block; font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
-        .metrics b { display: block; font: 700 12px ui-monospace, monospace; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .transport { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 6px; margin: 9px 0; }
-        .btn {
-          min-height: 33px; border: 1px solid var(--line-strong); border-radius: 7px;
-          background: var(--card); color: var(--ink); font: 700 11px "Segoe UI", system-ui, sans-serif;
-          cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px;
-        }
-        .btn svg { width: 12px; height: 12px; fill: currentColor; }
-        .btn, .icon, .tab, .seg button, .log-tools button, .swatch {
-          transition: background-color .16s ease, color .16s ease, border-color .16s ease;
-        }
-        .btn:hover:not(:disabled) { background: var(--soft); }
-        .btn:disabled { opacity: .4; cursor: default; }
-        .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-        .btn.primary:hover:not(:disabled) { filter: brightness(1.08); background: var(--accent); }
-        .btn.danger { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line)); }
-        .notice {
-          border: 1px solid var(--warn); border-left-width: 3px; color: var(--ink);
-          background: var(--card); border-radius: 6px; padding: 7px 8px; margin-bottom: 9px;
-          font-size: 11px;
-        }
-        .notice.bad { border-color: var(--bad); }
-        .notice[hidden] { display: none; }
-        .update {
-          display: flex; align-items: center; gap: 8px; margin-bottom: 9px;
-          border: 1px solid var(--accent); border-left-width: 3px; border-radius: 6px;
-          background: var(--card); padding: 7px 7px 7px 9px;
-        }
-        .update[hidden] { display: none; }
-        .update-text { min-width: 0; margin-right: auto; }
-        .update-text b { display: block; font-size: 11px; color: var(--ink); }
-        .update-text small { display: block; font-size: 9px; color: var(--muted); }
-        .update .btn { min-height: 27px; padding: 0 9px; }
-        .update .icon { width: 24px; height: 24px; font-size: 14px; }
-        .ver {
-          border: 0; background: transparent; color: var(--muted); padding: 0; cursor: pointer;
-          font: 9px "Segoe UI", system-ui, sans-serif; text-decoration: underline dotted;
-        }
-        .ver:hover { color: var(--ink); }
-        .tabs { display: flex; border-bottom: 1px solid var(--line); gap: 2px; }
-        .tab {
-          border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--muted);
-          font: 700 10px "Segoe UI", system-ui, sans-serif; letter-spacing: .07em;
-          padding: 8px 9px 7px; cursor: pointer;
-        }
-        .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-        .pane { padding-top: 10px; }
-        .pane[hidden] { display: none; }
-        .field { display: block; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 8px; }
-        .field > span { float: right; font-weight: 500; letter-spacing: 0; color: var(--muted); text-transform: none; }
-        textarea, input[type="number"] {
-          display: block; width: 100%; margin-top: 4px; border: 1px solid var(--line);
-          border-radius: 6px; background: var(--card); color: var(--ink);
-          font: 12px/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace; padding: 7px 8px;
-        }
-        textarea { resize: vertical; min-height: 96px; max-height: 190px; }
-        textarea:focus, input:focus, button:focus-visible {
-          outline: 2px solid var(--accent); outline-offset: 1px;
-        }
-        input[type="number"] { height: 29px; }
-        .meta-row { display: flex; justify-content: space-between; color: var(--muted); font: 10px ui-monospace, monospace; margin: -3px 0 9px; }
-        .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-        .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 4px; float: none; }
-        .seg button {
-          border: 1px solid var(--line); background: var(--card); color: var(--muted);
-          font: 600 9px "Segoe UI", system-ui, sans-serif; border-radius: 5px; padding: 5px 2px; cursor: pointer;
-        }
-        .seg button[aria-pressed="true"] { background: var(--soft); color: var(--ink); border-color: var(--line-strong); }
-        .tokens { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 1px 0 9px; }
-        .tokens > span { font-size: 8px; font-weight: 800; letter-spacing: .1em; color: var(--muted); margin-right: 2px; }
-        .tokens button {
-          border: 1px dashed var(--line-strong); background: transparent; color: var(--muted);
-          border-radius: 4px; font: 9px ui-monospace, monospace; padding: 3px 5px; cursor: pointer;
-        }
-        .tokens button:hover { color: var(--ink); border-style: solid; }
-        .preview {
-          margin-top: 4px; height: 58px; overflow: hidden; border: 1px solid var(--line);
-          border-radius: 6px; background: var(--card); padding: 4px 6px;
-          font: 10px/1.5 ui-monospace, monospace; color: var(--muted);
-        }
-        .preview p { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .preview b { color: var(--ink); font-weight: 600; }
-        .switch { display: flex; align-items: center; gap: 7px; margin: 2px 0 9px; cursor: pointer; }
-        .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-        .switch i {
-          width: 29px; height: 16px; flex: 0 0 29px; border-radius: 8px; background: var(--track);
-          border: 1px solid var(--line-strong); position: relative; transition: background .15s;
-        }
-        .switch i::after {
-          content: ""; position: absolute; width: 10px; height: 10px; left: 2px; top: 2px;
-          border-radius: 50%; background: var(--muted); transition: left .15s, background .15s;
-        }
-        .switch input:checked + i { background: var(--accent); border-color: var(--accent); }
-        .switch input:checked + i::after { left: 16px; background: var(--on-accent); }
-        .switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
-        .switch b { display: block; font-size: 11px; color: var(--ink); }
-        .switch small { display: block; font-size: 9px; color: var(--muted); }
-        .theme-row { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding-top: 9px; margin-top: 2px; }
-        .theme-row span { font-size: 9px; font-weight: 800; letter-spacing: .08em; color: var(--muted); margin-right: auto; }
-        .fineprint { color: var(--muted); font-size: 9px; line-height: 1.45; margin: 8px 0 0; border-left: 2px solid var(--line); padding-left: 7px; }
-        .swatch { width: 19px; height: 19px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
-        .swatch[aria-pressed="true"] { border-color: var(--ink); }
-        .swatch.paper { background: #f2efe6; }
-        .swatch.night { background: #171a18; }
-        .swatch.mint { background: #cfe6d8; }
-        .log-tools { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 7px; }
-        .log-tools button {
-          border: 1px solid var(--line); background: var(--card); color: var(--muted);
-          border-radius: 5px; padding: 5px 7px; font: 600 9px "Segoe UI", system-ui, sans-serif; cursor: pointer;
-        }
-        .log-tools button:hover { color: var(--ink); background: var(--soft); }
-        .log { list-style: none; margin: 0; padding: 0; max-height: 176px; overflow: auto; border-top: 1px solid var(--line); }
-        .log li { display: grid; grid-template-columns: 36px 30px 1fr; gap: 5px; padding: 5px 1px; border-bottom: 1px solid var(--line); align-items: start; }
-        .log time { color: var(--muted); font: 9px ui-monospace, monospace; padding-top: 1px; }
-        .log b { font-size: 8px; letter-spacing: .05em; text-transform: uppercase; padding-top: 2px; }
-        .log b.ok { color: var(--accent); }
-        .log b.err { color: var(--bad); }
-        .log b.warn { color: var(--warn); }
-        .log p { margin: 0; font-size: 10px; overflow-wrap: anywhere; }
-        .log .empty { display: block; color: var(--muted); padding: 10px 0; font-size: 10px; }
-        footer {
-          display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line);
-          margin-top: 10px; padding-top: 7px; color: var(--muted); font-size: 9px;
-        }
-        footer b { color: var(--ink); font-weight: 600; }
-        footer span:last-child { margin-left: auto; font-family: ui-monospace, monospace; }
-        @keyframes ds-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-        @keyframes ds-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-        @media (max-width: 460px) {
-          .shell { width: calc(100vw - 20px); }
-          .content { padding: 10px; }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          .shell, .dot { animation: none !important; }
-          .switch i, .switch i::after { transition: none; }
-          .btn, .icon, .tab, .seg button, .log-tools button, .swatch { transition: none; }
-        }
-      </style>
-      <div class="shell" data-theme="paper" data-minimized="false">
-        <header class="bar" data-drag>
-          <div class="brand">
-            <span class="logo">${icon('plane')}</span>
-            <div>
-              <div class="name">discord spammer <em>v${VERSION}</em><span class="mini" id="mini">0/0</span></div>
-              <div class="sub">queue · repeat · log</div>
-            </div>
-          </div>
-          <div class="top-actions">
-            <button class="icon" data-act="theme" type="button" title="change theme" aria-label="change theme">◐</button>
-            <button class="icon" data-act="minimize" type="button" title="minimize panel" aria-label="minimize panel">−</button>
-          </div>
-        </header>
-        <div class="content">
-          <section class="status-card">
-            <span class="sr-only" id="announce" aria-live="polite"></span>
-            <div class="status-line">
-              <span class="dot" id="dot"></span>
-              <span class="state" id="state">standby</span>
-              <span class="tag" id="dry">dry run</span>
-              <span class="chan" id="channel">no channel</span>
-            </div>
-            <div class="count-row">
-              <span class="count" id="sent">0</span>
-              <span class="of">/ <b id="total">0</b> sent</span>
-              <span class="eta" id="eta">ready when you are</span>
-            </div>
-            <div class="metrics">
-              <div><span>next in</span><b id="next">—</b></div>
-              <div><span>gap</span><b id="gap">10–18s</b></div>
-              <div><span>left</span><b id="left">0</b></div>
-            </div>
-            <div class="last-run" id="lastRun">no runs in this channel</div>
-          </section>
-          <div class="update" id="update" hidden>
-            <div class="update-text">
-              <b id="update-title">update available</b>
-              <small id="update-note"></small>
-            </div>
-            <button class="btn primary" data-act="update" type="button">update</button>
-            <button class="icon" data-act="later" type="button" title="later" aria-label="hide until the next page load">×</button>
-          </div>
-          <div class="transport">
-            <button class="btn primary" data-act="start" type="button">${icon('play')} start</button>
-            <button class="btn" data-act="pause" type="button" disabled>${icon('pause')} pause</button>
-            <button class="btn danger" data-act="stop" type="button" disabled>${icon('stop')} stop</button>
-          </div>
-          <div class="notice" id="notice" hidden></div>
-          <nav class="tabs" role="tablist" aria-label="panel sections">
-            <button class="tab" data-tab="compose" role="tab" aria-selected="true" aria-controls="pane-compose" id="tab-compose">compose</button>
-            <button class="tab" data-tab="timing" role="tab" aria-selected="false" aria-controls="pane-timing" id="tab-timing">timing</button>
-            <button class="tab" data-tab="log" role="tab" aria-selected="false" aria-controls="pane-log" id="tab-log">log</button>
-          </nav>
-          <div class="panes">
-            <section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
-              <label class="field" for="messages">messages <span>one per line · 50 max</span></label>
-              <textarea id="messages" rows="5" spellcheck="false" placeholder="hello chat.&#10;this is a test message."></textarea>
-              <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
-              <div class="two">
-                <div class="field">order
-                  <div class="seg" role="group" aria-label="message order">
-                    <button data-mode="sequence" type="button">in order</button>
-                    <button data-mode="shuffle" type="button">shuffle</button>
-                    <button data-mode="random" type="button">random</button>
-                  </div>
-                </div>
-                <label class="field" for="repeat">repeat<input id="repeat" type="number" min="1" max="50" step="1"></label>
-              </div>
-              <div class="tokens">
-                <span>insert</span>
-                <button data-token="{n}" type="button">#n</button>
-                <button data-token="{total}" type="button">total</button>
-                <button data-token="{time}" type="button">time</button>
-                <button data-token="{random}" type="button">4 digits</button>
-                <button data-token="{pick:a|b|c}" type="button">pick</button>
-              </div>
-              <div class="two">
-                <label class="field" for="maxSends">run limit<input id="maxSends" type="number" min="1" max="200" step="1"></label>
-                <div class="field">queue preview<div class="preview" id="preview"><p>no messages yet.</p></div></div>
-              </div>
-              <label class="switch"><input id="infinite" type="checkbox"><i></i><span><b>infinite run</b><small>ignore the run limit and repeat until stop.</small></span></label>
-            </section>
-            <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
-              <div class="two">
-                <label class="field" for="minGap">min gap (s)<input id="minGap" type="number" min="3" max="3600" step="1"></label>
-                <label class="field" for="maxGap">max gap (s)<input id="maxGap" type="number" min="3" max="3600" step="1"></label>
-              </div>
-              <div class="two">
-                <label class="field" for="typeMin">type min (ms)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
-                <label class="field" for="typeMax">type max (ms)<input id="typeMax" type="number" min="120" max="5000" step="10"></label>
-              </div>
-              <div class="two">
-                <label class="field" for="breakEvery">break every<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
-                <label class="field" for="breakFor">break (s)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
-              </div>
-              <label class="field" for="startDelay">start delay (s)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
-              <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>typing pause</b><small>wait like a person before enter.</small></span></label>
-              <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>dry run</b><small>fill the message box. do not send.</small></span></label>
-              <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>end sound</b><small>one short beep when the run ends.</small></span></label>
-              <div class="theme-row">
-                <span>theme</span>
-                <button class="swatch paper" data-theme="paper" type="button" aria-label="paper theme" title="paper"></button>
-                <button class="swatch night" data-theme="night" type="button" aria-label="night theme" title="night"></button>
-                <button class="swatch mint" data-theme="mint" type="button" aria-label="mint theme" title="mint"></button>
-                <button class="icon" data-act="theme" type="button" title="next theme" aria-label="next theme">→</button>
-              </div>
-              <p class="fineprint">mentions for @everyone and @here are always defused. direct messages are blocked. the minimum gap is 3 seconds.</p>
-            </section>
-            <section class="pane" data-pane="log" id="pane-log" role="tabpanel" aria-labelledby="tab-log" hidden>
-              <div class="log-tools">
-                <button data-act="export" type="button">export config</button>
-                <button data-act="import" type="button">import</button>
-                <button data-act="copy" type="button">copy log</button>
-                <button data-act="clear" type="button">clear log</button>
-              </div>
-              <input id="file" type="file" accept="application/json,.json" hidden>
-              <ol class="log" id="log"><li class="empty">nothing yet. the first run writes here.</li></ol>
-            </section>
-          </div>
-          <footer>
-            <b>made by ezur</b>
-            <button class="ver" data-act="check" type="button" title="check for updates">v${VERSION} · check</button>
-            <span>Alt+Shift+S</span>
-            <span id="clock">--:--</span>
-          </footer>
-        </div>
-      </div>
-    `;
+    return DS_UI_SHELL.render(VERSION);
   }
 
   function $(selector) {
@@ -548,12 +740,12 @@ const DS_UI = (function () {
       return;
     }
     node.hidden = false;
-    node.textContent = text;
+    node.textContent = safeText(text);
     node.className = 'notice' + (kind === 'bad' ? ' bad' : '');
   }
 
   function logEntry(kind, text) {
-    log.unshift({ kind, text: String(text), at: new Date() });
+    log.unshift({ kind, text: safeText(text), at: new Date() });
     if (log.length > 80) log.pop();
     paintLog();
   }
@@ -611,32 +803,39 @@ const DS_UI = (function () {
     summary();
   }
 
+  // One parse per textarea value serves the form, the board, the readiness
+  // rail and the queue count. Invalid input yields no messages, which is what
+  // readForm and countQueue did when parseMessages threw.
+  function parsed() {
+    const text = field('messages').value;
+    if (parseCache.text === text) return parseCache;
+    const board = C.queueBoard(text);
+    const messages = board.error ? [] : board.items.map((item) => item.text);
+    parseCache = { text, board, messages };
+    return parseCache;
+  }
+
   function readForm() {
     const numbers = {
       repeat: field('repeat').value,
       maxSends: field('maxSends').value,
-      infinite: field('infinite').checked,
-      minGap: field('minGap').value,
-      maxGap: field('maxGap').value,
+      legitDelay: field('legitDelay').value,
       typeMin: field('typeMin').value,
       typeMax: field('typeMax').value,
       breakEvery: field('breakEvery').value,
       breakFor: field('breakFor').value,
       startDelay: field('startDelay').value,
     };
-    let messages = [];
-    try {
-      messages = C.parseMessages(field('messages').value);
-    } catch (_) {
-      messages = [];
-    }
+    const messages = parsed().messages;
     const next = C.normalizeConfig({
       ...config,
       ...numbers,
       messages: messages.length ? messages : config.messages,
       mode: config.mode,
+      paceMode: config.paceMode,
       typing: field('typing').checked,
       dryRun: field('dryRun').checked,
+      holdHidden: false,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -649,7 +848,6 @@ const DS_UI = (function () {
       next.messages = config.messages;
     }
     config = next;
-    field('maxSends').disabled = config.infinite === true;
     saveConfig();
     summary();
     paint();
@@ -658,41 +856,77 @@ const DS_UI = (function () {
   function summary() {
     const text = field('messages').value;
     field('chars').textContent = text.length + ' chars';
-    let count = 0;
-    try {
-      const messages = C.parseMessages(text);
-      count = C.buildQueue({ ...config, messages }).length;
-    } catch (_) {
-      count = 0;
-    }
-    field('queueCount').textContent = count + ' in queue';
+    const count = countQueue();
+    field('queueCount').textContent = config.repeat === 0 ? 'until Stop' : count + ' in queue';
     field('total').textContent = String(count);
     field('left').textContent = String(Math.max(0, count - sent));
-    field('gap').textContent = config.minGap + '–' + config.maxGap + 's';
+    field('gap').textContent = config.paceMode === 'rage' ? 'none' : config.legitDelay + 's';
     refs.mini.textContent = sent + '/' + count;
-    preview();
+    paintRunway(count);
+    paintPace();
+    paintRate();
+    paintMode();
+    paintBoard();
+    paintReadiness();
   }
 
-  function preview() {
-    const node = field('preview');
-    node.textContent = '';
-    let messages;
-    try {
-      messages = C.parseMessages(field('messages').value);
-    } catch (_) {
-      const p = document.createElement('p');
-      p.textContent = 'No messages yet.';
-      node.appendChild(p);
-      return;
+  function paintBoard() {
+    if (!refs.queueBoard) return;
+    const board = parsed().board;
+    refs.queueMeta.textContent = board.label + (board.warnings ? ' · ' + board.warnings + ' long' : '');
+    refs.queueBoard.textContent = '';
+    for (const item of board.items) {
+      const li = document.createElement('li');
+      li.className = 'queue-row' + (item.long ? ' long' : '');
+      li.setAttribute('aria-label', 'Line ' + item.index + ': ' + item.length + ' characters');
+      const num = document.createElement('span');
+      num.className = 'queue-num';
+      num.textContent = String(item.index).padStart(2, '0');
+      const text = document.createElement('span');
+      text.className = 'queue-text';
+      text.textContent = item.text.replace(/\n/g, ' / ');
+      text.title = item.text.length > 120 ? item.text.slice(0, 117) + '...' : item.text;
+      const len = document.createElement('span');
+      len.className = 'queue-len';
+      len.textContent = String(item.length);
+      li.append(num, text, len);
+      refs.queueBoard.appendChild(li);
     }
-    for (const text of messages.slice(0, 3)) {
-      const p = document.createElement('p');
-      const n = document.createElement('b');
-      n.textContent = '01 ';
-      p.appendChild(n);
-      p.appendChild(document.createTextNode(text.length > 58 ? text.slice(0, 55) + '...' : text));
-      node.appendChild(p);
-    }
+    const repeats = C.duplicateLines(board.items.map((item) => item.text));
+    refs.queueRepeats.hidden = !repeats.count;
+    refs.queueRepeats.textContent = repeats.count ? repeats.label + ' · ' + repeats.detail : '';
+    refs.queueEmpty.hidden = board.items.length > 0;
+    refs.queueError.hidden = !board.error;
+    refs.queueError.textContent = board.error;
+    field('messages').setAttribute('aria-invalid', String(Boolean(board.error)));
+  }
+
+  function paintReadiness() {
+    if (!refs.readyToken) return;
+    const tokenOk = Boolean(apiState.token && TOKEN && TOKEN.isToken(apiState.token));
+    const channelOk = Boolean(apiState.channelId && API && API.channelId(apiState.channelId));
+    const board = parsed().board;
+    const set = (node, ok, value, title) => {
+      const step = node.parentElement;
+      step.classList.toggle('ok', ok);
+      step.classList.toggle('bad', !ok);
+      step.title = title;
+      node.textContent = value;
+    };
+    set(refs.readyToken, tokenOk, tokenOk ? 'ready' : 'missing',
+      tokenOk ? 'A valid token is saved.' : 'Add a token in Compose.');
+    set(refs.readyChannel, channelOk, channelOk ? 'ready' : 'missing',
+      channelOk ? 'The channel ID has digits.' : 'Add a channel ID in Compose.');
+    set(refs.readyQueue, board.count > 0, board.count ? board.count + (board.count === 1 ? ' line' : ' lines') : 'empty',
+      board.count ? board.label : 'Add one message per line.');
+    field('apiChannel').setAttribute('aria-invalid', String(Boolean(apiState.channelId) && !channelOk));
+    field('apiToken').setAttribute('aria-invalid', String(Boolean(apiState.token) && !tokenOk));
+  }
+
+  function paintTokenAndApi() {
+    paintToken();
+    paintApi();
+    paintReadiness();
   }
 
   function paintButtons() {
@@ -702,45 +936,47 @@ const DS_UI = (function () {
     refs.start.disabled = running || paused;
     refs.pause.disabled = !running && !paused;
     refs.stop.disabled = !running && !paused;
-    if (paused) {
-      refs.pause.innerHTML = icon('play') + ' resume';
-    } else {
-      refs.pause.innerHTML = icon('pause') + ' pause';
-    }
-    refs.start.innerHTML = stopped && sent ? icon('play') + ' again' : icon('play') + ' start';
+    if (refs.randomPresets) refs.randomPresets.disabled = running || paused;
+    refs.pause.textContent = paused ? 'Resume' : 'Pause';
+    refs.start.textContent = stopped && sent ? 'Again' : 'Start';
   }
 
   const LABELS = {
-    idle: 'standby',
-    waiting: 'starting',
-    running: 'running',
-    paused: 'paused',
-    done: 'done',
-    stopped: 'stopped',
-    error: 'error',
+    idle: 'STANDBY',
+    waiting: 'STARTING',
+    running: 'RUNNING',
+    paused: 'PAUSED',
+    done: 'DONE',
+    stopped: 'STOPPED',
+    error: 'ERROR',
   };
 
   function paint() {
     shell.dataset.minimized = String(config.minimized);
     refs.dot.className = 'dot' + (state === 'running' || state === 'waiting' ? ' running' : state === 'paused' ? ' paused' : state === 'done' ? ' done' : state === 'error' ? ' error' : '');
-    refs.state.textContent = LABELS[state] || state;
-    // The tag follows the run while one is active, not the editable form:
-    // switching dry run mid-run used to say LIVE while the run stayed dry.
-    const shown = activeConfig && (state === 'running' || state === 'waiting' || state === 'paused')
-      ? activeConfig : config;
-    refs.dry.textContent = shown.dryRun ? 'dry run' : 'live';
-    refs.dry.className = 'tag' + (shown.dryRun ? '' : ' live');
+    refs.state.textContent = LABELS[state] || state.toUpperCase();
+    refs.dry.textContent = config.dryRun ? 'DRY RUN' : 'LIVE';
+    refs.dry.className = 'tag' + (config.dryRun ? '' : ' live');
+    if (refs.statusMode) refs.statusMode.textContent = config.dryRun ? 'SAFE MODE' : 'LIVE SEND';
+    const total = queue.length || countQueue();
+    const percent = total ? Math.min(100, Math.round((sent / total) * 100)) : 0;
     refs.sent.textContent = String(sent);
-    refs.total.textContent = String(queue.length || countQueue());
-    refs.left.textContent = String(Math.max(0, (queue.length || countQueue()) - sent));
-    refs.channel.textContent = channelDirect ? 'direct message blocked' : channelLabel;
+    refs.total.textContent = String(total);
+    refs.left.textContent = String(Math.max(0, total - sent));
+    paintRate();
+    refs.progress.style.width = percent + '%';
+    refs.progressTrack.setAttribute('aria-valuenow', String(percent));
+    refs.channel.textContent = apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel;
     refs.channel.title = channelLabel;
     refs.mini.textContent = sent + '/' + (queue.length || countQueue());
     refs.eta.textContent = etaText();
     refs.next.textContent = nextText();
-    const last = C.runSummaryText(runs[channelKey], Date.now());
-    refs.lastRun.textContent = last ? 'last: ' + last : 'no runs in this channel';
-    const announce = LABELS[state] + '. ' + sent + ' of ' + (queue.length || countQueue()) + ' sent.';
+    paintRunway(total);
+    paintMode();
+    paintReadiness();
+    paintBudget();
+    paintNextUp();
+    const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
     if (announce !== lastAnnounce) {
       lastAnnounce = announce;
       refs.announce.textContent = announce;
@@ -749,26 +985,39 @@ const DS_UI = (function () {
   }
 
   function countQueue() {
-    try {
-      return C.buildQueue({ ...config, messages: C.parseMessages(field('messages').value) }).length;
-    } catch (_) {
-      return 0;
+    const key = [
+      field('messages').value,
+      config.mode,
+      config.repeat,
+      config.maxSends,
+      config.paceMode,
+    ].join('\u0000');
+    if (key === queueCache.key) return queueCache.count;
+    const messages = parsed().messages;
+    let count = 0;
+    // buildQueue falls back to the default messages on bad input; an empty
+    // parse must stay at zero here.
+    if (messages.length) {
+      try {
+        count = C.buildQueue({ ...config, messages }).length;
+      } catch (_) {
+        count = 0;
+      }
     }
+    queueCache = { key, count };
+    return count;
   }
 
   function etaText() {
     if (state === 'done') return 'run complete';
     if (state === 'stopped') return 'stopped';
     if (state === 'paused') return 'paused';
+    if (config.repeat === 0 && (state === 'running' || state === 'waiting')) return 'until Stop';
     if (state === 'running' || state === 'waiting') {
       const left = Math.max(0, queue.length - sent);
-      const cfg = activeConfig || config;
-      return left ? '~' + C.formatDuration(C.estimateSeconds(cfg, left)) + ' left' : 'finishing';
+      return left ? '~' + C.formatDuration(C.estimateSeconds(config, left)) + ' left' : 'finishing';
     }
-    const count = countQueue();
-    if (!count) return 'ready when you are';
-    return '~' + C.formatDuration(C.planSeconds(config, count))
-      + ' · by ' + C.finishClock(config, count);
+    return C.estimateSeconds(config, countQueue()) ? '~' + C.formatDuration(C.estimateSeconds(config, countQueue())) + ' planned' : 'ready when you are';
   }
 
   function nextText() {
@@ -779,20 +1028,77 @@ const DS_UI = (function () {
   }
 
   function tick() {
-    refs.next.textContent = nextText();
     const clock = field('clock');
-    if (clock) clock.textContent = new Date().toTimeString().slice(0, 5);
+    const now = new Date().toTimeString().slice(0, 5);
+    if (clock && clock.textContent !== now) clock.textContent = now;
+    // A minimized idle panel only needs the clock. Skip the rest of the DOM
+    // writes until there is a run to watch.
+    if (config && config.minimized && state === 'idle') return;
+    const next = nextText();
+    if (refs.next.textContent !== next) refs.next.textContent = next;
     if (state === 'running') refs.eta.textContent = etaText();
+    if (state === 'running' || state === 'waiting') {
+      paintRate();
+      paintPace();
+    }
+    if (!apiState.token && TOKEN && TOKEN.read(window)) syncDetected(false);
+  }
+
+  function rateWindow() {
+    return C.windowRate(sendTimes, Date.now(), { windowMs: 60000, minSpanMs: 3000 });
+  }
+
+  function rateText() {
+    const stats = rateWindow();
+    if (!stats.count) {
+      if (state === 'running' || state === 'waiting') return '0/min';
+      return sent ? 'last run' : '—';
+    }
+    return stats.rate + '/min';
+  }
+
+  function paintRate() {
+    if (!refs.rate) return;
+    const stats = rateWindow();
+    const label = rateText();
+    refs.rate.textContent = label;
+    const detail = stats.count
+      ? stats.count + (stats.count === 1 ? ' send' : ' sends') + ' in the last ' + Math.round(stats.spanMs / 1000) + 's. The rate uses a 60s sliding window.'
+      : 'No sends in the last 60 seconds.';
+    refs.rate.title = detail;
+    refs.rate.setAttribute('aria-label', label + '. ' + detail);
+  }
+
+  function paintMode() {
+    if (!config) return;
+    for (const button of shell.querySelectorAll('[data-pace]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.pace === config.paceMode));
+    }
+    if (refs.modeHint) {
+      refs.modeHint.textContent = config.paceMode === 'rage'
+        ? 'no delay · 429 aware'
+        : config.legitDelay + 's delay';
+    }
+    if (refs.maxHint) refs.maxHint.textContent = config.paceMode === 'rage' ? 'rage cap 500' : 'legit cap 200';
+    if (refs.maxSends) refs.maxSends.max = String(config.paceMode === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap);
+  }
+
+  function setRunMode(value) {
+    if (!C.PACES.includes(value) || state === 'running' || state === 'waiting' || state === 'paused') return;
+    config.paceMode = value;
+    const cap = value === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap;
+    config.maxSends = Math.min(config.maxSends, cap);
+    field('maxSends').value = String(config.maxSends);
+    saveConfig();
+    summary();
+    paint();
   }
 
   function fillForm() {
     field('messages').value = config.messages.join('\n');
     field('repeat').value = String(config.repeat);
     field('maxSends').value = String(config.maxSends);
-    field('infinite').checked = config.infinite === true;
-    field('maxSends').disabled = config.infinite === true;
-    field('minGap').value = String(config.minGap);
-    field('maxGap').value = String(config.maxGap);
+    field('legitDelay').value = String(config.legitDelay);
     field('typeMin').value = String(config.typeMin);
     field('typeMax').value = String(config.typeMax);
     field('breakEvery').value = String(config.breakEvery);
@@ -803,6 +1109,7 @@ const DS_UI = (function () {
     field('sound').checked = config.sound;
     theme(config.theme);
     mode(config.mode);
+    paintMode();
     summary();
   }
 
@@ -811,21 +1118,100 @@ const DS_UI = (function () {
     paint();
   }
 
+  function paintReceipt(receipt) {
+    if (!refs.receipt) return;
+    refs.receipt.hidden = false;
+    refs.receipt.dataset.state = receipt.failed || receipt.outcome === 'error' ? 'warn' : 'ok';
+    refs.receiptHead.textContent = receipt.label;
+    refs.receiptSummary.textContent = receipt.summary;
+    refs.receiptSent.textContent = String(receipt.sent);
+    refs.receiptFailed.textContent = String(receipt.failed);
+    refs.receiptRate.textContent = receipt.rate ? receipt.rate + '/min' : '—';
+    refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
+    refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
+      + ' · the receipt never includes the token.';
+  }
+
+  function showReceipt(outcome, reason) {
+    if (!C || typeof C.runReceipt !== 'function') return;
+    lastReceipt = C.runReceipt({
+      sent,
+      failed,
+      startedAt: runStartedAt,
+      endedAt: Date.now(),
+      outcome,
+      reason,
+      dryRun: config.dryRun,
+      paceMode: config.paceMode,
+      channel: apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel,
+      version: VERSION,
+    });
+    paintReceipt(lastReceipt);
+  }
+
+  function hideReceipt() {
+    lastReceipt = null;
+    if (refs.receipt) {
+      refs.receipt.hidden = true;
+      refs.receipt.removeAttribute('data-state');
+    }
+  }
+
+  async function copyReceipt() {
+    if (!lastReceipt) return;
+    const text = lastReceipt.text;
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice('Run receipt copied.');
+    } catch (_) {
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.className = 'sr-only';
+        shell.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+        setNotice('Run receipt copied.');
+      } catch (_) {
+        setNotice('Copy failed. The receipt stays in the panel.', 'bad');
+      }
+    }
+  }
+
+  function dismissReceipt() {
+    hideReceipt();
+    setNotice('Run receipt dismissed.');
+  }
+
   function stop(reason) {
     if (state === 'idle' || state === 'done' || state === 'stopped') return;
-    recordRun();
     token += 1;
     nextAt = 0;
-    setTimeout(() => { activeConfig = null; paint(); }, 0);
+    stopClock();
+    releaseAudio();
+    runViaApi = false;
     setState(reason ? 'stopped' : 'done');
     if (reason) logEntry('warn', reason);
     else logEntry('ok', 'Run complete. ' + sent + ' sent, ' + failed + ' failed.');
+    showReceipt(reason ? 'stopped' : 'done', reason || 'Run complete.');
     beep();
   }
 
-  function start() {
-    if (state === 'running' || state === 'paused' || state === 'waiting') return;
+  // The live channel check is async. The flag stops a second click from
+  // starting a second loop while the first one still waits on the API.
+  async function start() {
+    if (starting || state === 'running' || state === 'paused' || state === 'waiting') return;
     if (!options) return;
+    starting = true;
+    try {
+      await startRun();
+    } finally {
+      starting = false;
+    }
+  }
+
+  async function startRun() {
     const candidate = readForm();
     if (!candidate.messages.length) {
       setNotice('Add at least one message.', 'bad');
@@ -835,28 +1221,49 @@ const DS_UI = (function () {
     saveConfig();
     summary();
     setNotice('');
-    if (channelDirect) {
-      setNotice('Direct messages are blocked. Open a server channel.', 'bad');
+    readApiFields();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
       return;
     }
-    if (!options.hasComposer()) {
-      setNotice('No Discord message box found. Open a channel and try again.', 'bad');
+    const gate = API.startCheck({
+      channelId: apiState.channelId,
+      token: apiState.token,
+      channel: apiChannel,
+    });
+    if (!gate.ok) {
+      setNotice(gate.message, 'bad');
+      refs.apiName.textContent = gate.message;
+      refs.apiName.className = 'api-name bad';
       return;
     }
-    if (options.composerEmpty && !options.composerEmpty()) {
-      setNotice('The message box has text. Clear it first.', 'bad');
-      return;
+    saveApi();
+    if (!config.dryRun) {
+      const info = await API.verifyChannel({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        channel: apiChannel,
+      });
+      if (!info.ok) {
+        setNotice(info.error, 'bad');
+        refs.apiName.textContent = info.error;
+        refs.apiName.className = 'api-name bad';
+        return;
+      }
+      apiChannel = info;
+      paintApi();
+      if (info.direct) {
+        setNotice('Direct messages are blocked.', 'bad');
+        refs.apiName.textContent = 'Direct messages are blocked.';
+        refs.apiName.className = 'api-name bad';
+        return;
+      }
     }
-    if (!channelKey) {
-      setNotice('Open a server channel first.', 'bad');
-      return;
-    }
-    runKey = channelKey;
-    // Edits during the run change the form and the next run, never this one.
-    const snapshot = C.snapshotConfig(config);
-    activeConfig = snapshot;
+    runViaApi = true;
+    runKey = 'api:' + API.channelId(apiState.channelId);
     try {
-      queue = C.buildQueue(snapshot);
+      queue = C.buildQueue(config);
     } catch (error) {
       setNotice(error.message, 'bad');
       return;
@@ -865,87 +1272,154 @@ const DS_UI = (function () {
       setNotice('Add at least one message.', 'bad');
       return;
     }
+    hideReceipt();
     sent = 0;
     failed = 0;
     index = 0;
     token += 1;
     nextAt = 0;
+    runStartedAt = Date.now();
     setState('waiting');
-    logEntry('info', 'Run started. ' + queue.length + ' in queue. '
-      + (snapshot.dryRun ? 'Dry run.' : 'Live send.') + ' Edits apply to the next run.');
-    run(token, snapshot);
+    logEntry('info', 'Run started. ' + apiTarget() + ' · ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
+    startClock();
+    keepAwake();
+    run(token, C.snapshotConfig(config));
   }
 
-  async function wait(ms, id) {
-    let end = Date.now() + ms;
+  function wait(ms, id) {
+    const end = Date.now() + ms;
     nextAt = end;
-    while (Date.now() < end) {
-      if (id !== token) return false;
-      if (state === 'paused') {
-        const pausedAt = Date.now();
-        await sleep(150);
-        end += Date.now() - pausedAt;
-        nextAt = end;
-        continue;
-      }
-      if (state === 'stopped' || state === 'done' || state === 'error') return false;
-      await sleep(Math.min(200, Math.max(20, end - Date.now())));
-    }
-    nextAt = 0;
-    return id === token;
+    return new Promise((resolve) => {
+      if (!clock && !clockFallback) startClock();
+      clockWaiters.add({ end, id, resolve });
+    });
   }
 
-  async function run(id, cfg) {
+  function appendBatch(cfg) {
+    const size = Math.max(1, Math.min(cfg.maxSends, C.LIMITS.rageCap));
+    const cycles = Math.max(1, Math.ceil(size / Math.max(1, cfg.messages.length)));
+    const batch = C.buildQueue({ ...cfg, repeat: cycles, maxSends: size });
+    const offset = queue.length ? queue[queue.length - 1].cycle + 1 : 0;
+    for (const item of batch) {
+      queue.push({ ...item, cycle: item.cycle + offset, slot: queue.length });
+    }
+    return batch.length > 0;
+  }
+
+  async function run(id, frozen) {
+    // The form stays editable during a run. Every send reads this frozen copy,
+    // so a mid-run edit cannot turn a dry run into a live one.
+    const cfg = frozen || C.snapshotConfig(config);
     try {
-      // The scheduler is DOM-free (src/runner.js) so tests drive the real
-      // infinite/seam/failure loop with fake sends and a fake clock.
-      await DS_RUNNER.run({
-        id,
-        cfg,
-        queue,
-        index,
-        sent,
-        failed,
-        isActive: (runId) => runId === token,
-        isRunning: () => state === 'running',
-        isPaused: () => state === 'paused',
-        wait,
-        sleep,
-        nextGap: C.nextGap,
-        sameChannel: () => C.sameChannel(runKey, channelKey),
-        direct: () => channelDirect,
-        stop,
-        log: logEntry,
-        paint,
-        eta: (text) => { refs.eta.textContent = text; },
-        setRunning: () => setState('running'),
-        progress: (next) => {
-          index = next.index;
-          sent = next.sent;
-          failed = next.failed;
-        },
-        sendNext: async (item, meta) => {
-          const drafted = C.renderTemplate(item.text, meta);
-          if (C.massMentionCount(drafted)) {
-            logEntry('info', 'Mass mention neutralized. The template tried to ping everyone or here.');
+      const endless = cfg.repeat === 0;
+      if (cfg.startDelay) {
+        const ok = await wait(cfg.startDelay * 1000, id);
+        if (!ok) return;
+      }
+      if (id !== token) return;
+      setState('running');
+      runStartedAt = Date.now();
+      while (id === token && (endless || index < queue.length) && (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)) {
+        if (index >= queue.length) {
+          if (!endless || !appendBatch(cfg)) break;
+          paint();
+        }
+        if (index > 0) {
+          const gap = C.nextGap(cfg, index);
+          if (gap > 0) {
+            const ok = await wait(gap, id);
+            if (!ok) return;
           }
-          const text = C.stripMassMentions(drafted);
-          if (!C.normalizeText(text)) return { skipped: true };
-          refs.eta.textContent = 'sending...';
+        }
+        while (state === 'paused' && id === token) await sleep(150);
+        if (id !== token || state !== 'running') return;
+        const item = queue[index];
+        const text = C.renderMessage(item.text, {
+          index,
+          total: queue.length,
+          cycle: item.cycle,
+        });
+        if (!C.normalizeText(text)) {
+          failed += 1;
+          logEntry('err', 'Empty message skipped.');
+          index += 1;
+          paint();
+          continue;
+        }
+            refs.eta.textContent = 'sending...';
+        let result;
+        let attempt = 0;
+        while (true) {
           try {
-            const result = await options.send(text, cfg, runKey);
-            return { ...(result || {}), text };
+            result = await options.send(text, cfg, runKey, {
+              channelId: apiState.channelId,
+              token: apiState.token,
+            });
           } catch (error) {
-            return { ok: false, error: error.message || 'Send failed.', text };
+            result = { ok: false, kind: 'other', error: error.message || 'Send failed.' };
           }
-        },
-      });
+          if (!result || result.ok || result.rateLimited) break;
+          if (result.kind === '401' || result.kind === '403') break;
+          if (attempt >= 2) break;
+          attempt += 1;
+          const retryMs = 800 * attempt;
+          logEntry('warn', apiTarget() + ' · retry ' + attempt + ' in ' + Math.ceil(retryMs / 1000) + 's');
+          setNotice('Send failed. Retrying in ' + Math.ceil(retryMs / 1000) + ' second' + (retryMs > 1000 ? 's.' : '.'), 'bad');
+          const ready = await wait(retryMs, id);
+          if (!ready) return;
+          if (id !== token || state !== 'running') return;
+        }
+        if (id !== token) return;
+        if (result && result.ok) {
+          index += 1;
+          sent += 1;
+          recordSend();
+          setNotice('');
+          logEntry('ok', apiTarget() + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
+        } else if (result && result.rateLimited) {
+          const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
+          logEntry('warn', apiTarget() + ' · 429 · wait ' + seconds + 's');
+          setNotice('Discord rate limit. Waiting ' + seconds + ' seconds before the next try.', 'bad');
+          paint();
+          const ok = await wait(API.retryDelayMs(result), id);
+          if (!ok) return;
+          continue;
+        } else {
+          failed += 1;
+          const kind = (result && result.kind) || 'other';
+          const label = kind === '401'
+            ? '401 token expired'
+            : kind === '403'
+              ? '403 no permission'
+              : 'other';
+          const errorText = (result && result.error) || 'Send failed.';
+          rememberError(errorText);
+          setNotice(errorText, 'bad');
+          logEntry('err', apiTarget() + ' · ' + label + ' · ' + errorText);
+          if (failed >= 3) {
+            stop('Stopped after 3 failed sends.');
+            return;
+          }
+        }
+        paint();
+      }
+      if (id === token) {
+        if (endless && sent >= C.LIMITS.infiniteCap) stop('Safety cap reached (' + C.LIMITS.infiniteCap + ' sends).');
+        else if (index >= queue.length) stop();
+        else if (sent >= cfg.maxSends) stop('Run limit reached.');
+        else stop();
+      }
     } catch (error) {
+      rememberError(error.message || 'Run stopped.');
       logEntry('err', error.message || 'Run stopped.');
       token += 1;
-      activeConfig = null;
+      nextAt = 0;
+      stopClock();
+      releaseAudio();
+      runViaApi = false;
       setState('error');
       setNotice(error.message || 'Run stopped.', 'bad');
+      showReceipt('error', error.message || 'Run stopped.');
       beep();
     }
   }
@@ -955,8 +1429,19 @@ const DS_UI = (function () {
       setState('paused');
       logEntry('info', 'Paused.');
     } else if (state === 'paused') {
+      visibilityHeld = false;
+      if (!refs.notice.hidden && /Tab hidden|Tab is visible/.test(refs.notice.textContent)) setNotice('');
       setState('running');
       logEntry('info', 'Resumed.');
+    }
+  }
+
+  function onVisibility() {
+    // The worker clock owns the schedule. A hidden tab must not pause the run.
+    if (document.hidden) {
+      logEntry('info', 'Tab hidden. The worker clock keeps the run.');
+    } else if (visibilityHeld && state === 'paused') {
+      setNotice('Tab is visible again. Press Resume to continue.');
     }
   }
 
@@ -965,7 +1450,11 @@ const DS_UI = (function () {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-      const ctx = new AudioCtx();
+      // Reuse the keep-awake context when it is alive. A fresh one is closed
+      // after the tone: a context per run leaves the browser holding them.
+      const own = !audioCtx;
+      const ctx = audioCtx || new AudioCtx();
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.frequency.value = 660;
@@ -973,6 +1462,15 @@ const DS_UI = (function () {
       osc.connect(gain).connect(ctx.destination);
       osc.start();
       osc.stop(ctx.currentTime + 0.09);
+      if (own) {
+        setTimeout(() => {
+          try {
+            ctx.close();
+          } catch (_) {
+            /* already closed */
+          }
+        }, 400);
+      }
     } catch (_) {
       /* Sound is optional. */
     }
@@ -1021,37 +1519,302 @@ const DS_UI = (function () {
 
   function insertToken(value) {
     const area = field('messages');
-    const start = area.selectionStart || area.value.length;
+    const start = area.selectionStart == null ? area.value.length : area.selectionStart;
     const end = area.selectionEnd == null ? start : area.selectionEnd;
     area.setRangeText(value, start, end, 'end');
     area.focus();
     commitForm();
   }
 
-  function openTab(name) {
+  function openTab(name, focusTab) {
+    let active = null;
     for (const tab of shell.querySelectorAll('[data-tab]')) {
-      tab.setAttribute('aria-selected', String(tab.dataset.tab === name));
+      const selected = tab.dataset.tab === name;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected) active = tab;
     }
     for (const pane of shell.querySelectorAll('[data-pane]')) {
       pane.hidden = pane.dataset.pane !== name;
     }
+    if (focusTab && active) active.focus();
+    if (name === 'check') runDoctor(false);
+  }
+
+  function moveTab(event) {
+    const tabs = Array.from(shell.querySelectorAll('[data-tab]'));
+    const at = tabs.indexOf(event.currentTarget);
+    let next = at;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (at + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (at - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = tabs.length - 1;
+    else return;
+    event.preventDefault();
+    openTab(tabs[next].dataset.tab, true);
+  }
+
+  function paintPresets() {
+    if (!refs.presetGrid || !PRESETS) return;
+    const term = refs.presetSearch ? String(refs.presetSearch.value || '').trim() : '';
+    const items = typeof PRESETS.search === 'function' ? PRESETS.search(term) : PRESETS.PRESETS;
+    refs.presetGrid.textContent = '';
+    if (refs.presetCount) {
+      refs.presetCount.textContent = term
+        ? items.length + ' of ' + PRESETS.PRESETS.length
+        : PRESETS.PRESETS.length + ' pieces';
+    }
+    if (refs.presetEmpty) refs.presetEmpty.hidden = items.length > 0;
+    const order = ['Dividers', 'Frames', 'Stars', 'Arrows', 'Spacers', 'Text'];
+    for (const category of order) {
+      const groupItems = items.filter((item) => item.category === category);
+      if (!groupItems.length) continue;
+      const group = document.createElement('div');
+      group.className = 'preset-group';
+      const label = document.createElement('span');
+      label.textContent = category.toUpperCase();
+      const grid = document.createElement('div');
+      grid.className = 'preset-grid';
+      for (const item of groupItems) {
+        const button = document.createElement('button');
+        button.className = 'preset';
+        button.type = 'button';
+        button.dataset.preset = item.id;
+        button.setAttribute('aria-label', 'Add ' + category.toLowerCase() + ' piece: ' + item.name);
+        const name = document.createElement('b');
+        name.textContent = item.name;
+        const size = document.createElement('span');
+        size.textContent = item.lines > 1 ? item.lines + ' lines' : item.width + ' cols';
+        name.appendChild(size);
+        const preview = document.createElement(item.block ? 'pre' : 'code');
+        preview.textContent = item.text;
+        preview.setAttribute('aria-hidden', 'true');
+        button.append(name, preview);
+        grid.appendChild(button);
+      }
+      group.append(label, grid);
+      refs.presetGrid.appendChild(group);
+    }
+  }
+
+  function insertPreset(id) {
+    const item = PRESETS && PRESETS.byId(id);
+    if (!item) return;
+    const area = field('messages');
+    const value = String(area.value || '');
+    const spacer = value && !value.endsWith('\n') ? '\n' : '';
+    const start = area.selectionStart == null ? value.length : area.selectionStart;
+    const end = area.selectionEnd == null ? start : area.selectionEnd;
+    area.setRangeText(spacer + item.payload, start, end, 'end');
+    area.focus();
+    commitForm();
+    setNotice('Added ' + item.name + ' to the message list.');
+  }
+
+  function sendRandomPresets() {
+    if (!PRESETS || state === 'running' || state === 'waiting' || state === 'paused') return;
+    const items = C.shuffled(PRESETS.PRESETS, Math.random);
+    config.mode = 'sequence';
+    mode('sequence');
+    field('messages').value = items.map((item) => item.payload).join('\n');
+    field('repeat').value = '1';
+    field('maxSends').value = String(items.length);
+    commitForm();
+    setNotice('All presets are queued in random order.');
+    start();
+  }
+
+  async function checkUpdate() {
+    if (!DOCTOR || !refs.updateBar) return;
+    let meta = '';
+    let hint = '';
+    try {
+      if (typeof GM_info !== 'undefined' && GM_info) {
+        meta = GM_info.scriptMetaStr || (GM_info.script && GM_info.script.meta) || '';
+        hint = (GM_info.script && GM_info.script.updateURL) || '';
+      }
+    } catch (_) {
+      /* The fallback URL below is enough. */
+    }
+    const result = await DOCTOR.readUpdate(meta, VERSION, {
+      updateURL: hint || UPDATE_URL,
+      GM: globalThis.GM || null,
+    });
+    if (!result.ok || !result.newer) return;
+    updateUrl = result.downloadURL || result.url;
+    refs.updateVersion.textContent = 'v' + result.latest;
+    refs.updateLink.href = updateUrl;
+    refs.updateBar.hidden = false;
+    // A short changelog names what changed. The install still belongs to
+    // Tampermonkey: the note only reads the published file.
+    if (refs.updateNote) {
+      refs.updateNote.textContent = 'Open the raw script and install it again.';
+      DOCTOR.updateText(C.CHANGELOG_URL, { GM: globalThis.GM || null, timeoutMs: 5000 })
+        .then((text) => {
+          const notes = C.changelogFromText(text);
+          if (notes) refs.updateNote.textContent = notes;
+        })
+        .catch(() => {
+          /* The install line stays. */
+        });
+    }
+  }
+
+  // Discord listens for keys on document. The panel sits in a shadow root, so
+  // Discord sees the host as the target and cancels the key. Stop the key at
+  // the panel shell before it leaves the shadow tree. Do not preventDefault:
+  // the browser still types, deletes, selects and copies in the field.
+  function panelFieldFrom(path) {
+    const node = path && path[0];
+    if (!node) return null;
+    return node === field('apiChannel') || node === field('apiToken') || node === field('messages')
+      ? node
+      : null;
+  }
+
+  function syncFieldInput(input) {
+    if (input.id === 'apiChannel' || input.id === 'apiToken') {
+      readApiFields();
+      apiChannel = null;
+      paintTokenAndApi();
+      return;
+    }
+    commitForm();
+  }
+
+  function writePaste(input, raw) {
+    const kind = input.id === 'apiChannel' ? 'channel' : input.id === 'apiToken' ? 'token' : 'message';
+    const clean = C.cleanPaste(kind, raw);
+    if (!clean) return false;
+    const start = input.selectionStart == null ? input.value.length : input.selectionStart;
+    const end = input.selectionEnd == null ? start : input.selectionEnd;
+    input.setRangeText(clean, start, end, 'end');
+    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    return true;
+  }
+
+  function pasteAtWindow(event) {
+    const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
+    if (!input) return;
+    const raw = event.clipboardData ? event.clipboardData.getData('text') : '';
+    event.stopPropagation();
+    if (!raw) return;
+    event.preventDefault();
+    writePaste(input, raw);
+  }
+
+  let keysBound = false;
+
+  // Discord listens for keys on document. A document capture handler runs
+  // before a shadow root listener, so the first guard sits on window capture.
+  // The shell listeners below are the second guard for the bubble path.
+  function guardPanelKeys() {
+    const isTyping = (node) => node && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA');
+    if (!keysBound) {
+      keysBound = true;
+      for (const type of ['keydown', 'keypress', 'keyup']) {
+        window.addEventListener(type, (event) => {
+          const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
+          if (input) event.stopPropagation();
+        }, true);
+      }
+      window.addEventListener('paste', pasteAtWindow, true);
+      window.addEventListener('cut', (event) => {
+        if (panelFieldFrom(event.composedPath ? event.composedPath() : [])) event.stopPropagation();
+      }, true);
+      window.addEventListener('input', (event) => {
+        const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
+        if (!input) return;
+        event.stopPropagation();
+        syncFieldInput(input);
+      }, true);
+    }
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      shell.addEventListener(type, (event) => {
+        const path = event.composedPath ? event.composedPath() : [];
+        if (path.indexOf(shell) < 0) return;
+        // Tab must reach the next field. The other edit keys are stopped here.
+        if (isTyping(path[0]) && event.key !== 'Tab') event.stopPropagation();
+      }, true);
+      // A key on a tab or a button must reach its own handler first. Stop it
+      // after that handler, before the Discord document listener.
+      shell.addEventListener(type, (event) => {
+        if (event.composedPath && event.composedPath().indexOf(shell) >= 0) event.stopPropagation();
+      }, false);
+    }
+    for (const type of ['paste', 'cut', 'input']) {
+      shell.addEventListener(type, (event) => {
+        if (event.composedPath && event.composedPath().indexOf(shell) >= 0) event.stopPropagation();
+      }, false);
+    }
+  }
+
+  // A paste is read from the clipboard and written by the panel. The channel
+  // field keeps digits only, and the message box keeps its line breaks.
+  function pasteIntoField(event) {
+    const raw = event.clipboardData ? event.clipboardData.getData('text') : '';
+    if (!raw) return;
+    event.preventDefault();
+    event.stopPropagation();
+    writePaste(event.currentTarget, raw);
+  }
+
+  function openChannelPath() {
+    if (options && options.preview) {
+      const override = new URLSearchParams(location.search).get('path');
+      if (override) return override;
+    }
+    return location.pathname;
+  }
+
+  function useOpenChannel() {
+    const info = C.channelFromPath(openChannelPath());
+    if (!info) {
+      setNotice('Open a server channel first.', 'bad');
+      return;
+    }
+    if (info.direct) {
+      setNotice('Direct messages are blocked.', 'bad');
+      return;
+    }
+    const input = field('apiChannel');
+    input.value = String(info.channel || '');
+    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    setNotice('Channel ID filled from the open channel.');
+    input.focus();
   }
 
   function bind() {
     refs.start.addEventListener('click', start);
     refs.pause.addEventListener('click', pause);
     refs.stop.addEventListener('click', () => stop('Stopped by you.'));
+    const copyReceiptButton = shell.querySelector('[data-act="copyReceipt"]');
+    if (copyReceiptButton) copyReceiptButton.addEventListener('click', copyReceipt);
+    const dismissButton = shell.querySelector('[data-act="dismissReceipt"]');
+    if (dismissButton) dismissButton.addEventListener('click', dismissReceipt);
     for (const button of shell.querySelectorAll('[data-mode]')) {
       button.addEventListener('click', () => mode(button.dataset.mode));
     }
     for (const button of shell.querySelectorAll('[data-token]')) {
       button.addEventListener('click', () => insertToken(button.dataset.token));
     }
+    for (const button of shell.querySelectorAll('[data-pace]')) {
+      button.addEventListener('click', () => setRunMode(button.dataset.pace));
+    }
+    refs.presetGrid.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-preset]');
+      if (button) insertPreset(button.dataset.preset);
+    });
+    if (refs.presetSearch) refs.presetSearch.addEventListener('input', paintPresets);
+    refs.randomPresets.addEventListener('click', sendRandomPresets);
+    shell.querySelector('[data-act="detect"]').addEventListener('click', detectToken);
     for (const button of shell.querySelectorAll('.swatch')) {
       button.addEventListener('click', () => theme(button.dataset.theme));
     }
     for (const button of shell.querySelectorAll('[data-tab]')) {
       button.addEventListener('click', () => openTab(button.dataset.tab));
+      button.addEventListener('keydown', moveTab);
     }
     for (const button of shell.querySelectorAll('[data-act="theme"]')) {
       button.addEventListener('click', cycleTheme);
@@ -1064,21 +1827,41 @@ const DS_UI = (function () {
       log = [];
       paintLog();
     });
-    refs.updateBtn.addEventListener('click', installUpdate);
-    shell.querySelector('[data-act="later"]').addEventListener('click', () => {
-      updateHidden = true;
-      paintUpdate();
-    });
-    refs.check.addEventListener('click', () => {
-      if (update && C.isNewer(update.version, VERSION)) {
-        updateHidden = false;
-        paintUpdate();
-        return;
-      }
-      checkUpdate(true);
-    });
+    refs.doctorButton.addEventListener('click', () => runDoctor(true));
+    refs.mountButton.addEventListener('click', switchMount);
+    for (const step of shell.querySelectorAll('[data-goto]')) {
+      step.addEventListener('click', () => {
+        openTab('compose', false);
+        const input = field(step.dataset.goto);
+        if (!input) return;
+        input.focus();
+        if (typeof input.setSelectionRange === 'function') {
+          input.setSelectionRange(input.value.length, input.value.length);
+        }
+      });
+    }
     field('file').addEventListener('change', (event) => importConfig(event.target.files[0]));
+    field('apiChannel').addEventListener('input', () => {
+      readApiFields();
+      apiChannel = null;
+      paintTokenAndApi();
+    });
+    field('apiChannel').addEventListener('change', saveApi);
+    field('apiToken').addEventListener('input', () => {
+      readApiFields();
+      paintTokenAndApi();
+    });
+    field('apiToken').addEventListener('change', saveApi);
+    shell.querySelector('[data-act="showToken"]').addEventListener('click', toggleToken);
+    shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
+    shell.querySelector('[data-act="useChannel"]').addEventListener('click', useOpenChannel);
+    for (const id of ['apiChannel', 'apiToken', 'messages']) {
+      field(id).addEventListener('paste', pasteIntoField);
+    }
+    guardPanelKeys();
+    shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
+      if (input.id === 'apiChannel' || input.id === 'apiToken') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
       if (input.type === 'number') input.addEventListener('blur', () => {
@@ -1090,6 +1873,7 @@ const DS_UI = (function () {
     window.addEventListener('pointermove', onDrag);
     window.addEventListener('pointerup', endDrag);
     window.addEventListener('resize', clampHost);
+    document.addEventListener('visibilitychange', onVisibility);
     document.addEventListener('keydown', (event) => {
       if (event.altKey && event.shiftKey && event.code === 'KeyS') {
         event.preventDefault();
@@ -1100,137 +1884,6 @@ const DS_UI = (function () {
         stop('Stopped by keyboard.');
       }
     });
-  }
-
-  function paintUpdate() {
-    const available = Boolean(update && C.isNewer(update.version, VERSION));
-    refs.update.hidden = !available || updateHidden;
-    if (available) {
-      refs.updateTitle.textContent = 'update v' + update.version + ' is out';
-      const notes = update.notes ? ' · ' + update.notes : '';
-      refs.updateNote.textContent = 'you have v' + VERSION + notes + '. the button opens the install page.';
-    }
-    let tail = ' · check';
-    if (updateState === 'checking') tail = ' · checking';
-    else if (updateState === 'error') tail = ' · check failed';
-    else if (available) tail = ' · update ready';
-    else if (updateState === 'done') tail = ' · up to date';
-    refs.check.textContent = 'v' + VERSION + tail;
-    refs.check.title = available ? 'update v' + update.version + ' is ready' : 'check GitHub for a newer release';
-  }
-
-  function readUpdateCache() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(STORE_UPDATE) || 'null');
-      if (!saved || !C.freshUpdate(saved, Date.now()) || !C.parseVersion(saved.version)) return null;
-      return saved;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function saveUpdateCache(version, notes) {
-    try {
-      localStorage.setItem(STORE_UPDATE, JSON.stringify({ checkedAt: Date.now(), version, notes }));
-    } catch (_) {
-      /* The check still works without storage. */
-    }
-  }
-
-  function requestText(url) {
-    return new Promise((resolve, reject) => {
-      const gm = typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : null;
-      if (gm) {
-        gm({
-          method: 'GET',
-          url,
-          timeout: 8000,
-          onload: (response) => {
-            if (response.status >= 200 && response.status < 300) resolve(response.responseText);
-            else reject(new Error('HTTP ' + response.status));
-          },
-          onerror: () => reject(new Error('network error')),
-          ontimeout: () => reject(new Error('timeout')),
-        });
-        return;
-      }
-      if (typeof fetch !== 'function') {
-        reject(new Error('no transport'));
-        return;
-      }
-      const controller = typeof AbortController === 'function' ? new AbortController() : null;
-      const timer = setTimeout(() => { if (controller) controller.abort(); }, 8000);
-      fetch(url, { cache: 'no-store', signal: controller ? controller.signal : undefined })
-        .then((response) => {
-          if (!response.ok) throw new Error('HTTP ' + response.status);
-          return response.text();
-        })
-        .then(resolve, reject)
-        .finally(() => clearTimeout(timer));
-    });
-  }
-
-  function showUpdate(release) {
-    update = release && C.isNewer(release.version, VERSION) ? release : null;
-    paintUpdate();
-  }
-
-  async function checkUpdate(force) {
-    if (updateState === 'checking') return;
-    const cached = readUpdateCache();
-    if (!force && cached) {
-      updateState = 'done';
-      showUpdate({ version: cached.version, notes: cached.notes });
-      return;
-    }
-    if (typeof fetch !== 'function') {
-      updateState = 'error';
-      paintUpdate();
-      if (force) setNotice('This browser cannot check for updates.', 'bad');
-      return;
-    }
-    updateState = 'checking';
-    paintUpdate();
-    try {
-      const version = C.versionFromScript(await requestText(C.UPDATE_URL));
-      if (!version) throw new Error('The published script has no version.');
-      let notes = '';
-      try {
-        notes = C.changelogFromText(await requestText(C.CHANGELOG_URL));
-      } catch (_) {
-        // The changelog is a nicety; the version check already succeeded.
-      }
-      saveUpdateCache(version, notes);
-      updateState = 'done';
-      showUpdate({ version, notes: notes || update && update.notes });
-      if (force) {
-        logEntry('info', C.isNewer(version, VERSION)
-          ? 'Update v' + version + ' is ready.'
-          : 'The script is up to date.');
-      }
-    } catch (error) {
-      updateState = 'error';
-      paintUpdate();
-      if (force) logEntry('warn', 'Update check failed: ' + (error && error.message ? error.message : 'network error'));
-    }
-  }
-
-  function installUpdate() {
-    try {
-      // `noopener` in the feature string makes window.open return null even
-      // when the tab opens, so the old check reported a blocked popup every
-      // time. Open, check, then sever the opener.
-      const opened = window.open(C.UPDATE_URL, '_blank');
-      if (!opened) throw new Error('popup blocked');
-      try {
-        opened.opener = null;
-      } catch (_) {
-        /* The tab is already open; the link target is trusted. */
-      }
-      logEntry('info', 'Opened the update page.');
-    } catch (_) {
-      setNotice('Could not open the update page. Allow popups, then press Update again.', 'bad');
-    }
   }
 
   function startDrag(event) {
@@ -1273,33 +1926,93 @@ const DS_UI = (function () {
     saveConfig();
   }
 
+  function paintMount() {
+    if (!refs.mountButton) return;
+    refs.mountButton.textContent = mountMode === 'light' ? 'Use shadow DOM' : 'Use light DOM';
+    if (refs.mountNote) {
+      refs.mountNote.textContent = mountMode === 'light'
+        ? 'Light DOM is the main mount. The panel uses a normal container and prefixed CSS. Use shadow DOM only if the page CSS leaks in.'
+        : 'Shadow DOM is optional. Use light DOM if the panel disappears or the page hides it. The page reloads.';
+    }
+  }
+
+  // This is the escape path for a real Discord page that still cancels keys
+  // before they reach the shadow field. The next load uses a normal container.
+  function switchMount() {
+    const next = mountMode === 'light' ? 'shadow' : 'light';
+    try {
+      localStorage.setItem(STORE_MOUNT, next);
+    } catch (_) {
+      setNotice('Browser storage is blocked. The panel cannot switch mount.', 'bad');
+      return;
+    }
+    location.reload();
+  }
+
   function setChannel(label, direct, key) {
     const nextLabel = label || 'no channel';
     const nextKey = key || '';
-    if (!C.sameChannel(runKey, nextKey) && (state === 'running' || state === 'waiting' || state === 'paused')) {
+    if (!runViaApi && runKey && nextKey !== runKey && (state === 'running' || state === 'waiting' || state === 'paused')) {
       stop('Channel changed. Run stopped.');
     }
     channelLabel = nextLabel;
     channelKey = nextKey;
     channelDirect = Boolean(direct);
-    if (channelDirect) setNotice('Direct messages are blocked. Open a server channel.', 'bad');
-    else if (!refs.notice.hidden && refs.notice.textContent.indexOf('Direct messages') === 0) setNotice('');
     paint();
   }
 
+  function savedMount() {
+    try {
+      return localStorage.getItem(STORE_MOUNT) === 'shadow' ? 'shadow' : 'light';
+    } catch (_) {
+      return 'light';
+    }
+  }
+
   function mount(opts) {
-    if (host) return;
+    if (host && document.documentElement.contains(host)) return;
     options = opts;
+    mountMode = savedMount();
     config = loadConfig();
-    runs = loadRuns();
     host = document.createElement('div');
     host.id = 'discord-spammer-host';
     host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483000;';
-    host.attachShadow({ mode: 'open' });
-    host.shadowRoot.innerHTML = markup();
-    shell = host.shadowRoot.querySelector('.shell');
+    if (mountMode === 'light') {
+      const template = document.createElement('template');
+      template.innerHTML = markup();
+      const style = template.content.querySelector('style');
+      if (style) style.textContent = scopeCss(style.textContent);
+      host.appendChild(template.content);
+      shell = host.querySelector('.shell');
+    } else {
+      host.attachShadow({ mode: 'open' });
+      host.shadowRoot.innerHTML = markup();
+      shell = host.shadowRoot.querySelector('.shell');
+    }
+    shell.dataset.mount = mountMode;
     refs = {
       announce: $('#announce'),
+      statusMode: $('#statusMode'),
+      receipt: $('#receiptCard'),
+      receiptHead: $('#receiptHead'),
+      receiptSummary: $('#receiptSummary'),
+      receiptSent: $('#receiptSent'),
+      receiptFailed: $('#receiptFailed'),
+      receiptRate: $('#receiptRate'),
+      receiptElapsed: $('#receiptElapsed'),
+      receiptNote: $('#receiptNote'),
+      readyToken: $('#readyToken'),
+      readyChannel: $('#readyChannel'),
+      readyQueue: $('#readyQueue'),
+      queueBoard: $('#queueBoard'),
+      queueMeta: $('#queueMeta'),
+      queueEmpty: $('#queueEmpty'),
+      queueRepeats: $('#queueRepeats'),
+      queueError: $('#queueError'),
+      checkChannel: $('[data-act="checkChannel"]'),
+      apiBox: $('#apiBox'),
+      mountButton: $('[data-act="mount"]'),
+      mountNote: $('#mountNote'),
       start: $('[data-act="start"]'),
       pause: $('[data-act="pause"]'),
       stop: $('[data-act="stop"]'),
@@ -1312,17 +2025,57 @@ const DS_UI = (function () {
       total: $('#total'),
       eta: $('#eta'),
       next: $('#next'),
+      progress: $('#progress'),
       left: $('#left'),
-      lastRun: $('#lastRun'),
+      rate: $('#rate'),
+      budget: $('#budget'),
+      budgetQueue: $('#budgetQueue'),
+      budgetLimit: $('#budgetLimit'),
+      budgetPeak: $('#budgetPeak'),
+      budgetLabel: $('#budgetLabel'),
+      budgetDetail: $('#budgetDetail'),
+      nextUp: $('#nextUp'),
+      nextUpPass: $('#nextUpPass'),
+      nextUpText: $('#nextUpText'),
+      nextUpMeta: $('#nextUpMeta'),
+      modeHint: $('#modeHint'),
+      maxHint: $('#maxHint'),
+      maxSends: $('#maxSends'),
       mini: $('#mini'),
       log: $('#log'),
-      update: $('#update'),
-      updateTitle: $('#update-title'),
-      updateNote: $('#update-note'),
-      updateBtn: $('[data-act="update"]'),
-      check: $('[data-act="check"]'),
+      cadenceAvg: $('#cadenceAvg'),
+      cadenceBars: $('#cadenceBars'),
+      cadencePeak: $('#cadencePeak'),
+      cadenceData: $('#cadenceData'),
+      paceLabel: $('#paceLabel'),
+      paceBars: $('#paceBars'),
+      pacePlan: $('#pacePlan'),
+      paceData: $('#paceData'),
+      runwayLabel: $('#runwayLabel'),
+      runwayTrack: $('#runwayTrack'),
+      runwayEnd: $('#runwayEnd'),
+      runwayDetail: $('#runwayDetail'),
+      progressTrack: $('#progressTrack'),
+      doctorSummary: $('#doctorSummary'),
+      doctorNext: $('#doctorNext'),
+      doctorList: $('#doctorList'),
+      doctorButton: $('[data-act="doctor"]'),
+      apiName: $('#apiName'),
+      tokenState: $('#tokenState'),
+      presetGrid: $('#presetGrid'),
+      presetSearch: $('#presetSearch'),
+      presetCount: $('#presetCount'),
+      presetEmpty: $('#presetEmpty'),
+      randomPresets: $('[data-act="randomPresets"]'),
+      updateBar: $('#updateBar'),
+      updateVersion: $('#updateVersion'),
+      updateNote: $('#updateNote'),
+      updateLink: $('#updateLink'),
     };
-    document.documentElement.appendChild(host);
+    sendTimes = C.trimSendTimes(loadJson(STORE_CADENCE, []), Date.now(), 120000);
+    latest = loadJson(STORE_LATEST, null);
+    lastError = loadJson(STORE_ERROR, null);
+    document.body.appendChild(host);
     const pos = loadPos();
     if (pos && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
       host.style.left = pos.left + 'px';
@@ -1331,15 +2084,29 @@ const DS_UI = (function () {
       host.style.bottom = 'auto';
       clampHost();
     }
+    loadApi();
     fillForm();
+    fillApi();
+    paintPresets();
     paint();
-    paintUpdate();
+    paintCadence();
+    paintPace();
+    paintMount();
     bind();
+    openTab('compose', false);
     logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));
-    if (options.preview && options.demoUpdate) showUpdate({ version: String(options.demoUpdate) });
-    else checkUpdate(false);
-    setInterval(() => checkUpdate(false), C.UPDATE_TTL);
-    setInterval(tick, 250);
+    if (uiTimer) clearInterval(uiTimer);
+    uiTimer = setInterval(tick, 500);
+    if (!cleanupBound) {
+      cleanupBound = true;
+      window.addEventListener('pagehide', () => {
+        if (uiTimer) clearInterval(uiTimer);
+        uiTimer = 0;
+        stopClock();
+        releaseAudio();
+      });
+    }
+    if (!options.preview) setTimeout(checkUpdate, 1500);
     clampHost();
   }
 

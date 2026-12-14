@@ -1,0 +1,426 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.DS_DOCTOR = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  function parts(value) {
+    return String(value || '')
+      .replace(/^v/i, '')
+      .split(/[.+-]/)
+      .map((part) => parseInt(part, 10))
+      .filter((part) => Number.isFinite(part));
+  }
+
+  function compareVersions(left, right) {
+    const a = parts(left);
+    const b = parts(right);
+    const size = Math.max(a.length, b.length, 3);
+    for (let i = 0; i < size; i += 1) {
+      const x = a[i] || 0;
+      const y = b[i] || 0;
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    return 0;
+  }
+
+  function browserLabel(userAgent) {
+    const ua = String(userAgent || '');
+    const rules = [
+      [/Edg\/([\d.]+)/, 'Edge'],
+      [/OPR\/([\d.]+)/, 'Opera'],
+      [/Firefox\/([\d.]+)/, 'Firefox'],
+      [/Chrome\/([\d.]+)/, 'Chrome'],
+      [/Version\/([\d.]+).*Safari/, 'Safari'],
+    ];
+    for (const [pattern, name] of rules) {
+      const match = pattern.exec(ua);
+      if (match) return name + ' ' + match[1].split('.')[0];
+    }
+    return ua ? 'Unknown browser' : 'Not reported';
+  }
+
+  function metaValue(source, name) {
+    const match = new RegExp('^//\\s*@' + name + '\\s+(.+)$', 'm').exec(String(source || ''));
+    return match ? match[1].trim() : '';
+  }
+
+  // The script header is the source of truth for the Update button.
+  function parseUpdateMeta(source, current) {
+    const version = metaValue(source, 'version').replace(/^v/i, '');
+    const updateURL = metaValue(source, 'updateURL');
+    const downloadURL = metaValue(source, 'downloadURL');
+    return {
+      version,
+      updateURL,
+      downloadURL,
+      newer: Boolean(version) && compareVersions(current, version) < 0,
+    };
+  }
+
+  function updateText(url, opts) {
+    const options = opts || {};
+    const GM = options.GM || (typeof globalThis !== 'undefined' ? globalThis.GM : null);
+    const fetchImpl = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (GM && typeof GM.xmlHttpRequest === 'function') {
+      return new Promise((resolve, reject) => {
+        GM.xmlHttpRequest({
+          method: 'GET',
+          url,
+          timeout: Number(options.timeoutMs) || 4000,
+          onload(response) {
+            if (response.status < 200 || response.status >= 300) {
+              reject(new Error('Update check returned ' + response.status + '.'));
+              return;
+            }
+            resolve(String(response.responseText || ''));
+          },
+          onerror() { reject(new Error('Update check failed.')); },
+          ontimeout() { reject(new Error('Update check timed out.')); },
+        });
+      });
+    }
+    if (!fetchImpl) return Promise.reject(new Error('fetch is not available.'));
+    return fetchImpl(url, { cache: 'no-store' }).then(async (response) => {
+      if (!response.ok) throw new Error('Update check returned ' + response.status + '.');
+      return response.text();
+    });
+  }
+
+  async function readUpdate(source, current, options) {
+    const opts = options || {};
+    const local = parseUpdateMeta(source, current);
+    const url = opts.updateURL || local.updateURL;
+    if (!url) return { ok: false, error: 'The script has no @updateURL.', local };
+    try {
+      const remote = parseUpdateMeta(await updateText(url, opts), current);
+      return {
+        ok: true,
+        url,
+        local,
+        latest: remote.version,
+        newer: remote.newer,
+        downloadURL: remote.downloadURL || url,
+      };
+    } catch (error) {
+      return { ok: false, error: error && error.message ? error.message : 'Update check failed.', local, url };
+    }
+  }
+
+  function latestFromJson(data) {
+    if (!data || !data.tag_name) throw new Error('GitHub returned no tag');
+    return {
+      tag: data.tag_name,
+      url: data.html_url || '',
+      checkedAt: new Date().toISOString(),
+      at: Date.now(),
+    };
+  }
+
+  function fetchLatest(options) {
+    const opts = options || {};
+    const url = 'https://api.github.com/repos/ezurinho/discord-spammer/releases/latest';
+    const GM = opts.GM || (typeof globalThis !== 'undefined' ? globalThis.GM : null);
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    const timeoutMs = Number(opts.timeoutMs) || 4000;
+
+    if (GM && typeof GM.xmlHttpRequest === 'function') {
+      return new Promise((resolve, reject) => {
+        GM.xmlHttpRequest({
+          method: 'GET',
+          url,
+          headers: { accept: 'application/vnd.github+json' },
+          timeout: timeoutMs,
+          onload(response) {
+            try {
+              if (response.status < 200 || response.status >= 300) throw new Error('GitHub returned ' + response.status);
+              resolve(latestFromJson(JSON.parse(response.responseText)));
+            } catch (error) {
+              reject(error);
+            }
+          },
+          onerror() { reject(new Error('release check failed')); },
+          ontimeout() { reject(new Error('GitHub check timed out')); },
+        });
+      });
+    }
+    if (!fetchImpl) return Promise.reject(new Error('fetch is not available'));
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => {
+      if (controller) controller.abort();
+    }, timeoutMs);
+    return fetchImpl(url, {
+      headers: { accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error('GitHub returned ' + response.status);
+      return latestFromJson(await response.json());
+    }).catch((error) => {
+      throw new Error(error && error.message ? error.message : 'release check failed');
+    }).finally(() => clearTimeout(timer));
+  }
+
+  function explainError(message) {
+    const text = String(message || '');
+    if (!text) return '';
+    if (/direct message/i.test(text)) return 'Open a server channel. The panel blocks DMs.';
+    if (/clear|did not send/i.test(text)) return 'Clear the draft in Discord and check the send permission.';
+    if (/message box|composer/i.test(text)) return 'Open a channel and click its message box.';
+    if (/slowmode|rate limit|too fast/i.test(text)) return 'Wait for slowmode or the rate limit, then start again.';
+    if (/channel changed|run stopped/i.test(text)) return 'Keep the same channel open for the whole run.';
+    return 'Read the log. Fix the cause, then run the check again.';
+  }
+
+  function buildReport(input) {
+    const data = input || {};
+    const version = String(data.version || '0.0.0');
+    const latest = data.latest || null;
+    const config = data.config || { messages: [], maxSends: 0, dryRun: true };
+    const channel = data.channel || { label: 'no channel', direct: false };
+    const messages = Array.isArray(config.messages) ? config.messages : [];
+    const rows = [];
+
+    rows.push({
+      key: 'version',
+      label: 'Installed script',
+      value: 'v' + version,
+      detail: data.userscript ? 'Host: ' + data.userscript : 'Version from the userscript header.',
+      state: 'ok',
+    });
+
+    if (!latest || !latest.tag) {
+      rows.push({
+        key: 'release',
+        label: 'Newer release',
+        value: 'not checked',
+        detail: latest && latest.error ? 'Last check failed: ' + latest.error : 'Press Run check to ask GitHub.',
+        state: 'warn',
+      });
+    } else {
+      const delta = compareVersions(version, latest.tag);
+      rows.push({
+        key: 'release',
+        label: 'Newer release',
+        value: delta < 0 ? latest.tag + ' available' : delta === 0 ? 'up to date' : 'local build ahead',
+        detail: delta < 0
+          ? 'Open the raw install URL to update. The setup check never writes files.'
+          : 'Latest published tag: ' + latest.tag + '.',
+        state: delta < 0 ? 'warn' : 'ok',
+      });
+    }
+
+    const browser = browserLabel(data.browser && data.browser.ua);
+    rows.push({
+      key: 'browser',
+      label: 'Browser and userscript host',
+      value: browser,
+      detail: data.userscript || 'Tampermonkey or another userscript host.',
+      state: browser === 'Not reported' ? 'warn' : 'ok',
+    });
+
+    const mount = data.mount === 'light' ? 'light' : 'shadow';
+    rows.push({
+      key: 'mount',
+      label: 'Panel mount',
+      value: mount === 'light' ? 'light DOM' : 'shadow DOM',
+      detail: mount === 'light'
+        ? 'The panel uses a normal container with prefixed CSS. This is the main mount.'
+        : 'Optional. The window guard and the shadow shell guard are active.',
+      state: 'ok',
+    });
+
+    const storage = data.storage || null;
+    rows.push({
+      key: 'storage',
+      label: 'Browser storage',
+      value: storage == null ? 'not checked' : storage.ok ? 'writable' : 'blocked',
+      detail: storage == null
+        ? 'Press Run check to test where settings and the token are saved.'
+        : storage.ok
+          ? 'The panel can save settings and the token in this browser.'
+          : 'The panel cannot save settings. ' + (storage.error || 'Browser storage is blocked.'),
+      state: storage == null ? 'info' : storage.ok ? 'ok' : 'bad',
+    });
+
+    const presets = data.presets || null;
+    rows.push({
+      key: 'presets',
+      label: 'Preset data',
+      value: presets ? presets.count + ' pieces' : 'not checked',
+      detail: presets
+        ? (Number(presets.maxWidth) <= 40
+          ? 'Every line is 40 columns or fewer.'
+          : 'One piece is ' + Number(presets.maxWidth) + ' columns wide. It may clip in the panel.')
+        : 'Press Run check to count the built-in pieces.',
+      state: presets
+        ? (Number(presets.count) >= 30 && Number(presets.count) <= 40 && Number(presets.maxWidth) <= 40 ? 'ok' : 'bad')
+        : 'info',
+    });
+
+    const update = data.update || null;
+    const updateUrl = update && update.url ? String(update.url) : '';
+    rows.push({
+      key: 'update',
+      label: 'Update source',
+      value: !update ? 'not checked' : updateUrl ? 'set' : 'missing',
+      detail: !update
+        ? 'Press Run check to read the @updateURL from the panel.'
+        : updateUrl
+          ? (updateUrl.startsWith('https://') ? 'The update check reads this HTTPS URL.' : 'The update URL is not HTTPS.')
+          : 'The script header has no @updateURL.',
+      state: !update ? 'info' : !updateUrl ? 'bad' : updateUrl.startsWith('https://') ? 'ok' : 'warn',
+    });
+
+    const access = data.api || {};
+    rows.push({
+      key: 'account',
+      label: 'API access',
+      value: access.direct
+        ? 'direct message'
+        : access.hasToken
+          ? (access.channelId ? 'token saved' : 'no channel ID')
+          : 'no token',
+      detail: access.direct
+        ? 'Direct messages are blocked.'
+        : access.hasToken
+          ? 'The token stays in this browser and is never logged.'
+          : 'Add a token in Compose. A run cannot start without it.',
+      state: access.direct || !access.hasToken || !access.channelId ? 'bad' : 'ok',
+    });
+
+    const apiChannel = access.name
+      ? '#' + access.name
+      : access.channelId
+        ? 'channel ' + String(access.channelId).slice(-6)
+        : '';
+    rows.push({
+      key: 'channel',
+      label: 'Send channel',
+      value: access.direct ? 'direct message' : apiChannel || channel.label || 'no channel',
+      detail: access.direct
+        ? 'Direct messages are blocked by design.'
+        : access.channelId
+          ? 'The API run sends to this channel even when it is not open.'
+          : 'Add a channel ID in Compose before a run.',
+      state: access.direct || !access.channelId ? 'bad' : 'ok',
+    });
+
+    const board = data.queue || null;
+    rows.push({
+      key: 'messages',
+      label: 'Queue data',
+      value: messages.length ? messages.length + ' ready' : 'no messages',
+      detail: messages.length
+        ? (board ? board.count + ' lines · ' + board.totalChars + ' chars · ' + (board.warnings ? board.warnings + ' long' : 'no long lines') + '. ' : '')
+          + 'Run limit ' + Number(config.maxSends || 0) + '; ' + (config.dryRun ? 'dry run is on.' : 'live send is on.')
+        : 'Add at least one message in Compose.',
+      state: messages.length ? 'ok' : 'bad',
+    });
+
+    const repeats = data.repeats || null;
+    rows.push({
+      key: 'repeats',
+      label: 'Queue repeats',
+      value: repeats ? repeats.label : 'not checked',
+      detail: repeats
+        ? repeats.detail + ' A repeated line sends the same message twice.'
+        : 'Open the panel or add a message to count repeats.',
+      state: !repeats ? 'info' : repeats.count ? 'warn' : 'ok',
+    });
+
+    const budget = data.budget || null;
+    rows.push({
+      key: 'budget',
+      label: 'Queue budget',
+      value: budget ? budget.count + ' queued · ' + (budget.limit > 0 ? 'limit ' + budget.limit : 'no limit') : 'not measured',
+      detail: budget
+        ? 'Plan peak ' + budget.peak + ' per minute · ' + budget.label + '. ' + budget.detail
+        : 'Open the panel or add a message to see the queue budget.',
+      state: !budget ? 'info' : budget.state === 'over' || budget.state === 'hot' ? 'warn' : 'ok',
+    });
+
+    const nextUp = data.nextUp || null;
+    rows.push({
+      key: 'nextUp',
+      label: 'Next up',
+      value: nextUp && nextUp.hasNext ? nextUp.chars + ' chars · line ' + nextUp.index + '/' + nextUp.count : 'no next message',
+      detail: nextUp && nextUp.hasNext
+        ? 'Pass ' + nextUp.passLabel + '. Starts with: ' + nextUp.text.slice(0, 80).replace(/\s+/g, ' ')
+        : 'Add one message per line in Compose. The preview never includes the token.',
+      state: nextUp && nextUp.hasNext ? 'ok' : 'info',
+    });
+
+    const receipt = data.receipt || null;
+    rows.push({
+      key: 'receipt',
+      label: 'Last run',
+      value: receipt && receipt.hasRun ? receipt.sent + ' sent · ' + receipt.failed + ' failed' : 'no run yet',
+      detail: receipt && receipt.hasRun
+        ? receipt.label + ' · ' + (receipt.dryRun ? 'dry run' : 'live send') + ' · ' + receipt.reason + ' Copy the receipt from the run deck.'
+        : 'Start a dry run. The run receipt appears after the run and never includes the token.',
+      state: !receipt || !receipt.hasRun ? 'info' : (receipt.failed || receipt.outcome === 'error') ? 'warn' : 'ok',
+    });
+
+    const pace = data.pace || null;
+    rows.push({
+      key: 'pace',
+      label: 'Send pace',
+      value: pace ? pace.count + ' in 60s' : 'not measured',
+      detail: pace
+        ? (Number(pace.planPeak) > 0 ? 'Plan peak ' + Number(pace.planPeak) + ' per minute. ' : '')
+          + 'Local soft cap ' + (pace.cap || 20) + ' per minute; it is not a Discord limit. '
+          + (pace.level === 'high' ? 'Slow the queue down.' : 'Pace is under the cap.')
+        : 'Open the panel to measure the last minute.',
+      state: !pace ? 'info' : pace.level === 'high' ? 'warn' : 'ok',
+    });
+
+    rows.push({
+      key: 'mode',
+      label: 'Safety mode',
+      value: config.dryRun ? 'dry run' : 'live send',
+      detail: config.dryRun
+        ? 'Messages fill the box and clear. Nothing is sent.'
+        : 'Live send is on. A run writes to the open channel.',
+      state: config.dryRun ? 'ok' : 'warn',
+    });
+
+    const errorText = data.lastError && (data.lastError.message || data.lastError);
+    const cause = data.lastError && data.lastError.cause
+      ? data.lastError.cause
+      : explainError(errorText);
+    rows.push({
+      key: 'error',
+      label: 'Last error',
+      value: errorText ? String(errorText) : 'none',
+      detail: errorText ? cause : 'No error recorded in this panel session.',
+      state: errorText ? 'warn' : 'ok',
+    });
+
+    const ok = rows.filter((row) => row.state === 'ok').length;
+    const warnings = rows.filter((row) => row.state === 'warn' || row.state === 'bad').length;
+    const issue = rows.find((row) => row.state === 'bad') || rows.find((row) => row.state === 'warn');
+    return {
+      version,
+      rows,
+      ok,
+      warnings,
+      summary: ok + ' ok · ' + warnings + ' to review',
+      nextStep: issue ? issue.label + ': ' + issue.detail : 'All checks passed. Keep dry run on until the test channel is ready.',
+      checkedAt: new Date().toISOString(),
+    };
+  }
+
+  return {
+    compareVersions,
+    metaValue,
+    parseUpdateMeta,
+    readUpdate,
+    browserLabel,
+    explainError,
+    buildReport,
+    latestFromJson,
+    fetchLatest,
+  };
+});

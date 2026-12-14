@@ -1,231 +1,263 @@
 'use strict';
 
 (function boot() {
+  const PREFIX = '[Discord Spammer]';
   const C = globalThis.DS_CORE;
+  const API = globalThis.DS_API;
   const params = new URLSearchParams(location.search);
   const preview = params.has('preview');
-  const demoUpdate = preview ? params.get('update') : null;
-  if (!C.isDiscordHost(location.host) && !preview) return;
+  if (!C || (!C.isDiscordHost(location.host) && !preview)) return;
 
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  let panelMounted = false;
+  let observer = null;
+  let deadlineTimer = 0;
+  let waiting = false;
+  let navigationHooked = false;
 
-  function visible(node) {
-    if (!node || !node.getClientRects().length) return false;
-    const style = getComputedStyle(node);
-    return style.visibility !== 'hidden' && style.display !== 'none';
-  }
-
-  function findComposer() {
-    const boxes = Array.from(document.querySelectorAll('div[role="textbox"][contenteditable="true"]')).filter(visible);
-    return boxes.find((box) => box.closest('form')) || boxes[0] || null;
-  }
-
-  function hasComposer() {
-    return Boolean(findComposer());
-  }
-
-  function composerEmpty() {
-    const box = findComposer();
-    return Boolean(box) && !C.normalizeText(box.textContent);
-  }
-
-  function channelKey() {
-    return preview ? 'preview' : location.pathname;
+  function channelInfo() {
+    if (preview) return { scope: 'preview', channel: 'preview', direct: false };
+    return C.channelFromPath(location.pathname);
   }
 
   function channel() {
     if (preview) return { label: '#general', direct: false, key: 'preview' };
-    const info = C.channelFromPath(location.pathname);
-    if (!info) return { label: 'no channel', direct: false, key: channelKey() };
-    if (info.direct) return { label: 'direct message', direct: true, key: channelKey() };
+    const info = channelInfo();
+    if (!info) return { label: 'no channel', direct: false, key: location.pathname };
+    if (info.direct) return { label: 'direct message', direct: true, key: location.pathname };
     const title = String(document.title || '').split('|').pop().trim();
     return {
       label: title && title.indexOf('#') === 0 ? title : '#' + info.channel.slice(-6),
       direct: false,
-      key: channelKey(),
+      key: location.pathname,
     };
   }
 
-  function selectAll(box) {
-    box.focus();
-    const range = document.createRange();
-    range.selectNodeContents(box);
-    const selection = window.getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
+  function appReady() {
+    return Boolean(document.querySelector('#app-mount, [data-list-item-id^="channels___"], main'));
   }
 
-  function insertText(box, text) {
-    selectAll(box);
-    let ok = false;
-    try {
-      ok = document.execCommand('insertText', false, text);
-    } catch (_) {
-      ok = false;
-    }
-    if (!ok || C.normalizeText(box.textContent) !== C.normalizeText(text)) {
-      selectAll(box);
-      try {
-        document.execCommand('delete', false);
-      } catch (_) {
-        /* The next step still tries an input event. */
-      }
-      box.dispatchEvent(new InputEvent('beforeinput', {
-        inputType: 'insertText',
-        data: text,
-        bubbles: true,
-        cancelable: true,
-      }));
-      box.dispatchEvent(new InputEvent('input', {
-        inputType: 'insertText',
-        data: text,
-        bubbles: true,
-      }));
-    }
-    return C.normalizeText(box.textContent) === C.normalizeText(text);
-  }
-
-  function clearBox(box) {
-    selectAll(box);
-    try {
-      document.execCommand('delete', false);
-    } catch (_) {
-      /* The return value tells the caller if text remains. */
-    }
-    return !C.normalizeText(box.textContent);
-  }
-
-  function sendButton(box) {
-    const form = box.closest('form');
-    if (!form) return null;
-    const buttons = Array.from(form.querySelectorAll('button')).filter(visible);
-    return buttons.find((button) => {
-      const label = String(button.getAttribute('aria-label') || button.title || '');
-      return /send/i.test(label) && !button.disabled;
-    }) || buttons.find((button) => button.type === 'submit' && !button.disabled) || null;
-  }
-
-  function pressEnter(box) {
-    for (const type of ['keydown', 'keypress', 'keyup']) {
-      box.dispatchEvent(new KeyboardEvent(type, {
-        key: 'Enter',
-        code: 'Enter',
-        keyCode: 13,
-        which: 13,
-        bubbles: true,
-        cancelable: true,
-      }));
-    }
-  }
-
-  function alertText() {
-    const nodes = Array.from(document.querySelectorAll('[role="alert"], [class*="toast"]'));
-    for (const node of nodes) {
-      const text = C.normalizeText(node.textContent);
-      if (/slowmode|rate limit|too fast|try again/i.test(text)) return text;
-    }
-    return '';
-  }
-
-  async function send(text, config, expectedKey) {
-    if (expectedKey && channelKey() !== expectedKey) {
-      throw new Error('Channel changed before send. Run stopped.');
-    }
-    const info = preview ? { direct: false } : C.channelFromPath(location.pathname);
-    if (!info) throw new Error('Open a server channel first.');
-    if (info.direct) throw new Error('Direct messages are blocked.');
-    const box = findComposer();
-    if (!box) throw new Error('No message box found. Open a channel and try again.');
-    if (C.normalizeText(box.textContent)) throw new Error('The message box has text. Clear it first.');
-    if (text.length > 2000) throw new Error('Discord accepts 2000 characters or fewer.');
-    const startPath = location.pathname;
-
-    if (!insertText(box, text)) {
-      clearBox(box);
-      throw new Error('Discord did not accept the text. Click the message box and try again.');
-    }
-
-    if (config.typing) {
-      const wait = config.typeMin + Math.random() * Math.max(0, config.typeMax - config.typeMin);
-      await sleep(wait);
-    } else {
-      await sleep(120);
-    }
-
-    if (!preview && location.pathname !== startPath) {
-      clearBox(box);
-      throw new Error('Channel changed before send. Run stopped.');
-    }
-
-    if (config.dryRun) {
-      if (!clearBox(box)) return { ok: false, error: 'Could not clear the message box after dry run.' };
-      return { ok: true, dry: true };
-    }
-
-    const button = sendButton(box);
-    if (button) button.click();
-    else pressEnter(box);
-
-    let empty = false;
-    let lost = false;
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      await sleep(200);
-      const liveBox = findComposer();
-      if (!liveBox) {
-        lost = true;
-        break;
-      }
-      if (!C.normalizeText(liveBox.textContent)) {
-        empty = true;
-        break;
-      }
-      if (attempt === 4) {
-        const retry = sendButton(liveBox);
-        if (retry) retry.click();
-      }
-    }
-
-    if (lost) return { ok: false, error: 'Lost the message box after send. Check the channel.' };
-
-    if (!empty) {
-      const warning = alertText();
-      const liveBox = findComposer();
-      if (liveBox) clearBox(liveBox);
-      return {
-        ok: false,
-        error: warning || 'Discord did not send. Check slowmode, permissions or the channel.',
-      };
-    }
-
-    return { ok: true, dry: false };
-  }
-
-  function mount() {
-    if (!document.documentElement) return;
-    DS_UI.mount({
-      send,
-      hasComposer,
-      composerEmpty,
-      preview,
-      demoUpdate,
-    });
-    updateChannel();
+  function channelReady() {
+    return preview || (Boolean(channelInfo()) && appReady());
   }
 
   function updateChannel() {
-    const info = channel();
-    DS_UI.setChannel(info.label, info.direct, info.key);
+    try {
+      const info = channel();
+      DS_UI.setChannel(info.label, info.direct, info.key);
+    } catch (error) {
+      console.error(PREFIX, 'channel update failed', error);
+    }
+  }
+
+  // The send path is the Discord API, not the page DOM. A throw here must not
+  // stop the run loop; return a failed result and let the scheduler retry.
+  function send(text, config, expectedKey, api) {
+    try {
+      if (!api || !api.channelId || !api.token) {
+        return { ok: false, kind: 'other', error: 'Add a channel ID and a token before you send.' };
+      }
+      if (config.dryRun) return API.send({ dryRun: true });
+      return API.send({
+        channelId: api.channelId,
+        token: api.token,
+        content: text,
+        dryRun: false,
+      });
+    } catch (error) {
+      console.error(PREFIX, 'send failed', error);
+      return {
+        ok: false,
+        kind: 'other',
+        error: error && error.message ? error.message : 'Send failed.',
+      };
+    }
+  }
+
+  function errorText(error) {
+    if (!error) return 'Unknown boot error.';
+    if (error.stack) return String(error.stack);
+    return String(error.message || error);
+  }
+
+  // A mount failure must leave a visible panel. This path uses plain DOM and
+  // inline styles, so it works even when the main panel CSS or shadow root fails.
+  function showBootError(error) {
+    try {
+      if (observer) observer.disconnect();
+      observer = null;
+      waiting = false;
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      deadlineTimer = 0;
+      const old = document.getElementById('discord-spammer-host');
+      if (old) old.remove();
+      if (!document.body) {
+        document.addEventListener('DOMContentLoaded', () => showBootError(error), { once: true });
+        return;
+      }
+      const text = errorText(error);
+      const box = document.createElement('div');
+      box.id = 'discord-spammer-host';
+      box.setAttribute('data-boot-error', '1');
+      box.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;width:min(380px,calc(100vw - 24px));background:#1b1d1f;color:#f3f4f5;border:1px solid #d05a4f;border-radius:8px;padding:14px;font:13px/1.45 "Segoe UI",system-ui,sans-serif;';
+      const title = document.createElement('b');
+      title.textContent = 'Discord Spammer did not start';
+      title.style.cssText = 'display:block;font-size:14px;margin-bottom:6px;';
+      const note = document.createElement('p');
+      note.textContent = 'Copy the error and open the browser console. The prefix is ' + PREFIX + '.';
+      note.style.cssText = 'margin:0 0 8px;color:#c9ced4;font-size:12px;';
+      const pre = document.createElement('pre');
+      pre.id = 'ds-boot-error-text';
+      pre.textContent = text;
+      pre.style.cssText = 'margin:0 0 10px;padding:8px;max-height:180px;overflow:auto;background:#111315;border:1px solid #34383c;border-radius:5px;color:#ffd8d4;font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word;';
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;';
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.textContent = 'Copy error';
+      copy.style.cssText = 'min-height:30px;padding:5px 10px;border:1px solid #63d69b;border-radius:5px;background:#63d69b;color:#0b1a11;font:700 12px "Segoe UI",system-ui,sans-serif;cursor:pointer;';
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          copy.textContent = 'Copied';
+          setTimeout(() => { copy.textContent = 'Copy error'; }, 1200);
+        } catch (_) {
+          const range = document.createRange();
+          range.selectNodeContents(pre);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          copy.textContent = 'Selected below';
+        }
+      });
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = 'Dismiss';
+      close.style.cssText = 'min-height:30px;padding:5px 10px;border:1px solid #5a6168;border-radius:5px;background:transparent;color:#f3f4f5;font:700 12px "Segoe UI",system-ui,sans-serif;cursor:pointer;';
+      close.addEventListener('click', () => box.remove());
+      row.append(copy, close);
+      box.append(title, note, pre, row);
+      document.body.appendChild(box);
+      console.error(PREFIX, 'boot failed', error);
+    } catch (nested) {
+      console.error(PREFIX, 'error panel failed', nested);
+    }
+  }
+
+  function mountPanel() {
+    if (observer) observer.disconnect();
+    observer = null;
+    waiting = false;
+    if (deadlineTimer) clearTimeout(deadlineTimer);
+    deadlineTimer = 0;
+    if (!document.body) {
+      document.addEventListener('DOMContentLoaded', mountPanel, { once: true });
+      return;
+    }
+    try {
+      const existing = document.getElementById('discord-spammer-host');
+      if (existing) {
+        panelMounted = true;
+        updateChannel();
+        return;
+      }
+      DS_UI.mount({ send, preview });
+      panelMounted = true;
+      updateChannel();
+      console.log(PREFIX, 'panel mounted in the normal DOM.');
+    } catch (error) {
+      panelMounted = false;
+      showBootError(error);
+    }
+  }
+
+  // Wait for a real channel path and the Discord app root, but never forever.
+  // Discord can open a channel after the page load; the navigation hook and
+  // this observer both catch it.
+  function waitForChannel() {
+    if (waiting || panelMounted) return;
+    if (channelReady()) {
+      mountPanel();
+      return;
+    }
+    waiting = true;
+    const deadline = Date.now() + 15000;
+    const finish = () => {
+      if (!waiting) return;
+      waiting = false;
+      if (observer) observer.disconnect();
+      observer = null;
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      deadlineTimer = 0;
+      mountPanel();
+    };
+    const check = () => {
+      if (channelReady()) finish();
+      else if (Date.now() >= deadline) finish();
+    };
+    try {
+      observer = new MutationObserver(check);
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+    } catch (error) {
+      console.error(PREFIX, 'channel observer failed', error);
+      finish();
+      return;
+    }
+    deadlineTimer = setTimeout(finish, Math.max(0, deadline - Date.now()));
+    check();
+  }
+
+  function onNavigation() {
+    try {
+      const existing = document.getElementById('discord-spammer-host');
+      if (existing) {
+        panelMounted = true;
+        updateChannel();
+        return;
+      }
+      panelMounted = false;
+      if (channelReady()) mountPanel();
+      else waitForChannel();
+    } catch (error) {
+      showBootError(error);
+    }
+  }
+
+  // Discord is a single page app. It changes the path with pushState, so a
+  // load listener alone misses a channel that opens later.
+  function hookNavigation() {
+    if (navigationHooked) return;
+    navigationHooked = true;
+    for (const name of ['pushState', 'replaceState']) {
+      try {
+        const original = history[name];
+        if (typeof original !== 'function') continue;
+        history[name] = function patchedHistory() {
+          const result = original.apply(this, arguments);
+          window.dispatchEvent(new Event('ds:navigation'));
+          return result;
+        };
+      } catch (error) {
+        console.error(PREFIX, 'history hook failed', error);
+      }
+    }
+    window.addEventListener('ds:navigation', onNavigation);
+    window.addEventListener('popstate', onNavigation);
+    window.addEventListener('hashchange', onNavigation);
+  }
+
+  function start() {
+    try {
+      hookNavigation();
+      if (channelReady()) mountPanel();
+      else waitForChannel();
+    } catch (error) {
+      showBootError(error);
+    }
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', mount, { once: true });
+    document.addEventListener('DOMContentLoaded', start, { once: true });
   } else {
-    mount();
+    start();
   }
-
-  setInterval(() => {
-    const host = document.getElementById('discord-spammer-host');
-    if (!host) mount();
-    else updateChannel();
-  }, 1200);
 })();
