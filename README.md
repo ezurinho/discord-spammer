@@ -57,6 +57,15 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 
 The script runs on `discord.com`, all `*.discord.com` channel pages, `ptb.discord.com`, and `canary.discord.com`. It does not run in the Discord desktop app.
 
+## Updates
+
+The script checks the latest release once at boot and caches the answer for 6 hours. The check reads `@updateURL`, compares the tag with the running version and never sends a message.
+
+- When a newer version exists, an **Update available vX.Y.Z** bar appears above the composer with a **Download** link. The link opens the raw userscript and Tampermonkey shows its install page; the panel does not install anything by itself.
+- **CHECK → Run check** asks GitHub immediately and shows the local and latest version, the tag source and the error state when the network or the URL fails.
+- Tampermonkey's own **Check for userscript updates** also reads `@updateURL`; the in-panel bar is the visible copy of the same fact.
+- A failed check stays quiet, keeps the previous tag and retries on the next boot or manual check.
+
 ## Find the channel ID
 
 1. Open Discord **User Settings**.
