@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.4 — 2026-12-14
+
+- Add **Queue repeats**. The board counts extra copies of a line and names the first pair, for example `1 repeat · Line 3 repeats line 1`. A repeated line sends the same message twice, so it is a warning.
+- Add **Queue repeats** to **Check my setup**, with the same rule.
+- Split the panel frame out of `src/ui.js`: `src/ui-shell.js` owns the flat stylesheet and the markup, `src/ui.js` keeps state, paint and the run loop. The build order and the 360 px layout stay the same.
+- Make queue rows easier to scan and the readiness words bolder.
+- Add core, doctor and Chromium checks for repeats. The panel header, the bundle and `package.json` all say 1.5.4.
+
 ## 1.5.3 — 2026-12-14
 
 - Fix the panel version. The 1.5.2 build still said `1.5.1`, so the header showed the wrong version and the update notice never cleared. The header now says `1.5.3`.

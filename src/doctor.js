@@ -319,6 +319,17 @@
       state: messages.length ? 'ok' : 'bad',
     });
 
+    const repeats = data.repeats || null;
+    rows.push({
+      key: 'repeats',
+      label: 'Queue repeats',
+      value: repeats ? repeats.label : 'not checked',
+      detail: repeats
+        ? repeats.detail + ' A repeated line sends the same message twice.'
+        : 'Open the panel or add a message to count repeats.',
+      state: !repeats ? 'info' : repeats.count ? 'warn' : 'ok',
+    });
+
     const budget = data.budget || null;
     rows.push({
       key: 'budget',

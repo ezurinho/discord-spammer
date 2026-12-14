@@ -69,6 +69,7 @@ ${read('token.js')}
 ${read('presets.js')}
 ${read('doctor.js')}
 ${read('api.js')}
+${minifyCss(read('ui-shell.js'))}
 ${minifyCss(read('ui.js'))}
 ${read('boot.js')}
 })();

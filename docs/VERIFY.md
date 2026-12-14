@@ -210,3 +210,20 @@ Pass: the line says `run limit reached`.
 
 Pass: the line stays on one row with an ellipsis, the panel has no sideways
 scroll and no section overlaps. The Chromium check covers this path.
+
+## 16. Queue repeats (1.5.4)
+
+1. Put two different lines in **Messages**.
+2. Repeat one line, so the queue has three lines and one pair.
+
+Pass: the board shows `1 repeat · Line 3 repeats line 1.` The line is amber.
+3. Open **Check my setup**.
+
+Pass: **Queue repeats** says `1 repeat` and the detail names the pair.
+4. Remove the repeated line.
+
+Pass: the warning disappears and the doctor row says `no repeats`.
+5. Set the browser width to 360 px.
+
+Pass: the warning stays on one row, the panel has no sideways scroll and no
+section overlaps. The Chromium check covers this path.

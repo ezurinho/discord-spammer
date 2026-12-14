@@ -538,6 +538,32 @@
     };
   }
 
+  // Extra copies of a line are easy to miss in a long paste. A repeat is a
+  // real risk: the same message leaves twice. This reads parsed text only.
+  function duplicateLines(messages) {
+    const list = (Array.isArray(messages) ? messages : [])
+      .filter((line) => typeof line === 'string' && line.length > 0);
+    const seen = new Map();
+    let count = 0;
+    let first = 0;
+    let firstOf = 0;
+    list.forEach((line, at) => {
+      if (seen.has(line)) {
+        count += 1;
+        if (!first) { first = at + 1; firstOf = seen.get(line); }
+      } else {
+        seen.set(line, at + 1);
+      }
+    });
+    return {
+      count,
+      first,
+      firstOf,
+      label: count ? count + (count === 1 ? ' repeat' : ' repeats') : 'no repeats',
+      detail: count ? 'Line ' + first + ' repeats line ' + firstOf + '.' : 'Every line is different.',
+    };
+  }
+
   // The next line that will send. It shows the text, its length and the
   // repeat pass, so the reader can check the paste before Start. It reads
   // saved queue data and never touches the token.
@@ -622,6 +648,7 @@
     runReceipt,
     runBudget,
     nextUp,
+    duplicateLines,
     paceStats,
     planPeak,
     shouldHold,

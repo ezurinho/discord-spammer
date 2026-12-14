@@ -378,3 +378,25 @@ test('the panel version matches package.json', () => {
   const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui.js'), 'utf8');
   assert.match(ui, new RegExp("const VERSION = '" + pkg.version.replace(/\./g, '\\.') + "';"));
 });
+
+test('duplicateLines names extra copies and the first pair', () => {
+  const one = core.duplicateLines(['alpha', 'bravo', 'alpha']);
+  assert.equal(one.count, 1);
+  assert.equal(one.first, 3);
+  assert.equal(one.firstOf, 1);
+  assert.equal(one.label, '1 repeat');
+  assert.equal(one.detail, 'Line 3 repeats line 1.');
+  const many = core.duplicateLines(['a', 'b', 'a', 'b', 'a']);
+  assert.equal(many.count, 3);
+  assert.equal(many.first, 3);
+});
+
+test('duplicateLines keeps unique and empty queues clean', () => {
+  const unique = core.duplicateLines(['one', 'two']);
+  assert.equal(unique.count, 0);
+  assert.equal(unique.label, 'no repeats');
+  assert.equal(unique.detail, 'Every line is different.');
+  const empty = core.duplicateLines([]);
+  assert.equal(empty.count, 0);
+  assert.equal(empty.label, 'no repeats');
+});

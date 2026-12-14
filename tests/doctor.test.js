@@ -15,6 +15,7 @@ const saved = {
   pace: { count: 4, planPeak: 6, cap: 20, level: 'ok' },
   budget: { count: 2, limit: 30, peak: 6, state: 'fits', label: 'fits', detail: '2 queued · limit 30 · peak 6/min' },
   nextUp: { hasNext: true, text: 'one', chars: 3, index: 1, count: 2, pass: 1, passTotal: 0, passLabel: '1' },
+  repeats: { count: 0, first: 0, firstOf: 0, label: 'no repeats', detail: 'Every line is different.' },
   lastError: null,
   latest: { tag: 'v1.2.0', checkedAt: '2026-12-13T00:00:00.000Z' },
 };
@@ -51,6 +52,17 @@ test('the queue budget row names the queue, limit and plan peak', () => {
     budget: { count: 9, limit: 4, peak: 22, state: 'over', label: 'over limit', detail: '9 queued · limit 4 · peak 22/min' },
   });
   assert.equal(over.rows.find((item) => item.key === 'budget').state, 'warn');
+});
+
+test('the repeats row warns on a repeated line', () => {
+  const clean = doctor.buildReport(saved).rows.find((row) => row.key === 'repeats');
+  assert.equal(clean.state, 'ok');
+  assert.equal(clean.value, 'no repeats');
+  const bad = doctor.buildReport({ ...saved, repeats: { count: 2, first: 4, firstOf: 1, label: '2 repeats', detail: 'Line 4 repeats line 1.' } });
+  const row = bad.rows.find((item) => item.key === 'repeats');
+  assert.equal(row.state, 'warn');
+  assert.equal(row.value, '2 repeats');
+  assert.match(row.detail, /Line 4 repeats line 1/);
 });
 
 test('the next up row names the next line and never the token', () => {
@@ -124,7 +136,7 @@ test('missing messages and a last error have a cause', () => {
 test('saved report is stable and has the required rows', () => {
   const report = doctor.buildReport(saved);
   assert.deepEqual(report.rows.map((row) => row.key), [
-    'version', 'release', 'browser', 'mount', 'storage', 'presets', 'update', 'account', 'channel', 'messages', 'budget', 'nextUp', 'receipt', 'pace', 'mode', 'error',
+    'version', 'release', 'browser', 'mount', 'storage', 'presets', 'update', 'account', 'channel', 'messages', 'repeats', 'budget', 'nextUp', 'receipt', 'pace', 'mode', 'error',
   ]);
   assert.match(report.summary, /ok/);
   assert.match(report.nextStep, /Newer release/);
