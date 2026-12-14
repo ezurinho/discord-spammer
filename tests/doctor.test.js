@@ -13,6 +13,7 @@ const saved = {
   api: { channelId: '123456789012345678', hasToken: true, name: 'general', direct: false },
   config: { messages: ['one', 'two'], maxSends: 30, dryRun: true },
   pace: { count: 4, planPeak: 6, cap: 20, level: 'ok' },
+  budget: { count: 2, limit: 30, peak: 6, state: 'fits', label: 'fits', detail: '2 queued · limit 30 · peak 6/min' },
   lastError: null,
   latest: { tag: 'v1.2.0', checkedAt: '2026-12-13T00:00:00.000Z' },
 };
@@ -36,6 +37,19 @@ test('a newer release is a warning with an update path', () => {
   assert.match(row.value, /v1\.2\.0 available/);
   assert.match(row.detail, /raw install URL/);
   assert.equal(report.warnings, 1);
+});
+
+test('the queue budget row names the queue, limit and plan peak', () => {
+  const report = doctor.buildReport(saved);
+  const row = report.rows.find((item) => item.key === 'budget');
+  assert.equal(row.state, 'ok');
+  assert.equal(row.value, '2 queued · limit 30');
+  assert.match(row.detail, /peak 6 per minute/);
+  const over = doctor.buildReport({
+    ...saved,
+    budget: { count: 9, limit: 4, peak: 22, state: 'over', label: 'over limit', detail: '9 queued · limit 4 · peak 22/min' },
+  });
+  assert.equal(over.rows.find((item) => item.key === 'budget').state, 'warn');
 });
 
 test('the same version is up to date', () => {
@@ -96,7 +110,7 @@ test('missing messages and a last error have a cause', () => {
 test('saved report is stable and has the required rows', () => {
   const report = doctor.buildReport(saved);
   assert.deepEqual(report.rows.map((row) => row.key), [
-    'version', 'release', 'browser', 'mount', 'storage', 'presets', 'update', 'account', 'channel', 'messages', 'receipt', 'pace', 'mode', 'error',
+    'version', 'release', 'browser', 'mount', 'storage', 'presets', 'update', 'account', 'channel', 'messages', 'budget', 'receipt', 'pace', 'mode', 'error',
   ]);
   assert.match(report.summary, /ok/);
   assert.match(report.nextStep, /Newer release/);

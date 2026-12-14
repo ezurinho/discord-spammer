@@ -35,6 +35,8 @@ const assert = require('node:assert/strict');
   assert.equal(await page.evaluate(() => Boolean(document.querySelector('#discord-spammer-host').shadowRoot)), false, 'light DOM is the default mount');
   assert.equal(await host.locator('.shell').getAttribute('data-mount'), 'light');
   assert.equal(await host.locator('#queueBoard > li').count(), 3, 'queue board shows three rows');
+  assert.equal(await host.locator('#budgetQueue').innerText(), '3', 'the budget reads the queue size');
+  assert.match(await host.locator('#budgetState').innerText(), /fits|over limit|hot pace/);
   assert.match(await host.locator('#queueMeta').innerText(), /3 lines · 81 chars/);
   assert.equal(await host.locator('#readyToken').innerText(), 'missing');
   assert.equal(await host.locator('#readyChannel').innerText(), 'missing');
@@ -211,7 +213,8 @@ const assert = require('node:assert/strict');
 
   await host.locator('#tab-check').click();
   await page.waitForTimeout(800);
-  assert.equal(await host.locator('#doctorList > li').count(), 14);
+  assert.equal(await host.locator('#doctorList > li').count(), 15);
+  assert.match(await host.locator('#doctorList').innerText(), /Queue budget[\s\S]*queued/);
   assert.ok((await text('#doctorSummary')).includes('checked'));
   assert.ok((await text('#doctorNext')).length > 0);
   assert.match(await host.locator('#doctorList').innerText(), /Panel mount[\s\S]*light DOM/);
@@ -280,16 +283,51 @@ const assert = require('node:assert/strict');
   assert.match(await text('#apiName'), /Add a channel ID/);
   assert.match(await text('#log'), /cleared/);
 
-  await page.setViewportSize({ width: 360, height: 640 });
+  await page.setViewportSize({ width: 360, height: 800 });
   await page.waitForTimeout(200);
+  await host.locator('#tab-compose').click();
+  await page.evaluate(() => {
+    const node = document.querySelector('#discord-spammer-host');
+    const root = node && node.shadowRoot ? node.shadowRoot : node;
+    root.querySelector('.shell').scrollTop = 0;
+  });
+  await page.screenshot({ path: path.join(__dirname, '..', 'docs', 'panel-360x800.png') });
   await host.locator('#tab-presets').click();
   await host.locator('#presetSearch').fill('star');
   const mobileClipped = await host.locator('.preset code, .preset pre').evaluateAll((nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).length);
   assert.equal(mobileClipped, 0, 'no preset art is clipped on mobile');
   const shortTargets = await host.locator('button, .update-bar a').evaluateAll((nodes) => nodes.filter((node) => node.getClientRects().length && node.getBoundingClientRect().height < 24).length);
   assert.equal(shortTargets, 0, 'visible targets are at least 24px tall');
+  const layout = await page.evaluate(() => {
+    const node = document.querySelector('#discord-spammer-host');
+    const root = node && node.shadowRoot ? node.shadowRoot : node;
+    const shell = root.querySelector('.shell');
+    const panel = shell.getBoundingClientRect();
+    const rects = [...shell.querySelector('.content').children]
+      .filter((el) => el.getClientRects().length)
+      .map((el) => el.getBoundingClientRect());
+    let overlap = 0;
+    for (let i = 0; i < rects.length; i += 1) {
+      for (let j = i + 1; j < rects.length; j += 1) {
+        const dx = Math.min(rects[i].right, rects[j].right) - Math.max(rects[i].left, rects[j].left);
+        const dy = Math.min(rects[i].bottom, rects[j].bottom) - Math.max(rects[i].top, rects[j].top);
+        if (dx > 1 && dy > 1) overlap += 1;
+      }
+    }
+    return {
+      left: panel.left,
+      right: panel.right,
+      scroll: document.documentElement.scrollWidth,
+      overlap,
+      overflow: rects.filter((r) => r.right > panel.right + 1 || r.left < panel.left - 1).length,
+    };
+  });
+  assert.ok(layout.left >= -0.5 && layout.right <= 360.5, 'the panel fits inside 360: ' + layout.left + '..' + layout.right);
+  assert.ok(layout.scroll <= 360, 'no sideways scroll at 360: ' + layout.scroll);
+  assert.equal(layout.overlap, 0, 'no section overlap at 360');
+  assert.equal(layout.overflow, 0, 'no section leaves the panel at 360');
   const box = await host.boundingBox();
-  assert.ok(box.y >= 0 && box.y + box.height <= 640, 'fits 360x640');
+  assert.ok(box.y >= 0 && box.y + box.height <= 800, 'fits 360x800');
   // Shadow DOM is optional. The main mount is the normal container above.
   assert.equal(await page.evaluate(() => Boolean(document.querySelector('#discord-spammer-host').shadowRoot)), false, 'the main mount stays light');
   await host.locator('#tab-check').click();

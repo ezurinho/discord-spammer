@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.5.0';
+  const VERSION = '1.5.1';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -236,6 +236,7 @@ const DS_UI = (function () {
       },
       config,
       receipt: lastReceipt,
+      budget: C.runBudget(config, countQueue()),
       latest,
       lastError,
     };
@@ -357,6 +358,18 @@ const DS_UI = (function () {
     refs.runwayTrack.setAttribute('aria-label', plan.sends
       ? 'Planned runway: ' + plan.label + '. ' + plan.detail
       : 'No sends planned. Queue a message to preview the run.');
+  }
+
+  function paintBudget() {
+    if (!refs.budget) return;
+    const plan = C.runBudget(config, countQueue());
+    refs.budget.dataset.state = plan.state;
+    refs.budgetQueue.textContent = String(plan.count);
+    refs.budgetLimit.textContent = plan.limitLabel;
+    refs.budgetPeak.textContent = String(plan.peak);
+    refs.budgetLabel.textContent = plan.label;
+    refs.budgetDetail.textContent = plan.detail;
+    refs.budget.setAttribute('aria-label', 'Queue budget: ' + plan.detail + '. ' + plan.label + '.');
   }
 
   function paintPace() {
@@ -886,6 +899,20 @@ const DS_UI = (function () {
         .mode-option[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); background: var(--soft); }
         .mode-option.rage[aria-pressed="true"] { border-color: var(--bad); color: var(--bad); }
         .mode-hint { margin-left: auto; color: var(--muted); font: 8px ui-monospace, monospace; text-align: right; }
+        .budget {
+          display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+          border: 1px solid var(--line); border-radius: 6px; background: var(--card);
+          margin: 8px 0 0; overflow: hidden;
+        }
+        .budget > div { min-width: 0; padding: 6px 7px; border-right: 1px solid var(--line); }
+        .budget > div:last-child { border-right: 0; }
+        .budget span { display: block; color: var(--muted); font: 800 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .1em; }
+        .budget b { display: block; margin-top: 1px; font: 700 15px/1.1 ui-monospace, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .budget-state { margin: 5px 0 0; color: var(--muted); font-size: 9px; line-height: 1.35; }
+        .budget-state b { color: var(--ink); font-weight: 700; }
+        .budget[data-state="fits"] .budget-state b { color: var(--accent); }
+        .budget[data-state="hot"] .budget-state b { color: var(--warn); }
+        .budget[data-state="over"] .budget-state b { color: var(--bad); }
         .cadence { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 6px 8px 5px; margin: 0 0 9px; }
         .cadence-head { display: flex; align-items: baseline; gap: 7px; }
         .cadence-head span { font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
@@ -1194,6 +1221,12 @@ const DS_UI = (function () {
               </div>
               <span class="mode-hint" id="modeHint">3s delay</span>
             </div>
+            <div class="budget" id="budget" data-state="empty" aria-label="Queue budget">
+              <div><span>QUEUE</span><b id="budgetQueue">0</b></div>
+              <div><span>RUN LIMIT</span><b id="budgetLimit">no limit</b></div>
+              <div><span>PEAK/MIN</span><b id="budgetPeak">0</b></div>
+            </div>
+            <p class="budget-state" id="budgetState" aria-live="polite"><b id="budgetLabel">no queue</b> <span id="budgetDetail">Queue a message to see the plan.</span></p>
             <div class="metrics">
               <div><span>NEXT IN</span><b id="next">—</b></div>
               <div><span>GAP</span><b id="gap">3s</b></div>
@@ -1627,6 +1660,7 @@ const DS_UI = (function () {
     paintRunway(total);
     paintMode();
     paintReadiness();
+    paintBudget();
     const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
     if (announce !== lastAnnounce) {
       lastAnnounce = announce;
@@ -2662,6 +2696,12 @@ const DS_UI = (function () {
       progress: $('#progress'),
       left: $('#left'),
       rate: $('#rate'),
+      budget: $('#budget'),
+      budgetQueue: $('#budgetQueue'),
+      budgetLimit: $('#budgetLimit'),
+      budgetPeak: $('#budgetPeak'),
+      budgetLabel: $('#budgetLabel'),
+      budgetDetail: $('#budgetDetail'),
       modeHint: $('#modeHint'),
       maxHint: $('#maxHint'),
       maxSends: $('#maxSends'),

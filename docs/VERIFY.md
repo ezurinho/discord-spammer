@@ -104,7 +104,7 @@ Pass: a newer version shows **Update available** with a **Download** link. The s
 3. Switch to another browser tab during a run.
 4. Open **CHECK** and press **Run check**.
 
-Pass: focus moves between Compose, Timing, Presets, Log and Check. The charts show real numbers. A hidden tab pauses the run. CHECK shows twelve rows, including `Browser storage`, `Preset data`, `Update source`, `API access` and `Send channel`, and names the first item to fix. It never shows the token.
+Pass: focus moves between Compose, Timing, Presets, Log and Check. The charts show real numbers. A hidden tab pauses the run. CHECK shows fifteen rows, including `Browser storage`, `Preset data`, `Update source`, `API access`, `Send channel` and `Queue budget`, and names the first item to fix. It never shows the token.
 
 ## 12b. Keyboard and paste (1.3.3)
 
@@ -160,13 +160,26 @@ Pass: the card shows `2 sent · 0 failed`, a real elapsed time and the average r
 
 The automated `npm run test:browser` checks the card, the copy and the Last run row. The copy fallback for a blocked clipboard was not tested by hand. A live run with a real token and a real 429 was not tested.
 
+## 14. Queue budget (1.5.1)
+
+1. Keep dry run on. Add eight lines and set **Run limit** to 20.
+2. Read the band under the mode row. It shows `8`, `20` and the plan peak.
+3. Set **Run limit** to 3. Read the band again.
+4. Set **Run limit** to 0. Read the band again.
+5. Open **CHECK** and press **Run check**. Read **Queue budget**.
+6. Set the width to 360 px and open `docs/panel-360x800.png` for the recorded layout.
+
+Pass: the state reads `fits` with 8 of 20, `over limit` with 8 of 3, and `no limit` with 0. The detail names the queue, the limit and the peak per minute. **Check my setup** shows the same counts and state. At 360 px the panel fits inside 360, the page has no sideways scroll, and no section overlaps another.
+
+The automated check `npm run test:browser` sets a 360x800 viewport, writes `docs/panel-360x800.png`, and fails when `document.documentElement.scrollWidth` is over 360, when a section leaves the panel, or when two sections overlap. The core and doctor tests cover `no queue`, `fits`, `over limit`, `no limit` and the warn state.
+
 ## Automated check
 
 ```sh
 npm run check
 ```
 
-Pass: the build is current, the userscript parses, and all 79 tests pass. The Chromium check covers a hostile document capture handler, the window guard, typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the worker clock under a hidden visibility flag, the light DOM main mount, the optional shadow mount, the run receipt with its copy, the Last run row, PACE and CHECK:
+Pass: the build is current, the userscript parses, and all 81 tests pass. The Chromium check covers a hostile document capture handler, the window guard, typing, Backspace, Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X, Tab, multiline paste, channel paste, **Use open channel**, the start gate, dry-run no API call, the token mask, the log, the queue, the tabs, mode selection, repeat 0, the preset search, preset art at 360 px and 1400 px, the Rage rate, the worker clock under a hidden visibility flag, the light DOM main mount, the optional shadow mount, the run receipt with its copy, the Last run row, PACE and CHECK:
 
 ```sh
 npm run check:release

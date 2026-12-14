@@ -452,6 +452,30 @@
     return { peak, sends: plan.sends, totalSeconds: plan.totalSeconds };
   }
 
+  // The run budget is the pre-flight check: the queue size, the run limit and
+  // the busiest planned minute. A limit of 0 means no limit.
+  function runBudget(config, count) {
+    const cfg = config || {};
+    const total = Math.max(0, Math.round(Number(count) || 0));
+    const limit = Math.max(0, Math.round(Number(cfg.maxSends) || 0));
+    const plan = planPeak(cfg, total);
+    const over = limit > 0 && total > limit;
+    const hot = plan.peak >= 20;
+    const state = !total ? 'empty' : over ? 'over' : hot ? 'hot' : 'fits';
+    const label = state === 'empty' ? 'no queue' : state === 'over' ? 'over limit' : state === 'hot' ? 'hot pace' : 'fits';
+    return {
+      count: total,
+      limit,
+      peak: plan.peak,
+      state,
+      label,
+      limitLabel: limit > 0 ? String(limit) : 'no limit',
+      detail: total
+        ? total + ' queued · ' + (limit > 0 ? 'limit ' + limit : 'no run limit') + ' · peak ' + plan.peak + '/min'
+        : 'Queue a message to see the plan.',
+    };
+  }
+
   // The run receipt is the visible end state of a run. It carries counts,
   // timing, mode and the channel label. It never carries the token.
   function runReceipt(input) {
@@ -562,6 +586,7 @@
     cadenceStats,
     runwayPlan,
     runReceipt,
+    runBudget,
     paceStats,
     planPeak,
     shouldHold,

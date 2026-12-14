@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.1 — 2026-12-14
+
+- Add a **queue budget** band to the run monitor. It compares the queue size, the run limit and the busiest planned minute, with the named states `no queue`, `fits`, `hot pace` and `over limit`. It adds no request and never includes the token.
+- Add **Queue budget** to **Check my setup**, with the same rule as the band.
+- Make the narrow layout real: at 360 px the panel fits with no sideways scroll and no overlap. Add a 360x800 Chromium capture and a layout check that fails on scroll or overlap.
+- Fix the preview fixture label that pushed the page to 391 px at 360.
+- Add core, doctor and browser tests; 81 tests pass. Update README, VERIFY and ROUND56.
+
 ## 1.5.0 — 2026-12-14
 
 - Add a **run receipt** after every run. It shows sent, failed, average rate, elapsed time, the channel, the mode and the reason. **Copy receipt** copies a short text with no token; **Dismiss** hides the card.

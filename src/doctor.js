@@ -319,6 +319,17 @@
       state: messages.length ? 'ok' : 'bad',
     });
 
+    const budget = data.budget || null;
+    rows.push({
+      key: 'budget',
+      label: 'Queue budget',
+      value: budget ? budget.count + ' queued · ' + (budget.limit > 0 ? 'limit ' + budget.limit : 'no limit') : 'not measured',
+      detail: budget
+        ? 'Plan peak ' + budget.peak + ' per minute · ' + budget.label + '. ' + budget.detail
+        : 'Open the panel or add a message to see the queue budget.',
+      state: !budget ? 'info' : budget.state === 'over' || budget.state === 'hot' ? 'warn' : 'ok',
+    });
+
     const receipt = data.receipt || null;
     rows.push({
       key: 'receipt',

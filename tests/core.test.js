@@ -203,6 +203,24 @@ test('channel parsing blocks direct messages', () => {
   assert.equal(core.isDiscordHost('discord.com.evil.test'), false);
 });
 
+test('the queue budget compares the queue with the run limit and the plan peak', () => {
+  const base = { maxSends: 20, repeat: 0, pace: 'legit', delayMs: 3000, mode: 'sequence' };
+  const empty = core.runBudget(base, 0);
+  assert.equal(empty.state, 'empty');
+  assert.equal(empty.label, 'no queue');
+  assert.equal(empty.peak, 0);
+  const fits = core.runBudget(base, 8);
+  assert.equal(fits.state, 'fits');
+  assert.equal(fits.limitLabel, '20');
+  assert.match(fits.detail, /8 queued · limit 20 · peak/);
+  const over = core.runBudget({ ...base, maxSends: 3 }, 8);
+  assert.equal(over.state, 'over');
+  assert.equal(over.label, 'over limit');
+  assert.match(over.detail, /limit 3/);
+  const none = core.runBudget({ ...base, maxSends: 0 }, 8);
+  assert.equal(none.limitLabel, 'no limit');
+});
+
 test('userscript metadata is installable and points at this repo', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));

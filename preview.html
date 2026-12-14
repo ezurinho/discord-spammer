@@ -73,7 +73,7 @@
     .box:empty::before { content: "Message #general"; color: #8d949c; }
     .send { background: #2f6b4f; color: #f0fff7; border: 0; border-radius: 4px; height: 26px; padding: 0 9px; font-weight: 700; font-size: 11px; }
     .preview-tag {
-      position: absolute; left: 328px; top: 61px; z-index: 2; border: 1px solid #495057;
+      position: absolute; left: clamp(8px, 328px, calc(100vw - 72px)); top: 61px; z-index: 2; border: 1px solid #495057;
       color: #aab1b8; background: #25282c; border-radius: 4px; padding: 4px 7px;
       font: 700 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .11em; pointer-events: none;
     }
