@@ -190,3 +190,23 @@ npm run test:discord
 The Discord check loads the built userscript in an empty page and fails on `SyntaxError`. It loads a fake `https://discord.com/channels/111/222` page with `#app-mount` and global CSS, asserts that the panel appears in under 2 seconds, checks the normal container, types, deletes and pastes in the fields, runs a dry send, then forces one `500` and checks the retry and the console. It opens `/channels/111` and pushes `/channels/111/222` to check the late channel. It needs Playwright and Chromium.
 
 Checks 5, 6, 7, 8 and 10b need a real Discord account and token. Use a test server. The auto token check needs a Discord page that has sent a request. This round did not use a real token or a real Discord account. The template writer did not force a real `429`; the wait path is covered by fixtures.
+
+## 15. Next up (1.5.2)
+
+1. Put three lines in **Messages** and keep dry run on.
+2. Read the **NEXT UP** line under the queue budget.
+
+Pass: it shows the first line, `line 1/3 · pass 1` and the character count.
+The title of the line holds the full text. The token is not in the line.
+3. Start a dry run. After one send, the line shows the second message. After
+   the third send, it wraps to `line 1/3 · pass 2`.
+4. Clear **Messages**.
+
+Pass: the line says `no next message` and asks for one message per line.
+5. Set **Run limit** to `1`, add two lines and send one.
+
+Pass: the line says `run limit reached`.
+6. Set the browser width to 360 px.
+
+Pass: the line stays on one row with an ellipsis, the panel has no sideways
+scroll and no section overlaps. The Chromium check covers this path.

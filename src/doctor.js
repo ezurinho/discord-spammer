@@ -330,6 +330,17 @@
       state: !budget ? 'info' : budget.state === 'over' || budget.state === 'hot' ? 'warn' : 'ok',
     });
 
+    const nextUp = data.nextUp || null;
+    rows.push({
+      key: 'nextUp',
+      label: 'Next up',
+      value: nextUp && nextUp.hasNext ? nextUp.chars + ' chars · line ' + nextUp.index + '/' + nextUp.count : 'no next message',
+      detail: nextUp && nextUp.hasNext
+        ? 'Pass ' + nextUp.passLabel + '. Starts with: ' + nextUp.text.slice(0, 80).replace(/\s+/g, ' ')
+        : 'Add one message per line in Compose. The preview never includes the token.',
+      state: nextUp && nextUp.hasNext ? 'ok' : 'info',
+    });
+
     const receipt = data.receipt || null;
     rows.push({
       key: 'receipt',

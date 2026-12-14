@@ -538,6 +538,40 @@
     };
   }
 
+  // The next line that will send. It shows the text, its length and the
+  // repeat pass, so the reader can check the paste before Start. It reads
+  // saved queue data and never touches the token.
+  function nextUp(input) {
+    const data = input && typeof input === 'object' ? input : {};
+    const messages = (Array.isArray(data.messages) ? data.messages : [])
+      .filter((line) => typeof line === 'string' && line.length > 0);
+    const sent = Math.max(0, Math.round(Number(data.sent) || 0));
+    const repeat = Math.max(0, Math.round(Number(data.repeat) || 0));
+    const limit = Math.max(0, Math.round(Number(data.limit) || 0));
+    if (!messages.length) {
+      return { hasNext: false, text: '', chars: 0, index: 0, count: 0, pass: 0, passTotal: repeat, passLabel: '-', label: 'no next message', detail: 'Add one message per line in Compose.' };
+    }
+    if (limit > 0 && sent >= limit) {
+      return { hasNext: false, text: '', chars: 0, index: 0, count: messages.length, pass: 0, passTotal: repeat, passLabel: '-', label: 'run limit reached', detail: 'Raise the run limit or start again.' };
+    }
+    const index = sent % messages.length;
+    const pass = Math.floor(sent / messages.length) + 1;
+    const text = messages[index];
+    const passLabel = repeat > 0 ? pass + '/' + repeat : String(pass);
+    return {
+      hasNext: true,
+      text,
+      chars: text.length,
+      index: index + 1,
+      count: messages.length,
+      pass,
+      passTotal: repeat,
+      passLabel,
+      label: text.length + ' chars · line ' + (index + 1) + '/' + messages.length + ' · pass ' + passLabel,
+      detail: 'Next line in the queue.',
+    };
+  }
+
   function shouldHold(config, hidden, state) {
     const cfg = config || {};
     return Boolean(hidden && cfg.holdHidden !== false && (state === 'running' || state === 'waiting'));
@@ -587,6 +621,7 @@
     runwayPlan,
     runReceipt,
     runBudget,
+    nextUp,
     paceStats,
     planPeak,
     shouldHold,

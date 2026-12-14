@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.2 — 2026-12-14
+
+- Add a **Next up** preview under the queue budget. It shows the next line, its character count, the line number and the repeat pass. An empty queue or a spent run limit shows a word state, not a made-up line.
+- Add **Next up** to **Check my setup**, with the same rule. It never includes the token.
+- Make the sent count and the budget numbers larger, so the count reads first at 360 px.
+- Add core, doctor and Chromium checks for the preview. Update README, VERIFY and ROUND57.
+
 ## 1.5.1 — 2026-12-14
 
 - Add a **queue budget** band to the run monitor. It compares the queue size, the run limit and the busiest planned minute, with the named states `no queue`, `fits`, `hot pace` and `over limit`. It adds no request and never includes the token.

@@ -337,3 +337,38 @@ test('hidden tab hold only applies to a run and can be disabled', () => {
   assert.equal(core.shouldHold({ holdHidden: true }, true, 'idle'), false);
   assert.equal(core.shouldHold({ holdHidden: false }, true, 'running'), false);
 });
+
+test('nextUp names the next line, its length and the pass', () => {
+  const one = core.nextUp({ messages: ['alpha', 'bravo'], sent: 0, repeat: 3, limit: 0 });
+  assert.equal(one.hasNext, true);
+  assert.equal(one.text, 'alpha');
+  assert.equal(one.index, 1);
+  assert.equal(one.count, 2);
+  assert.equal(one.passLabel, '1/3');
+  assert.match(one.label, /5 chars · line 1\/2 · pass 1\/3/);
+
+  const wrapped = core.nextUp({ messages: ['alpha', 'bravo'], sent: 2, repeat: 0, limit: 0 });
+  assert.equal(wrapped.text, 'alpha');
+  assert.equal(wrapped.index, 1);
+  assert.equal(wrapped.passLabel, '2');
+});
+
+test('nextUp keeps an empty queue and a spent run limit inactive', () => {
+  const empty = core.nextUp({ messages: [], sent: 0, repeat: 1, limit: 10 });
+  assert.equal(empty.hasNext, false);
+  assert.equal(empty.label, 'no next message');
+  assert.match(empty.detail, /one message per line/);
+
+  const spent = core.nextUp({ messages: ['alpha'], sent: 4, repeat: 0, limit: 4 });
+  assert.equal(spent.hasNext, false);
+  assert.equal(spent.label, 'run limit reached');
+  assert.match(spent.detail, /Raise the run limit/);
+});
+
+test('nextUp keeps the full text and counts its characters', () => {
+  const line = '  hello **world**  ';
+  const plan = core.nextUp({ messages: [line], sent: 0, repeat: 1, limit: 50 });
+  assert.equal(plan.text, line);
+  assert.equal(plan.chars, line.length);
+  assert.equal(plan.passLabel, '1/1');
+});

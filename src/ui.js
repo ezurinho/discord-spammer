@@ -237,6 +237,7 @@ const DS_UI = (function () {
       config,
       receipt: lastReceipt,
       budget: C.runBudget(config, countQueue()),
+      nextUp: C.nextUp({ messages: parsed().messages, sent, repeat: config.repeat, limit: config.maxSends }),
       latest,
       lastError,
     };
@@ -370,6 +371,26 @@ const DS_UI = (function () {
     refs.budgetLabel.textContent = plan.label;
     refs.budgetDetail.textContent = plan.detail;
     refs.budget.setAttribute('aria-label', 'Queue budget: ' + plan.detail + '. ' + plan.label + '.');
+  }
+
+  function paintNextUp() {
+    if (!refs.nextUp) return;
+    const plan = C.nextUp({
+      messages: parsed().messages,
+      sent,
+      repeat: config.repeat,
+      limit: config.maxSends,
+    });
+    refs.nextUp.dataset.state = plan.hasNext ? 'ready' : 'empty';
+    refs.nextUpPass.textContent = plan.hasNext
+      ? 'line ' + plan.index + '/' + plan.count + ' · pass ' + plan.passLabel
+      : plan.label;
+    refs.nextUpText.textContent = plan.hasNext ? plan.text.replace(/\s+/g, ' ') : plan.detail;
+    refs.nextUpText.title = plan.hasNext ? plan.text : plan.detail;
+    refs.nextUpMeta.textContent = plan.hasNext
+      ? plan.chars + ' chars at the next send.'
+      : 'The preview never includes the token.';
+    refs.nextUp.setAttribute('aria-label', 'Next up: ' + (plan.hasNext ? plan.label + '. ' + plan.text : plan.label + '. ' + plan.detail));
   }
 
   function paintPace() {
@@ -878,7 +899,7 @@ const DS_UI = (function () {
         .tag.live { color: var(--bad); border-color: var(--bad); }
         .chan { margin-left: auto; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 44%; }
         .count-row { display: flex; align-items: baseline; gap: 6px; margin-top: 7px; }
-        .count { font: 800 34px/1 Georgia, "Times New Roman", serif; letter-spacing: -.03em; }
+        .count { font: 800 40px/1 Georgia, "Times New Roman", serif; letter-spacing: -.03em; }
         .of { color: var(--muted); font: 600 12px ui-monospace, monospace; }
         .eta { margin-left: auto; color: var(--muted); font-size: 10px; text-align: right; max-width: 45%; }
         .track { height: 4px; background: var(--track); border-radius: 2px; margin: 8px 0 9px; overflow: hidden; }
@@ -907,12 +928,19 @@ const DS_UI = (function () {
         .budget > div { min-width: 0; padding: 6px 7px; border-right: 1px solid var(--line); }
         .budget > div:last-child { border-right: 0; }
         .budget span { display: block; color: var(--muted); font: 800 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .1em; }
-        .budget b { display: block; margin-top: 1px; font: 700 15px/1.1 ui-monospace, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .budget b { display: block; margin-top: 1px; font: 700 17px/1.1 ui-monospace, monospace; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .budget-state { margin: 5px 0 0; color: var(--muted); font-size: 9px; line-height: 1.35; }
         .budget-state b { color: var(--ink); font-weight: 700; }
         .budget[data-state="fits"] .budget-state b { color: var(--accent); }
         .budget[data-state="hot"] .budget-state b { color: var(--warn); }
         .budget[data-state="over"] .budget-state b { color: var(--bad); }
+        .nextup { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 7px; }
+        .nextup-head { display: flex; align-items: baseline; gap: 7px; }
+        .nextup-head span { font: 800 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .12em; color: var(--muted); }
+        .nextup-head b { margin-left: auto; font: 600 9px ui-monospace, monospace; color: var(--ink); }
+        .nextup-text { margin: 4px 0 0; font: 600 11px/1.4 ui-monospace, monospace; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .nextup-meta { margin: 2px 0 0; color: var(--muted); font-size: 9px; line-height: 1.35; }
+        .nextup[data-state="empty"] .nextup-text { color: var(--muted); font-weight: 400; }
         .cadence { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 6px 8px 5px; margin: 0 0 9px; }
         .cadence-head { display: flex; align-items: baseline; gap: 7px; }
         .cadence-head span { font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
@@ -1168,7 +1196,7 @@ const DS_UI = (function () {
         @media (max-width: 380px) {
           .content { padding: 9px; }
           .name { font-size: 12px; }
-          .count { font-size: 30px; }
+          .count { font-size: 34px; }
           .metrics b { font-size: 11px; }
           .receipt-grid { grid-template-columns: 1fr 1fr; }
           .receipt-actions { display: grid; grid-template-columns: 1fr 1fr; }
@@ -1227,6 +1255,11 @@ const DS_UI = (function () {
               <div><span>PEAK/MIN</span><b id="budgetPeak">0</b></div>
             </div>
             <p class="budget-state" id="budgetState" aria-live="polite"><b id="budgetLabel">no queue</b> <span id="budgetDetail">Queue a message to see the plan.</span></p>
+            <div class="nextup" id="nextUp" data-state="empty">
+              <div class="nextup-head"><span>NEXT UP</span><b id="nextUpPass">no queue</b></div>
+              <p class="nextup-text" id="nextUpText">Add one message per line.</p>
+              <p class="nextup-meta" id="nextUpMeta">The preview never includes the token.</p>
+            </div>
             <div class="metrics">
               <div><span>NEXT IN</span><b id="next">—</b></div>
               <div><span>GAP</span><b id="gap">3s</b></div>
@@ -1661,6 +1694,7 @@ const DS_UI = (function () {
     paintMode();
     paintReadiness();
     paintBudget();
+    paintNextUp();
     const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
     if (announce !== lastAnnounce) {
       lastAnnounce = announce;
@@ -2702,6 +2736,10 @@ const DS_UI = (function () {
       budgetPeak: $('#budgetPeak'),
       budgetLabel: $('#budgetLabel'),
       budgetDetail: $('#budgetDetail'),
+      nextUp: $('#nextUp'),
+      nextUpPass: $('#nextUpPass'),
+      nextUpText: $('#nextUpText'),
+      nextUpMeta: $('#nextUpMeta'),
       modeHint: $('#modeHint'),
       maxHint: $('#maxHint'),
       maxSends: $('#maxSends'),

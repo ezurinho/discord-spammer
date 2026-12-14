@@ -2,7 +2,7 @@
 
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 
-Release [1.5.1](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.1) adds a **queue budget** band to the run monitor. It shows the queue size, the run limit and the busiest planned minute, and names the state `no queue`, `fits`, `hot pace` or `over limit`. The 1.5.0 **run receipt** stays: sent, failed, average rate, elapsed time, channel, mode and reason, with **Copy receipt** and no token. The panel is 404 px on a desktop and fits 360 px with no sideways scroll or overlap. **Check my setup** has a **Queue budget** row and a **Last run** row. The 1.4.1 light-DOM mount, boot guard, retry and background worker stay.
+Release [1.5.2](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.2) adds a **Next up** preview under the queue budget. It shows the next line, its length, the line number and the repeat pass, so you can check the paste before Start. It keeps the **queue budget** band. It shows the queue size, the run limit and the busiest planned minute, and names the state `no queue`, `fits`, `hot pace` or `over limit`. The 1.5.0 **run receipt** stays: sent, failed, average rate, elapsed time, channel, mode and reason, with **Copy receipt** and no token. The panel is 404 px on a desktop and fits 360 px with no sideways scroll or overlap. **Check my setup** has a **Queue budget** row and a **Last run** row. The 1.4.1 light-DOM mount, boot guard, retry and background worker stay.
 
 Dry run is on by default and returns on every page load. Dry run makes no API call. It only writes the planned message to the log.
 
@@ -10,6 +10,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 
 ## Features
 
+- **Next up**: the run monitor shows the exact line that will send next, its character count, the line number and the repeat pass. An empty queue or a spent run limit shows a word state, not a made-up line. **Check my setup** has the same row, and it never includes the token.
 - **Queue budget**: the run monitor compares the queue size, the run limit and the busiest planned minute before Start. The state is a word, not only a colour: `no queue`, `fits`, `hot pace` or `over limit`. **Check my setup** repeats the same three numbers and the state.
 - **Run receipt**: after a run, a flat card shows sent, failed, average rate, elapsed time, the channel, the mode and the reason. **Copy receipt** copies the text; it never includes the token. **Dismiss** hides the card. The CHECK tab has a **Last run** row. The panel has a `RUN MONITOR` head and text-only controls; at 360 px the receipt uses two columns.
 - **Auto token**: at document-start the script hooks `window.fetch` and `XMLHttpRequest.setRequestHeader`. The first `authorization` header is saved under `ds.token.v1` and never printed. A same-origin iframe reads `localStorage.token` and `.tokens` as the backup. Quoted values and a JSON map with one user ID work.
