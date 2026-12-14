@@ -21,9 +21,10 @@ const DS_UI_SHELL = (function () {
           font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
           font-size: 13px;
           line-height: 1.4;
-          color-scheme: light;
-          animation: ds-in .28s cubic-bezier(.2,.8,.2,1) both;
+          color-scheme: dark;
+          animation: ds-in .18s cubic-bezier(.2,.8,.2,1) both;
         }
+        .shell[data-theme="paper"] { color-scheme: light; }
         .shell[data-theme="night"] {
           color-scheme: dark;
           --paper: #171a18;
@@ -39,22 +40,8 @@ const DS_UI_SHELL = (function () {
           --bad: #ef8b80;
           --track: #2a302c;
         }
-        .shell[data-theme="mint"] {
+        .shell[data-theme="paper"] {
           color-scheme: light;
-          --paper: #e5f0e9;
-          --card: #f8fdf9;
-          --soft: #d6e8dd;
-          --ink: #17251d;
-          --muted: #5e7467;
-          --line: #c4d9ca;
-          --line-strong: #9fbeac;
-          --accent: #1f6b49;
-          --on-accent: #f7fff9;
-          --warn: #9b5c1a;
-          --bad: #993b31;
-          --track: #c8ddd0;
-        }
-        .shell {
           --paper: #f2efe6;
           --card: #fffdf7;
           --soft: #e9e4d8;
@@ -67,6 +54,21 @@ const DS_UI_SHELL = (function () {
           --warn: #9e5d22;
           --bad: #a13e34;
           --track: #ded9cc;
+        }
+        /* The dark palette is the base: no light frame before the script runs. */
+        .shell {
+          --paper: #171a18;
+          --card: #1e2220;
+          --soft: #242925;
+          --ink: #edf2ec;
+          --muted: #9ca59d;
+          --line: #333a35;
+          --line-strong: #485149;
+          --accent: #63d69b;
+          --on-accent: #0b1a11;
+          --warn: #e6ad63;
+          --bad: #ef8b80;
+          --track: #2a302c;
         }
         .shell[data-minimized="true"] .content { display: none; }
         .shell[data-minimized="true"] .bar { border-bottom: 0; }
@@ -187,7 +189,7 @@ const DS_UI_SHELL = (function () {
         .of { color: var(--muted); font: 600 12px ui-monospace, monospace; }
         .eta { margin-left: auto; color: var(--muted); font-size: 10px; text-align: right; max-width: 45%; }
         .track { height: 4px; background: var(--track); border-radius: 2px; margin: 8px 0 9px; overflow: hidden; }
-        .track i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s ease; }
+        .track i { display: block; height: 100%; width: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left center; transition: transform .18s ease; }
         .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
         .metrics div { border-left: 2px solid var(--line); padding-left: 7px; }
         .metrics span { display: block; font-size: 9px; font-weight: 800; letter-spacing: .1em; color: var(--muted); }
@@ -406,25 +408,28 @@ const DS_UI_SHELL = (function () {
         .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
         .switch i {
           width: 29px; height: 16px; flex: 0 0 29px; border-radius: 8px; background: var(--track);
-          border: 1px solid var(--line-strong); position: relative; transition: background .15s;
+          border: 1px solid var(--line-strong); position: relative;
         }
         .switch i::after {
           content: ""; position: absolute; width: 10px; height: 10px; left: 2px; top: 2px;
-          border-radius: 50%; background: var(--muted); transition: left .15s, background .15s;
+          border-radius: 50%; background: var(--muted);
+          transition: transform .16s ease;
         }
         .switch input:checked + i { background: var(--accent); border-color: var(--accent); }
-        .switch input:checked + i::after { left: 16px; background: var(--on-accent); }
+        .switch input:checked + i::after { transform: translateX(13px); background: var(--on-accent); }
         .switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
         .switch b { display: block; font-size: 11px; color: var(--ink); }
         .switch small { display: block; font-size: 9px; color: var(--muted); }
         .theme-row { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding-top: 9px; margin-top: 2px; }
         .theme-row span { font-size: 9px; font-weight: 800; letter-spacing: .08em; color: var(--muted); margin-right: auto; }
+        /* One toggle for the whole panel. It names the theme it will switch to. */
+        .theme-row .bar-button { min-height: 26px; padding: 0 9px; text-transform: lowercase; }
         .fineprint { color: var(--muted); font-size: 9px; line-height: 1.45; margin: 8px 0 0; border-left: 2px solid var(--line); padding-left: 7px; }
-        .swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+        /* Labels speak lowercase; state values keep their own case. */
+        .status-head span, .metrics span, .mode-row > span, .theme-row span,
+        .ready-step span, .field, .nextup-head span, .budget span { text-transform: lowercase; }
         .swatch[aria-pressed="true"] { border-color: var(--ink); }
-        .swatch.paper { background: #f2efe6; }
-        .swatch.night { background: #171a18; }
-        .swatch.mint { background: #cfe6d8; }
+        .swatch { display: none; }
         .log-tools { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 7px; }
         .log-tools button {
           border: 1px solid var(--line); background: var(--card); color: var(--muted);
@@ -498,7 +503,7 @@ const DS_UI_SHELL = (function () {
         .queue-row .queue-text { font-size: 12px; }
         .ready-step em { font-weight: 700; letter-spacing: .02em; }
       </style>
-      <div class="shell" data-theme="paper" data-minimized="false" role="region" aria-label="Discord Spammer panel">
+      <div class="shell" data-theme="night" data-minimized="false" role="region" aria-label="Discord Spammer panel">
         <header class="bar" data-drag>
           <div class="brand">
             <span class="logo" aria-hidden="true">DS</span>
@@ -508,8 +513,8 @@ const DS_UI_SHELL = (function () {
             </div>
           </div>
           <div class="top-actions">
-            <button class="bar-button" data-act="theme" type="button" title="Change theme" aria-label="Change theme">Theme</button>
-            <button class="bar-button" data-act="minimize" type="button" title="Minimize panel" aria-label="Minimize panel">Hide</button>
+            <button class="bar-button" data-act="theme" type="button" title="Switch the theme" aria-label="Switch the theme">theme</button>
+            <button class="bar-button" data-act="minimize" type="button" title="Minimize panel" aria-label="Minimize panel">hide</button>
           </div>
         </header>
         <div class="content">
@@ -676,11 +681,8 @@ const DS_UI_SHELL = (function () {
               <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
               <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
               <div class="theme-row">
-                <span>THEME</span>
-                <button class="swatch paper" data-theme="paper" type="button" aria-label="Paper theme" title="Paper"></button>
-                <button class="swatch night" data-theme="night" type="button" aria-label="Night theme" title="Night"></button>
-                <button class="swatch mint" data-theme="mint" type="button" aria-label="Mint theme" title="Mint"></button>
-                <button class="bar-button" data-act="theme" type="button" title="Next theme">Next</button>
+                <span>theme</span>
+                <button class="bar-button" id="themeToggle" data-act="theme" type="button" aria-pressed="false" title="Switch to the light theme">light theme</button>
               </div>
               <p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. Legit delay is 1 second or more. Rage sends back to back and still stops on a 429 or after 3 failures.</p>
             </section>

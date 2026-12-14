@@ -22,7 +22,8 @@
 
   const MODES = ['sequence', 'shuffle', 'random'];
   const PACES = ['legit', 'rage'];
-  const THEMES = ['paper', 'night', 'mint'];
+  // Two themes only: the panel starts dark and the one toggle turns it light.
+  const THEMES = ['night', 'paper'];
 
   const DEFAULTS = {
     messages: ['Hello chat.', 'This is a test message.', 'Dry run is on.'],
@@ -42,7 +43,8 @@
     dryRun: true,
     holdHidden: false,
     sound: false,
-    theme: 'paper',
+    theme: 'night',
+    themePicked: false,
     minimized: false,
   };
 
@@ -175,6 +177,9 @@
       holdHidden: value.holdHidden !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
+      // True only after the user uses the toggle. Until then the system
+      // preference may choose the theme, and the choice is not saved.
+      themePicked: value.themePicked === true,
       minimized: value.minimized === true,
     };
   }

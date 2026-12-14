@@ -777,21 +777,42 @@ const DS_UI = (function () {
     node.appendChild(frag);
   }
 
-  function theme(name) {
+  // Paints the theme without saving it: the first boot may follow the system
+  // preference, and that is not a user choice.
+  function applyTheme(name) {
     if (!C.THEMES.includes(name)) return;
     config.theme = name;
     shell.dataset.theme = name;
-    for (const button of shell.querySelectorAll('[data-theme]')) {
-      if (button.classList.contains('swatch')) {
-        button.setAttribute('aria-pressed', String(button.dataset.theme === name));
-      }
+    const toggle = shell.querySelector('#themeToggle');
+    if (toggle) {
+      const light = name === 'paper';
+      toggle.textContent = light ? 'dark theme' : 'light theme';
+      toggle.setAttribute('aria-pressed', String(light));
+      toggle.title = light ? 'Switch to the dark theme' : 'Switch to the light theme';
     }
+  }
+
+  function theme(name) {
+    if (!C.THEMES.includes(name)) return;
+    applyTheme(name);
+    config.themePicked = true;
     saveConfig();
   }
 
   function cycleTheme() {
-    const at = C.THEMES.indexOf(config.theme);
-    theme(C.THEMES[(at + 1) % C.THEMES.length]);
+    theme(config.theme === 'night' ? 'paper' : 'night');
+  }
+
+  // Before the user picks a theme, the system preference decides. Dark stays
+  // the default when the browser says nothing.
+  function themeBeforeChoice() {
+    if (config.themePicked) return config.theme;
+    try {
+      const media = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
+      return media && media.matches ? 'paper' : 'night';
+    } catch {
+      return 'night';
+    }
   }
 
   function mode(value) {
@@ -964,7 +985,8 @@ const DS_UI = (function () {
     refs.total.textContent = String(total);
     refs.left.textContent = String(Math.max(0, total - sent));
     paintRate();
-    refs.progress.style.width = percent + '%';
+    // Transform only: a weak PC moves the bar without a layout pass.
+    refs.progress.style.transform = 'scaleX(' + (percent / 100) + ')';
     refs.progressTrack.setAttribute('aria-valuenow', String(percent));
     refs.channel.textContent = apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel;
     refs.channel.title = channelLabel;
@@ -1107,7 +1129,7 @@ const DS_UI = (function () {
     field('typing').checked = config.typing;
     field('dryRun').checked = config.dryRun;
     field('sound').checked = config.sound;
-    theme(config.theme);
+    applyTheme(themeBeforeChoice());
     mode(config.mode);
     paintMode();
     summary();
