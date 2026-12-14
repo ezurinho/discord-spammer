@@ -908,7 +908,9 @@ const DS_UI = (function () {
         // An infinite run wraps its one built queue and keeps going. Only
         // the user's stop, a channel change or three failures end it.
         if (cfg.infinite && index >= queue.length) index = 0;
-        if (index > 0) {
+        // The first message of a wrapped infinite lap still waits: index
+        // resets to zero, and without sent the gap disappeared at the seam.
+        if (index > 0 || sent > 0) {
           const ok = await wait(C.nextGap(cfg, index), id);
           if (!ok) return;
         }
