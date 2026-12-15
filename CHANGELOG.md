@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.8 — 2026-12-15
+
+- **RGB skin**: the theme button now cycles dark → rgb → light. The rgb skin keeps the dark palette and drives its accent, 1 px frame, logo and title from one registered `--ds-hue` that animates 0–360 in 12 s. Under reduce-motion the hue holds still at 160. The picked skin is saved.
+- **Export log**: the Log tab has an `Export log` button that downloads `discord-spammer-log-YYYY-MM-DD-HHMM.txt` with the same time, kind and text lines as Copy log. No config, no token. An empty log shows a clear notice instead of an empty file.
+- Tests: `tests/round61.test.js` covers the cycle, the hue contract and `formatLog`; `tests/theme.test.js` now expects the three skins.
+
 ## 1.5.7 — 2026-12-15
 
 - **Retry failed**: a send that fails keeps its line, the receipt offers `retry failed · N`, and one click puts only those lines back in the composer. The token stays out of the receipt and the log.

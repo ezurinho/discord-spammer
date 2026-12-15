@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.5.7';
+  const VERSION = '1.5.8';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -59,6 +59,19 @@ const DS_UI = (function () {
   let starting = false;
   let parseCache = { text: null, board: null, messages: [] };
   let queueCache = { key: '', count: 0 };
+
+  // The hue rides a registered property so the browser can ease it between
+  // keyframes. Registration is per document; @property inside the shadow style
+  // is ignored, so it is done once here on the page.
+  function registerHueProperty() {
+    try {
+      const css = globalThis.CSS;
+      if (css && typeof css.registerProperty === 'function') {
+        css.registerProperty({ name: '--ds-hue', syntax: '<number>', inherits: true, initialValue: '160' });
+      }
+    } catch (_) {}
+  }
+  registerHueProperty();
 
   function sleep(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -783,16 +796,28 @@ const DS_UI = (function () {
 
   // Paints the theme without saving it: the first boot may follow the system
   // preference, and that is not a user choice.
+  function nextTheme(name) {
+    const list = C.THEMES;
+    const index = list.indexOf(name);
+    return list[(index + 1) % list.length];
+  }
+
   function applyTheme(name) {
     if (!C.THEMES.includes(name)) return;
     config.theme = name;
     shell.dataset.theme = name;
     const toggle = shell.querySelector('#themeToggle');
     if (toggle) {
+      const labels = { night: 'rgb theme', rgb: 'light theme', paper: 'dark theme' };
+      const titles = {
+        night: 'Switch to the rgb theme',
+        rgb: 'Switch to the light theme',
+        paper: 'Switch to the dark theme',
+      };
       const light = name === 'paper';
-      toggle.textContent = light ? 'dark theme' : 'light theme';
+      toggle.textContent = labels[name];
       toggle.setAttribute('aria-pressed', String(light));
-      toggle.title = light ? 'Switch to the dark theme' : 'Switch to the light theme';
+      toggle.title = titles[name];
     }
   }
 
@@ -804,7 +829,7 @@ const DS_UI = (function () {
   }
 
   function cycleTheme() {
-    theme(config.theme === 'night' ? 'paper' : 'night');
+    theme(nextTheme(config.theme));
   }
 
   // Dark is the default on every machine, light OS or not. The light theme is
@@ -1609,14 +1634,44 @@ const DS_UI = (function () {
     }
   }
 
+  function logFileName(now) {
+    const d = now || new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return 'discord-spammer-log-' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+      + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.txt';
+  }
+
   async function copyLog() {
-    const text = log.map((item) => item.at.toTimeString().slice(0, 8) + ' ' + item.kind + ' ' + item.text).join('\n');
+    const text = C.formatLog(log);
     try {
       await navigator.clipboard.writeText(text);
       logEntry('info', 'Log copied.');
     } catch (_) {
       setNotice('Copy failed. Select the log text instead.', 'bad');
     }
+  }
+
+  // Export log writes the same lines Copy log puts on the clipboard: time,
+  // kind and text. No config, no token. The browser pulls the file, so the
+  // page does not ask for a download permission it does not have.
+  function exportLog() {
+    if (!log.length) {
+      setNotice('Nothing to export yet. Run or check first.', 'bad');
+      return;
+    }
+    const name = logFileName();
+    // The export line is written before the snapshot so the file names itself.
+    logEntry('info', 'Log exported as ' + name + '.');
+    const text = C.formatLog(log) + '\n';
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.style.display = 'none';
+    shell.appendChild(link);
+    link.click();
+    setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 1000);
   }
 
   function insertToken(value) {
@@ -1933,6 +1988,7 @@ const DS_UI = (function () {
     shell.querySelector('[data-act="export"]').addEventListener('click', exportConfig);
     shell.querySelector('[data-act="import"]').addEventListener('click', () => field('file').click());
     shell.querySelector('[data-act="copy"]').addEventListener('click', copyLog);
+    shell.querySelector('[data-act="exportLog"]').addEventListener('click', exportLog);
     shell.querySelector('[data-act="clear"]').addEventListener('click', () => {
       log = [];
       paintLog();

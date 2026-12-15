@@ -55,6 +55,26 @@ const DS_UI_SHELL = (function () {
           --bad: #a13e34;
           --track: #ded9cc;
         }
+        /* RGB: a dark skin whose accent, frame and title follow one animated hue. */
+        .shell[data-theme="rgb"] {
+          color-scheme: dark;
+          --paper: #171a18;
+          --card: #1e2220;
+          --soft: #242925;
+          --ink: #edf2ec;
+          --muted: #9ca59d;
+          --line: hsl(var(--ds-hue, 160) 24% 28%);
+          --line-strong: hsl(var(--ds-hue, 160) 42% 44%);
+          --accent: hsl(var(--ds-hue, 160) 86% 62%);
+          --on-accent: #08130d;
+          --warn: #e6ad63;
+          --bad: #ef8b80;
+          --track: #2a302c;
+          border-color: hsl(var(--ds-hue, 160) 86% 62%);
+          animation: ds-in .18s cubic-bezier(.2,.8,.2,1) both, ds-rgb-hue 12s linear infinite;
+        }
+        .shell[data-theme="rgb"] .name { color: hsl(var(--ds-hue, 160) 88% 74%); }
+        .shell[data-theme="rgb"] .logo { background: hsl(var(--ds-hue, 160) 86% 62%); }
         /* The dark palette is the base: no light frame before the script runs. */
         .shell {
           --paper: #171a18;
@@ -504,6 +524,7 @@ const DS_UI_SHELL = (function () {
         footer b { color: var(--ink); font-weight: 600; }
         footer span:last-child { margin-left: auto; font-family: ui-monospace, monospace; }
         @keyframes ds-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        @keyframes ds-rgb-hue { from { --ds-hue: 0; } to { --ds-hue: 360; } }
         @keyframes ds-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
         @media (max-width: 460px) {
           .shell { width: calc(100vw - 20px); }
@@ -830,6 +851,7 @@ const DS_UI_SHELL = (function () {
                 <button data-act="export" type="button">Export config</button>
                 <button data-act="import" type="button">Import</button>
                 <button data-act="copy" type="button">Copy log</button>
+                <button data-act="exportLog" type="button">Export log</button>
                 <button data-act="clear" type="button">Clear log</button>
               </div>
               <input id="file" type="file" accept="application/json,.json" hidden>

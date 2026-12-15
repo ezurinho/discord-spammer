@@ -22,8 +22,8 @@
 
   const MODES = ['sequence', 'shuffle', 'random'];
   const PACES = ['legit', 'rage'];
-  // Two themes only: the panel starts dark and the one toggle turns it light.
-  const THEMES = ['night', 'paper'];
+  // Three skins: dark is the default, rgb animates the accent hue, light is paper.
+  const THEMES = ['night', 'rgb', 'paper'];
 
   const DEFAULTS = {
     messages: ['Hello chat.', 'This is a test message.', 'Dry run is on.'],
@@ -182,6 +182,16 @@
       themePicked: value.themePicked === true,
       minimized: value.minimized === true,
     };
+  }
+
+  // One log line per entry: time, kind, text. The log never holds the token.
+  function formatLog(items) {
+    return (Array.isArray(items) ? items : [])
+      .map((item) => {
+        const at = item && item.at instanceof Date ? item.at.toTimeString().slice(0, 8) : '';
+        return at + ' ' + String(item && item.kind || 'info') + ' ' + String(item && item.text || '');
+      })
+      .join('\n');
   }
 
   function normalizeText(text) {
@@ -815,6 +825,7 @@
     nextGap,
     estimateSeconds,
     formatDuration,
+    formatLog,
     liveRate,
     trimSendTimes,
     windowRate,

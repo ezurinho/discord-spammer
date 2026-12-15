@@ -53,6 +53,19 @@ const SIZES = [
       await page.screenshot({ path: path.join(out, size.file) });
       console.log(`render: ${size.file} · night · panel ${box.width}x${box.height} at ${box.x},${box.y}`);
     }
+    // RGB skin proof at both sizes: click the theme button once (dark -> rgb).
+    await page.setViewportSize({ width: SIZES[0].width, height: SIZES[0].height });
+    await page.locator('#tab-timing').click();
+    await page.locator('#themeToggle').click();
+    await page.waitForTimeout(500);
+    for (const size of SIZES) {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await page.waitForTimeout(300);
+      const theme = await page.evaluate(() => document.querySelector('#discord-spammer-host .shell').getAttribute('data-theme'));
+      assert.equal(theme, 'rgb', 'the rgb skin is on for the proof');
+      await page.screenshot({ path: path.join(out, size.file.replace('panel-', 'panel-rgb-')) });
+    }
+    console.log('render: panel-rgb-1920x1080.png and panel-rgb-1366x768.png · rgb hue on');
     assert.deepEqual(errors, [], 'no page errors');
   } finally {
     await browser.close();

@@ -14,11 +14,12 @@ const ui = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui.js'), 'utf8');
 
 test('the panel starts in the dark theme', () => {
   assert.equal(core.DEFAULTS.theme, 'night');
-  assert.deepEqual(core.THEMES, ['night', 'paper']);
+  assert.deepEqual(core.THEMES, ['night', 'rgb', 'paper']);
   assert.equal(core.normalizeConfig({}).theme, 'night');
 });
 
-test('an old light or mint theme falls back to dark', () => {
+test('rgb is a stored skin and an old mint theme falls back to dark', () => {
+  assert.equal(core.normalizeConfig({ theme: 'rgb' }).theme, 'rgb');
   assert.equal(core.normalizeConfig({ theme: 'paper' }).theme, 'paper');
   assert.equal(core.normalizeConfig({ theme: 'mint' }).theme, 'night');
   assert.equal(core.normalizeConfig({ theme: 'nonsense' }).theme, 'night');
@@ -32,6 +33,7 @@ test('a stored theme is kept and marked as the user choice', () => {
 });
 
 test('the shell paints dark before the script runs and has one toggle', () => {
+  assert.match(shell, /\.shell\[data-theme="rgb"\]/);
   assert.match(shell, /data-theme="night"/);
   assert.match(shell, /id="themeToggle"/);
   assert.match(shell, /\.shell\[data-theme="night"\]/);
