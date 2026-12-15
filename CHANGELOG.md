@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.5 — 2026-12-15
+
+- Add **Recent runs**: the panel keeps the last five runs (sent, failed, dry run or live, finish time) across reloads, with a **Clear** button. The list never stores or shows the token, and the core trims bad rows and caps the length.
+- Make the recent-runs rows tabular and monospaced; an error run reads in the warning colour. The button has a short hover lift and a press, and it stops moving with reduce-motion.
+- Add core tests for the history cap, bad rows and the one-line row text; 107 tests pass.
+
 ## 1.5.4 — 2026-12-14
 
 - Add **Queue repeats**. The board counts extra copies of a line and names the first pair, for example `1 repeat · Line 3 repeats line 1`. A repeated line sends the same message twice, so it is a warning.

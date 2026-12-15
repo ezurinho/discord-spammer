@@ -400,3 +400,32 @@ test('duplicateLines keeps unique and empty queues clean', () => {
   assert.equal(empty.count, 0);
   assert.equal(empty.label, 'no repeats');
 });
+
+test('pushHistory keeps the newest runs first and caps the list', () => {
+  let list = [];
+  for (let i = 1; i <= 7; i += 1) {
+    list = core.pushHistory(list, { endedAt: 1000 * i, sent: i, failed: 0, outcome: 'done', dryRun: true });
+  }
+  assert.equal(list.length, core.HISTORY_MAX);
+  assert.equal(list[0].sent, 7);
+  assert.equal(list[4].sent, 3);
+  assert.equal(list[0].label, 'Complete');
+});
+
+test('pushHistory drops bad rows and a null entry adds nothing', () => {
+  const bad = [{ endedAt: 0, sent: 4 }, null, 'nope', { endedAt: 5000, sent: -2, failed: 3, outcome: 'error' }];
+  const list = core.pushHistory(bad, null);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].sent, 0);
+  assert.equal(list[0].failed, 3);
+  assert.equal(list[0].label, 'Error');
+  assert.equal(core.pushHistory(null, null).length, 0);
+});
+
+test('historyLine is one short row and never carries a token', () => {
+  const entry = core.historyEntry({ endedAt: Date.UTC(2026, 11, 14, 14, 2), sent: 3, failed: 0, dryRun: true, token: 'secret' });
+  const line = core.historyLine(entry);
+  assert.equal(line, '3 sent · 0 failed · dry run · 14:02');
+  assert.equal(line.includes('secret'), false);
+  assert.equal(core.historyLine({}), '');
+});

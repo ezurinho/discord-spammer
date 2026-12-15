@@ -6,13 +6,14 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.5.4';
+  const VERSION = '1.5.5';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
   const STORE_CADENCE = 'ds.cadence.v1';
   const STORE_LATEST = 'ds.latest.v1';
   const STORE_ERROR = 'ds.lastError.v1';
+  const STORE_HISTORY = 'ds.history.v1';
   const STORE_MOUNT = 'ds.mount.v1';
   const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
   const LATEST_TTL = 6 * 60 * 60 * 1000;
@@ -47,6 +48,7 @@ const DS_UI = (function () {
   let detectedToken = null;
   let runStartedAt = 0;
   let lastReceipt = null;
+  let runHistory = [];
   let updateUrl = '';
   let runwayKey = '';
   let mountMode = 'light';
@@ -1154,6 +1156,40 @@ const DS_UI = (function () {
       + ' · the receipt never includes the token.';
   }
 
+  // The last five runs survive a reload. Newest first; the core trims and
+  // drops bad rows, so a corrupted saved list cannot break the panel.
+  function paintHistory() {
+    if (!refs.historyCard) return;
+    const rows = Array.isArray(runHistory) ? runHistory : [];
+    refs.historyCard.hidden = !rows.length;
+    if (refs.historyList) {
+      refs.historyList.textContent = '';
+      for (const row of rows) {
+        const item = document.createElement('li');
+        item.textContent = C.historyLine(row);
+        item.dataset.state = row.outcome === 'error' ? 'warn' : 'ok';
+        refs.historyList.appendChild(item);
+      }
+    }
+    if (refs.historyCount) {
+      refs.historyCount.textContent = rows.length ? String(rows.length) + ' kept' : 'none yet';
+    }
+  }
+
+  function rememberRun(receipt) {
+    if (!C || typeof C.pushHistory !== 'function') return;
+    runHistory = C.pushHistory(runHistory, receipt);
+    saveJson(STORE_HISTORY, runHistory);
+    paintHistory();
+  }
+
+  function clearHistory() {
+    runHistory = [];
+    saveJson(STORE_HISTORY, runHistory);
+    paintHistory();
+    setNotice('Run history cleared.');
+  }
+
   function showReceipt(outcome, reason) {
     if (!C || typeof C.runReceipt !== 'function') return;
     lastReceipt = C.runReceipt({
@@ -1169,6 +1205,7 @@ const DS_UI = (function () {
       version: VERSION,
     });
     paintReceipt(lastReceipt);
+    rememberRun({ ...lastReceipt, endedAt: Date.now(), outcome: lastReceipt.outcome });
   }
 
   function hideReceipt() {
@@ -1815,6 +1852,8 @@ const DS_UI = (function () {
     if (copyReceiptButton) copyReceiptButton.addEventListener('click', copyReceipt);
     const dismissButton = shell.querySelector('[data-act="dismissReceipt"]');
     if (dismissButton) dismissButton.addEventListener('click', dismissReceipt);
+    const clearHistoryButton = shell.querySelector('[data-act="clearHistory"]');
+    if (clearHistoryButton) clearHistoryButton.addEventListener('click', clearHistory);
     for (const button of shell.querySelectorAll('[data-mode]')) {
       button.addEventListener('click', () => mode(button.dataset.mode));
     }
@@ -2023,6 +2062,9 @@ const DS_UI = (function () {
       receiptRate: $('#receiptRate'),
       receiptElapsed: $('#receiptElapsed'),
       receiptNote: $('#receiptNote'),
+      historyCard: $('#historyCard'),
+      historyList: $('#historyList'),
+      historyCount: $('#historyCount'),
       readyToken: $('#readyToken'),
       readyChannel: $('#readyChannel'),
       readyQueue: $('#readyQueue'),
@@ -2110,6 +2152,10 @@ const DS_UI = (function () {
     fillForm();
     fillApi();
     paintPresets();
+    runHistory = C && typeof C.pushHistory === 'function'
+      ? C.pushHistory(loadJson(STORE_HISTORY, []), null, C.HISTORY_MAX)
+      : [];
+    paintHistory();
     paint();
     paintCadence();
     paintPace();

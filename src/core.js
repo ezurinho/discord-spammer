@@ -554,6 +554,50 @@
     };
   }
 
+  // The panel keeps the last few runs so a reload does not erase what the bot
+  // did. One entry is the receipt without the free text; it never carries the
+  // token and it is trimmed here, not in the panel.
+  const HISTORY_MAX = 5;
+
+  function historyEntry(receipt) {
+    const data = receipt && typeof receipt === 'object' ? receipt : {};
+    const sent = Math.max(0, Math.round(Number(data.sent) || 0));
+    const failed = Math.max(0, Math.round(Number(data.failed) || 0));
+    const outcome = ['done', 'stopped', 'error'].includes(data.outcome)
+      ? data.outcome
+      : failed ? 'error' : 'done';
+    const at = Number(data.endedAt) || Number(data.at) || 0;
+    return {
+      at: Number.isFinite(at) && at > 0 ? Math.round(at) : 0,
+      sent,
+      failed,
+      outcome,
+      label: outcome === 'error' ? 'Error' : outcome === 'stopped' ? 'Stopped' : 'Complete',
+      dryRun: data.dryRun !== false,
+    };
+  }
+
+  // Newest first, bad rows dropped, length capped. A corrupted saved list can
+  // never grow the panel or hide the newest run.
+  function pushHistory(history, entry, max) {
+    const limit = Math.max(1, Math.min(HISTORY_MAX, Math.round(Number(max) || HISTORY_MAX)));
+    const saved = (Array.isArray(history) ? history : [])
+      .map((row) => historyEntry(row))
+      .filter((row) => row.at > 0);
+    const next = historyEntry(entry);
+    if (next.at > 0) saved.unshift(next);
+    return saved.slice(0, limit);
+  }
+
+  // One line per run, in the panel voice: `3 sent · 0 failed · dry run · 14:02`.
+  function historyLine(entry) {
+    const row = historyEntry(entry);
+    if (!row.at) return '';
+    const time = new Date(row.at).toISOString().slice(11, 16);
+    const counts = row.sent + ' sent · ' + row.failed + ' failed';
+    return counts + ' · ' + (row.dryRun ? 'dry run' : 'live') + ' · ' + time;
+  }
+
   // Extra copies of a line are easy to miss in a long paste. A repeat is a
   // real risk: the same message leaves twice. This reads parsed text only.
   function duplicateLines(messages) {
@@ -730,6 +774,10 @@
     cadenceStats,
     runwayPlan,
     runReceipt,
+    historyEntry,
+    pushHistory,
+    historyLine,
+    HISTORY_MAX,
     runBudget,
     nextUp,
     duplicateLines,

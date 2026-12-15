@@ -227,3 +227,10 @@ Pass: the warning disappears and the doctor row says `no repeats`.
 
 Pass: the warning stays on one row, the panel has no sideways scroll and no
 section overlaps. The Chromium check covers this path.
+
+## 17. Recent runs (1.5.5)
+
+Run the queue twice, then reload the page. The **Recent runs** card lists both
+runs, newest first, each as `sent · failed · dry run or live · time`. **Clear**
+empties the list and hides the card. Open the browser storage: `ds.history.v1`
+holds no token.

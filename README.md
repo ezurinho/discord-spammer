@@ -1,60 +1,175 @@
 # Discord Spammer
 
-A Tampermonkey panel for Discord Web. It sends queued messages to one channel by
-channel ID, so the target channel does not need to be open.
+A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
+
+[Release 1.5.5](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.5) adds **Recent runs**: the last five runs stay in the browser with sent, failed, mode and finish time, and a **Clear** button. It never stores the token. Release [1.5.4](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.4) adds a **Next up** preview under the queue budget. It shows the next line, its length, the line number and the repeat pass, so you can check the paste before Start. It keeps the **queue budget** band. A new **Queue repeats** line names the first repeated pair, because a repeated line sends the same message twice. The header shows the shipped version, and a test ties it to `package.json`. It shows the queue size, the run limit and the busiest planned minute, and names the state `no queue`, `fits`, `hot pace` or `over limit`. The 1.5.0 **run receipt** stays: sent, failed, average rate, elapsed time, channel, mode and reason, with **Copy receipt** and no token. The panel is 404 px on a desktop and fits 360 px with no sideways scroll or overlap. **Check my setup** has a **Queue budget** row and a **Last run** row. The 1.4.1 light-DOM mount, boot guard, retry and background worker stay.
+
+Dry run is on by default and returns on every page load. Dry run makes no API call. It only writes the planned message to the log.
+
+![Discord Spammer panel over a mock Discord page](docs/panel.png)
+
+## Features
+- **Recent runs**: the last five runs stay in this browser, newest first, as `sent · failed · dry run or live · time`. **Clear** empties the list. It never stores the token.
+
+- **Queue repeats**: the queue board counts extra copies of a line and names the first pair, for example `1 repeat · Line 3 repeats line 1`. **Check my setup** has the same row. A repeat is a warning, not a silent pass.
+- **Next up**: the run monitor shows the exact line that will send next, its character count, the line number and the repeat pass. An empty queue or a spent run limit shows a word state, not a made-up line. **Check my setup** has the same row, and it never includes the token.
+- **Queue budget**: the run monitor compares the queue size, the run limit and the busiest planned minute before Start. The state is a word, not only a colour: `no queue`, `fits`, `hot pace` or `over limit`. **Check my setup** repeats the same three numbers and the state.
+- **Run receipt**: after a run, a flat card shows sent, failed, average rate, elapsed time, the channel, the mode and the reason. **Copy receipt** copies the text; it never includes the token. **Dismiss** hides the card. The CHECK tab has a **Last run** row. The panel has a `RUN MONITOR` head and text-only controls; at 360 px the receipt uses two columns.
+- **Auto token**: at document-start the script hooks `window.fetch` and `XMLHttpRequest.setRequestHeader`. The first `authorization` header is saved under `ds.token.v1` and never printed. A same-origin iframe reads `localStorage.token` and `.tokens` as the backup. Quoted values and a JSON map with one user ID work.
+- **Token detected** shows the time. **Detect again** reads the iframe copy, and the manual field still works. **Clear saved** removes both the detected token and the channel ID.
+- A token needs three dot-separated parts. The panel rejects anything else and never stores it.
+- **Legit** mode uses a delay from 1 to 3600 seconds, default 3. **Rage** mode has no delay and still waits on a `429`.
+- **Rage** raises the run cap from 200 to 500 sends. The run stops after 3 failures in both modes.
+- **Repeat 0** runs until you press **Stop**. A 2000-send safety cap still ends a run that nobody watches.
+- **PRESETS** tab: 36 short dividers, frames, stars, arrows, spacers and block text pieces, including `EZUR`. Multi-line pieces go in a code block. Each line is 40 columns or fewer. The grid uses one full-width column and a search field, so the art stays whole at 360 px and on a desktop. **Send random order** queues all of them in a random order.
+- **Update** reads `@updateURL` from the script header and compares its version. It shows **Update available** with a download link only when a newer version exists, and one short line from the first changelog entry says what changed.
+- **Channel ID** and **Token** fields. The panel saves both in this browser under `ds.api.v1`, so you do not type them again. **Use open channel** fills the channel ID from the channel in the address bar.
+- The panel mounts in a normal container in `body` with prefixed CSS and its own id. Shadow DOM is an option, not the main path. A window capture guard stops key and paste events before any document handler. It does not call `preventDefault`, so text stays editable. A paste is cleaned for its field: digits only for a channel ID, line breaks kept in the message box.
+- If the boot fails, a small panel shows the error text and **Copy error**. The console prefix is `[Discord Spammer]`. The panel waits for a channel path with a MutationObserver and a top; a history hook catches a channel opened after the page load.
+- A network or 5xx send is retried twice with a short wait. The run does not freeze and still stops after 3 failed sends.
+- **Show** and **Hide** for the token field.
+- **Check channel** reads `GET /api/v9/channels/{id}` and shows the channel name. Use it to confirm the target before a run.
+- Sends `POST /api/v9/channels/{id}/messages` with the token in the `Authorization` header. The token is never in the URL.
+- The token is never written to the log, the panel text or the repo. The field is a password input.
+- A `429` response reads `retry_after`. The run waits that long, then tries the same message. A rate limit is not a failed send.
+- `401` says **Token expired or invalid**. `403` says **No permission in that channel**.
+- The log names the channel, the time, the result and the message for each try: dry run, sent, 429, 401, 403 or other.
+- Start is blocked with a red warning when the token is empty or the Channel ID is not valid.
+- Queue up to 50 lines and repeat them up to 50 times. `0` means until Stop, with a 2000-send safety cap.
+- Three orders: in order, shuffle each pass, or pick at random.
+- Legit delay from 1 second to 1 hour. Default is 3 seconds.
+- Optional typing pause, start delay and a real messages-per-minute value in the status card. The value uses a 60 second sliding window. A `429` wait is not a send and does not raise it.
+- Long break after a set number of messages. The default is 45 seconds after every 8.
+- Templates: `{n}`, `{total}`, `{time}`, `{date}`, `{random}`, `{pick:red|blue}`.
+- Dry run, live mode, and an end sound.
+- Progress, next-send countdown, time left, and sent/failed counts.
+- **CADENCE** chart: the real gap between the last sends, with the average, the low, the last and the peak in text.
+- **PACE** chart: the real sends in the last 60 seconds, in twelve 5-second bars, next to the planned peak minute. A local soft cap of 20 per minute turns the bars red. It is not a Discord limit.
+- **RUNWAY** strip: the planned sends, their breaks and the total time from the current queue and timing.
+- The queue keeps running when the tab is hidden. A Web Worker clock posts the tick; a silent AudioContext with gain 0 keeps the page active. The scheduler stores `nextAt` and catches up without a burst above the rate cap. No `requestAnimationFrame` is used. If the worker fails, a periodic same-origin fetch runs the fallback tick.
+- **CHECK** tab: installed version, newer release, browser, browser storage, preset data, update source, API access, send channel, queue data, last run, safety mode, pace and the last error.
+- Keyboard tabs: Left/Right Arrow, Home and End move between Compose, Timing, Presets, Log and Check.
+- Draggable panel, compact mode, and three themes: paper, night, mint.
+- Config export and import as JSON. The export does not include the token.
+- Shortcut `Alt+Shift+S` to show or hide the panel. `Alt+Shift+X` stops a run.
 
 ## Install
 
-1. Install [Tampermonkey](https://www.tampermonkey.net/) in Chrome, Edge or Firefox.
-2. Open the [userscript](https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js) and confirm the install.
-3. Open `https://discord.com/channels/`. The panel sits at the bottom right;
-   press `Alt+Shift+S` if it is hidden. The script runs on `discord.com`,
-   `ptb.discord.com` and `canary.discord.com`, not in the desktop app.
+1. Install [Tampermonkey](https://www.tampermonkey.net/) in Chrome, Edge, Firefox, or another browser that supports userscripts.
+2. Open the [raw userscript](https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js). Tampermonkey opens the install page.
+3. Open `https://discord.com/channels/` in the same browser. Any Discord page works; the target channel can stay closed.
+4. The panel sits at the bottom right. Press `Alt+Shift+S` if it is hidden.
 
-## Use
+The script runs on `discord.com`, all `*.discord.com` channel pages, `ptb.discord.com`, and `canary.discord.com`. It does not run in the Discord desktop app.
 
-1. Turn on Discord **Developer Mode**, right-click the target channel, and copy
-   its **Channel ID**. It is a long number, not the `#name`.
-2. Paste the ID in **Compose**. The script detects the token from the page, or
-   you can paste your own. Press **Check channel** to confirm the name.
-3. Write one message per line, then press **Start**. **Dry run** is on by
-   default and makes no API call.
-4. Turn dry run off only in a server you own. Press `Alt+Shift+X` to stop.
-5. Press **Clear saved** on a shared computer.
+## Updates
 
-## Features
+The script checks the latest release once at boot and caches the answer for 6 hours. The check reads `@updateURL`, compares the tag with the running version and never sends a message.
 
-- **Queue**: up to 50 lines, repeat up to 50 times, or `0` until Stop with a
-  2000-send cap. Three orders: in order, shuffle each pass, or random.
-- **Timing**: Legit delay from 1 to 3600 seconds (default 3); Rage has no delay
-  but still waits on a `429`. Optional typing pause, start delay, long breaks
-  and `{n}`, `{total}`, `{time}`, `{date}`, `{random}`, `{pick:a|b}` templates.
-- **Safety**: Start needs a valid channel ID and a token; DMs are refused;
-  `@everyone` and `@here` are defused; three failed sends stop the run.
-- **Run monitor**: queue budget, **Next up**, cadence and pace charts, runway,
-  a run receipt with **Copy receipt**, a read-only **Check my setup** tab, and a
-  draggable flat panel with three themes that fits 360 px.
-- **Presets**: 36 short dividers and block text pieces, including `EZUR`.
-- **Update**: one check per boot, cached for six hours, with a download link
-  only when a newer release exists.
+- When a newer version exists, an **Update available vX.Y.Z** bar appears above the composer with a **Download** link and the first line of `CHANGELOG.md`. The link opens the raw userscript and Tampermonkey shows its install page; the panel does not install anything by itself.
+- **CHECK → Run check** asks GitHub immediately and shows the local and latest version, the tag source and the error state when the network or the URL fails.
+- Tampermonkey's own **Check for userscript updates** also reads `@updateURL`; the in-panel bar is the visible copy of the same fact.
+- A failed check stays quiet, keeps the previous tag and retries on the next boot or manual check.
 
-## Limits and risks
+## Find the channel ID
 
-The token is a **user token**. Sending messages with it is a self-bot: it breaks
-the [Discord Terms](https://discord.com/terms) and the
-[community guidelines](https://discord.com/guidelines), and Discord can ban the
-account. Use a test server that you own. Do not harass people, raid a server or
-send ads. The token is stored in this browser's `localStorage`, so a script on
-the Discord page can read it. Never share it.
+1. Open Discord **User Settings**.
+2. Open **Advanced** and turn on **Developer Mode**.
+3. Right-click the target channel and press **Copy Channel ID**.
+4. Paste the number in **Channel ID**. It is a long number, not the `#name`.
 
-A `429` waits for `retry_after`; a `401` means the token is expired or invalid;
-a `403` means the channel denies the send. Slowmode, missing permissions or a
-server block can stop a run. This project is not affiliated with Discord or
-Tampermonkey.
+## What the token is
 
-## Build
+The token is the secret string that Discord Web sends in its `Authorization` header. It is not a bot token and it is not the channel ID. It gives full access to your Discord account, so treat it as a password.
+
+- The script tries to capture it for you. If the status says **No token detected**, press **Detect again** or paste it by hand.
+- Read a manual token from your own browser only. Open DevTools, open **Network**, pick a Discord request and read its `Authorization` header.
+- Never share it, never paste it in a chat, and never put it in a file or a screenshot.
+- Discord can expire or revoke it. The panel then shows **Token expired or invalid**.
+- Automated user messages can break Discord's rules. Use a test server that you own. Do not use this to harass people, raid a server, or send ads.
+
+The panel stores the token in this browser's `localStorage`. A script on the Discord page can read that storage. Use the **Clear saved** button on a shared computer.
+
+## Quick start
+
+1. Paste the **Channel ID** in **Compose**. Wait for **Token detected**, or paste a token by hand.
+2. Press **Check channel**. The name appears under the fields. If the API says `401` or `403`, fix the token or the permission first.
+3. Write one message per line.
+4. Keep **Dry run** on. Press **Start**. The log shows `dry run` for each try, and no API call is made.
+5. Turn dry run off only in a test server where you have permission.
+6. Press **Clear saved** when you finish on a shared computer.
+
+## Safety rails
+
+- Dry run is the default, and it makes no API call.
+- Start needs a valid Channel ID and a token. The panel shows a red warning and does not run without them.
+- Direct messages are blocked. A live run reads an unchecked channel type first and refuses type 1 and 3. The open page can be a DM; only the target channel ID matters.
+- `@everyone` and `@here` become `@ everyone` and `@ here` after the templates are filled, right before the text reaches Discord. A `{pick:...}` choice cannot bring a mass ping back.
+- Legit delay cannot go below 1 second. The cap is 200 sends per run in Legit and 500 in Rage.
+- The run stops after 3 failed sends. A `429` wait does not count as a failure. Rage has no gap but keeps every other stop.
+- A `429` waits for the `retry_after` value from Discord before the next try.
+- The token never appears in the log, in the panel text, in an export or in the userscript.
+- The message box is no longer used, so the target channel does not need an open window.
+
+## Limits
+
+- The token is a user token. Discord bans self-bots, and this mode sends as your account. [Discord rate limits](https://support.discord.com/hc/en-us/articles/115002192352-Rate-Limits-and-How-to-Avoid-Them) and [community guidelines](https://discord.com/guidelines) still apply.
+- A missing permission, slowmode or a server block can stop a send. The log names the cause. Three real errors stop the run.
+- The channel name check needs a token that can read the channel. A send may still fail if the token cannot post.
+- The script cannot tell whether a message is welcome. You must do that.
+- This project is not affiliated with Discord or Tampermonkey.
+
+## How it compares
+
+I checked the public options on 13 December 2026. Most are selfbots outside the browser. This one keeps the panel in Discord Web, sends by API for one channel ID, and adds dry run.
+
+| Tool | Form | Targets | Modes | Dry run | Panel | Token |
+| --- | --- | --- | --- | --- | --- | --- |
+| [Vencord AutoMessageSender](https://github.com/Ar7340/Discord-Auto-Messages-Vencord) | Vencord plugin | Up to 10 channels | Sequence, random interval | No | Yes, in Discord | No |
+| [kyan Spammer](https://github.com/kyan0045/Spammer) | Node selfbot | Many channels | Random list, delete after send | No | Terminal | Yes |
+| [fanesz Discord-Spam-Bot](https://github.com/fanesz/Discord-Spam-Bot) | Node selfbot | Many channels | Repeat, undo | No | Terminal | Yes |
+| [T-D Message Spammer](https://github.com/T-D-Organization/Discord-Message-Spammer) | Python | One channel | Single, list, sequential | No | Terminal | Yes |
+| [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
+| **Discord Spammer** | **Userscript** | **One channel ID** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
+
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait and hard stops. The target channel can stay closed. What it gives up: multiple channels at once and message deletion. This one sends to one channel ID.
+
+## Development
 
 ```sh
-npm run check   # build check, syntax check and tests
-npm test        # unit tests only
+npm run build   # build discord-spammer.user.js from src/
+npm test        # 79 tests, no dependencies
+npm run check   # build check, syntax check, tests
+npm run test:browser  # real Chromium panel checks (needs Playwright)
+npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
+npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
+
+`preview.html` is a mock Discord page. Open it with `?preview=1` to see the panel without Discord. Dry run works there. A live API send needs a real Discord page.
+
+Files:
+
+- `src/core.js`: config, queue, templates, limits, cadence, runway, pace, hidden-tab hold. Has no DOM code.
+- `src/token.js`: document-start fetch and XHR hooks, iframe backup, token sanity and redaction.
+- `src/presets.js`: 36 short text pieces with names and a code-block payload for multi-line pieces.
+- `src/api.js`: channel ID and token checks, request builder, 429/401/403 results, channel name read. The token only goes in the header.
+- `src/doctor.js`: read-only setup report, update header parse and version comparison. It shows if a token is saved, never the token.
+- `src/ui.js`: light DOM panel, API fields, modes, presets, run loop, charts, update bar, doctor UI.
+- `src/boot.js`: channel wait, navigation hook, boot error panel, panel mount and API send path.
+- `tools/build.js`: joins the files and writes the userscript.
+- `tests/core.test.js`: limits, repeat 0, modes, rate, fenced messages, order, runway, hold and metadata tests.
+- `tests/api.test.js`: header request, 429 wait, dry-run no call, start gate, live channel check, 401/403 and channel name.
+- `tests/doctor.test.js`: saved-data doctor, release comparison, update header, error cause and cadence.
+- `tests/token.test.js`: fetch hook, XHR hook, quoted iframe token, JSON map, invalid token and redaction.
+- `tests/presets.test.js`: count, width, code blocks and the EZUR block.
+- `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
+- `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
+- `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
+- `docs/ROUND55.md`: the sources and three ideas for the run receipt and the run monitor.
+- `docs/VERIFY.md`: manual checks for a real browser.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+Made by [ezurinho](https://github.com/ezurinho).

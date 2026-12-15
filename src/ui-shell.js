@@ -151,6 +151,34 @@ const DS_UI_SHELL = (function () {
         }
         .receipt-actions button:hover { background: var(--soft); }
         .receipt-note { margin: 5px 0 0; color: var(--muted); font-size: 8px; line-height: 1.35; }
+        .history {
+          margin: 0 0 8px; padding: 8px 9px; border: 1px solid var(--line);
+          border-left: 2px solid var(--accent); border-radius: 8px; background: var(--card);
+        }
+        .history[hidden] { display: none; }
+        .history-head { display: flex; align-items: baseline; gap: 7px; }
+        .history-head span { font: 800 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .12em; color: var(--muted); text-transform: lowercase; }
+        .history-head b { font: 700 9px ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--accent); }
+        .history-head button {
+          margin-left: auto; border: 1px solid var(--line); background: transparent; color: var(--muted);
+          border-radius: 5px; padding: 3px 7px; min-height: 24px;
+          font: 600 9px "Segoe UI", system-ui, sans-serif; cursor: pointer;
+          transition: color 140ms ease-out, transform 140ms ease-out, border-color 140ms ease-out;
+        }
+        .history-head button:hover { color: var(--ink); border-color: var(--muted); transform: translateY(-1px); }
+        .history-head button:active { transform: translateY(0) scale(.97); }
+        .history-head button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .history-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; }
+        .history-list li {
+          display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+          font: 600 10px/1.35 ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--ink);
+        }
+        .history-list li[data-state="warn"] { color: var(--warn); }
+        .history-note { margin: 5px 0 0; color: var(--muted); font-size: 8px; line-height: 1.35; }
+        @media (prefers-reduced-motion: reduce) {
+          .history-head button { transition: none; }
+          .history-head button:hover, .history-head button:active { transform: none; }
+        }
         .readiness {
           display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
           border: 1px solid var(--line); border-radius: 8px; background: var(--card);
@@ -573,6 +601,15 @@ const DS_UI_SHELL = (function () {
               <button data-act="dismissReceipt" type="button">Dismiss</button>
             </div>
             <p class="receipt-note" id="receiptNote">The receipt never includes the token.</p>
+          </section>
+          <section class="history" id="historyCard" hidden aria-labelledby="historyTitle">
+            <div class="history-head">
+              <span id="historyTitle">RECENT RUNS</span>
+              <b id="historyCount">none yet</b>
+              <button data-act="clearHistory" type="button">Clear</button>
+            </div>
+            <ol class="history-list" id="historyList"></ol>
+            <p class="history-note">The last five runs stay in this browser. No token is stored.</p>
           </section>
           <nav class="readiness" aria-label="Setup readiness">
             <button class="ready-step" data-goto="apiToken" type="button"><span>01</span><b>TOKEN</b><em id="readyToken">missing</em></button>
