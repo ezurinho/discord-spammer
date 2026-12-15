@@ -47,7 +47,30 @@ test('the update bar names the version and a short changelog', () => {
   assert.match(source, /id="updateLink"/);
   assert.ok(source.includes(core.UPDATE_URL));
   assert.ok(source.includes(core.CHANGELOG_URL));
-  assert.match(source, /changelogFromText/);
+  assert.match(source, /changelogForVersion/);
   assert.ok(source.includes('raw.githubusercontent.com/ezurinho/discord-spammer/main/'));
   assert.ok(source.includes('GM.xmlHttpRequest'));
+});
+
+test('the update note reads the offered version, not the newest heading', () => {
+  const text = [
+    '# Changelog',
+    '',
+    '## 1.5.5 - 2026-12-15',
+    '',
+    '- Recent runs kept across reloads.',
+    '- Clear button with a hover lift.',
+    '- A third bullet that never shows.',
+    '',
+    '## 1.5.4 - 2026-12-14',
+    '',
+    '- **Old** entry with `markers`.',
+    '',
+  ].join('\n');
+  assert.equal(core.changelogForVersion(text, '1.5.4'), 'Old entry with markers.');
+  assert.equal(core.changelogForVersion(text, 'v1.5.5'),
+    'Recent runs kept across reloads. · Clear button with a hover lift.');
+  assert.equal(core.changelogForVersion(text, '9.9.9'), core.changelogFromText(text));
+  assert.equal(core.changelogForVersion(text, ''), core.changelogFromText(text));
+  assert.equal(core.changelogForVersion('', '1.5.5'), '');
 });

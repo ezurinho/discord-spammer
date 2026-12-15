@@ -1710,7 +1710,9 @@ const DS_UI = (function () {
       refs.updateNote.textContent = 'Open the raw script and install it again.';
       DOCTOR.updateText(C.CHANGELOG_URL, { GM: globalThis.GM || null, timeoutMs: 5000 })
         .then((text) => {
-          const notes = C.changelogFromText(text);
+          // The offered version, not the newest heading: an older release with
+          // no notes still falls back to the top entry.
+          const notes = C.changelogForVersion(text, result.latest);
           if (notes) refs.updateNote.textContent = notes;
         })
         .catch(() => {

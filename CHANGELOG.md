@@ -5,6 +5,7 @@
 - Add **Recent runs**: the panel keeps the last five runs (sent, failed, dry run or live, finish time) across reloads, with a **Clear** button. The list never stores or shows the token, and the core trims bad rows and caps the length.
 - Make the recent-runs rows tabular and monospaced; an error run reads in the warning colour. The button has a short hover lift and a press, and it stops moving with reduce-motion.
 - Add core tests for the history cap, bad rows and the one-line row text; 107 tests pass.
+- The update note now reads the changelog entry of the version on offer, not the newest heading; a release without an entry still falls back to the top one. 108 tests pass.
 
 ## 1.5.4 — 2026-12-14
 

@@ -731,6 +731,38 @@
     return out.join(' · ').slice(0, 160);
   }
 
+  // The update bar offers one version, so the note must be that version's
+  // entry, not the newest heading in the file. A missing heading falls back to
+  // the top entry: an old release without notes still says something.
+  function changelogForVersion(text, version) {
+    const wanted = String(version == null ? '' : version).trim().replace(/^v/i, '');
+    if (!wanted) return changelogFromText(text);
+    const lines = String(text == null ? '' : text).replace(/\r\n/g, '\n').split('\n');
+    let at = -1;
+    for (let i = 0; i < lines.length; i += 1) {
+      const heading = /^#{1,3}\s+v?(\d+(?:\.\d+)*)\b/.exec(lines[i].trim());
+      if (heading && heading[1] === wanted) {
+        at = i;
+        break;
+      }
+    }
+    if (at < 0) return changelogFromText(text);
+    const out = [];
+    for (let i = at + 1; i < lines.length; i += 1) {
+      const trimmed = lines[i].trim();
+      if (!trimmed) continue;
+      if (trimmed.startsWith('#')) break;
+      if (/^[-*]\s+/.test(trimmed)) {
+        out.push(trimmed.replace(/^[-*]\s+/, '').replace(/\*\*/g, '').replace(/`/g, ''));
+        if (out.length >= 2) break;
+      } else if (out.length) {
+        break;
+      }
+    }
+    if (!out.length) return changelogFromText(text);
+    return out.join(' · ').slice(0, 160);
+  }
+
   function freshUpdate(record, now, ttl) {
     if (!record || typeof record !== 'object') return false;
     if (!Number.isFinite(record.checkedAt)) return false;
@@ -792,6 +824,7 @@
     isNewer,
     versionFromScript,
     changelogFromText,
+    changelogForVersion,
     freshUpdate,
     channelFromPath,
     isDiscordHost,
