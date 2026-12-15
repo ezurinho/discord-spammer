@@ -39,10 +39,25 @@ test('the shell paints dark before the script runs and has one toggle', () => {
   assert.equal((shell.match(/id="themeToggle"/g) || []).length, 1);
 });
 
-test('the theme toggle saves the choice and boot keeps an unpicked system theme', () => {
+test('boot starts dark on every machine and the toggle saves a pick', () => {
   assert.match(ui, /config\.themePicked = true/);
-  assert.match(ui, /prefers-color-scheme: light/);
+  // Dark is the default even when the OS says light: no media query decides.
+  assert.doesNotMatch(ui, /prefers-color-scheme: light/);
+  assert.match(ui, /function themeBeforeChoice\(\) \{\s*return config\.theme;/);
   assert.match(ui, /applyTheme\(themeBeforeChoice\(\)\)/);
+});
+
+test('the receipt offers a rematch that starts the same queue', () => {
+  assert.match(shell, /data-act="runAgain"/);
+  assert.match(ui, /function runAgain\(\)/);
+  assert.match(ui, /\[data-act="runAgain"\]/);
+});
+
+test('a pause during a wait holds the loop instead of ending it', () => {
+  assert.match(ui, /async function holdUntilRunning\(id\)/);
+  assert.match(ui, /while \(id === token && state === 'paused'\) await sleep\(150\)/);
+  // The retry and the gap wait both go through the hold.
+  assert.equal((ui.match(/await holdUntilRunning\(id\)/g) || []).length >= 3, true);
 });
 
 test('motion stays on transform and opacity and honours reduce-motion', () => {

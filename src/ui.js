@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.5.5';
+  const VERSION = '1.5.6';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -805,16 +805,10 @@ const DS_UI = (function () {
     theme(config.theme === 'night' ? 'paper' : 'night');
   }
 
-  // Before the user picks a theme, the system preference decides. Dark stays
-  // the default when the browser says nothing.
+  // Dark is the default on every machine, light OS or not. The light theme is
+  // one click away and a picked theme is kept.
   function themeBeforeChoice() {
-    if (config.themePicked) return config.theme;
-    try {
-      const media = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)');
-      return media && media.matches ? 'paper' : 'night';
-    } catch {
-      return 'night';
-    }
+    return config.theme;
   }
 
   function mode(value) {
@@ -1243,6 +1237,13 @@ const DS_UI = (function () {
     setNotice('Run receipt dismissed.');
   }
 
+  // Rematch: the receipt offers the same queue again without retyping it.
+  function runAgain() {
+    hideReceipt();
+    setNotice('');
+    start();
+  }
+
   function stop(reason) {
     if (state === 'idle' || state === 'done' || state === 'stopped') return;
     token += 1;
@@ -1354,6 +1355,15 @@ const DS_UI = (function () {
     });
   }
 
+  // A pause can land while the loop waits on a retry or a rate limit. The wait
+  // resolves on the clock, so the loop must hold here until Resume instead of
+  // returning: a returned loop left the panel on `paused` with no worker, and
+  // Start stayed blocked. Stop still wins because it bumps the token.
+  async function holdUntilRunning(id) {
+    while (id === token && state === 'paused') await sleep(150);
+    return id === token && state === 'running';
+  }
+
   function appendBatch(cfg) {
     const size = Math.max(1, Math.min(cfg.maxSends, C.LIMITS.rageCap));
     const cycles = Math.max(1, Math.ceil(size / Math.max(1, cfg.messages.length)));
@@ -1374,6 +1384,7 @@ const DS_UI = (function () {
       if (cfg.startDelay) {
         const ok = await wait(cfg.startDelay * 1000, id);
         if (!ok) return;
+        if (!(await holdUntilRunning(id))) return;
       }
       if (id !== token) return;
       setState('running');
@@ -1390,8 +1401,7 @@ const DS_UI = (function () {
             if (!ok) return;
           }
         }
-        while (state === 'paused' && id === token) await sleep(150);
-        if (id !== token || state !== 'running') return;
+        if (!(await holdUntilRunning(id))) return;
         const item = queue[index];
         const text = C.renderMessage(item.text, {
           index,
@@ -1426,7 +1436,7 @@ const DS_UI = (function () {
           setNotice('Send failed. Retrying in ' + Math.ceil(retryMs / 1000) + ' second' + (retryMs > 1000 ? 's.' : '.'), 'bad');
           const ready = await wait(retryMs, id);
           if (!ready) return;
-          if (id !== token || state !== 'running') return;
+          if (!(await holdUntilRunning(id))) return;
         }
         if (id !== token) return;
         if (result && result.ok) {
@@ -1854,6 +1864,8 @@ const DS_UI = (function () {
     if (copyReceiptButton) copyReceiptButton.addEventListener('click', copyReceipt);
     const dismissButton = shell.querySelector('[data-act="dismissReceipt"]');
     if (dismissButton) dismissButton.addEventListener('click', dismissReceipt);
+    const againButton = shell.querySelector('[data-act="runAgain"]');
+    if (againButton) againButton.addEventListener('click', runAgain);
     const clearHistoryButton = shell.querySelector('[data-act="clearHistory"]');
     if (clearHistoryButton) clearHistoryButton.addEventListener('click', clearHistory);
     for (const button of shell.querySelectorAll('[data-mode]')) {

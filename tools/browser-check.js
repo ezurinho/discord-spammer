@@ -211,6 +211,25 @@ const assert = require('node:assert/strict');
   assert.match(await text('#paceLabel'), /2 in the last 60s/);
   assert.match(await text('#pacePlan'), /plan peak 2\/min/);
   assert.match(await text('#paceData'), /Soft cap 20/);
+
+  // Rematch: the receipt starts the same queue again and hides itself.
+  await host.locator('[data-act="runAgain"]').click();
+  await waitState('RUNNING');
+  assert.equal(await host.locator('#receiptCard').isVisible(), false, 'run again hides the receipt');
+  await host.locator('[data-act="stop"]').click();
+  await waitState('STOPPED');
+
+  // A pause during the gap wait must hold the loop, not end it: Resume has to
+  // finish the run instead of leaving the panel on a dead `running` state.
+  await host.locator('[data-act="start"]').click();
+  await waitState('RUNNING');
+  await host.locator('[data-act="pause"]').click();
+  await waitState('PAUSED');
+  await page.waitForTimeout(4200);
+  assert.equal(await state(), 'PAUSED', 'the run waits while paused');
+  await host.locator('[data-act="pause"]').click();
+  await waitState('DONE');
+  assert.equal(await text('#sent'), '2', 'resume finishes the same run');
   assert.ok((await page.locator('#composer').innerText()).trim() === '', 'composer empty');
   assert.equal(apiCalls.length, 0, 'dry run made no API call');
   assert.ok(!(await text('#log')).includes('test-token.payload.signature'), 'token is not in the log');

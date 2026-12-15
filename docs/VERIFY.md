@@ -228,6 +228,14 @@ Pass: the warning disappears and the doctor row says `no repeats`.
 Pass: the warning stays on one row, the panel has no sideways scroll and no
 section overlaps. The Chromium check covers this path.
 
+## 18. Run again and the pause hold (1.5.6)
+
+1. Start a dry run with two lines and wait for the receipt.
+2. Press **Run again**. The receipt hides and the same queue starts again.
+3. Start a run, press **Pause** while the gap counts down, wait ten seconds, then press **Pause** again. The run finishes; the panel never stays on a dead state.
+4. The panel opens dark on a light OS. The **theme** button switches to paper and back, and the pick survives a reload.
+5. `npm run test:browser` covers both flows in Chromium.
+
 ## 17. Recent runs (1.5.5)
 
 Run the queue twice, then reload the page. The **Recent runs** card lists both

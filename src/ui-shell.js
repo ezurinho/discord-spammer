@@ -530,6 +530,93 @@ const DS_UI_SHELL = (function () {
               .queue-repeats { margin: 5px 0 0; color: var(--warn); font: 600 10px/1.35 ui-monospace, monospace; }
         .queue-row .queue-text { font-size: 12px; }
         .ready-step em { font-weight: 700; letter-spacing: .02em; }
+
+        /* ---------- hierarchy pass ----------------------------------------
+         * One scale for the whole panel: 10 px lowercase labels, 14 px body,
+         * 12 px numbers in tabular figures, 38 px controls. Cards get one
+         * lighter surface, a 12 px radius and 14 px padding, so the column
+         * reads top to bottom instead of as one dense block. Motion stays on
+         * transform and opacity at 160 ms and stops under reduce-motion. */
+        .shell { width: 420px; font-size: 14px; line-height: 1.45; border-radius: 16px; }
+        .bar { padding: 13px 14px; gap: 12px; }
+        .logo { width: 34px; height: 34px; flex-basis: 34px; border-radius: 10px; font-size: 11px; }
+        .name { font-size: 15px; letter-spacing: .02em; }
+        .name em { font-size: 10px; }
+        .sub { font-size: 11px; }
+        .bar-button { min-height: 30px; padding: 0 9px; font-size: 10px; border-radius: 8px; }
+        .icon { width: 32px; height: 32px; border-radius: 9px; }
+        .content { padding: 16px; }
+        .status-card, .receipt, .history, .readiness, .api-box, .cadence, .pace, .runway,
+        .budget, .preset, .queue-board, .doctor, .log-box { border-radius: 12px; }
+        .status-card { padding: 13px 14px 12px; }
+        .status-head { margin-bottom: 10px; padding-bottom: 9px; }
+        .status-head span, .receipt-head span, .receipt-grid span, .metrics span,
+        .mode-row > span, .runway-head span, .cadence-head span, .history-head span,
+        .api-head, .ready-step span, .budget span, .field label, .set-lbl {
+          font-size: 10px; font-weight: 600; letter-spacing: .02em; text-transform: lowercase;
+        }
+        .status-head b { font-size: 10px; }
+        .state { font-size: 12px; letter-spacing: .04em; }
+        .tag { font-size: 10px; padding: 3px 7px; border-radius: 6px; }
+        .chan { font-size: 11px; }
+        .count { font-size: 46px; }
+        .of { font-size: 13px; }
+        .metrics b, .budget b { font-size: 14px; font-variant-numeric: tabular-nums; }
+        .receipt { padding: 12px 13px 11px; }
+        .receipt-summary { font-size: 13px; }
+        .receipt-grid { gap: 8px; }
+        .receipt-grid div { padding-left: 8px; }
+        .receipt-grid b { font-size: 12px; font-variant-numeric: tabular-nums; }
+        .receipt-actions { gap: 7px; margin-top: 10px; }
+        .receipt-actions button, .history-head button, .token-state button {
+          min-height: 30px; padding: 5px 10px; font-size: 11px; border-radius: 7px;
+          transition: transform 160ms ease, opacity 160ms ease, background-color 160ms ease;
+        }
+        .receipt-actions button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+        .receipt-actions button:hover, .history-head button:hover, .token-state button:hover { transform: translateY(-1px); }
+        .receipt-actions button:active, .history-head button:active, .token-state button:active { transform: translateY(0) scale(.985); }
+        .receipt-note, .history-note { font-size: 10px; }
+        .history { padding: 11px 12px; }
+        .history-list { gap: 5px; margin-top: 8px; }
+        .history-list li { font-size: 11px; }
+        .ready-step { min-height: 52px; padding: 8px 9px; }
+        .ready-step b { font-size: 10px; letter-spacing: .02em; }
+        .ready-step em { font-size: 11px; }
+        .btn {
+          min-height: 38px; font-size: 12px; border-radius: 9px;
+          transition: transform 160ms ease, opacity 160ms ease, background-color 160ms ease;
+        }
+        .btn:hover:not(:disabled) { transform: translateY(-1px); }
+        .btn:active:not(:disabled) { transform: translateY(0) scale(.985); }
+        .notice { font-size: 12px; padding: 9px 10px; border-radius: 8px; }
+        .api-box { padding: 11px 12px; }
+        .api-head { margin-bottom: 8px; }
+        .token-state { font-size: 11px; }
+        .update-bar { padding: 9px 10px; font-size: 11px; border-radius: 8px; }
+        .update-bar b { font-size: 11px; }
+        .update-bar small { font-size: 10px; }
+        .preset-head b { font-size: 13px; }
+        .preset-head small { font-size: 10px; }
+        .budget-state, .nextup-meta, .queue-meta, .runway-detail, .cadence-note, .pace-note {
+          font-size: 11px; line-height: 1.4; color: var(--muted);
+        }
+        .nextup-text, .queue-row .queue-text { font-size: 13px; }
+        .nextup-head b, .queue-head b { font-size: 11px; }
+        .queue-board { padding: 11px 12px; }
+        .budget { padding: 10px 11px; }
+        .cadence, .pace, .runway { padding: 10px 11px; }
+        footer { font-size: 10px; padding-top: 9px; margin-top: 12px; }
+        @media (max-width: 460px) {
+          .shell { width: calc(100vw - 20px); }
+          .content { padding: 12px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .receipt-actions button, .history-head button, .token-state button, .btn {
+            transition: none;
+          }
+          .receipt-actions button:hover, .history-head button:hover, .token-state button:hover,
+          .btn:hover:not(:disabled), .btn:active:not(:disabled) { transform: none; }
+        }
       </style>
       <div class="shell" data-theme="night" data-minimized="false" role="region" aria-label="Discord Spammer panel">
         <header class="bar" data-drag>
@@ -597,6 +684,7 @@ const DS_UI_SHELL = (function () {
               <div><span>ELAPSED</span><b id="receiptElapsed">0s</b></div>
             </div>
             <div class="receipt-actions">
+              <button data-act="runAgain" type="button" class="primary">Run again</button>
               <button data-act="copyReceipt" type="button">Copy receipt</button>
               <button data-act="dismissReceipt" type="button">Dismiss</button>
             </div>

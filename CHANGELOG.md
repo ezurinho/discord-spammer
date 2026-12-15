@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.6 — 2026-12-15
+
+- The panel opens dark on every machine, light OS or not; the light theme stays one click away and a picked theme is kept.
+- Add **Run again** to the run receipt: the same queue starts again without retyping it.
+- Fix a stuck run: a pause during a retry or a rate-limit wait ended the loop and left the panel on a dead state. Resume now finishes the same run.
+- Redesign the panel: 10 px lowercase labels, 14 px body, tabular numbers, 38 px controls, one lighter card surface and 160 ms hover and press with reduce-motion.
+- Full-page renders at 1920x1080 and 1366x768 in docs/renders.
+
 ## 1.5.5 — 2026-12-15
 
 - Add **Recent runs**: the panel keeps the last five runs (sent, failed, dry run or live, finish time) across reloads, with a **Clear** button. The list never stores or shows the token, and the core trims bad rows and caps the length.
