@@ -685,6 +685,7 @@ const DS_UI_SHELL = (function () {
             </div>
             <div class="receipt-actions">
               <button data-act="runAgain" type="button" class="primary">Run again</button>
+              <button data-act="retryFailed" type="button" hidden>retry failed</button>
               <button data-act="copyReceipt" type="button">Copy receipt</button>
               <button data-act="dismissReceipt" type="button">Dismiss</button>
             </div>

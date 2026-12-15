@@ -429,3 +429,13 @@ test('historyLine is one short row and never carries a token', () => {
   assert.equal(line.includes('secret'), false);
   assert.equal(core.historyLine({}), '');
 });
+
+test('retryQueue keeps the failed lines once, in order and within the queue limits', () => {
+  const lines = core.retryQueue(['first', '  ', 'second', 'first', 'x'.repeat(2001), 'third', null]);
+  assert.deepEqual(lines, ['first', 'second', 'third']);
+  assert.deepEqual(core.retryQueue([]), []);
+  assert.deepEqual(core.retryQueue('not a list'), []);
+  const many = Array.from({ length: 60 }, (_, i) => 'line ' + i);
+  assert.equal(core.retryQueue(many).length, 50);
+  assert.equal(core.retryQueue(many, 3).length, 3);
+});

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.7 — 2026-12-15
+
+- **Retry failed**: a send that fails keeps its line, the receipt offers `retry failed · N`, and one click puts only those lines back in the composer. The token stays out of the receipt and the log.
+- A failed line is spent: the run moves to the next message instead of retrying the same one until the three-failure stop.
+
 ## 1.5.6 — 2026-12-15
 
 - The panel opens dark on every machine, light OS or not; the light theme stays one click away and a picked theme is kept.

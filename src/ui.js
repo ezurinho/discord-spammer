@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.5.6';
+  const VERSION = '1.5.7';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -25,6 +25,8 @@ const DS_UI = (function () {
   let config = null;
   let state = 'idle';
   let queue = [];
+  let failedLines = [];
+  let lastFailed = [];
   let index = 0;
   let sent = 0;
   let failed = 0;
@@ -1148,6 +1150,14 @@ const DS_UI = (function () {
     refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
     refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
       + ' · the receipt never includes the token.';
+    const retryButton = shell.querySelector('[data-act="retryFailed"]');
+    if (retryButton) {
+      const count = Array.isArray(lastFailed) ? lastFailed.length : 0;
+      retryButton.hidden = !count;
+      retryButton.textContent = 'retry failed · ' + count;
+      retryButton.setAttribute('aria-label', 'Load the ' + count + ' failed line'
+        + (count === 1 ? '' : 's') + ' back in the composer');
+    }
   }
 
   // The last five runs survive a reload. Newest first; the core trims and
@@ -1186,6 +1196,9 @@ const DS_UI = (function () {
 
   function showReceipt(outcome, reason) {
     if (!C || typeof C.runReceipt !== 'function') return;
+    lastFailed = C && typeof C.retryQueue === 'function'
+      ? C.retryQueue(failedLines)
+      : failedLines.slice();
     lastReceipt = C.runReceipt({
       sent,
       failed,
@@ -1242,6 +1255,21 @@ const DS_UI = (function () {
     hideReceipt();
     setNotice('');
     start();
+  }
+
+  // Retry failed: only the lines that failed go back to the composer, with the
+  // current settings, so a 403 or a dropped network does not cost the queue.
+  function retryFailed() {
+    const lines = Array.isArray(lastFailed) ? lastFailed : [];
+    const area = field('messages');
+    if (!lines.length || !area) return;
+    area.value = lines.join('\n');
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    hideReceipt();
+    const tab = shell.querySelector('[data-tab="compose"]');
+    if (tab) tab.click();
+    setNotice('Loaded ' + lines.length + ' failed line' + (lines.length === 1 ? '' : 's')
+      + ' in the composer. Press Start to retry.');
   }
 
   function stop(reason) {
@@ -1335,6 +1363,7 @@ const DS_UI = (function () {
     hideReceipt();
     sent = 0;
     failed = 0;
+    failedLines = [];
     index = 0;
     token += 1;
     nextAt = 0;
@@ -1455,6 +1484,7 @@ const DS_UI = (function () {
           continue;
         } else {
           failed += 1;
+          failedLines.push(item.text);
           const kind = (result && result.kind) || 'other';
           const label = kind === '401'
             ? '401 token expired'
@@ -1465,6 +1495,9 @@ const DS_UI = (function () {
           rememberError(errorText);
           setNotice(errorText, 'bad');
           logEntry('err', apiTarget() + ' · ' + label + ' · ' + errorText);
+          // A failed line is spent: the run moves to the next one instead of
+          // hammering the same message until the 3-failure stop.
+          index += 1;
           if (failed >= 3) {
             stop('Stopped after 3 failed sends.');
             return;
@@ -1866,6 +1899,8 @@ const DS_UI = (function () {
     if (dismissButton) dismissButton.addEventListener('click', dismissReceipt);
     const againButton = shell.querySelector('[data-act="runAgain"]');
     if (againButton) againButton.addEventListener('click', runAgain);
+    const retryButton = shell.querySelector('[data-act="retryFailed"]');
+    if (retryButton) retryButton.addEventListener('click', retryFailed);
     const clearHistoryButton = shell.querySelector('[data-act="clearHistory"]');
     if (clearHistoryButton) clearHistoryButton.addEventListener('click', clearHistory);
     for (const button of shell.querySelectorAll('[data-mode]')) {

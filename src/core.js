@@ -579,6 +579,21 @@
 
   // Newest first, bad rows dropped, length capped. A corrupted saved list can
   // never grow the panel or hide the newest run.
+  // Lines that failed in a run, ready to put back in the composer: empty rows
+  // dropped, each line once, the same 50-line and 2000-char limits as the queue.
+  function retryQueue(list, limit) {
+    const max = Math.max(1, Math.min(50, Math.round(Number(limit) || 50)));
+    const out = [];
+    for (const item of Array.isArray(list) ? list : []) {
+      const text = String(item == null ? '' : item);
+      if (!text.trim() || text.length > 2000) continue;
+      if (out.includes(text)) continue;
+      if (out.length >= max) break;
+      out.push(text);
+    }
+    return out;
+  }
+
   function pushHistory(history, entry, max) {
     const limit = Math.max(1, Math.min(HISTORY_MAX, Math.round(Number(max) || HISTORY_MAX)));
     const saved = (Array.isArray(history) ? history : [])
@@ -806,6 +821,7 @@
     cadenceStats,
     runwayPlan,
     runReceipt,
+    retryQueue,
     historyEntry,
     pushHistory,
     historyLine,

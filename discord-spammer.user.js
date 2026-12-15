@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.5.6
+// @version      1.5.7
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.5.6
+* Discord Spammer 1.5.7
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -574,6 +574,20 @@ dryRun: data.dryRun !== false,
 }
 // Newest first, bad rows dropped, length capped. A corrupted saved list can
 // never grow the panel or hide the newest run.
+// Lines that failed in a run, ready to put back in the composer: empty rows
+// dropped, each line once, the same 50-line and 2000-char limits as the queue.
+function retryQueue(list, limit) {
+const max = Math.max(1, Math.min(50, Math.round(Number(limit) || 50)));
+const out = [];
+for (const item of Array.isArray(list) ? list : []) {
+const text = String(item == null ? '' : item);
+if (!text.trim() || text.length > 2000) continue;
+if (out.includes(text)) continue;
+if (out.length >= max) break;
+out.push(text);
+}
+return out;
+}
 function pushHistory(history, entry, max) {
 const limit = Math.max(1, Math.min(HISTORY_MAX, Math.round(Number(max) || HISTORY_MAX)));
 const saved = (Array.isArray(history) ? history : [])
@@ -785,6 +799,7 @@ windowRate,
 cadenceStats,
 runwayPlan,
 runReceipt,
+retryQueue,
 historyEntry,
 pushHistory,
 historyLine,
@@ -1738,6 +1753,7 @@ return `
 </div>
 <div class="receipt-actions">
 <button data-act="runAgain" type="button" class="primary">Run again</button>
+<button data-act="retryFailed" type="button" hidden>retry failed</button>
 <button data-act="copyReceipt" type="button">Copy receipt</button>
 <button data-act="dismissReceipt" type="button">Dismiss</button>
 </div>
@@ -1922,7 +1938,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.5.6';
+const VERSION = '1.5.7';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -1940,6 +1956,8 @@ let refs = {};
 let config = null;
 let state = 'idle';
 let queue = [];
+let failedLines = [];
+let lastFailed = [];
 let index = 0;
 let sent = 0;
 let failed = 0;
@@ -2986,6 +3004,14 @@ refs.receiptRate.textContent = receipt.rate ? receipt.rate + '/min' : '—';
 refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
 refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
 + ' · the receipt never includes the token.';
+const retryButton = shell.querySelector('[data-act="retryFailed"]');
+if (retryButton) {
+const count = Array.isArray(lastFailed) ? lastFailed.length : 0;
+retryButton.hidden = !count;
+retryButton.textContent = 'retry failed · ' + count;
+retryButton.setAttribute('aria-label', 'Load the ' + count + ' failed line'
++ (count === 1 ? '' : 's') + ' back in the composer');
+}
 }
 // The last five runs survive a reload. Newest first; the core trims and
 // drops bad rows, so a corrupted saved list cannot break the panel.
@@ -3020,6 +3046,9 @@ setNotice('Run history cleared.');
 }
 function showReceipt(outcome, reason) {
 if (!C || typeof C.runReceipt !== 'function') return;
+lastFailed = C && typeof C.retryQueue === 'function'
+? C.retryQueue(failedLines)
+: failedLines.slice();
 lastReceipt = C.runReceipt({
 sent,
 failed,
@@ -3072,6 +3101,20 @@ function runAgain() {
 hideReceipt();
 setNotice('');
 start();
+}
+// Retry failed: only the lines that failed go back to the composer, with the
+// current settings, so a 403 or a dropped network does not cost the queue.
+function retryFailed() {
+const lines = Array.isArray(lastFailed) ? lastFailed : [];
+const area = field('messages');
+if (!lines.length || !area) return;
+area.value = lines.join('\n');
+area.dispatchEvent(new Event('input', { bubbles: true }));
+hideReceipt();
+const tab = shell.querySelector('[data-tab="compose"]');
+if (tab) tab.click();
+setNotice('Loaded ' + lines.length + ' failed line' + (lines.length === 1 ? '' : 's')
++ ' in the composer. Press Start to retry.');
 }
 function stop(reason) {
 if (state === 'idle' || state === 'done' || state === 'stopped') return;
@@ -3162,6 +3205,7 @@ return;
 hideReceipt();
 sent = 0;
 failed = 0;
+failedLines = [];
 index = 0;
 token += 1;
 nextAt = 0;
@@ -3278,6 +3322,7 @@ if (!ok) return;
 continue;
 } else {
 failed += 1;
+failedLines.push(item.text);
 const kind = (result && result.kind) || 'other';
 const label = kind === '401'
 ? '401 token expired'
@@ -3288,6 +3333,9 @@ const errorText = (result && result.error) || 'Send failed.';
 rememberError(errorText);
 setNotice(errorText, 'bad');
 logEntry('err', apiTarget() + ' · ' + label + ' · ' + errorText);
+// A failed line is spent: the run moves to the next one instead of
+// hammering the same message until the 3-failure stop.
+index += 1;
 if (failed >= 3) {
 stop('Stopped after 3 failed sends.');
 return;
@@ -3666,6 +3714,8 @@ const dismissButton = shell.querySelector('[data-act="dismissReceipt"]');
 if (dismissButton) dismissButton.addEventListener('click', dismissReceipt);
 const againButton = shell.querySelector('[data-act="runAgain"]');
 if (againButton) againButton.addEventListener('click', runAgain);
+const retryButton = shell.querySelector('[data-act="retryFailed"]');
+if (retryButton) retryButton.addEventListener('click', retryFailed);
 const clearHistoryButton = shell.querySelector('[data-act="clearHistory"]');
 if (clearHistoryButton) clearHistoryButton.addEventListener('click', clearHistory);
 for (const button of shell.querySelectorAll('[data-mode]')) {
