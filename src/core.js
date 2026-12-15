@@ -23,6 +23,9 @@
     autoPauseMax: 500,
   };
 
+  // A live send repeats the same line to the same channel inside this window
+  // when skipRepeats is on. Dry runs never record and never skip.
+  const REPEAT_WINDOW_MS = 60000;
   const MODES = ['sequence', 'shuffle', 'random'];
   const PACES = ['legit', 'rage'];
   // Three skins: dark is the default, rgb animates the accent hue, light is paper.
@@ -43,8 +46,10 @@
     breakEvery: 8,
     breakFor: 45,
     startDelay: 0,
+    startAt: '',
     failLimit: 3,
     autoPauseEvery: 0,
+    skipRepeats: true,
     dryRun: true,
     holdHidden: false,
     sound: false,
@@ -62,6 +67,184 @@
   function trimNumber(value, low, high, fallback) {
     if (value === '' || value == null) return fallback;
     return Math.round(clamp(value, low, high));
+  }
+
+  // HH:MM in 24 hour local time, or empty. One leading zero is added so
+  // 9:05 and 09:05 are the same target.
+  function normalizeStartAt(value) {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(String(value == null ? '' : value).trim());
+    if (!match) return '';
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (hours > 23 || minutes > 59) return '';
+    return String(hours).padStart(2, '0') + ':' + match[2];
+  }
+
+  // Local time timestamp for HH:MM. A time already passed today rolls to
+  // tomorrow; an empty or invalid value returns 0 (no schedule).
+  function nextStartMs(now, hhmm) {
+    const target = normalizeStartAt(hhmm);
+    if (!target) return 0;
+    const base = new Date(Number.isFinite(Number(now)) ? Number(now) : Date.now());
+    const parts = target.split(':').map(Number);
+    const at = new Date(base.getFullYear(), base.getMonth(), base.getDate(), parts[0], parts[1], 0, 0);
+    if (at.getTime() <= base.getTime()) at.setDate(at.getDate() + 1);
+    return at.getTime();
+  }
+
+  // Countdown text: mm:ss under an hour, h mm under a day.
+  function formatCountdown(ms) {
+    const seconds = Math.max(0, Math.ceil(Number(ms) / 1000) || 0);
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    const rest = seconds % 60;
+    if (hours) return hours + 'h ' + String(minutes).padStart(2, '0') + 'm';
+    return String(minutes).padStart(2, '0') + ':' + String(rest).padStart(2, '0');
+  }
+
+  // Raw message blocks with the same fence rule as parseMessages. Rebuilding
+  // the composer from blocks keeps every fenced preset whole on a row remove.
+  function messageBlocks(text) {
+    const raw = String(text == null ? '' : text).split(/\r?\n/);
+    const blocks = [];
+    let block = null;
+    for (const line of raw) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('```')) {
+        if (block) {
+          block.push(line.replace(/\s+$/, ''));
+          while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
+          blocks.push(block.join('\n'));
+          block = null;
+        } else block = [trimmed];
+        continue;
+      }
+      if (block) block.push(line.replace(/\s+$/, ''));
+      else if (trimmed) blocks.push(trimmed);
+    }
+    if (block) {
+      while (block.length > 1 && !block[block.length - 1].trim()) block.pop();
+      blocks.push(block.join('\n'));
+    }
+    return blocks;
+  }
+
+  // Remove one queue row by zero-based index. An index outside the queue
+  // returns the text unchanged.
+  function removeMessage(text, index) {
+    const raw = String(text == null ? '' : text);
+    const blocks = messageBlocks(raw);
+    const at = Math.round(Number(index));
+    if (!Number.isFinite(at) || at < 0 || at >= blocks.length) return raw;
+    blocks.splice(at, 1);
+    return blocks.join('\n');
+  }
+
+  // First column of an RFC-4180 CSV: quoted fields may hold commas, doubled
+  // quotes and line breaks. Other columns are read and dropped.
+  function csvFirstColumn(text) {
+    const rows = [];
+    let field = '';
+    let first = '';
+    let column = 0;
+    let quoted = false;
+    const source = String(text == null ? '' : text);
+    for (let i = 0; i < source.length; i += 1) {
+      const ch = source[i];
+      if (quoted) {
+        if (ch === '"') {
+          if (source[i + 1] === '"') { field += '"'; i += 1; } else quoted = false;
+        } else field += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === ',') {
+        if (column === 0) first = field;
+        field = '';
+        column += 1;
+      } else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && source[i + 1] === '\n') i += 1;
+        if (column === 0) first = field;
+        rows.push(first);
+        field = '';
+        first = '';
+        column = 0;
+      } else field += ch;
+    }
+    if (field.length || column > 0 || first.length) {
+      if (column === 0) first = field;
+      rows.push(first);
+    }
+    return rows;
+  }
+
+  function checkQueueList(list) {
+    const lines = (Array.isArray(list) ? list : [])
+      .map((line) => String(line == null ? '' : line))
+      .filter((line) => line.trim());
+    if (!lines.length) throw new Error('Add at least one message.');
+    if (lines.length > LIMITS.maxMessages) throw new Error('Use ' + LIMITS.maxMessages + ' messages or fewer.');
+    for (const line of lines) {
+      if (line.length > LIMITS.maxLength) {
+        throw new Error('A message is longer than ' + LIMITS.maxLength + ' characters.');
+      }
+    }
+    return lines;
+  }
+
+  // Queue file import: .txt is one message per line (fences stay whole, same
+  // as the composer), .csv reads the first column with a header row skipped
+  // when it says message or messages. BOM and CRLF are tolerated.
+  function parseQueueFile(name, content) {
+    const lower = String(name == null ? '' : name).toLowerCase();
+    const csv = lower.endsWith('.csv');
+    if (!csv && !lower.endsWith('.txt')) throw new Error('Use a .txt or .csv queue file.');
+    const clean = String(content == null ? '' : content).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    if (csv) {
+      const rows = csvFirstColumn(clean);
+      if (rows.length && /^(messages?|content|text)$/i.test(rows[0].trim())) rows.shift();
+      return checkQueueList(rows);
+    }
+    return parseMessages(clean);
+  }
+
+  // Queue file export: txt one message per line (a multi-line message becomes
+  // a fenced block so it stays one queue row), csv quoting only the first
+  // column with CRLF line ends.
+  function formatQueueFile(messages, format) {
+    const lines = (Array.isArray(messages) ? messages : [])
+      .map((line) => String(line == null ? '' : line))
+      .filter((line) => line.trim());
+    if (String(format).toLowerCase() === 'csv') {
+      return lines.map((line) => '"' + line.replace(/"/g, '""') + '"').join('\r\n') + (lines.length ? '\r\n' : '');
+    }
+    return lines.map((line) => (line.includes('\n') && !line.startsWith('```') ? '```\n' + line + '\n```' : line)).join('\n')
+      + (lines.length ? '\n' : '');
+  }
+
+  // One key per channel and message text for the 60 second repeat guard.
+  function repeatKey(channelId, text) {
+    return String(channelId == null ? '' : channelId).trim() + '|' + String(text == null ? '' : text);
+  }
+
+  function isRecentRepeat(record, key, now, windowMs) {
+    const map = record && typeof record === 'object' ? record : {};
+    const at = Number(map[key]);
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const span = Number(windowMs) > 0 ? Number(windowMs) : REPEAT_WINDOW_MS;
+    return Number.isFinite(at) && at > 0 && end - at >= 0 && end - at < span;
+  }
+
+  // Returns a new map with the key stamped at now and old stamps dropped, so
+  // the stored object cannot grow without bound.
+  function rememberRepeat(record, key, now, windowMs) {
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const span = Number(windowMs) > 0 ? Number(windowMs) : REPEAT_WINDOW_MS;
+    const out = {};
+    for (const [name, value] of Object.entries(record && typeof record === 'object' ? record : {})) {
+      const at = Number(value);
+      if (Number.isFinite(at) && at > 0 && end - at >= 0 && end - at < span) out[name] = at;
+    }
+    out[key] = end;
+    return out;
   }
 
   function parseMessages(text) {
@@ -178,12 +361,15 @@
       breakEvery: trimNumber(value.breakEvery, 0, 100, DEFAULTS.breakEvery),
       breakFor: trimNumber(value.breakFor, 0, 3600, DEFAULTS.breakFor),
       startDelay: trimNumber(value.startDelay, 0, 3600, DEFAULTS.startDelay),
+      // Wall clock start (HH:MM, local). Empty means start now.
+      startAt: normalizeStartAt(value.startAt),
       // A run stops after this many failed sends, so a dead token or a missing
       // permission cannot burn the whole queue. 1..10, default 3.
       failLimit: trimNumber(value.failLimit, LIMITS.failLimitMin, LIMITS.failLimitMax, DEFAULTS.failLimit),
       // 0 is off. Any other value pauses the run after that many sends so a
       // long queue can be checked before it keeps going.
       autoPauseEvery: trimNumber(value.autoPauseEvery, 0, LIMITS.autoPauseMax, DEFAULTS.autoPauseEvery),
+      skipRepeats: value.skipRepeats !== false,
       dryRun: value.dryRun !== false,
       holdHidden: value.holdHidden !== false,
       sound: value.sound === true,
@@ -834,6 +1020,17 @@
 
   return {
     LIMITS,
+    REPEAT_WINDOW_MS,
+    normalizeStartAt,
+    nextStartMs,
+    formatCountdown,
+    removeMessage,
+    messageBlocks,
+    parseQueueFile,
+    formatQueueFile,
+    repeatKey,
+    isRecentRepeat,
+    rememberRepeat,
     MODES,
     LOG_FILTERS,
     logBucket,

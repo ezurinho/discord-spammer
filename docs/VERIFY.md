@@ -242,3 +242,23 @@ Run the queue twice, then reload the page. The **Recent runs** card lists both
 runs, newest first, each as `sent · failed · dry run or live · time`. **Clear**
 empties the list and hides the card. Open the browser storage: `ds.history.v1`
 holds no token.
+
+## 19. Queue row remove, queue files, scheduled start and skip repeats (1.8.0)
+
+1. Put three lines in MESSAGES. Press the `×` on line 2.
+
+Pass: MESSAGES has two lines, the board, next up and budget update, the notice says `Line 2 removed.`, and focus sits on the next `×`. Press Enter on a `×`: the row goes. A fenced block between two lines stays one row when its neighbour is removed.
+
+2. Press `export queue`, then `import queue` on a `.csv` with a header row, a quoted comma, doubled quotes and a line break inside a cell.
+
+Pass: the download is `discord-spammer-queue.txt`; the CSV becomes one row per record and the two-line cell is a fenced row. Import a `.txt` with BOM and CRLF: the rows match. Import a `.json`: the notice says `Queue import failed: Use a .txt or .csv queue file.` and the queue stays as it was.
+
+3. In TIMING set `start at` to one minute ahead and press Start with dry run on.
+
+Pass: state reads `SCHEDULED`, NEXT IN and the status line count down, Stop reads `Cancel start`, Start and Pause are disabled, and nothing is sent. At the target time the run starts and finishes dry. A time already passed shows `23h 59m` and schedules for tomorrow. `Cancel start` ends it as `STOPPED` with `Start cancelled.` in the log.
+
+4. Turn dry run off on a test channel and queue `alpha` twice. Press Start.
+
+Pass: one POST leaves the browser, the first row reads `sent`, the second `skipped repeat`, the log says `skipped repeat`, and the receipt says 1 sent. Turn `skip repeats for 60 s` off and start again: both POSTs go out. A dry run of two equal lines paints both `dry`, never `skipped repeat`.
+
+`tools/round65-check.js` covers all four paths in headless Chromium with a fake page clock; no real request leaves the machine.

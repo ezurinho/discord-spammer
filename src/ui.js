@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.7.0';
+  const VERSION = '1.8.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -16,6 +16,7 @@ const DS_UI = (function () {
   const STORE_HISTORY = 'ds.history.v1';
   const STORE_MOUNT = 'ds.mount.v1';
   const STORE_LOG_FILTER = 'ds.logFilter.v1';
+  const STORE_REPEATS = 'ds.repeats.v1';
   const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
   const LATEST_TTL = 6 * 60 * 60 * 1000;
 
@@ -62,6 +63,8 @@ const DS_UI = (function () {
   let starting = false;
   let parseCache = { text: null, board: null, messages: [] };
   let queueCache = { key: '', count: 0 };
+  let repeatLog = {};
+  let scheduledAt = 0;
 
   // The hue rides a registered property so the browser can ease it between
   // keyframes. Registration is per document; @property inside the shadow style
@@ -80,6 +83,12 @@ const DS_UI = (function () {
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  // The schedule and its countdown read one clock. A test can replace
+  // window.__dsNow to move time without waiting for a real minute.
+  function nowMs() {
+    return typeof window.__dsNow === 'function' ? Number(window.__dsNow()) : Date.now();
+  }
+
   // The run clock lives in a worker. A hidden tab slows document timers, but a
   // worker keeps its own interval and posts a tick. If the worker cannot start,
   // a one second fetch keeps the page alive and the same tick runs.
@@ -91,7 +100,7 @@ const DS_UI = (function () {
 
   function onClock() {
     if (window.__dsClock) window.__dsClock.ticks += 1;
-    const now = Date.now();
+    const now = nowMs();
     for (const entry of Array.from(clockWaiters)) {
       if (state === 'paused') {
         entry.end += 250;
@@ -825,9 +834,13 @@ const DS_UI = (function () {
     paintLog();
   }
 
-  function setLineState(text, value) {
-    if (value) lineStates.set(text, value);
-    else lineStates.delete(text);
+  // One state per queue slot, so two equal lines can show different badges
+  // (the first sent, the second skipped repeat). The key falls back to the
+  // text for callers that do not pass a slot.
+  function setLineState(text, value, slot) {
+    const key = Number.isFinite(slot) ? slot : text;
+    if (value) lineStates.set(key, value);
+    else lineStates.delete(key);
     paintBoard();
   }
 
@@ -912,6 +925,7 @@ const DS_UI = (function () {
       breakEvery: field('breakEvery').value,
       breakFor: field('breakFor').value,
       startDelay: field('startDelay').value,
+      startAt: field('startAt').value,
       failLimit: field('failLimit').value,
       autoPauseEvery: field('autoPauseEvery').value,
     };
@@ -924,6 +938,7 @@ const DS_UI = (function () {
       paceMode: config.paceMode,
       typing: field('typing').checked,
       dryRun: field('dryRun').checked,
+      skipRepeats: field('skipRepeats').checked,
       holdHidden: false,
       sound: field('sound').checked,
     });
@@ -962,6 +977,15 @@ const DS_UI = (function () {
   function paintBoard() {
     if (!refs.queueBoard) return;
     const board = parsed().board;
+    field('messages').setAttribute('aria-invalid', String(Boolean(board.error)));
+    // Rebuilding the rows on every paint replaces a remove button between
+    // mousedown and mouseup (the textarea blur commits the form first), and
+    // the browser then never fires the click. Paint only when the board or a
+    // row state really changed.
+    const stateKey = board.label + '\u0000' + board.warnings + '\u0000' + board.error + '\u0000'
+      + board.items.map((item) => item.text + '\u0001' + (lineStates.get(item.index - 1) || '')).join('\u0002');
+    if (refs.queueBoard.dataset.boardKey === stateKey) return;
+    refs.queueBoard.dataset.boardKey = stateKey;
     refs.queueMeta.textContent = board.label + (board.warnings ? ' · ' + board.warnings + ' long' : '');
     refs.queueBoard.textContent = '';
     for (const item of board.items) {
@@ -978,14 +1002,21 @@ const DS_UI = (function () {
       const lens = document.createElement('span');
       lens.className = 'queue-len';
       lens.textContent = String(item.length);
-      const stateText = lineStates.get(item.text);
+      const stateText = lineStates.get(item.index - 1);
       const badge = document.createElement('span');
       badge.className = 'queue-state';
       if (stateText) {
         li.dataset.lineState = stateText;
         badge.textContent = stateText;
       }
-      li.append(num, text, badge, lens);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'queue-del';
+      del.dataset.remove = String(item.index - 1);
+      del.textContent = '×';
+      del.title = 'Remove line ' + item.index;
+      del.setAttribute('aria-label', 'Remove line ' + item.index);
+      li.append(num, text, badge, lens, del);
       refs.queueBoard.appendChild(li);
     }
     const repeats = C.duplicateLines(board.items.map((item) => item.text));
@@ -994,7 +1025,6 @@ const DS_UI = (function () {
     refs.queueEmpty.hidden = board.items.length > 0;
     refs.queueError.hidden = !board.error;
     refs.queueError.textContent = board.error;
-    field('messages').setAttribute('aria-invalid', String(Boolean(board.error)));
   }
 
   function paintReadiness() {
@@ -1028,18 +1058,21 @@ const DS_UI = (function () {
   function paintButtons() {
     const running = state === 'running' || state === 'waiting';
     const paused = state === 'paused';
-    const stopped = state === 'idle' || state === 'done' || state === 'error';
-    refs.start.disabled = running || paused;
-    refs.pause.disabled = !running && !paused;
-    refs.stop.disabled = !running && !paused;
-    if (refs.randomPresets) refs.randomPresets.disabled = running || paused;
+    const scheduled = state === 'scheduled';
+    const stopped = state === 'idle' || state === 'done' || state === 'error' || state === 'stopped';
+    refs.start.disabled = running || paused || scheduled;
+    refs.pause.disabled = scheduled || (!running && !paused);
+    refs.stop.disabled = !running && !paused && !scheduled;
+    if (refs.randomPresets) refs.randomPresets.disabled = running || paused || scheduled;
     refs.pause.textContent = paused ? 'Resume' : 'Pause';
+    refs.stop.textContent = scheduled ? 'Cancel start' : 'Stop';
     refs.start.textContent = stopped && sent ? 'Again' : 'Start';
   }
 
   const LABELS = {
     idle: 'STANDBY',
     waiting: 'STARTING',
+    scheduled: 'SCHEDULED',
     running: 'RUNNING',
     paused: 'PAUSED',
     done: 'DONE',
@@ -1049,7 +1082,7 @@ const DS_UI = (function () {
 
   function paint() {
     shell.dataset.minimized = String(config.minimized);
-    refs.dot.className = 'dot' + (state === 'running' || state === 'waiting' ? ' running' : state === 'paused' ? ' paused' : state === 'done' ? ' done' : state === 'error' ? ' error' : '');
+    refs.dot.className = 'dot' + (state === 'running' || state === 'waiting' || state === 'scheduled' ? ' running' : state === 'paused' ? ' paused' : state === 'done' ? ' done' : state === 'error' ? ' error' : '');
     refs.state.textContent = LABELS[state] || state.toUpperCase();
     refs.dry.textContent = config.dryRun ? 'DRY RUN' : 'LIVE';
     refs.dry.className = 'tag' + (config.dryRun ? '' : ' live');
@@ -1109,6 +1142,7 @@ const DS_UI = (function () {
     if (state === 'done') return 'run complete';
     if (state === 'stopped') return 'stopped';
     if (state === 'paused') return 'paused';
+    if (state === 'scheduled' && scheduledAt) return 'starts in ' + C.formatCountdown(scheduledAt - nowMs());
     if (config.repeat === 0 && (state === 'running' || state === 'waiting')) return 'until Stop';
     if (state === 'running' || state === 'waiting') {
       const left = Math.max(0, queue.length - sent);
@@ -1119,8 +1153,9 @@ const DS_UI = (function () {
 
   function nextText() {
     if (state === 'paused') return 'paused';
-    if (state === 'waiting' && nextAt) return Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)) + 's';
-    if (state === 'running' && nextAt) return Math.max(0, Math.ceil((nextAt - Date.now()) / 1000)) + 's';
+    if (state === 'scheduled' && scheduledAt) return C.formatCountdown(scheduledAt - nowMs());
+    if (state === 'waiting' && nextAt) return Math.max(0, Math.ceil((nextAt - nowMs()) / 1000)) + 's';
+    if (state === 'running' && nextAt) return Math.max(0, Math.ceil((nextAt - nowMs()) / 1000)) + 's';
     return '—';
   }
 
@@ -1133,7 +1168,7 @@ const DS_UI = (function () {
     if (config && config.minimized && state === 'idle') return;
     const next = nextText();
     if (refs.next.textContent !== next) refs.next.textContent = next;
-    if (state === 'running') refs.eta.textContent = etaText();
+    if (state === 'running' || state === 'scheduled') refs.eta.textContent = etaText();
     if (state === 'running' || state === 'waiting') {
       paintRate();
       paintPace();
@@ -1201,10 +1236,12 @@ const DS_UI = (function () {
     field('breakEvery').value = String(config.breakEvery);
     field('breakFor').value = String(config.breakFor);
     field('startDelay').value = String(config.startDelay);
+    field('startAt').value = config.startAt || '';
     field('failLimit').value = String(config.failLimit);
     field('autoPauseEvery').value = String(config.autoPauseEvery);
     field('typing').checked = config.typing;
     field('dryRun').checked = config.dryRun;
+    field('skipRepeats').checked = config.skipRepeats !== false;
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -1355,6 +1392,7 @@ const DS_UI = (function () {
     if (state === 'idle' || state === 'done' || state === 'stopped') return;
     token += 1;
     nextAt = 0;
+    scheduledAt = 0;
     clearLineState('sending');
     paintBoard();
     stopClock();
@@ -1459,7 +1497,18 @@ const DS_UI = (function () {
     paintBoard();
     token += 1;
     nextAt = 0;
+    scheduledAt = 0;
     runStartedAt = Date.now();
+    const target = config.startAt ? C.nextStartMs(nowMs(), config.startAt) : 0;
+    if (target && target > nowMs()) {
+      scheduledAt = target;
+      setState('scheduled');
+      logEntry('info', 'Start scheduled for ' + config.startAt + ' · in ' + C.formatCountdown(target - nowMs()) + '. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
+      startClock();
+      keepAwake();
+      run(token, C.snapshotConfig(config), target);
+      return;
+    }
     setState('waiting');
     logEntry('info', 'Run started. ' + apiTarget() + ' · ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
     startClock();
@@ -1468,7 +1517,7 @@ const DS_UI = (function () {
   }
 
   function wait(ms, id) {
-    const end = Date.now() + ms;
+    const end = nowMs() + ms;
     nextAt = end;
     return new Promise((resolve) => {
       if (!clock && !clockFallback) startClock();
@@ -1496,12 +1545,25 @@ const DS_UI = (function () {
     return batch.length > 0;
   }
 
-  async function run(id, frozen) {
+  async function run(id, frozen, scheduledTarget) {
     // The form stays editable during a run. Every send reads this frozen copy,
     // so a mid-run edit cannot turn a dry run into a live one.
     const cfg = frozen || C.snapshotConfig(config);
     try {
       const endless = cfg.repeat === 0;
+      let skippedRun = 0;
+      if (scheduledTarget) {
+        const waitMs = Math.max(0, scheduledTarget - nowMs());
+        if (waitMs > 0) {
+          const ok = await wait(waitMs, id);
+          if (!ok) return;
+        }
+        if (id !== token) return;
+        scheduledAt = 0;
+        if (state !== 'scheduled') return;
+        runStartedAt = Date.now();
+        setState('running');
+      }
       if (cfg.startDelay) {
         const ok = await wait(cfg.startDelay * 1000, id);
         if (!ok) return;
@@ -1524,6 +1586,7 @@ const DS_UI = (function () {
         }
         if (!(await holdUntilRunning(id))) return;
         const item = queue[index];
+        const slot = index;
         const text = C.renderMessage(item.text, {
           index,
           total: queue.length,
@@ -1531,13 +1594,30 @@ const DS_UI = (function () {
         });
         if (!C.normalizeText(text)) {
           failed += 1;
-          setLineState(item.text, 'failed');
+          setLineState(item.text, 'failed', slot);
           logEntry('err', 'Empty message skipped.');
           index += 1;
           paint();
           continue;
         }
-        setLineState(item.text, 'sending');
+        const guardKey = C.repeatKey(API.channelId(apiState.channelId), C.normalizeText(text));
+        // The repeat guard is a live-run rule: a dry run neither reads nor
+        // writes the recent send map, and turning the switch off restores
+        // the old behaviour where repeated lines go out again.
+        if (!cfg.dryRun && cfg.skipRepeats && C.isRecentRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS)) {
+          skippedRun += 1;
+          setLineState(item.text, 'skipped repeat', slot);
+          logEntry('info', apiTarget() + ' · skipped repeat · ' + text);
+          index += 1;
+          paint();
+          if (endless && skippedRun >= cfg.messages.length) {
+            stop('Skipped repeats inside ' + Math.round(C.REPEAT_WINDOW_MS / 1000) + ' s.');
+            return;
+          }
+          continue;
+        }
+        skippedRun = 0;
+        setLineState(item.text, 'sending', slot);
         let result;
         let attempt = 0;
         while (true) {
@@ -1564,9 +1644,13 @@ const DS_UI = (function () {
         if (result && result.ok) {
           index += 1;
           sent += 1;
+          if (!result.dry) {
+            repeatLog = C.rememberRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS);
+            saveJson(STORE_REPEATS, repeatLog);
+          }
           recordSend();
           setNotice('');
-          setLineState(item.text, result.dry ? 'dry' : 'sent');
+          setLineState(item.text, result.dry ? 'dry' : 'sent', slot);
           logEntry('ok', apiTarget() + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
           // Auto pause: stop at a round number of sends while more work is
           // left, then hold here until Resume (or Stop, which bumps token).
@@ -1591,7 +1675,7 @@ const DS_UI = (function () {
         } else {
           failed += 1;
           failedLines.push(item.text);
-          setLineState(item.text, 'failed');
+          setLineState(item.text, 'failed', slot);
           const kind = (result && result.kind) || 'other';
           const label = kind === '401'
             ? '401 token expired'
@@ -1623,6 +1707,7 @@ const DS_UI = (function () {
       logEntry('err', error.message || 'Run stopped.');
       token += 1;
       nextAt = 0;
+      scheduledAt = 0;
       clearLineState('sending');
       paintBoard();
       stopClock();
@@ -1684,6 +1769,59 @@ const DS_UI = (function () {
       }
     } catch (_) {
       /* Sound is optional. */
+    }
+  }
+
+  // Queue row remove: delete one parsed row from the composer and repaint the
+  // board, next-up, repeats and budget. Focus lands on the next remove button
+  // (or the textarea when the queue is empty) so the keyboard stays in place.
+  function removeQueueRow(at) {
+    const area = field('messages');
+    const before = area.value;
+    const next = C.removeMessage(before, at);
+    if (next === before) return;
+    area.value = next;
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    const count = parsed().board.items.length;
+    setNotice('Line ' + (at + 1) + ' removed.');
+    const buttons = refs.queueBoard.querySelectorAll('[data-remove]');
+    if (count && buttons.length) buttons[Math.min(at, buttons.length - 1)].focus();
+    else area.focus();
+  }
+
+  function exportQueue() {
+    const board = parsed().board;
+    if (board.error || !board.items.length) {
+      setNotice(board.error || 'Add one message before exporting the queue.', 'bad');
+      return;
+    }
+    const text = C.formatQueueFile(board.items.map((item) => item.text), 'txt');
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'discord-spammer-queue.txt';
+    link.style.display = 'none';
+    shell.appendChild(link);
+    link.click();
+    setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 1000);
+    logEntry('info', 'Queue exported as ' + link.download + ' · ' + board.items.length + ' line' + (board.items.length === 1 ? '' : 's') + '.');
+  }
+
+  async function importQueueFile(file) {
+    if (!file) return;
+    try {
+      const messages = C.parseQueueFile(file.name, await file.text());
+      const area = field('messages');
+      // Rebuild through the txt writer so a quoted CSV cell with a line break
+      // goes back as one fenced message instead of splitting into two rows.
+      area.value = C.formatQueueFile(messages, 'txt').replace(/\n$/, '');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      hideReceipt();
+      setNotice('Imported ' + messages.length + ' line' + (messages.length === 1 ? '' : 's') + ' from ' + file.name + '.');
+      logEntry('info', 'Queue imported from ' + file.name + ' · ' + messages.length + ' line' + (messages.length === 1 ? '' : 's') + '.');
+    } catch (error) {
+      setNotice('Queue import failed: ' + error.message, 'bad');
     }
   }
 
@@ -2031,7 +2169,23 @@ const DS_UI = (function () {
   function bind() {
     refs.start.addEventListener('click', start);
     refs.pause.addEventListener('click', pause);
-    refs.stop.addEventListener('click', () => stop('Stopped by you.'));
+    refs.stop.addEventListener('click', () => stop(state === 'scheduled' ? 'Start cancelled.' : 'Stopped by you.'));
+    refs.queueBoard.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-remove]');
+      if (button) removeQueueRow(Number(button.dataset.remove));
+    });
+    const importQueueButton = shell.querySelector('[data-act="importQueue"]');
+    if (importQueueButton) importQueueButton.addEventListener('click', () => field('queueFile').click());
+    const exportQueueButton = shell.querySelector('[data-act="exportQueue"]');
+    if (exportQueueButton) exportQueueButton.addEventListener('click', exportQueue);
+    const queueFileInput = field('queueFile');
+    if (queueFileInput) {
+      queueFileInput.addEventListener('change', (event) => {
+        const file = event.target.files[0];
+        event.target.value = '';
+        importQueueFile(file);
+      });
+    }
     const copyReceiptButton = shell.querySelector('[data-act="copyReceipt"]');
     if (copyReceiptButton) copyReceiptButton.addEventListener('click', copyReceipt);
     const dismissButton = shell.querySelector('[data-act="dismissReceipt"]');
@@ -2338,6 +2492,8 @@ const DS_UI = (function () {
       logFilter = 'all';
     }
     sendTimes = C.trimSendTimes(loadJson(STORE_CADENCE, []), Date.now(), 120000);
+    repeatLog = loadJson(STORE_REPEATS, {});
+    if (!repeatLog || typeof repeatLog !== 'object' || Array.isArray(repeatLog)) repeatLog = {};
     latest = loadJson(STORE_LATEST, null);
     lastError = loadJson(STORE_ERROR, null);
     document.body.appendChild(host);

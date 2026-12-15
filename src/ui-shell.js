@@ -420,7 +420,7 @@ const DS_UI_SHELL = (function () {
         .queue-head span { color: var(--muted); font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
         .queue-head b { margin-left: auto; color: var(--muted); font: 600 9px ui-monospace, monospace; }
         .queue-list { list-style: none; margin: 0; padding: 0; max-height: 96px; overflow: auto; }
-        .queue-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 38px; gap: 6px; align-items: baseline; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+        .queue-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 38px 18px; gap: 6px; align-items: baseline; padding: 4px 8px; border-bottom: 1px solid var(--line); }
         .queue-row:last-child { border-bottom: 0; }
         .queue-state { font: 700 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .04em; color: var(--muted); text-transform: lowercase; opacity: 0; transform: translateY(2px); transition: opacity .14s ease, transform .14s ease; }
         .queue-row[data-line-state] .queue-state { opacity: 1; transform: none; }
@@ -428,6 +428,16 @@ const DS_UI_SHELL = (function () {
         .queue-row[data-line-state="dry"] .queue-state { color: var(--muted); }
         .queue-row[data-line-state="failed"] .queue-state { color: var(--bad); }
         .queue-row[data-line-state="sending"] .queue-state { color: var(--warn); }
+        .queue-row[data-line-state="skipped repeat"] .queue-state { color: var(--warn); }
+        .queue-del { border: 0; background: none; color: var(--muted); cursor: pointer; font: 600 12px/1 ui-monospace, monospace; padding: 2px 3px; border-radius: 4px; min-height: 20px; transition: color .14s ease, background .14s ease, transform .14s ease; }
+        .queue-del:hover { color: var(--bad); background: var(--soft); }
+        .queue-del:active { transform: scale(.92); }
+        .queue-del:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+        .queue-tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 8px; border-top: 1px solid var(--line); }
+        .queue-tools button { border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 5px; padding: 4px 8px; min-height: 24px; font: 600 9px "Segoe UI", system-ui, sans-serif; text-transform: lowercase; cursor: pointer; transition: color .14s ease, background .14s ease, transform .14s ease; }
+        .queue-tools button:hover { color: var(--ink); background: var(--soft); }
+        .queue-tools button:active { transform: translateY(1px); }
+        @media (prefers-reduced-motion: reduce) { .queue-del, .queue-tools button { transition: none; } }
         .queue-num { color: var(--muted); font: 600 8px ui-monospace, monospace; }
         .queue-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 10px/1.4 ui-monospace, monospace; }
         .queue-len { color: var(--muted); font: 600 9px ui-monospace, monospace; text-align: right; }
@@ -806,6 +816,11 @@ const DS_UI_SHELL = (function () {
                 <p class="queue-empty" id="queueEmpty">Add one message per line. The board shows each line and its length.</p>
                 <p class="queue-repeats" id="queueRepeats" role="status" hidden></p>
                 <p class="queue-error" id="queueError" hidden></p>
+                <div class="queue-tools">
+                  <button data-act="importQueue" type="button">import queue</button>
+                  <button data-act="exportQueue" type="button">export queue</button>
+                  <input id="queueFile" type="file" accept=".txt,.csv,text/plain,text/csv" hidden>
+                </div>
               </div>
               <div class="two">
                 <div class="field">ORDER
@@ -842,6 +857,8 @@ const DS_UI_SHELL = (function () {
               </div>
               <label class="field" for="failLimit">STOP AFTER <span>failed sends · 1–10</span><input id="failLimit" type="number" min="1" max="10" step="1"></label>
               <label class="field" for="autoPauseEvery">PAUSE AFTER <span>sends · 0 = off</span><input id="autoPauseEvery" type="number" min="0" max="500" step="1"></label>
+              <label class="field" for="startAt">start at <span>HH:MM · empty = now</span><input id="startAt" type="time" step="60"></label>
+              <label class="switch"><input id="skipRepeats" type="checkbox"><i></i><span><b>skip repeats for 60 s</b><small>Do not send the same line to the same channel twice inside a minute. Live runs only.</small></span></label>
               <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
               <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
               <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>

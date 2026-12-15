@@ -49,16 +49,16 @@ test('the Log tab has the filter chips and a live shown count', () => {
 });
 
 test('queue rows carry a line state badge with motion and reduce-motion off', () => {
-  assert.ok(shell.includes('.queue-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 38px;'));
+  assert.ok(shell.includes('.queue-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 38px 18px;'));
   assert.ok(shell.includes('.queue-state { font: 700 8px'));
   assert.ok(shell.includes('transition: opacity .14s ease, transform .14s ease;'));
   assert.ok(shell.includes('.queue-row[data-line-state="failed"] .queue-state { color: var(--bad); }'));
   assert.ok(shell.includes('.track i, .switch i, .switch i::after, .queue-state { transition: none; }'));
   assert.ok(ui.includes('let lineStates = new Map();'));
   assert.ok(ui.includes("li.dataset.lineState = stateText;"));
-  assert.ok(ui.includes("setLineState(item.text, 'sending');"));
-  assert.ok(ui.includes("setLineState(item.text, result.dry ? 'dry' : 'sent');"));
-  assert.ok(ui.includes("setLineState(item.text, 'failed');"));
+  assert.ok(ui.includes("setLineState(item.text, 'sending', slot);"));
+  assert.ok(ui.includes("setLineState(item.text, result.dry ? 'dry' : 'sent', slot);"));
+  assert.ok(ui.includes("setLineState(item.text, 'failed', slot);"));
   assert.ok(ui.includes("clearLineState('sending');"));
   assert.ok(ui.includes('lineStates = new Map();'));
 });

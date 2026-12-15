@@ -2,14 +2,19 @@
 
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 
-Release 1.7.0 adds a **Log filter** (`all`, `sent`, `failed`, `info` with a saved choice and a shown-of-total count) and **Queue line status** (each queue row shows `sending`, `sent`, `dry` or `failed` during the run). Release 1.6.0 adds **Pause after N sends** in TIMING (0 off, 1 to 500: PAUSED at every Nth send, Resume continues, Stop ends) and fixes the stale DONE state during the channel check and Stop during STARTING. Release 1.5.9 adds **Stop after failed sends** (1–10, default 3, in TIMING) and **Next up fills the template** (`{n}`, `{total}`, `{date}`, `{pick:...}` filled as the next send will go out). Release 1.5.8 adds the **RGB skin** (theme button cycles dark, rgb, light; the hue animates the accent, frame and title) and **Export log** in the Log tab. [Release 1.5.7](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.7) adds **Retry failed** and fixes a failed line that blocked the rest of the queue. [Release 1.5.6](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.6) opens dark on every machine, adds **Run again** to the run receipt, fixes a run that stuck on pause during a retry, and gives the panel 10 px lowercase labels, 14 px body and 38 px controls. Full-page renders at 1920 and 1366 are in docs/renders. [Release 1.5.5](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.5) adds **Recent runs**: the last five runs stay in the browser with sent, failed, mode and finish time, and a **Clear** button. It never stores the token. Release [1.5.4](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.4) adds a **Next up** preview under the queue budget. It shows the next line, its length, the line number and the repeat pass, so you can check the paste before Start. It keeps the **queue budget** band. A new **Queue repeats** line names the first repeated pair, because a repeated line sends the same message twice. The header shows the shipped version, and a test ties it to `package.json`. It shows the queue size, the run limit and the busiest planned minute, and names the state `no queue`, `fits`, `hot pace` or `over limit`. The 1.5.0 **run receipt** stays: sent, failed, average rate, elapsed time, channel, mode and reason, with **Copy receipt** and no token. The panel is 404 px on a desktop and fits 360 px with no sideways scroll or overlap. **Check my setup** has a **Queue budget** row and a **Last run** row. The 1.4.1 light-DOM mount, boot guard, retry and background worker stay.
+Release 1.8.0 adds **Queue row remove** (a × on each row deletes that line), **Import/export queue** (`.txt` one line per message and `.csv` first column with RFC-4180 quoting), **Scheduled start** (`start at` HH:MM in TIMING: state SCHEDULED with a live countdown and Cancel start, and a passed time rolls to tomorrow), and **Skip repeats for 60 s** (live runs skip the same line to the same channel inside a minute; dry run never records). Release 1.7.0 adds a **Log filter** (`all`, `sent`, `failed`, `info` with a saved choice and a shown-of-total count) and **Queue line status** (each queue row shows `sending`, `sent`, `dry` or `failed` during the run). Release 1.6.0 adds **Pause after N sends** in TIMING (0 off, 1 to 500: PAUSED at every Nth send, Resume continues, Stop ends) and fixes the stale DONE state during the channel check and Stop during STARTING. Release 1.5.9 adds **Stop after failed sends** (1–10, default 3, in TIMING) and **Next up fills the template** (`{n}`, `{total}`, `{date}`, `{pick:...}` filled as the next send will go out). Release 1.5.8 adds the **RGB skin** (theme button cycles dark, rgb, light; the hue animates the accent, frame and title) and **Export log** in the Log tab. [Release 1.5.7](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.7) adds **Retry failed** and fixes a failed line that blocked the rest of the queue. [Release 1.5.6](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.6) opens dark on every machine, adds **Run again** to the run receipt, fixes a run that stuck on pause during a retry, and gives the panel 10 px lowercase labels, 14 px body and 38 px controls. Full-page renders at 1920 and 1366 are in docs/renders. [Release 1.5.5](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.5) adds **Recent runs**: the last five runs stay in the browser with sent, failed, mode and finish time, and a **Clear** button. It never stores the token. Release [1.5.4](https://github.com/ezurinho/discord-spammer/releases/tag/v1.5.4) adds a **Next up** preview under the queue budget. It shows the next line, its length, the line number and the repeat pass, so you can check the paste before Start. It keeps the **queue budget** band. A new **Queue repeats** line names the first repeated pair, because a repeated line sends the same message twice. The header shows the shipped version, and a test ties it to `package.json`. It shows the queue size, the run limit and the busiest planned minute, and names the state `no queue`, `fits`, `hot pace` or `over limit`. The 1.5.0 **run receipt** stays: sent, failed, average rate, elapsed time, channel, mode and reason, with **Copy receipt** and no token. The panel is 404 px on a desktop and fits 360 px with no sideways scroll or overlap. **Check my setup** has a **Queue budget** row and a **Last run** row. The 1.4.1 light-DOM mount, boot guard, retry and background worker stay.
 
 Dry run is on by default and returns on every page load. Dry run makes no API call. It only writes the planned message to the log.
 
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
-- **Retry failed**: a send that fails keeps its source line. The receipt shows ; one click puts only those lines back in the composer and opens COMPOSE. A failed line is spent, so the run moves on to the next message.
+- **Retry failed**: a send that fails keeps its source line. The receipt shows a `retry failed · N` button; one click puts only those lines back in the composer and opens COMPOSE. A failed line is spent, so the run moves on to the next message.
+
+- **Queue row remove**: each row of the queue board has a small `×` button. It deletes that line from MESSAGES and repaints the board, next up, repeats and budget. A multi-line fenced block stays one row. The button is keyboard reachable and focus moves to the next remove button, or to the textarea when the queue is empty.
+- **Import/export queue**: `import queue` reads a `.txt` (one message per line, fenced blocks stay whole) or a `.csv` (first column, RFC-4180 quoting, optional `message` header, BOM and CRLF ok). `export queue` downloads `discord-spammer-queue.txt`.
+- **Scheduled start**: TIMING has `start at` (HH:MM, local, empty = now). Start enters `SCHEDULED`, shows a live countdown in the run monitor and turns Stop into **Cancel start**. A time already passed today waits for tomorrow. The worker clock starts the run at the target time, and dry run stays dry.
+- **Skip repeats for 60 s**: on by default for live runs. A line already sent to the same channel inside the last 60 seconds is skipped, the row reads `skipped repeat` and the log says `skipped repeat`. Dry run never reads or writes the record, and turning the switch off restores the old behaviour. The record lives in `localStorage` under `ds.repeats.v1` and never holds the token.
 
 - **Recent runs**: the last five runs stay in this browser, newest first, as `sent · failed · dry run or live · time`. **Clear** empties the list. It never stores the token.
 
@@ -52,7 +57,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 - The queue keeps running when the tab is hidden. A Web Worker clock posts the tick; a silent AudioContext with gain 0 keeps the page active. The scheduler stores `nextAt` and catches up without a burst above the rate cap. No `requestAnimationFrame` is used. If the worker fails, a periodic same-origin fetch runs the fallback tick.
 - **CHECK** tab: installed version, newer release, browser, browser storage, preset data, update source, API access, send channel, queue data, last run, safety mode, pace and the last error.
 - Keyboard tabs: Left/Right Arrow, Home and End move between Compose, Timing, Presets, Log and Check.
-- Draggable panel, compact mode, and three themes: paper, night, mint.
+- Draggable panel, compact mode, and three themes: night, rgb, light.
 - Config export and import as JSON. The export does not include the token.
 - Shortcut `Alt+Shift+S` to show or hide the panel. `Alt+Shift+X` stops a run.
 
@@ -141,7 +146,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 79 tests, no dependencies
+npm test        # 133 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -165,10 +170,12 @@ Files:
 - `tests/doctor.test.js`: saved-data doctor, release comparison, update header, error cause and cadence.
 - `tests/token.test.js`: fetch hook, XHR hook, quoted iframe token, JSON map, invalid token and redaction.
 - `tests/presets.test.js`: count, width, code blocks and the EZUR block.
+- `tests/round65.test.js`: row remove, queue files, start at, repeat guard and the panel contract.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
 - `docs/ROUND55.md`: the sources and three ideas for the run receipt and the run monitor.
+- `docs/ROUND65.md`: sources and decisions for row remove, queue files, scheduled start and skip repeats.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

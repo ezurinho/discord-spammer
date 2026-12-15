@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0 - 2026-12-15
+
+- **Queue row remove**: each row of the queue board has a `×` button. It removes that line from MESSAGES and repaints the board, next up, repeats and budget. Multi-line fenced blocks stay whole; focus moves to the next remove button or the textarea. The button has a 140 ms hover/press with reduce-motion off.
+- **Import/export queue**: `import queue` reads `.txt` (one message per line, fences whole) and `.csv` (first column, RFC-4180 quoting, optional header, BOM/CRLF). `export queue` downloads `discord-spammer-queue.txt`. Bad files show a clear error and leave the composer untouched.
+- **Scheduled start**: `start at` (HH:MM local, empty = now) in TIMING. A valid time enters `SCHEDULED` with a live countdown in the run monitor and `Cancel start`; a passed time rolls to tomorrow. The worker clock starts the run at the target time, and dry run stays dry.
+- **Skip repeats for 60 s**: on by default for live sends. The same line to the same channel inside 60 seconds is skipped with a `skipped repeat` row state and log line. Dry run never records or skips; turning the switch off restores the old behaviour. The record lives in `ds.repeats.v1` and never holds the token.
+- Docs: README fixes the theme list (`night, rgb, light`) and the retry failed bullet; `docs/ROUND65.md` and `docs/VERIFY.md` section 19 added; renders refreshed.
+- Tests: `tests/round65.test.js` covers the helpers and panel contract; `tools/round65-check.js` proves all four features in headless Chromium with a fake page clock.
 ## 1.7.0 - 2026-12-15
 
 - **Log filter**: the Log tab has `show` chips (`all`, `sent`, `failed`, `info`) with a live `shown of total` count; the choice is saved across reloads and a filter with no rows says so. `failed` groups real errors and retry warnings.
