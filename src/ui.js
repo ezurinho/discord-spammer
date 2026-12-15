@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.5.9';
+  const VERSION = '1.6.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -875,6 +875,7 @@ const DS_UI = (function () {
       breakFor: field('breakFor').value,
       startDelay: field('startDelay').value,
       failLimit: field('failLimit').value,
+      autoPauseEvery: field('autoPauseEvery').value,
     };
     const messages = parsed().messages;
     const next = C.normalizeConfig({
@@ -1156,6 +1157,7 @@ const DS_UI = (function () {
     field('breakFor').value = String(config.breakFor);
     field('startDelay').value = String(config.startDelay);
     field('failLimit').value = String(config.failLimit);
+    field('autoPauseEvery').value = String(config.autoPauseEvery);
     field('typing').checked = config.typing;
     field('dryRun').checked = config.dryRun;
     field('sound').checked = config.sound;
@@ -1359,13 +1361,21 @@ const DS_UI = (function () {
       return;
     }
     saveApi();
+    // The live channel check is a network round trip. Show STARTING at once so
+    // the old DONE from the last run is gone, and so a click on Stop during the
+    // check wins: stop() bumps the token, and the check result is dropped.
+    const checkState = state;
+    const checkToken = token;
     if (!config.dryRun) {
+      setState('waiting');
       const info = await API.verifyChannel({
         channelId: apiState.channelId,
         token: apiState.token,
         channel: apiChannel,
       });
+      if (token !== checkToken) return;
       if (!info.ok) {
+        setState(checkState);
         setNotice(info.error, 'bad');
         refs.apiName.textContent = info.error;
         refs.apiName.className = 'api-name bad';
@@ -1374,6 +1384,7 @@ const DS_UI = (function () {
       apiChannel = info;
       paintApi();
       if (info.direct) {
+        setState(checkState);
         setNotice('Direct messages are blocked.', 'bad');
         refs.apiName.textContent = 'Direct messages are blocked.';
         refs.apiName.className = 'api-name bad';
@@ -1506,6 +1517,18 @@ const DS_UI = (function () {
           recordSend();
           setNotice('');
           logEntry('ok', apiTarget() + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
+          // Auto pause: stop at a round number of sends while more work is
+          // left, then hold here until Resume (or Stop, which bumps token).
+          const moreLeft = (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)
+            && (endless || index < queue.length);
+          if (cfg.autoPauseEvery > 0 && moreLeft && sent % cfg.autoPauseEvery === 0) {
+            setState('paused');
+            setNotice('Paused after ' + sent + ' sends. Press Resume.', '');
+            logEntry('info', 'Auto pause after ' + sent + ' sends.');
+            paint();
+            if (!(await holdUntilRunning(id))) return;
+            setNotice('');
+          }
         } else if (result && result.rateLimited) {
           const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
           logEntry('warn', apiTarget() + ' · 429 · wait ' + seconds + 's');
@@ -2218,6 +2241,7 @@ const DS_UI = (function () {
       maxHint: $('#maxHint'),
       maxSends: $('#maxSends'),
       failLimit: $('#failLimit'),
+      autoPauseEvery: $('#autoPauseEvery'),
       mini: $('#mini'),
       log: $('#log'),
       cadenceAvg: $('#cadenceAvg'),

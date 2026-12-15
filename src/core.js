@@ -20,6 +20,7 @@
     maxTyping: 5000,
     failLimitMin: 1,
     failLimitMax: 10,
+    autoPauseMax: 500,
   };
 
   const MODES = ['sequence', 'shuffle', 'random'];
@@ -43,6 +44,7 @@
     breakFor: 45,
     startDelay: 0,
     failLimit: 3,
+    autoPauseEvery: 0,
     dryRun: true,
     holdHidden: false,
     sound: false,
@@ -179,6 +181,9 @@
       // A run stops after this many failed sends, so a dead token or a missing
       // permission cannot burn the whole queue. 1..10, default 3.
       failLimit: trimNumber(value.failLimit, LIMITS.failLimitMin, LIMITS.failLimitMax, DEFAULTS.failLimit),
+      // 0 is off. Any other value pauses the run after that many sends so a
+      // long queue can be checked before it keeps going.
+      autoPauseEvery: trimNumber(value.autoPauseEvery, 0, LIMITS.autoPauseMax, DEFAULTS.autoPauseEvery),
       dryRun: value.dryRun !== false,
       holdHidden: value.holdHidden !== false,
       sound: value.sound === true,

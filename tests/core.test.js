@@ -452,3 +452,13 @@ test('failLimit defaults to 3 and stays inside 1..10', () => {
   assert.equal(core.LIMITS.failLimitMin, 1);
   assert.equal(core.LIMITS.failLimitMax, 10);
 });
+test('autoPauseEvery defaults to off and stays inside 0..500', () => {
+  assert.equal(core.normalizeConfig({}).autoPauseEvery, 0);
+  assert.equal(core.normalizeConfig({ autoPauseEvery: 5 }).autoPauseEvery, 5);
+  assert.equal(core.normalizeConfig({ autoPauseEvery: 500 }).autoPauseEvery, 500);
+  assert.equal(core.normalizeConfig({ autoPauseEvery: 501 }).autoPauseEvery, 500);
+  assert.equal(core.normalizeConfig({ autoPauseEvery: -4 }).autoPauseEvery, 0);
+  assert.equal(core.normalizeConfig({ autoPauseEvery: '' }).autoPauseEvery, 0);
+  assert.equal(core.normalizeConfig({ autoPauseEvery: null }).autoPauseEvery, 0);
+  assert.equal(core.LIMITS.autoPauseMax, 500);
+});

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.5.9
+// @version      1.6.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.5.9
+* Discord Spammer 1.6.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -46,6 +46,7 @@ minTyping: 120,
 maxTyping: 5000,
 failLimitMin: 1,
 failLimitMax: 10,
+autoPauseMax: 500,
 };
 const MODES = ['sequence', 'shuffle', 'random'];
 const PACES = ['legit', 'rage'];
@@ -67,6 +68,7 @@ breakEvery: 8,
 breakFor: 45,
 startDelay: 0,
 failLimit: 3,
+autoPauseEvery: 0,
 dryRun: true,
 holdHidden: false,
 sound: false,
@@ -196,6 +198,9 @@ startDelay: trimNumber(value.startDelay, 0, 3600, DEFAULTS.startDelay),
 // A run stops after this many failed sends, so a dead token or a missing
 // permission cannot burn the whole queue. 1..10, default 3.
 failLimit: trimNumber(value.failLimit, LIMITS.failLimitMin, LIMITS.failLimitMax, DEFAULTS.failLimit),
+// 0 is off. Any other value pauses the run after that many sends so a
+// long queue can be checked before it keeps going.
+autoPauseEvery: trimNumber(value.autoPauseEvery, 0, LIMITS.autoPauseMax, DEFAULTS.autoPauseEvery),
 dryRun: value.dryRun !== false,
 holdHidden: value.holdHidden !== false,
 sound: value.sound === true,
@@ -1888,6 +1893,7 @@ return `
 <label class="field" for="breakFor">BREAK (S)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
 </div>
 <label class="field" for="failLimit">STOP AFTER <span>failed sends · 1–10</span><input id="failLimit" type="number" min="1" max="10" step="1"></label>
+<label class="field" for="autoPauseEvery">PAUSE AFTER <span>sends · 0 = off</span><input id="autoPauseEvery" type="number" min="0" max="500" step="1"></label>
 <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
 <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
 <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
@@ -1956,7 +1962,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.5.9';
+const VERSION = '1.6.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -2765,6 +2771,7 @@ breakEvery: field('breakEvery').value,
 breakFor: field('breakFor').value,
 startDelay: field('startDelay').value,
 failLimit: field('failLimit').value,
+autoPauseEvery: field('autoPauseEvery').value,
 };
 const messages = parsed().messages;
 const next = C.normalizeConfig({
@@ -3028,6 +3035,7 @@ field('breakEvery').value = String(config.breakEvery);
 field('breakFor').value = String(config.breakFor);
 field('startDelay').value = String(config.startDelay);
 field('failLimit').value = String(config.failLimit);
+field('autoPauseEvery').value = String(config.autoPauseEvery);
 field('typing').checked = config.typing;
 field('dryRun').checked = config.dryRun;
 field('sound').checked = config.sound;
@@ -3217,13 +3225,21 @@ refs.apiName.className = 'api-name bad';
 return;
 }
 saveApi();
+// The live channel check is a network round trip. Show STARTING at once so
+// the old DONE from the last run is gone, and so a click on Stop during the
+// check wins: stop() bumps the token, and the check result is dropped.
+const checkState = state;
+const checkToken = token;
 if (!config.dryRun) {
+setState('waiting');
 const info = await API.verifyChannel({
 channelId: apiState.channelId,
 token: apiState.token,
 channel: apiChannel,
 });
+if (token !== checkToken) return;
 if (!info.ok) {
+setState(checkState);
 setNotice(info.error, 'bad');
 refs.apiName.textContent = info.error;
 refs.apiName.className = 'api-name bad';
@@ -3232,6 +3248,7 @@ return;
 apiChannel = info;
 paintApi();
 if (info.direct) {
+setState(checkState);
 setNotice('Direct messages are blocked.', 'bad');
 refs.apiName.textContent = 'Direct messages are blocked.';
 refs.apiName.className = 'api-name bad';
@@ -3360,6 +3377,18 @@ sent += 1;
 recordSend();
 setNotice('');
 logEntry('ok', apiTarget() + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
+// Auto pause: stop at a round number of sends while more work is
+// left, then hold here until Resume (or Stop, which bumps token).
+const moreLeft = (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)
+&& (endless || index < queue.length);
+if (cfg.autoPauseEvery > 0 && moreLeft && sent % cfg.autoPauseEvery === 0) {
+setState('paused');
+setNotice('Paused after ' + sent + ' sends. Press Resume.', '');
+logEntry('info', 'Auto pause after ' + sent + ' sends.');
+paint();
+if (!(await holdUntilRunning(id))) return;
+setNotice('');
+}
 } else if (result && result.rateLimited) {
 const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
 logEntry('warn', apiTarget() + ' · 429 · wait ' + seconds + 's');
@@ -4037,6 +4066,7 @@ modeHint: $('#modeHint'),
 maxHint: $('#maxHint'),
 maxSends: $('#maxSends'),
 failLimit: $('#failLimit'),
+autoPauseEvery: $('#autoPauseEvery'),
 mini: $('#mini'),
 log: $('#log'),
 cadenceAvg: $('#cadenceAvg'),

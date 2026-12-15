@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0 - 2026-12-15
+
+- **Pause after N sends** in TIMING: 0 is off, 1 to 500 pauses the run at every Nth successful send while more lines are left. The state shows PAUSED, the notice says `Paused after N sends. Press Resume.`, Resume continues with the next line and Stop ends the run without sending more.
+- Fix: clicking Start no longer leaves the old DONE state on screen during the channel check, and Stop pressed while the channel check is running cancels the start instead of launching the run.
+- Tests: `tests/core.test.js` covers the new limit and its bounds; `tools/round63-check.js` proves pause/resume/stop in headless Chromium with three live lines; `tools/discord-check.js` (retry after a 500) is green again.
+
 ## 1.5.9 — 2026-12-15
 
 - **Stop after failed sends** is now a setting in TIMING: 1 to 10, default 3 (it was a fixed 3). A run with a live token or channel problem stops after exactly that many failed sends and says so in the log.
