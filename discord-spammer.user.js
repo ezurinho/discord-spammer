@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.5.8
+// @version      1.5.9
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.5.8
+* Discord Spammer 1.5.9
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -44,6 +44,8 @@ infiniteCap: 2000,
 maxLegitDelay: 3600,
 minTyping: 120,
 maxTyping: 5000,
+failLimitMin: 1,
+failLimitMax: 10,
 };
 const MODES = ['sequence', 'shuffle', 'random'];
 const PACES = ['legit', 'rage'];
@@ -64,6 +66,7 @@ typeMax: 1300,
 breakEvery: 8,
 breakFor: 45,
 startDelay: 0,
+failLimit: 3,
 dryRun: true,
 holdHidden: false,
 sound: false,
@@ -190,6 +193,9 @@ typeMax,
 breakEvery: trimNumber(value.breakEvery, 0, 100, DEFAULTS.breakEvery),
 breakFor: trimNumber(value.breakFor, 0, 3600, DEFAULTS.breakFor),
 startDelay: trimNumber(value.startDelay, 0, 3600, DEFAULTS.startDelay),
+// A run stops after this many failed sends, so a dead token or a missing
+// permission cannot burn the whole queue. 1..10, default 3.
+failLimit: trimNumber(value.failLimit, LIMITS.failLimitMin, LIMITS.failLimitMax, DEFAULTS.failLimit),
 dryRun: value.dryRun !== false,
 holdHidden: value.holdHidden !== false,
 sound: value.sound === true,
@@ -1881,6 +1887,7 @@ return `
 <label class="field" for="breakEvery">BREAK EVERY<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
 <label class="field" for="breakFor">BREAK (S)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
 </div>
+<label class="field" for="failLimit">STOP AFTER <span>failed sends · 1–10</span><input id="failLimit" type="number" min="1" max="10" step="1"></label>
 <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
 <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
 <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
@@ -1949,7 +1956,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.5.8';
+const VERSION = '1.5.9';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -2318,16 +2325,21 @@ sent,
 repeat: config.repeat,
 limit: config.maxSends,
 });
+// Show the line as it will leave: tokens filled with the next send's
+// index and pass, mass mentions already stripped like the live send.
+const shown = plan.hasNext
+? C.renderMessage(plan.text, { index: sent, total: plan.count, cycle: Math.max(0, plan.pass - 1) })
+: plan.detail;
 refs.nextUp.dataset.state = plan.hasNext ? 'ready' : 'empty';
 refs.nextUpPass.textContent = plan.hasNext
 ? 'line ' + plan.index + '/' + plan.count + ' · pass ' + plan.passLabel
 : plan.label;
-refs.nextUpText.textContent = plan.hasNext ? plan.text.replace(/\s+/g, ' ') : plan.detail;
-refs.nextUpText.title = plan.hasNext ? plan.text : plan.detail;
+refs.nextUpText.textContent = plan.hasNext ? shown.replace(/\s+/g, ' ') : plan.detail;
+refs.nextUpText.title = shown;
 refs.nextUpMeta.textContent = plan.hasNext
-? plan.chars + ' chars at the next send.'
+? shown.length + ' chars at the next send.'
 : 'The preview never includes the token.';
-refs.nextUp.setAttribute('aria-label', 'Next up: ' + (plan.hasNext ? plan.label + '. ' + plan.text : plan.label + '. ' + plan.detail));
+refs.nextUp.setAttribute('aria-label', 'Next up: ' + (plan.hasNext ? plan.label + '. ' + shown : plan.label + '. ' + plan.detail));
 }
 function paintPace() {
 if (!refs.paceBars) return;
@@ -2752,6 +2764,7 @@ typeMax: field('typeMax').value,
 breakEvery: field('breakEvery').value,
 breakFor: field('breakFor').value,
 startDelay: field('startDelay').value,
+failLimit: field('failLimit').value,
 };
 const messages = parsed().messages;
 const next = C.normalizeConfig({
@@ -3014,6 +3027,7 @@ field('typeMax').value = String(config.typeMax);
 field('breakEvery').value = String(config.breakEvery);
 field('breakFor').value = String(config.breakFor);
 field('startDelay').value = String(config.startDelay);
+field('failLimit').value = String(config.failLimit);
 field('typing').checked = config.typing;
 field('dryRun').checked = config.dryRun;
 field('sound').checked = config.sound;
@@ -3368,10 +3382,10 @@ rememberError(errorText);
 setNotice(errorText, 'bad');
 logEntry('err', apiTarget() + ' · ' + label + ' · ' + errorText);
 // A failed line is spent: the run moves to the next one instead of
-// hammering the same message until the 3-failure stop.
+// hammering the same message until the fail-limit stop.
 index += 1;
-if (failed >= 3) {
-stop('Stopped after 3 failed sends.');
+if (failed >= cfg.failLimit) {
+stop('Stopped after ' + cfg.failLimit + ' failed sends.');
 return;
 }
 }
@@ -4022,6 +4036,7 @@ nextUpMeta: $('#nextUpMeta'),
 modeHint: $('#modeHint'),
 maxHint: $('#maxHint'),
 maxSends: $('#maxSends'),
+failLimit: $('#failLimit'),
 mini: $('#mini'),
 log: $('#log'),
 cadenceAvg: $('#cadenceAvg'),

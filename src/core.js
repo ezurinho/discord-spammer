@@ -18,6 +18,8 @@
     maxLegitDelay: 3600,
     minTyping: 120,
     maxTyping: 5000,
+    failLimitMin: 1,
+    failLimitMax: 10,
   };
 
   const MODES = ['sequence', 'shuffle', 'random'];
@@ -40,6 +42,7 @@
     breakEvery: 8,
     breakFor: 45,
     startDelay: 0,
+    failLimit: 3,
     dryRun: true,
     holdHidden: false,
     sound: false,
@@ -173,6 +176,9 @@
       breakEvery: trimNumber(value.breakEvery, 0, 100, DEFAULTS.breakEvery),
       breakFor: trimNumber(value.breakFor, 0, 3600, DEFAULTS.breakFor),
       startDelay: trimNumber(value.startDelay, 0, 3600, DEFAULTS.startDelay),
+      // A run stops after this many failed sends, so a dead token or a missing
+      // permission cannot burn the whole queue. 1..10, default 3.
+      failLimit: trimNumber(value.failLimit, LIMITS.failLimitMin, LIMITS.failLimitMax, DEFAULTS.failLimit),
       dryRun: value.dryRun !== false,
       holdHidden: value.holdHidden !== false,
       sound: value.sound === true,

@@ -439,3 +439,16 @@ test('retryQueue keeps the failed lines once, in order and within the queue limi
   assert.equal(core.retryQueue(many).length, 50);
   assert.equal(core.retryQueue(many, 3).length, 3);
 });
+
+test('failLimit defaults to 3 and stays inside 1..10', () => {
+  assert.equal(core.normalizeConfig({}).failLimit, 3);
+  assert.equal(core.normalizeConfig({ failLimit: 1 }).failLimit, 1);
+  assert.equal(core.normalizeConfig({ failLimit: 2 }).failLimit, 2);
+  assert.equal(core.normalizeConfig({ failLimit: 10 }).failLimit, 10);
+  assert.equal(core.normalizeConfig({ failLimit: 0 }).failLimit, 1);
+  assert.equal(core.normalizeConfig({ failLimit: 99 }).failLimit, 10);
+  assert.equal(core.normalizeConfig({ failLimit: 'abc' }).failLimit, 1);
+  assert.equal(core.normalizeConfig({ failLimit: null }).failLimit, 3);
+  assert.equal(core.LIMITS.failLimitMin, 1);
+  assert.equal(core.LIMITS.failLimitMax, 10);
+});

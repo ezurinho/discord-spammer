@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.5.8';
+  const VERSION = '1.5.9';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -399,16 +399,21 @@ const DS_UI = (function () {
       repeat: config.repeat,
       limit: config.maxSends,
     });
+    // Show the line as it will leave: tokens filled with the next send's
+    // index and pass, mass mentions already stripped like the live send.
+    const shown = plan.hasNext
+      ? C.renderMessage(plan.text, { index: sent, total: plan.count, cycle: Math.max(0, plan.pass - 1) })
+      : plan.detail;
     refs.nextUp.dataset.state = plan.hasNext ? 'ready' : 'empty';
     refs.nextUpPass.textContent = plan.hasNext
       ? 'line ' + plan.index + '/' + plan.count + ' · pass ' + plan.passLabel
       : plan.label;
-    refs.nextUpText.textContent = plan.hasNext ? plan.text.replace(/\s+/g, ' ') : plan.detail;
-    refs.nextUpText.title = plan.hasNext ? plan.text : plan.detail;
+    refs.nextUpText.textContent = plan.hasNext ? shown.replace(/\s+/g, ' ') : plan.detail;
+    refs.nextUpText.title = shown;
     refs.nextUpMeta.textContent = plan.hasNext
-      ? plan.chars + ' chars at the next send.'
+      ? shown.length + ' chars at the next send.'
       : 'The preview never includes the token.';
-    refs.nextUp.setAttribute('aria-label', 'Next up: ' + (plan.hasNext ? plan.label + '. ' + plan.text : plan.label + '. ' + plan.detail));
+    refs.nextUp.setAttribute('aria-label', 'Next up: ' + (plan.hasNext ? plan.label + '. ' + shown : plan.label + '. ' + plan.detail));
   }
 
   function paintPace() {
@@ -869,6 +874,7 @@ const DS_UI = (function () {
       breakEvery: field('breakEvery').value,
       breakFor: field('breakFor').value,
       startDelay: field('startDelay').value,
+      failLimit: field('failLimit').value,
     };
     const messages = parsed().messages;
     const next = C.normalizeConfig({
@@ -1149,6 +1155,7 @@ const DS_UI = (function () {
     field('breakEvery').value = String(config.breakEvery);
     field('breakFor').value = String(config.breakFor);
     field('startDelay').value = String(config.startDelay);
+    field('failLimit').value = String(config.failLimit);
     field('typing').checked = config.typing;
     field('dryRun').checked = config.dryRun;
     field('sound').checked = config.sound;
@@ -1521,10 +1528,10 @@ const DS_UI = (function () {
           setNotice(errorText, 'bad');
           logEntry('err', apiTarget() + ' · ' + label + ' · ' + errorText);
           // A failed line is spent: the run moves to the next one instead of
-          // hammering the same message until the 3-failure stop.
+          // hammering the same message until the fail-limit stop.
           index += 1;
-          if (failed >= 3) {
-            stop('Stopped after 3 failed sends.');
+          if (failed >= cfg.failLimit) {
+            stop('Stopped after ' + cfg.failLimit + ' failed sends.');
             return;
           }
         }
@@ -2210,6 +2217,7 @@ const DS_UI = (function () {
       modeHint: $('#modeHint'),
       maxHint: $('#maxHint'),
       maxSends: $('#maxSends'),
+      failLimit: $('#failLimit'),
       mini: $('#mini'),
       log: $('#log'),
       cadenceAvg: $('#cadenceAvg'),

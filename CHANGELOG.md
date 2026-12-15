@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.9 — 2026-12-15
+
+- **Stop after failed sends** is now a setting in TIMING: 1 to 10, default 3 (it was a fixed 3). A run with a live token or channel problem stops after exactly that many failed sends and says so in the log.
+- **Next up fills the template**: the preview shows the next line as it will leave, with `{n}`, `{i}`, `{total}`, `{cycle}`, `{time}`, `{date}`, `{random}` and `{pick:...}` already filled for the next send, and mass mentions stripped like a real send. Character count follows the filled text.
+- Tests: `tests/core.test.js` covers the new limit and its bounds; `tools/round62-check.js` checks both features end to end in headless Chromium (tokens filled, limit saved across reload, 4 queued lines stop after 2 failed POSTs).
+
 ## 1.5.8 — 2026-12-15
 
 - **RGB skin**: the theme button now cycles dark → rgb → light. The rgb skin keeps the dark palette and drives its accent, 1 px frame, logo and title from one registered `--ds-hue` that animates 0–360 in 12 s. Under reduce-motion the hue holds still at 160. The picked skin is saved.
