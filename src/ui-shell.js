@@ -420,8 +420,14 @@ const DS_UI_SHELL = (function () {
         .queue-head span { color: var(--muted); font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
         .queue-head b { margin-left: auto; color: var(--muted); font: 600 9px ui-monospace, monospace; }
         .queue-list { list-style: none; margin: 0; padding: 0; max-height: 96px; overflow: auto; }
-        .queue-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 38px; gap: 6px; align-items: baseline; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+        .queue-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 38px; gap: 6px; align-items: baseline; padding: 4px 8px; border-bottom: 1px solid var(--line); }
         .queue-row:last-child { border-bottom: 0; }
+        .queue-state { font: 700 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .04em; color: var(--muted); text-transform: lowercase; opacity: 0; transform: translateY(2px); transition: opacity .14s ease, transform .14s ease; }
+        .queue-row[data-line-state] .queue-state { opacity: 1; transform: none; }
+        .queue-row[data-line-state="sent"] .queue-state { color: var(--accent); }
+        .queue-row[data-line-state="dry"] .queue-state { color: var(--muted); }
+        .queue-row[data-line-state="failed"] .queue-state { color: var(--bad); }
+        .queue-row[data-line-state="sending"] .queue-state { color: var(--warn); }
         .queue-num { color: var(--muted); font: 600 8px ui-monospace, monospace; }
         .queue-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 10px/1.4 ui-monospace, monospace; }
         .queue-len { color: var(--muted); font: 600 9px ui-monospace, monospace; text-align: right; }
@@ -484,6 +490,16 @@ const DS_UI_SHELL = (function () {
           border-radius: 5px; padding: 5px 7px; min-height: 24px; font: 600 9px "Segoe UI", system-ui, sans-serif; cursor: pointer;
         }
         .log-tools button:hover { color: var(--ink); background: var(--soft); }
+        .log-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 7px; }
+        .log-filter > span { font-size: 8px; font-weight: 800; letter-spacing: .1em; color: var(--muted); margin-right: 2px; text-transform: lowercase; }
+        .log-filter button {
+          border: 1px solid var(--line); background: var(--card); color: var(--muted);
+          border-radius: 5px; padding: 4px 7px; min-height: 24px; font: 600 9px "Segoe UI", system-ui, sans-serif;
+          text-transform: lowercase; cursor: pointer;
+        }
+        .log-filter button:hover { color: var(--ink); background: var(--soft); }
+        .log-filter button[aria-pressed="true"] { background: var(--soft); color: var(--ink); border-color: var(--line-strong); }
+        .log-filter b { margin-left: auto; color: var(--muted); font: 600 9px ui-monospace, monospace; font-variant-numeric: tabular-nums; }
         .log { list-style: none; margin: 0; padding: 0; max-height: 176px; overflow: auto; border-top: 1px solid var(--line); }
         .log li { display: grid; grid-template-columns: 36px 30px 1fr; gap: 5px; padding: 5px 1px; border-bottom: 1px solid var(--line); align-items: start; }
         .log time { color: var(--muted); font: 9px ui-monospace, monospace; padding-top: 1px; }
@@ -546,7 +562,7 @@ const DS_UI_SHELL = (function () {
         }
         @media (prefers-reduced-motion: reduce) {
           .shell, .dot { animation: none !important; }
-          .track i, .switch i, .switch i::after { transition: none; }
+          .track i, .switch i, .switch i::after, .queue-state { transition: none; }
         }
               .queue-repeats { margin: 5px 0 0; color: var(--warn); font: 600 10px/1.35 ui-monospace, monospace; }
         .queue-row .queue-text { font-size: 12px; }
@@ -855,6 +871,14 @@ const DS_UI_SHELL = (function () {
                 <button data-act="copy" type="button">Copy log</button>
                 <button data-act="exportLog" type="button">Export log</button>
                 <button data-act="clear" type="button">Clear log</button>
+              </div>
+              <div class="log-filter" role="group" aria-label="Filter log entries">
+                <span>show</span>
+                <button data-log="all" type="button" aria-pressed="true">all</button>
+                <button data-log="sent" type="button" aria-pressed="false">sent</button>
+                <button data-log="failed" type="button" aria-pressed="false">failed</button>
+                <button data-log="info" type="button" aria-pressed="false">info</button>
+                <b id="logShown">0 of 0</b>
               </div>
               <input id="file" type="file" accept="application/json,.json" hidden>
               <ol class="log" id="log"><li class="empty">Nothing yet. The first run writes here.</li></ol>

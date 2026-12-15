@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.0 - 2026-12-15
+
+- **Log filter**: the Log tab has `show` chips (`all`, `sent`, `failed`, `info`) with a live `shown of total` count; the choice is saved across reloads and a filter with no rows says so. `failed` groups real errors and retry warnings.
+- **Queue line status**: each row of the queue board now shows its state for the current run: `sending`, `sent`, `dry` or `failed`, with a 140 ms fade and reduce-motion off. The map clears when a new run starts.
+- Tests: `tests/round64.test.js` covers `filterLog` and the markup/CSS contract; `tools/round64-check.js` proves both features and clear log in headless Chromium with a live run (one 403, two sent).
+
 ## 1.6.0 - 2026-12-15
 
 - **Pause after N sends** in TIMING: 0 is off, 1 to 500 pauses the run at every Nth successful send while more lines are left. The state shows PAUSED, the notice says `Paused after N sends. Press Resume.`, Resume continues with the next line and Stop ends the run without sending more.

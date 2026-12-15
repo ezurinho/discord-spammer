@@ -816,9 +816,28 @@
     return /(^|\.)discord\.com$/i.test(String(host || ''));
   }
 
+  const LOG_FILTERS = ['all', 'sent', 'failed', 'info'];
+
+  function logBucket(kind) {
+    if (kind === 'ok') return 'sent';
+    if (kind === 'err' || kind === 'warn') return 'failed';
+    return 'info';
+  }
+
+  // Keeps the entries that match a log filter. An unknown filter acts like
+  // 'all' so a saved value from another version cannot hide the log.
+  function filterLog(entries, filter) {
+    const rows = Array.isArray(entries) ? entries : [];
+    if (!LOG_FILTERS.includes(filter) || filter === 'all') return rows.slice();
+    return rows.filter((entry) => entry && logBucket(entry.kind) === filter);
+  }
+
   return {
     LIMITS,
     MODES,
+    LOG_FILTERS,
+    logBucket,
+    filterLog,
     PACES,
     THEMES,
     DEFAULTS,

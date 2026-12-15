@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.6.0';
+  const VERSION = '1.7.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -15,6 +15,7 @@ const DS_UI = (function () {
   const STORE_ERROR = 'ds.lastError.v1';
   const STORE_HISTORY = 'ds.history.v1';
   const STORE_MOUNT = 'ds.mount.v1';
+  const STORE_LOG_FILTER = 'ds.logFilter.v1';
   const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
   const LATEST_TTL = 6 * 60 * 60 * 1000;
 
@@ -33,6 +34,8 @@ const DS_UI = (function () {
   let nextAt = 0;
   let token = 0;
   let log = [];
+  let logFilter = 'all';
+  let lineStates = new Map();
   let channelLabel = 'no channel';
   let channelKey = '';
   let channelDirect = false;
@@ -774,6 +777,11 @@ const DS_UI = (function () {
 
   function paintLog() {
     const node = refs.log;
+    const rows = C.filterLog(log, logFilter);
+    if (refs.logShown) refs.logShown.textContent = rows.length + ' of ' + log.length;
+    for (const button of shell.querySelectorAll('[data-log]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.log === logFilter));
+    }
     node.textContent = '';
     if (!log.length) {
       const empty = document.createElement('li');
@@ -782,8 +790,15 @@ const DS_UI = (function () {
       node.appendChild(empty);
       return;
     }
+    if (!rows.length) {
+      const empty = document.createElement('li');
+      empty.className = 'empty';
+      empty.textContent = 'No entries for this filter.';
+      node.appendChild(empty);
+      return;
+    }
     const frag = document.createDocumentFragment();
-    for (const item of log) {
+    for (const item of rows) {
       const li = document.createElement('li');
       const time = document.createElement('time');
       time.dateTime = item.at.toISOString();
@@ -797,6 +812,29 @@ const DS_UI = (function () {
       frag.appendChild(li);
     }
     node.appendChild(frag);
+  }
+
+  function setLogFilter(name) {
+    if (!C.LOG_FILTERS.includes(name)) return;
+    logFilter = name;
+    try {
+      localStorage.setItem(STORE_LOG_FILTER, name);
+    } catch (_) {
+      /* The filter still works without storage. */
+    }
+    paintLog();
+  }
+
+  function setLineState(text, value) {
+    if (value) lineStates.set(text, value);
+    else lineStates.delete(text);
+    paintBoard();
+  }
+
+  function clearLineState(value) {
+    for (const [text, state] of Array.from(lineStates.entries())) {
+      if (state === value) lineStates.delete(text);
+    }
   }
 
   // Paints the theme without saving it: the first boot may follow the system
@@ -937,10 +975,17 @@ const DS_UI = (function () {
       text.className = 'queue-text';
       text.textContent = item.text.replace(/\n/g, ' / ');
       text.title = item.text.length > 120 ? item.text.slice(0, 117) + '...' : item.text;
-      const len = document.createElement('span');
-      len.className = 'queue-len';
-      len.textContent = String(item.length);
-      li.append(num, text, len);
+      const lens = document.createElement('span');
+      lens.className = 'queue-len';
+      lens.textContent = String(item.length);
+      const stateText = lineStates.get(item.text);
+      const badge = document.createElement('span');
+      badge.className = 'queue-state';
+      if (stateText) {
+        li.dataset.lineState = stateText;
+        badge.textContent = stateText;
+      }
+      li.append(num, text, badge, lens);
       refs.queueBoard.appendChild(li);
     }
     const repeats = C.duplicateLines(board.items.map((item) => item.text));
@@ -1310,6 +1355,8 @@ const DS_UI = (function () {
     if (state === 'idle' || state === 'done' || state === 'stopped') return;
     token += 1;
     nextAt = 0;
+    clearLineState('sending');
+    paintBoard();
     stopClock();
     releaseAudio();
     runViaApi = false;
@@ -1408,6 +1455,8 @@ const DS_UI = (function () {
     failed = 0;
     failedLines = [];
     index = 0;
+    lineStates = new Map();
+    paintBoard();
     token += 1;
     nextAt = 0;
     runStartedAt = Date.now();
@@ -1482,12 +1531,13 @@ const DS_UI = (function () {
         });
         if (!C.normalizeText(text)) {
           failed += 1;
+          setLineState(item.text, 'failed');
           logEntry('err', 'Empty message skipped.');
           index += 1;
           paint();
           continue;
         }
-            refs.eta.textContent = 'sending...';
+        setLineState(item.text, 'sending');
         let result;
         let attempt = 0;
         while (true) {
@@ -1516,6 +1566,7 @@ const DS_UI = (function () {
           sent += 1;
           recordSend();
           setNotice('');
+          setLineState(item.text, result.dry ? 'dry' : 'sent');
           logEntry('ok', apiTarget() + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
           // Auto pause: stop at a round number of sends while more work is
           // left, then hold here until Resume (or Stop, which bumps token).
@@ -1540,6 +1591,7 @@ const DS_UI = (function () {
         } else {
           failed += 1;
           failedLines.push(item.text);
+          setLineState(item.text, 'failed');
           const kind = (result && result.kind) || 'other';
           const label = kind === '401'
             ? '401 token expired'
@@ -1571,6 +1623,8 @@ const DS_UI = (function () {
       logEntry('err', error.message || 'Run stopped.');
       token += 1;
       nextAt = 0;
+      clearLineState('sending');
+      paintBoard();
       stopClock();
       releaseAudio();
       runViaApi = false;
@@ -1994,6 +2048,9 @@ const DS_UI = (function () {
     for (const button of shell.querySelectorAll('[data-token]')) {
       button.addEventListener('click', () => insertToken(button.dataset.token));
     }
+    for (const button of shell.querySelectorAll('[data-log]')) {
+      button.addEventListener('click', () => setLogFilter(button.dataset.log));
+    }
     for (const button of shell.querySelectorAll('[data-pace]')) {
       button.addEventListener('click', () => setRunMode(button.dataset.pace));
     }
@@ -2244,6 +2301,7 @@ const DS_UI = (function () {
       autoPauseEvery: $('#autoPauseEvery'),
       mini: $('#mini'),
       log: $('#log'),
+      logShown: $('#logShown'),
       cadenceAvg: $('#cadenceAvg'),
       cadenceBars: $('#cadenceBars'),
       cadencePeak: $('#cadencePeak'),
@@ -2273,6 +2331,12 @@ const DS_UI = (function () {
       updateNote: $('#updateNote'),
       updateLink: $('#updateLink'),
     };
+    try {
+      const savedFilter = localStorage.getItem(STORE_LOG_FILTER);
+      if (C.LOG_FILTERS.includes(savedFilter)) logFilter = savedFilter;
+    } catch (_) {
+      logFilter = 'all';
+    }
     sendTimes = C.trimSendTimes(loadJson(STORE_CADENCE, []), Date.now(), 120000);
     latest = loadJson(STORE_LATEST, null);
     lastError = loadJson(STORE_ERROR, null);
