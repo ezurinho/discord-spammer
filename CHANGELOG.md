@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.19.0 - 2026-12-16
+
+- **Channel tokens**: `{channel}` fills in with the channel a send really lands on (`#general` when the name was read, otherwise `channel <id>`) and `{channelid}` with the numeric channel ID. The rotation picks the channel before the template resolves, so one queue over several channels names each target as it goes; the next-up preview fills both with the first channel in the rotation and leaves them literal until a channel exists. COMPOSE has `channel` and `channel id` insert buttons. No new storage key, API call or token read.
+- **Split long lines**: the queue tools show a `split over 2000` button only while a line is over Discord's 2000-character limit. One click splits each over-limit line into messages under the limit at line ends, then at the last space that fits, then at the last whole character (never inside a surrogate pair); a fenced block is closed and reopened around each piece so every piece still renders as code. `core.splitLongMessages(text, limit)` returns the new text plus the split count and result size; the notice reads `Split N long line(s) into M messages.` and the board error clears.
+- Checks: `tests/round76.test.js` and `tools/round76-check.js` (headless Chromium: channel tokens across a dry run over two channels, next-up preview, split button, RGB animation and reduced motion, 1920/1366/1280/1024/360 layout and renders). Docs: README, `docs/ROUND76.md` and `docs/VERIFY.md` section 30.
+- Security/ToS: local composer/template rendering only. No new Discord request, no new storage key, no change to sends, delays, caps, window, retries, rotation or slowmode, no token read or stored.
+
 ## 1.18.0 - 2026-12-16
 
 - **Preflight quick fixes**: the PREFLIGHT card now paints flat buttons for the notes it already shows: `drop duplicates · N` when the queue repeats a line, `drop long · N` when a line is over 1800 characters, and `match slowmode · Ns` when the checked channel slowmode is above the Legit delay (never in Rage, never when already matching). Each click runs the existing local edit or raises the Legit delay, then repaints the board, preflight and budget; the row hides when nothing is left to fix. `core.preflightFixes` decides the list.

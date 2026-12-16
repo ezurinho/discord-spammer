@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.18.0
+// @version      1.19.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.18.0
+* Discord Spammer 1.19.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -274,6 +274,78 @@ else kept.push(block);
 }
 return { text: removed ? kept.join('\n') : raw, removed, count: kept.length, limit: max };
 }
+// Cut one line into pieces of at most `limit` characters, ending at the last
+// space that fits (or the last whole character when a word is longer). A
+// cut never lands between the two halves of a surrogate pair.
+function cutLine(line, limit) {
+const pieces = [];
+let rest = String(line == null ? '' : line);
+while (rest.length > limit) {
+let cut = rest.lastIndexOf(' ', limit);
+if (cut <= 0) cut = limit;
+const code = rest.charCodeAt(cut - 1);
+if (code >= 0xD800 && code <= 0xDBFF && cut > 1) cut -= 1;
+pieces.push(rest.slice(0, cut).replace(/\s+$/, ''));
+rest = rest.slice(cut).replace(/^\s+/, '');
+}
+if (rest.length || !pieces.length) pieces.push(rest);
+return pieces;
+}
+// Pack a block body into chunks no longer than `limit`, keeping line breaks
+// whole where they fit and cutting a single over-long line at whitespace.
+function chunkBlock(body, limit) {
+const out = [];
+let current = '';
+for (const line of String(body == null ? '' : body).split('\n')) {
+const pieces = line.length > limit ? cutLine(line, limit) : [line];
+for (const piece of pieces) {
+if (current && current.length + 1 + piece.length > limit) {
+out.push(current);
+current = piece;
+} else {
+current = current ? current + '\n' + piece : piece;
+}
+}
+}
+if (current || !out.length) out.push(current);
+return out;
+}
+// Split queue blocks longer than the Discord limit (default 2000 characters)
+// into several messages. Plain blocks break at line ends, then at spaces,
+// and a fenced block is closed and reopened around each piece so every
+// piece still paints as code. Blocks that fit come back untouched; `split`
+// counts the blocks that changed and `count` is the total result size.
+function splitLongMessages(text, limit) {
+const raw = String(text == null ? '' : text);
+const cap = Math.round(Number(limit));
+const max = Number.isFinite(cap) && cap > 0 ? cap : LIMITS.maxLength;
+const blocks = messageBlocks(raw);
+const out = [];
+let split = 0;
+for (const block of blocks) {
+if (block.length <= max) {
+out.push(block);
+continue;
+}
+split += 1;
+const lines = block.split('\n');
+const open = lines.length > 2 && /^```/.test(lines[0].trim()) && lines[lines.length - 1].trim() === '```'
+? lines[0].replace(/\s+$/, '')
+: '';
+if (open) {
+const close = lines[lines.length - 1].trim();
+const room = max - (open.length + 2 + close.length);
+if (room >= 10) {
+for (const piece of chunkBlock(lines.slice(1, -1).join('\n'), room)) {
+out.push(open + '\n' + piece + '\n' + close);
+}
+continue;
+}
+}
+for (const piece of chunkBlock(block, max)) out.push(piece);
+}
+return { text: out.join('\n'), split, added: out.length - blocks.length, count: out.length, limit: max };
+}
 // First column of an RFC-4180 CSV: quoted fields may hold commas, doubled
 // quotes and line breaks. Other columns are read and dropped.
 function csvFirstColumn(text) {
@@ -518,6 +590,7 @@ long: message.length > LIMITS.softLength,
 }));
 const totalChars = items.reduce((sum, item) => sum + item.length, 0);
 const warnings = items.filter((item) => item.long).length;
+const over = items.filter((item) => item.length > LIMITS.maxLength).length;
 const variations = Math.min(VARIANT_CAP, items.reduce((sum, item) => sum + countVariants(item.text), 0));
 return {
 items,
@@ -526,6 +599,7 @@ totalChars,
 longest: items.reduce((most, item) => Math.max(most, item.length), 0),
 variations,
 warnings,
+over,
 error,
 label: items.length
 ? items.length + (items.length === 1 ? ' line' : ' lines') + ' · ' + totalChars + ' chars'
@@ -736,6 +810,11 @@ time: pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSecon
 date: now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()),
 random: String(Math.floor(rnd() * 9000) + 1000),
 };
+// Channel tokens are filled at the moment of a send, because the rotation
+// picks the channel. Without a channel context they stay literal, so a
+// preview never invents a channel name.
+if (ctx.channel) values.channel = String(ctx.channel);
+if (ctx.channelId) values.channelid = String(ctx.channelId);
 return expandSpintax(text, rnd).replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (whole, name, arg) => {
 const key = String(name).toLowerCase();
 if (key === 'pick' && arg) return pick(arg.split('|'), rnd).trim();
@@ -1634,6 +1713,7 @@ messageBlocks,
 dedupeMessages,
 filterQueue,
 dropLongMessages,
+splitLongMessages,
 slowmodeSeconds,
 slowmodeWarning,
 slowmodeMatch,
@@ -2769,6 +2849,7 @@ return `
 <button data-act="importQueue" type="button">import queue</button>
 <button data-act="exportQueue" type="button">export queue</button>
 <button data-act="dedupeQueue" type="button">dedupe queue</button>
+<button data-act="splitLong" type="button" hidden>split over 2000</button>
 <input id="queueFile" type="file" accept=".txt,.csv,text/plain,text/csv" hidden>
 </div>
 <div class="draft-save">
@@ -2796,6 +2877,8 @@ return `
 <button data-token="{total}" type="button">total</button>
 <button data-token="{time}" type="button">time</button>
 <button data-token="{random}" type="button">4 digits</button>
+<button data-token="{channel}" type="button" title="The channel this send goes to (#name, or channel ID when the name is not read yet)">channel</button>
+<button data-token="{channelid}" type="button" title="The numeric channel ID this send goes to">channel id</button>
 <button data-token="{pick:a|b|c}" type="button">pick</button>
 <button data-token="{a|b}" type="button" title="Pick one of the choices at random. Nest braces for more.">spintax</button>
 </div>
@@ -2913,7 +2996,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.18.0';
+const VERSION = '1.19.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -3305,9 +3388,21 @@ repeat: config.repeat,
 limit: config.maxSends,
 });
 // Show the line as it will leave: tokens filled with the next send's
-// index and pass, mass mentions already stripped like the live send.
+// index and pass, mass mentions already stripped like the live send. The
+// channel tokens name the first channel in the rotation, because that is
+// where the next send lands.
+const targets = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [];
+const firstId = targets[0] || '';
+const firstInfo = firstId ? targetInfo[firstId] : null;
+const firstLabel = firstId ? (firstInfo && firstInfo.name ? '#' + firstInfo.name : 'channel ' + firstId) : '';
 const shown = plan.hasNext
-? C.renderMessage(plan.text, { index: sent, total: plan.count, cycle: Math.max(0, plan.pass - 1) })
+? C.renderMessage(plan.text, {
+index: sent,
+total: plan.count,
+cycle: Math.max(0, plan.pass - 1),
+channel: firstLabel,
+channelId: firstId,
+})
 : plan.detail;
 refs.nextUp.dataset.state = plan.hasNext ? 'ready' : 'empty';
 refs.nextUpPass.textContent = plan.hasNext
@@ -3972,6 +4067,7 @@ refs.queueMeta.textContent = board.label
 + (board.warnings ? ' · ' + board.warnings + ' long' : '')
 + (query.trim() ? ' · ' + visible.length + ' shown' : '');
 if (refs.queueLong) refs.queueLong.hidden = !board.warnings;
+if (refs.queueSplit) refs.queueSplit.hidden = !board.over;
 refs.queueBoard.textContent = '';
 for (const item of visible) {
 const li = document.createElement('li');
@@ -4787,10 +4883,16 @@ if (!(await holdWindow())) return;
 if (!(await holdUntilRunning(id))) return;
 const item = queue[index];
 const slot = index;
+// The rotation picks the channel before the template is filled, so
+// {channel} and {channelid} name the channel this send really lands on.
+const sendChannel = C.targetAt ? C.targetAt(rotation, turn) : API.channelId(apiState.channelId);
+const sendLabel = labelFor(sendChannel);
 const text = C.renderMessage(item.text, {
 index,
 total: queue.length,
 cycle: item.cycle,
+channel: sendLabel,
+channelId: sendChannel,
 });
 if (!C.normalizeText(text)) {
 failed += 1;
@@ -4800,8 +4902,6 @@ index += 1;
 paint();
 continue;
 }
-const sendChannel = C.targetAt ? C.targetAt(rotation, turn) : API.channelId(apiState.channelId);
-const sendLabel = labelFor(sendChannel);
 turn += 1;
 const guardKey = C.repeatKey(sendChannel, C.normalizeText(text));
 // The repeat guard is a live-run rule: a dry run neither reads nor
@@ -5014,6 +5114,21 @@ return;
 area.value = result.text;
 area.dispatchEvent(new Event('input', { bubbles: true }));
 setNotice('Removed ' + result.removed + ' long line' + (result.removed === 1 ? '' : 's') + '.');
+}
+// Split the lines that are over Discord's 2000-character limit into several
+// messages. Fenced blocks are closed and reopened around each piece; the
+// button only shows while a line is over the limit.
+function splitLongQueue() {
+const area = field('messages');
+const result = C.splitLongMessages(area.value, C.LIMITS ? C.LIMITS.maxLength : 2000);
+if (!result.split) {
+setNotice('No lines over 2000 characters.');
+return;
+}
+area.value = result.text;
+area.dispatchEvent(new Event('input', { bubbles: true }));
+const pieces = result.added + result.split;
+setNotice('Split ' + result.split + ' long line' + (result.split === 1 ? '' : 's') + ' into ' + pieces + ' messages.');
 }
 function exportQueue() {
 const board = parsed().board;
@@ -5399,6 +5514,8 @@ const dedupeQueueButton = shell.querySelector('[data-act="dedupeQueue"]');
 if (dedupeQueueButton) dedupeQueueButton.addEventListener('click', dedupeQueue);
 const dropLongButton = shell.querySelector('[data-act="dropLong"]');
 if (dropLongButton) dropLongButton.addEventListener('click', dropLongQueue);
+const splitLongButton = shell.querySelector('[data-act="splitLong"]');
+if (splitLongButton) splitLongButton.addEventListener('click', splitLongQueue);
 if (refs.queueSearch) {
 refs.queueSearch.addEventListener('input', paintBoard);
 refs.queueSearch.addEventListener('search', paintBoard);
@@ -5689,6 +5806,7 @@ queueRepeats: $('#queueRepeats'),
 queueError: $('#queueError'),
 queueSearch: $('#queueSearch'),
 queueLong: $('[data-act="dropLong"]'),
+queueSplit: $('[data-act="splitLong"]'),
 recentChannels: $('#recentChannels'),
 checkChannel: $('[data-act="checkChannel"]'),
 slowmodeMatch: $('#slowmodeMatch'),

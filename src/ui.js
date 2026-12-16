@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.18.0';
+  const VERSION = '1.19.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -423,9 +423,21 @@ const DS_UI = (function () {
       limit: config.maxSends,
     });
     // Show the line as it will leave: tokens filled with the next send's
-    // index and pass, mass mentions already stripped like the live send.
+    // index and pass, mass mentions already stripped like the live send. The
+    // channel tokens name the first channel in the rotation, because that is
+    // where the next send lands.
+    const targets = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [];
+    const firstId = targets[0] || '';
+    const firstInfo = firstId ? targetInfo[firstId] : null;
+    const firstLabel = firstId ? (firstInfo && firstInfo.name ? '#' + firstInfo.name : 'channel ' + firstId) : '';
     const shown = plan.hasNext
-      ? C.renderMessage(plan.text, { index: sent, total: plan.count, cycle: Math.max(0, plan.pass - 1) })
+      ? C.renderMessage(plan.text, {
+        index: sent,
+        total: plan.count,
+        cycle: Math.max(0, plan.pass - 1),
+        channel: firstLabel,
+        channelId: firstId,
+      })
       : plan.detail;
     refs.nextUp.dataset.state = plan.hasNext ? 'ready' : 'empty';
     refs.nextUpPass.textContent = plan.hasNext
@@ -1139,6 +1151,7 @@ const DS_UI = (function () {
       + (board.warnings ? ' · ' + board.warnings + ' long' : '')
       + (query.trim() ? ' · ' + visible.length + ' shown' : '');
     if (refs.queueLong) refs.queueLong.hidden = !board.warnings;
+    if (refs.queueSplit) refs.queueSplit.hidden = !board.over;
     refs.queueBoard.textContent = '';
     for (const item of visible) {
       const li = document.createElement('li');
@@ -1993,10 +2006,16 @@ const DS_UI = (function () {
         if (!(await holdUntilRunning(id))) return;
         const item = queue[index];
         const slot = index;
+        // The rotation picks the channel before the template is filled, so
+        // {channel} and {channelid} name the channel this send really lands on.
+        const sendChannel = C.targetAt ? C.targetAt(rotation, turn) : API.channelId(apiState.channelId);
+        const sendLabel = labelFor(sendChannel);
         const text = C.renderMessage(item.text, {
           index,
           total: queue.length,
           cycle: item.cycle,
+          channel: sendLabel,
+          channelId: sendChannel,
         });
         if (!C.normalizeText(text)) {
           failed += 1;
@@ -2006,8 +2025,6 @@ const DS_UI = (function () {
           paint();
           continue;
         }
-        const sendChannel = C.targetAt ? C.targetAt(rotation, turn) : API.channelId(apiState.channelId);
-        const sendLabel = labelFor(sendChannel);
         turn += 1;
         const guardKey = C.repeatKey(sendChannel, C.normalizeText(text));
         // The repeat guard is a live-run rule: a dry run neither reads nor
@@ -2226,6 +2243,22 @@ const DS_UI = (function () {
     area.value = result.text;
     area.dispatchEvent(new Event('input', { bubbles: true }));
     setNotice('Removed ' + result.removed + ' long line' + (result.removed === 1 ? '' : 's') + '.');
+  }
+
+  // Split the lines that are over Discord's 2000-character limit into several
+  // messages. Fenced blocks are closed and reopened around each piece; the
+  // button only shows while a line is over the limit.
+  function splitLongQueue() {
+    const area = field('messages');
+    const result = C.splitLongMessages(area.value, C.LIMITS ? C.LIMITS.maxLength : 2000);
+    if (!result.split) {
+      setNotice('No lines over 2000 characters.');
+      return;
+    }
+    area.value = result.text;
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    const pieces = result.added + result.split;
+    setNotice('Split ' + result.split + ' long line' + (result.split === 1 ? '' : 's') + ' into ' + pieces + ' messages.');
   }
 
   function exportQueue() {
@@ -2635,6 +2668,8 @@ const DS_UI = (function () {
     if (dedupeQueueButton) dedupeQueueButton.addEventListener('click', dedupeQueue);
     const dropLongButton = shell.querySelector('[data-act="dropLong"]');
     if (dropLongButton) dropLongButton.addEventListener('click', dropLongQueue);
+    const splitLongButton = shell.querySelector('[data-act="splitLong"]');
+    if (splitLongButton) splitLongButton.addEventListener('click', splitLongQueue);
     if (refs.queueSearch) {
       refs.queueSearch.addEventListener('input', paintBoard);
       refs.queueSearch.addEventListener('search', paintBoard);
@@ -2935,6 +2970,7 @@ const DS_UI = (function () {
       queueError: $('#queueError'),
       queueSearch: $('#queueSearch'),
       queueLong: $('[data-act="dropLong"]'),
+      queueSplit: $('[data-act="splitLong"]'),
       recentChannels: $('#recentChannels'),
       checkChannel: $('[data-act="checkChannel"]'),
       slowmodeMatch: $('#slowmodeMatch'),

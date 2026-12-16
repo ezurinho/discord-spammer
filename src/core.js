@@ -268,6 +268,81 @@
     return { text: removed ? kept.join('\n') : raw, removed, count: kept.length, limit: max };
   }
 
+  // Cut one line into pieces of at most `limit` characters, ending at the last
+  // space that fits (or the last whole character when a word is longer). A
+  // cut never lands between the two halves of a surrogate pair.
+  function cutLine(line, limit) {
+    const pieces = [];
+    let rest = String(line == null ? '' : line);
+    while (rest.length > limit) {
+      let cut = rest.lastIndexOf(' ', limit);
+      if (cut <= 0) cut = limit;
+      const code = rest.charCodeAt(cut - 1);
+      if (code >= 0xD800 && code <= 0xDBFF && cut > 1) cut -= 1;
+      pieces.push(rest.slice(0, cut).replace(/\s+$/, ''));
+      rest = rest.slice(cut).replace(/^\s+/, '');
+    }
+    if (rest.length || !pieces.length) pieces.push(rest);
+    return pieces;
+  }
+
+  // Pack a block body into chunks no longer than `limit`, keeping line breaks
+  // whole where they fit and cutting a single over-long line at whitespace.
+  function chunkBlock(body, limit) {
+    const out = [];
+    let current = '';
+    for (const line of String(body == null ? '' : body).split('\n')) {
+      const pieces = line.length > limit ? cutLine(line, limit) : [line];
+      for (const piece of pieces) {
+        if (current && current.length + 1 + piece.length > limit) {
+          out.push(current);
+          current = piece;
+        } else {
+          current = current ? current + '\n' + piece : piece;
+        }
+      }
+    }
+    if (current || !out.length) out.push(current);
+    return out;
+  }
+
+  // Split queue blocks longer than the Discord limit (default 2000 characters)
+  // into several messages. Plain blocks break at line ends, then at spaces,
+  // and a fenced block is closed and reopened around each piece so every
+  // piece still paints as code. Blocks that fit come back untouched; `split`
+  // counts the blocks that changed and `count` is the total result size.
+  function splitLongMessages(text, limit) {
+    const raw = String(text == null ? '' : text);
+    const cap = Math.round(Number(limit));
+    const max = Number.isFinite(cap) && cap > 0 ? cap : LIMITS.maxLength;
+    const blocks = messageBlocks(raw);
+    const out = [];
+    let split = 0;
+    for (const block of blocks) {
+      if (block.length <= max) {
+        out.push(block);
+        continue;
+      }
+      split += 1;
+      const lines = block.split('\n');
+      const open = lines.length > 2 && /^```/.test(lines[0].trim()) && lines[lines.length - 1].trim() === '```'
+        ? lines[0].replace(/\s+$/, '')
+        : '';
+      if (open) {
+        const close = lines[lines.length - 1].trim();
+        const room = max - (open.length + 2 + close.length);
+        if (room >= 10) {
+          for (const piece of chunkBlock(lines.slice(1, -1).join('\n'), room)) {
+            out.push(open + '\n' + piece + '\n' + close);
+          }
+          continue;
+        }
+      }
+      for (const piece of chunkBlock(block, max)) out.push(piece);
+    }
+    return { text: out.join('\n'), split, added: out.length - blocks.length, count: out.length, limit: max };
+  }
+
   // First column of an RFC-4180 CSV: quoted fields may hold commas, doubled
   // quotes and line breaks. Other columns are read and dropped.
   function csvFirstColumn(text) {
@@ -528,6 +603,7 @@
     }));
     const totalChars = items.reduce((sum, item) => sum + item.length, 0);
     const warnings = items.filter((item) => item.long).length;
+    const over = items.filter((item) => item.length > LIMITS.maxLength).length;
     const variations = Math.min(VARIANT_CAP, items.reduce((sum, item) => sum + countVariants(item.text), 0));
     return {
       items,
@@ -536,6 +612,7 @@
       longest: items.reduce((most, item) => Math.max(most, item.length), 0),
       variations,
       warnings,
+      over,
       error,
       label: items.length
         ? items.length + (items.length === 1 ? ' line' : ' lines') + ' · ' + totalChars + ' chars'
@@ -759,6 +836,11 @@
       date: now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()),
       random: String(Math.floor(rnd() * 9000) + 1000),
     };
+    // Channel tokens are filled at the moment of a send, because the rotation
+    // picks the channel. Without a channel context they stay literal, so a
+    // preview never invents a channel name.
+    if (ctx.channel) values.channel = String(ctx.channel);
+    if (ctx.channelId) values.channelid = String(ctx.channelId);
     return expandSpintax(text, rnd).replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (whole, name, arg) => {
       const key = String(name).toLowerCase();
       if (key === 'pick' && arg) return pick(arg.split('|'), rnd).trim();
@@ -1713,6 +1795,7 @@
     dedupeMessages,
     filterQueue,
     dropLongMessages,
+    splitLongMessages,
     slowmodeSeconds,
     slowmodeWarning,
     slowmodeMatch,

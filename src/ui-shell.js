@@ -965,6 +965,7 @@ const DS_UI_SHELL = (function () {
                   <button data-act="importQueue" type="button">import queue</button>
                   <button data-act="exportQueue" type="button">export queue</button>
                   <button data-act="dedupeQueue" type="button">dedupe queue</button>
+                  <button data-act="splitLong" type="button" hidden>split over 2000</button>
                   <input id="queueFile" type="file" accept=".txt,.csv,text/plain,text/csv" hidden>
                 </div>
                 <div class="draft-save">
@@ -992,6 +993,8 @@ const DS_UI_SHELL = (function () {
                 <button data-token="{total}" type="button">total</button>
                 <button data-token="{time}" type="button">time</button>
                 <button data-token="{random}" type="button">4 digits</button>
+                <button data-token="{channel}" type="button" title="The channel this send goes to (#name, or channel ID when the name is not read yet)">channel</button>
+                <button data-token="{channelid}" type="button" title="The numeric channel ID this send goes to">channel id</button>
                 <button data-token="{pick:a|b|c}" type="button">pick</button>
                 <button data-token="{a|b}" type="button" title="Pick one of the choices at random. Nest braces for more.">spintax</button>
               </div>

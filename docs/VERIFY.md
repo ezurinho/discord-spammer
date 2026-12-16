@@ -454,3 +454,21 @@ Pass: the state reads `PAUSED` and the ETA chip reads `paused · N left · ~X to
 4. Run `npm run check` and `node tools/round75-check.js`.
 
 Pass: the 1.18.0 docs agreement, `preflightFixes`, the paused ETA, the panel contract, reduced-motion rules and the no-token checks pass; the browser check clicks both fixes, reads the paused ETA and renders 1920x1080, 1366x768 and 390x844 in `docs/renders/panel-preflight-fixes-*.png`.
+
+## 30. Channel tokens and split long lines (1.19.0)
+
+1. Open COMPOSE, put `123456789012345678` in CHANNEL ID, `223456789012345678` in EXTRA CHANNELS and a valid token. Type `hello {channel} {channelid}` in MESSAGES, set REPEAT to 2 and keep dry run on.
+
+Pass: NEXT UP shows `hello channel 123456789012345678 123456789012345678` (or `#name` after Check channel). Start: the two log rows name channel A and then channel B with the matching `{channel}` and `{channelid}` filled per send. No token appears in the panel text.
+
+2. Paste `keep`, one line over 2000 characters and `end` into MESSAGES.
+
+Pass: the board shows `A message is longer than 2000 characters.` and the queue tools show `split over 2000`. One click leaves every row under 2000 characters, keeps `keep` first and `end` last without losing words, writes `Split 1 long line into 2 messages.` in the notice, clears the board error and hides the button. A fenced block over 2000 is closed and reopened around each piece so both pieces still render as code.
+
+3. Check the UI rules in TIMING.
+
+Pass: night is the default theme, the themes panel has night, rgb and paper; picking rgb makes the shell hue cycle and the swatch strip slide, and `prefers-reduced-motion` stops both. CHECK → `Check update` stays visible and shows the short changelog line.
+
+4. Run `npm run check` and `node tools/round76-check.js`.
+
+Pass: the 1.19.0 docs agreement, `renderTemplate` channel tokens, `splitLongMessages`, `queueBoard().over`, the panel contract and the no-storage/no-network checks pass; the browser check proves the tokens across a rotated dry run, the split click, the RGB animation and renders 1920x1080, 1366x768, 1280x800, 1024x768 and 360x800 in `docs/renders/panel-round76-*.png`.
