@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.0 - 2026-12-16
+
+- **Window-aware runway and ETA**: `core.sendSchedule(config, count, now, options)` is now the single plan behind the runway, the status ETA and the preflight. It pins the exact per-message spacing (start delay, legit delay plus the mean typing pause, planned breaks) and applies the daily send window: a send that would land outside the window holds until the next opening, so the duration, the label (`hold 13h 00m`) and the projected finish clock (`Ends ~tomorrow 09:00.`) are honest. The ETA subtracts the window and the gap already ticking toward the next send, and the runway, ETA and preflight re-plan when the minute moves. Fixed: a gap that crossed the window close let one send go out outside the window; the window is checked again right before every send.
+- **Legit jitter**: TIMING has `LEGIT JITTER` (±% of the Legit delay, 0 to 50, default 0 = fixed). `core.nextGap` moves each gap inside ±jitter% of the delay, never below the 1 s floor; the mode hint reads `10s delay ±20%`, the runway detail names the spread, and the plan/ETA keep the base delay (the mean). Saved with the config; no new storage key, no API call, no token.
+- Docs: README, `docs/ROUND71.md` and `docs/VERIFY.md` section 25. Tests: `tests/round71.test.js` and `tools/round71-check.js` (headless Chromium, fake clock and 1920/1366/360 layout).
+
 ## 1.13.0 - 2026-12-16
 
 - **Preflight**: COMPOSE shows a flat plan card under the readiness rail before Start. It reads the saved form and names the mode (dry run / live), planned sends (capped by the run limit), estimated duration, send-window state and the notes that matter: lines over 1800 chars, repeated lines, mass mentions that will be neutralised, slowmode above the Legit delay, a window hold with its opening time, and a run capped at the send limit. The left edge and label go green (`all clear`), amber (`N notes`) or neutral (`no queue`); no new storage key, no API call and no token.

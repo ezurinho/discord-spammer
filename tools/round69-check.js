@@ -31,7 +31,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
-  let remote = '1.13.1';
+  let remote = '1.14.1';
   await page.route('https://api.github.com/**', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
@@ -46,7 +46,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
       return route.fulfill({
         status: 200,
         contentType: 'text/plain',
-        body: '# Changelog\n\n## 1.13.1 - 2026-12-17\n\n- Faster window hold with a shorter wake-up.\n- A second note line that never shows.\n\n## 1.12.0 - 2026-12-16\n\n- Old note.\n',
+        body: '# Changelog\n\n## 1.14.1 - 2026-12-17\n\n- Faster window hold with a shorter wake-up.\n- A second note line that never shows.\n\n## 1.12.0 - 2026-12-16\n\n- Old note.\n',
       });
     }
     return route.fulfill({
@@ -213,20 +213,20 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
     const note = document.querySelector('#discord-spammer-host #updateNote');
     return bar && !bar.hidden && note && /Faster window hold/.test(note.textContent);
   }, null, { timeout: 10000 });
-  assert.equal(await host.locator('#updateVersion').innerText(), 'v1.13.1');
+  assert.equal(await host.locator('#updateVersion').innerText(), 'v1.14.1');
   assert.equal(await host.locator('#updateNote').innerText(),
     'Faster window hold with a shorter wake-up. · A second note line that never shows.',
     'the update bar shows the short changelog line of the offered version');
   assert.match(await host.locator('#updateLink').getAttribute('href'), /discord-spammer\.user\.js$/);
   assert.equal(await host.locator('#notice').innerText(),
-    'Update available: v1.13.1. Read the notes in the update bar.');
-  remote = '1.13.0';
+    'Update available: v1.14.1. Read the notes in the update bar.');
+  remote = '1.14.0';
   await host.locator('[data-act="checkUpdate"]').click();
   await page.waitForFunction(() => {
     const el = document.querySelector('#discord-spammer-host #notice');
     return el && /latest version/.test(el.textContent);
   }, null, { timeout: 10000 });
-  assert.equal(await host.locator('#notice').innerText(), 'You are on the latest version (v1.13.0).');
+  assert.equal(await host.locator('#notice').innerText(), 'You are on the latest version (v1.14.0).');
 
   // 5) Layout of the TIMING pane with the window note and the themes panel.
   const outDir = path.resolve(__dirname, '..', 'docs', 'renders');

@@ -352,3 +352,23 @@ Pass: PREFLIGHT adds `slowmode 10s is above the 3s delay`; pressing `match slowm
 Pass: `discord-spammer-runs.csv` downloads with header `finished_at,outcome,sent,failed,mode` and one row per kept run; the file never contains the token. With no history the notice says `No runs to export yet.`
 
 Automated `tools/round70-check.js` covers the preflight states, the CSV download and the layout at 1920x1080, 1366x768 and 360x800 in headless Chromium.
+
+## 25. Window-aware ETA and legit jitter (1.14.0)
+
+1. Put five lines in MESSAGES, set Legit delay 10 s, typing off, breaks 0, and `send from` 09:00 `send until` 10:00. Put the local clock at 09:59:50 (or work through the numbers: the second send lands on the 10:00 close).
+
+Pass: RUNWAY reads `5 sends · ~23h 00m · hold 23h 00m`, the detail says `held 23h 00m outside the window. Ends ~tomorrow 09:00.`, the axis reads `~23h 00m` and the status ETA reads `~23h 00m planned`. With the clock at 09:00:05 inside the window the same queue reads `5 sends · ~40s` and `~40s planned`.
+
+2. Start that dry run at 09:59:50.
+
+Pass: the first send goes out, then the run holds as `WAITING` (the second send never goes out outside the window), the status ETA reads `~23h 00m left` and the log says `Outside the send window (09:00–10:00).` Once the window opens the rest of the queue finishes as `DONE`.
+
+3. Open TIMING and set `LEGIT JITTER` to 20.
+
+Pass: the mode hint reads `10s delay ±20%`, the runway detail says `±20%`, the ETA keeps the base delay (the mean), and the value is saved with the config.
+
+4. Run `npm run check`.
+
+Pass: the 1.14.0 docs agreement, the spacing arithmetic (start delay, typing pause per message, breaks), the window holds (close, outside, overnight wrap, Rage burst), the jitter bounds and 1 s floor, and the panel contract all pass.
+
+Automated `tools/round71-check.js` covers the runway/ETA hold with a fake page clock, the hold crossing after the gap, the jitter field and the TIMING layout at 1920x1080, 1366x768 and 360x800 in headless Chromium.

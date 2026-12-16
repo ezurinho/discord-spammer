@@ -28,19 +28,19 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      tag_name: 'v1.13.0',
-      html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.13.0',
+      tag_name: 'v1.14.0',
+      html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.14.0',
     }),
   }));
   await page.route('https://raw.githubusercontent.com/**', (route) => {
     const url = route.request().url();
     if (url.endsWith('CHANGELOG.md')) {
-      return route.fulfill({ status: 200, contentType: 'text/plain', body: '# Changelog\n\n## 1.13.0 - 2026-12-16\n\n- Preflight and recent runs CSV.\n' });
+      return route.fulfill({ status: 200, contentType: 'text/plain', body: '# Changelog\n\n## 1.14.0 - 2026-12-16\n\n- Preflight and recent runs CSV.\n' });
     }
     return route.fulfill({
       status: 200,
       contentType: 'text/plain',
-      body: '// ==UserScript==\n// @name         Discord Spammer\n// @version      1.13.0\n// @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js\n// @downloadURL  https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js\n// ==/UserScript==\n',
+      body: '// ==UserScript==\n// @name         Discord Spammer\n// @version      1.14.0\n// @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js\n// @downloadURL  https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js\n// ==/UserScript==\n',
     });
   });
   const preview = pathToFileURL(path.join(__dirname, '..', 'preview.html')).href + '?preview=1&path=%2Fchannels%2F111%2F222';

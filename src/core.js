@@ -23,6 +23,7 @@
     autoPauseMax: 500,
     stopAfterMax: 1440,
     slowmodeMax: 21600,
+    maxJitter: 50,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -38,6 +39,9 @@
     mode: 'sequence',
     paceMode: 'legit',
     legitDelay: 3,
+    // Percent spread around the legit delay: 0 keeps the delay fixed, 50 lets
+    // each gap move between half and one and a half times the delay.
+    jitter: 0,
     repeat: 1,
     maxSends: 30,
     minGap: 10,
@@ -486,6 +490,7 @@
       mode: MODES.includes(value.mode) ? value.mode : DEFAULTS.mode,
       paceMode,
       legitDelay: trimNumber(value.legitDelay, 1, LIMITS.maxLegitDelay, DEFAULTS.legitDelay),
+      jitter: trimNumber(value.jitter, 0, LIMITS.maxJitter, DEFAULTS.jitter),
       repeat: trimNumber(value.repeat, 0, LIMITS.maxRepeat, DEFAULTS.repeat),
       maxSends: trimNumber(value.maxSends, 1, cap, Math.min(DEFAULTS.maxSends, cap)),
       minGap: gap,
@@ -721,24 +726,91 @@
     return queue;
   }
 
+  // With jitter on, each legit gap moves inside ±jitter% of the delay, never
+  // below the 1 s floor. 0 (the default) keeps the delay fixed and does not
+  // touch the random stream.
+  function jitterDelay(cfg, rnd) {
+    if (!cfg.jitter) return cfg.legitDelay;
+    const spread = cfg.legitDelay * cfg.jitter / 100;
+    return Math.max(1, cfg.legitDelay + (rnd() * 2 - 1) * spread);
+  }
+
   function nextGap(config, sentCount, random) {
     const cfg = normalizeConfig(config);
     if (cfg.paceMode === 'rage') return 0;
     const rnd = typeof random === 'function' ? random : Math.random;
     const typing = cfg.typing ? cfg.typeMin + rnd() * Math.max(0, cfg.typeMax - cfg.typeMin) : 0;
+    const delay = jitterDelay(cfg, rnd);
     const sent = Number(sentCount) || 0;
     const rest = cfg.breakEvery > 0 && sent > 0 && sent % cfg.breakEvery === 0 ? cfg.breakFor * 1000 : 0;
-    return Math.round(cfg.legitDelay * 1000 + typing + rest);
+    return Math.round(delay * 1000 + typing + rest);
   }
 
-  function estimateSeconds(config, count) {
+  // One schedule for the runway, the ETA and the preflight. It starts at `now`
+  // (`options.start === false` drops the start delay, `options.delayMs` starts
+  // the first send that far from now). Each send lands after the gap (legit
+  // delay plus the mean typing pause) and the planned break, and then the
+  // daily send window is applied: a send that would land outside the window
+  // holds until the next opening, so the ETA is never optimistic. The mean
+  // typing pause and the base delay are used, matching the real gap average.
+  function sendSchedule(config, count, now, options) {
     const cfg = normalizeConfig(config);
-    const sends = Math.max(0, Number(count) || 0);
-    if (!sends) return 0;
+    const opts = options || {};
+    const sends = Math.min(Math.max(0, Math.round(Number(count) || 0)), cfg.maxSends);
+    const base = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    if (!sends) {
+      return { sends: 0, ticks: [], breaks: 0, totalSeconds: 0, heldSeconds: 0, finishAt: 0 };
+    }
     const gap = cfg.paceMode === 'rage' ? 0 : cfg.legitDelay;
     const typing = cfg.paceMode === 'rage' || !cfg.typing ? 0 : (cfg.typeMin + cfg.typeMax) / 2000;
-    const breaks = cfg.breakEvery ? Math.floor((sends - 1) / cfg.breakEvery) * cfg.breakFor : 0;
-    return Math.round((sends - 1) * (gap + typing) + breaks);
+    const range = windowRange(cfg.windowFrom, cfg.windowTo);
+    const delay = opts.delayMs != null
+      ? Math.max(0, Number(opts.delayMs) || 0)
+      : (opts.start === false ? 0 : cfg.startDelay * 1000);
+    let at = base + delay;
+    let breaks = 0;
+    let held = 0;
+    const ticks = [];
+    for (let i = 0; i < sends; i += 1) {
+      let breakBefore = false;
+      if (i > 0) {
+        at += (gap + typing) * 1000;
+        if (cfg.breakEvery > 0 && i % cfg.breakEvery === 0) {
+          at += cfg.breakFor * 1000;
+          breaks += 1;
+          breakBefore = true;
+        }
+      }
+      let heldBefore = 0;
+      if (range && !inSendWindow(at, range.from, range.to)) {
+        const open = nextWindowOpen(at, range.from, range.to);
+        if (open > at) {
+          heldBefore = (open - at) / 1000;
+          held += heldBefore;
+          at = open;
+        }
+      }
+      ticks.push({
+        index: i,
+        at: Math.round((at - base) / 100) / 10,
+        breakBefore,
+        heldBefore: Math.round(heldBefore * 10) / 10,
+      });
+    }
+    return {
+      sends,
+      ticks,
+      breaks,
+      totalSeconds: Math.round((at - base) / 1000),
+      heldSeconds: Math.round(held),
+      finishAt: at,
+    };
+  }
+
+  // Seconds for `count` sends from now: the same arithmetic as the runway,
+  // including the start delay and any time held outside the send window.
+  function estimateSeconds(config, count, now, options) {
+    return sendSchedule(config, count, now, options).totalSeconds;
   }
 
   function liveRate(sentCount, startedAt, now) {
@@ -832,50 +904,60 @@
     };
   }
 
-  function runwayPlan(config, count) {
+  // Clock label for a projected finish: HH:MM, with `tomorrow` or the date
+  // when the plan lands on another day.
+  function clockText(ms, base) {
+    const target = Number(ms);
+    if (!Number.isFinite(target) || target <= 0) return '';
+    const day = new Date(target);
+    const origin = new Date(Number.isFinite(Number(base)) ? Number(base) : Date.now());
+    const pad = (n) => String(n).padStart(2, '0');
+    const hm = pad(day.getHours()) + ':' + pad(day.getMinutes());
+    const startDay = new Date(origin.getFullYear(), origin.getMonth(), origin.getDate());
+    const endDay = new Date(day.getFullYear(), day.getMonth(), day.getDate());
+    const days = Math.round((endDay - startDay) / 86400000);
+    if (days === 1) return 'tomorrow ' + hm;
+    if (days > 1) return pad(day.getMonth() + 1) + '-' + pad(day.getDate()) + ' ' + hm;
+    return hm;
+  }
+
+  function runwayPlan(config, count, now) {
     const cfg = normalizeConfig(config);
-    const sends = Math.min(Math.max(0, Math.round(Number(count) || 0)), cfg.maxSends);
-    if (!sends) {
+    const plan = sendSchedule(cfg, count, now);
+    if (!plan.sends) {
       return {
         sends: 0,
         ticks: [],
         breaks: 0,
         totalSeconds: 0,
+        heldSeconds: 0,
+        finishAt: 0,
+        finishText: '',
         label: 'Queue a message.',
         detail: 'The runway uses the current queue and timing.',
       };
     }
-    const gap = cfg.paceMode === 'rage' ? 0 : cfg.legitDelay;
-    const typing = cfg.paceMode === 'rage' || !cfg.typing ? 0 : (cfg.typeMin + cfg.typeMax) / 2000;
-    let at = cfg.startDelay;
-    let breaks = 0;
-    const ticks = [];
-    for (let i = 0; i < sends; i += 1) {
-      let breakBefore = false;
-      if (i > 0) {
-        at += gap;
-        if (cfg.breakEvery > 0 && i % cfg.breakEvery === 0) {
-          at += cfg.breakFor;
-          breaks += 1;
-          breakBefore = true;
-        }
-      }
-      at += typing;
-      ticks.push({ index: i, at: Math.round(at * 10) / 10, breakBefore });
-    }
-    const totalSeconds = Math.round(at);
+    const base = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const range = windowRange(cfg.windowFrom, cfg.windowTo);
+    const finishText = clockText(plan.finishAt, base);
     return {
-      sends,
-      ticks,
-      breaks,
-      totalSeconds,
-      label: sends + (sends === 1 ? ' send' : ' sends') + ' · ~' + formatDuration(totalSeconds) + (breaks ? ' · ' + breaks + ' break' + (breaks === 1 ? '' : 's') : ''),
+      sends: plan.sends,
+      ticks: plan.ticks,
+      breaks: plan.breaks,
+      totalSeconds: plan.totalSeconds,
+      heldSeconds: plan.heldSeconds,
+      finishAt: plan.finishAt,
+      finishText,
+      label: plan.sends + (plan.sends === 1 ? ' send' : ' sends') + ' · ~' + formatDuration(plan.totalSeconds)
+        + (plan.breaks ? ' · ' + plan.breaks + ' break' + (plan.breaks === 1 ? '' : 's') : '')
+        + (plan.heldSeconds ? ' · hold ' + formatDuration(plan.heldSeconds) : ''),
       detail: (cfg.paceMode === 'rage'
-        ? 'Rage mode sends back to back and waits only for a 429.'
-        : 'Plan with a ' + cfg.legitDelay + 's legit delay')
+        ? 'Rage mode sends back to back and waits only for a 429'
+        : 'Plan with a ' + cfg.legitDelay + 's legit delay' + (cfg.jitter ? ' ±' + cfg.jitter + '%' : ''))
         + (cfg.paceMode !== 'rage' && cfg.typing ? ' and a typing pause' : '')
-        + (breaks ? '; ' + (cfg.breakEvery === 1 ? 'a break after every send' : 'a break after every ' + cfg.breakEvery + ' sends') : '')
-        + '.',
+        + (plan.breaks ? '; ' + (cfg.breakEvery === 1 ? 'a break after every send' : 'a break after every ' + cfg.breakEvery + ' sends') : '')
+        + (range ? '; sends only ' + range.from + '–' + range.to + (plan.heldSeconds ? ', held ' + formatDuration(plan.heldSeconds) + ' outside the window' : '') : '')
+        + '. Ends ~' + finishText + '.',
     };
   }
 
@@ -1352,7 +1434,7 @@
         sends = 0;
       }
     }
-    const plan = runwayPlan(cfg, sends);
+    const plan = runwayPlan(cfg, sends, now);
     const repeats = duplicateLines(cfg.messages);
     const mentions = cfg.messages.reduce((sum, line) => sum + massMentionCount(line), 0);
     const window = windowRange(cfg.windowFrom, cfg.windowTo);
@@ -1371,6 +1453,9 @@
     if (window && !inWindow && nextOpen) {
       const when = new Date(nextOpen).toTimeString().slice(0, 5);
       notes.push('held outside the window until ' + when);
+    }
+    if (window && inWindow && plan.heldSeconds) {
+      notes.push('run holds ' + formatDuration(plan.heldSeconds) + ' outside the window');
     }
     if (trimmed) notes.push('run is capped at ' + sends + ' sends');
     const ready = board.count > 0 && !invalid;
@@ -1459,6 +1544,9 @@
     nextWindowOpen,
     buildQueue,
     nextGap,
+    jitterDelay,
+    sendSchedule,
+    clockText,
     estimateSeconds,
     formatDuration,
     formatLog,

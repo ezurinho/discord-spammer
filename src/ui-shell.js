@@ -931,6 +931,7 @@ const DS_UI_SHELL = (function () {
                 <label class="field" for="legitDelay">LEGIT DELAY (S)<input id="legitDelay" type="number" min="1" max="3600" step="1"></label>
                 <label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
               </div>
+              <label class="field" for="jitter">LEGIT JITTER <span>±% of the delay · 0 = fixed</span><input id="jitter" type="number" min="0" max="50" step="1"></label>
               <div class="slowmode-match" id="slowmodeMatch" role="status" hidden>
                 <span id="slowmodeMatchText"></span>
                 <button data-act="matchSlowmode" type="button">match slowmode</button>

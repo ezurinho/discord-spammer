@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.13.0';
+  const VERSION = '1.14.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -58,6 +58,7 @@ const DS_UI = (function () {
   let runHistory = [];
   let updateUrl = '';
   let runwayKey = '';
+  let lastMinute = -1;
   let mountMode = 'light';
   let uiTimer = 0;
   let cleanupBound = false;
@@ -368,10 +369,12 @@ const DS_UI = (function () {
   function paintRunway(count) {
     if (!refs.runwayTrack) return;
     const total = Number.isFinite(Number(count)) ? Math.max(0, Number(count)) : countQueue();
-    const plan = C.runwayPlan(config, total);
+    const plan = C.runwayPlan(config, total, nowMs());
     // A Rage run paints after every send. The plan is the same each time, so
-    // one key skips hundreds of needless DOM writes.
-    const key = plan.sends + '|' + plan.totalSeconds + '|' + plan.breaks + '|' + plan.detail;
+    // one key skips hundreds of needless DOM writes. With a send window the
+    // plan changes as the clock moves, so the detail and the finish time are
+    // part of the key.
+    const key = plan.sends + '|' + plan.totalSeconds + '|' + plan.breaks + '|' + plan.label + '|' + plan.detail;
     if (key === runwayKey) return;
     runwayKey = key;
     refs.runwayLabel.textContent = plan.label;
@@ -1037,6 +1040,7 @@ const DS_UI = (function () {
       repeat: field('repeat').value,
       maxSends: field('maxSends').value,
       legitDelay: field('legitDelay').value,
+      jitter: field('jitter').value,
       typeMin: field('typeMin').value,
       typeMax: field('typeMax').value,
       breakEvery: field('breakEvery').value,
@@ -1288,9 +1292,16 @@ const DS_UI = (function () {
     if (config.repeat === 0 && (state === 'running' || state === 'waiting' || state === 'window')) return 'until Stop';
     if (state === 'running' || state === 'waiting' || state === 'window') {
       const left = Math.max(0, queue.length - sent);
-      return left ? '~' + C.formatDuration(C.estimateSeconds(config, left)) + ' left' : 'finishing';
+      if (!left) return 'finishing';
+      // The remaining time includes the send window: a run held on the clock
+      // (or one whose next gap crosses the close) counts the wait, and the
+      // gap already ticking toward the next send is added on top.
+      const waitMs = nextAt ? Math.max(0, nextAt - nowMs()) : 0;
+      const seconds = C.estimateSeconds(config, left, nowMs(), { start: false, delayMs: waitMs });
+      return '~' + C.formatDuration(seconds) + ' left';
     }
-    return C.estimateSeconds(config, countQueue()) ? '~' + C.formatDuration(C.estimateSeconds(config, countQueue())) + ' planned' : 'ready when you are';
+    const planned = C.estimateSeconds(config, countQueue(), nowMs());
+    return planned ? '~' + C.formatDuration(planned) + ' planned' : 'ready when you are';
   }
 
   function nextText() {
@@ -1315,6 +1326,17 @@ const DS_UI = (function () {
     if (state === 'running' || state === 'waiting' || state === 'window') {
       paintRate();
       paintPace();
+    }
+    // The runway, the ETA and the preflight read the wall clock and the send
+    // window, so they are re-planned once a minute even while idle.
+    const minute = Math.floor(nowMs() / 60000);
+    if (minute !== lastMinute) {
+      lastMinute = minute;
+      if (state !== 'running' && state !== 'window' && state !== 'scheduled') {
+        refs.eta.textContent = etaText();
+      }
+      paintRunway(queue.length || countQueue());
+      paintPreflight();
     }
     if (!apiState.token && TOKEN && TOKEN.read(window)) syncDetected(false);
   }
@@ -1352,7 +1374,7 @@ const DS_UI = (function () {
     if (refs.modeHint) {
       refs.modeHint.textContent = config.paceMode === 'rage'
         ? 'no delay · 429 aware'
-        : config.legitDelay + 's delay';
+        : config.legitDelay + 's delay' + (config.jitter ? ' ±' + config.jitter + '%' : '');
     }
     if (refs.maxHint) refs.maxHint.textContent = config.paceMode === 'rage' ? 'rage cap 500' : 'legit cap 200';
     if (refs.maxSends) refs.maxSends.max = String(config.paceMode === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap);
@@ -1374,6 +1396,7 @@ const DS_UI = (function () {
     field('repeat').value = String(config.repeat);
     field('maxSends').value = String(config.maxSends);
     field('legitDelay').value = String(config.legitDelay);
+    field('jitter').value = String(config.jitter);
     field('typeMin').value = String(config.typeMin);
     field('typeMax').value = String(config.typeMax);
     field('breakEvery').value = String(config.breakEvery);
@@ -1798,6 +1821,10 @@ const DS_UI = (function () {
             if (!ok) return;
           }
           if (stopCap()) return;
+          // The gap can carry the run past the window close, so the window is
+          // checked again right before the send, not only at the top of the
+          // loop: no message goes out outside the window.
+          if (!(await holdWindow())) return;
         }
         if (!(await holdUntilRunning(id))) return;
         const item = queue[index];
