@@ -295,6 +295,9 @@
       : access.channelId
         ? 'channel ' + String(access.channelId).slice(-6)
         : '';
+    const slowmode = Math.max(0, Math.round(Number(access.slowmode) || 0));
+    const legitDelay = Math.max(1, Math.round(Number(config.legitDelay) || 0));
+    const slowShort = slowmode > 0 && config.paceMode !== 'rage' && legitDelay < slowmode;
     rows.push({
       key: 'channel',
       label: 'Send channel',
@@ -303,8 +306,10 @@
         ? 'Direct messages are blocked by design.'
         : access.channelId
           ? 'The API run sends to this channel even when it is not open.'
+            + (slowmode ? ' Slowmode ' + slowmode + ' s.' : '')
+            + (slowShort ? ' Legit delay is ' + legitDelay + ' s; raise it or use Rage.' : '')
           : 'Add a channel ID in Compose before a run.',
-      state: access.direct || !access.channelId ? 'bad' : 'ok',
+      state: access.direct || !access.channelId ? 'bad' : slowShort ? 'warn' : 'ok',
     });
 
     const board = data.queue || null;

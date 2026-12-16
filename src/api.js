@@ -7,6 +7,8 @@
 
   const BASE = 'https://discord.com/api/v9';
   const DM_TYPES = [1, 3];
+  // Discord caps channel slowmode at 6 hours.
+  const SLOWMODE_MAX = 21600;
 
   function clean(value) {
     return String(value == null ? '' : value).trim();
@@ -50,6 +52,13 @@
         body: JSON.stringify({ content: String(content == null ? '' : content) }),
       },
     };
+  }
+
+  // Channel slowmode in seconds from `rate_limit_per_user`: 0 is off.
+  function slowmode(value) {
+    const n = Math.round(Number(value) || 0);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(SLOWMODE_MAX, n);
   }
 
   function retryAfter(json) {
@@ -147,6 +156,7 @@
       name: clean(json && json.name),
       type,
       direct: DM_TYPES.includes(type),
+      slowmode: slowmode(json && json.rate_limit_per_user),
     };
   }
 
@@ -187,6 +197,7 @@
     token,
     messageUrl,
     channelUrl,
+    slowmode,
     buildRequest,
     classify,
     retryDelayMs,

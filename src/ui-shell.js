@@ -832,6 +832,7 @@ const DS_UI_SHELL = (function () {
                 <div class="queue-tools">
                   <button data-act="importQueue" type="button">import queue</button>
                   <button data-act="exportQueue" type="button">export queue</button>
+                  <button data-act="dedupeQueue" type="button">dedupe queue</button>
                   <input id="queueFile" type="file" accept=".txt,.csv,text/plain,text/csv" hidden>
                 </div>
               </div>

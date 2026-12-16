@@ -22,6 +22,7 @@
     failLimitMax: 10,
     autoPauseMax: 500,
     stopAfterMax: 1440,
+    slowmodeMax: 21600,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -155,6 +156,27 @@
     if (!Number.isFinite(at) || at < 0 || at >= blocks.length) return raw;
     blocks.splice(at, 1);
     return blocks.join('\n');
+  }
+
+  // Drop repeated queue rows, keeping the first copy of each line and the
+  // original order. Fenced blocks count as one row, same as the board, so a
+  // deduped queue matches what duplicateLines counted. With no repeats the
+  // text is returned unchanged.
+  function dedupeMessages(text) {
+    const raw = String(text == null ? '' : text);
+    const blocks = messageBlocks(raw);
+    const seen = new Set();
+    const kept = [];
+    let removed = 0;
+    for (const block of blocks) {
+      if (seen.has(block)) {
+        removed += 1;
+        continue;
+      }
+      seen.add(block);
+      kept.push(block);
+    }
+    return { text: removed ? kept.join('\n') : raw, removed, count: kept.length };
   }
 
   // First column of an RFC-4180 CSV: quoted fields may hold commas, doubled
@@ -907,6 +929,27 @@
     };
   }
 
+  // Discord slowmode is `rate_limit_per_user` on the channel object: 0 is off,
+  // Discord caps it at 6 hours. The value is rounded and clamped so a bad
+  // payload cannot store a wild number.
+  function slowmodeSeconds(value) {
+    const n = Math.round(Number(value) || 0);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(LIMITS.slowmodeMax, n);
+  }
+
+  // A Legit run that sends faster than the channel slowmode will meet 429s.
+  // Rage waits on retry_after, so only Legit gets a warning. An empty string
+  // means the timing is fine.
+  function slowmodeWarning(slowmode, config) {
+    const secs = slowmodeSeconds(slowmode);
+    const cfg = config || {};
+    if (!secs || cfg.paceMode === 'rage') return '';
+    const delay = Math.max(1, Math.round(Number(cfg.legitDelay) || 0));
+    if (delay >= secs) return '';
+    return 'Slowmode is ' + secs + ' s; legit delay is ' + delay + ' s.';
+  }
+
   // The next line that will send. It shows the text, its length and the
   // repeat pass, so the reader can check the paste before Start. It reads
   // saved queue data and never touches the token.
@@ -1093,6 +1136,9 @@
     channelLine,
     removeMessage,
     messageBlocks,
+    dedupeMessages,
+    slowmodeSeconds,
+    slowmodeWarning,
     parseQueueFile,
     formatQueueFile,
     repeatKey,

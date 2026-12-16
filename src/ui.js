@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.9.0';
+  const VERSION = '1.10.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -264,6 +264,7 @@ const DS_UI = (function () {
         hasToken: Boolean(apiState.token),
         name: apiChannel && apiChannel.name,
         direct: Boolean(apiChannel && apiChannel.direct),
+        slowmode: apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0,
       },
       config,
       receipt: lastReceipt,
@@ -648,7 +649,8 @@ const DS_UI = (function () {
       return;
     }
     if (apiChannel && apiChannel.name) {
-      node.textContent = '#' + apiChannel.name + ' · channel ready';
+      const slow = C.slowmodeSeconds ? C.slowmodeSeconds(apiChannel.slowmode) : 0;
+      node.textContent = '#' + apiChannel.name + (slow ? ' · slowmode ' + slow + ' s' : '') + ' · channel ready';
       node.className = 'api-name ok';
       return;
     }
@@ -691,9 +693,13 @@ const DS_UI = (function () {
       apiChannel = info;
       if (!info.direct) rememberChannel({ id: info.id, name: info.name });
       paintApi();
+      const warning = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, config) : '';
+      const slow = C.slowmodeSeconds ? C.slowmodeSeconds(info.slowmode) : 0;
+      const slowLine = warning || (slow ? 'Slowmode ' + slow + ' s.' : '');
       setNotice(info.direct
         ? 'Direct messages are blocked.'
-        : 'Channel checked: ' + (info.name ? '#' + info.name : info.id) + '.');
+        : 'Channel checked: ' + (info.name ? '#' + info.name : info.id) + '.' + (slowLine ? ' ' + slowLine : ''),
+        warning ? 'bad' : '');
       paint();
     } finally {
       if (button) {
@@ -1530,6 +1536,8 @@ const DS_UI = (function () {
       apiChannel = info;
       paintApi();
       if (!info.direct) rememberChannel({ id: info.id, name: info.name });
+      const slowWarn = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, config) : '';
+      if (slowWarn) logEntry('warn', apiTarget() + ' · ' + slowWarn);
       if (info.direct) {
         setState(checkState);
         setNotice('Direct messages are blocked.', 'bad');
@@ -1864,6 +1872,21 @@ const DS_UI = (function () {
     const buttons = refs.queueBoard.querySelectorAll('[data-remove]');
     if (count && buttons.length) buttons[Math.min(at, buttons.length - 1)].focus();
     else area.focus();
+  }
+
+  // Dedupe queue: drop repeated lines from the composer, keeping the first
+  // copy and fenced blocks whole. The board, next up and budget repaint
+  // through the same input event a paste uses.
+  function dedupeQueue() {
+    const area = field('messages');
+    const result = C.dedupeMessages(area.value);
+    if (!result.removed) {
+      setNotice('Every line is different.');
+      return;
+    }
+    area.value = result.text;
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    setNotice('Removed ' + result.removed + ' duplicate line' + (result.removed === 1 ? '' : 's') + '.');
   }
 
   function exportQueue() {
@@ -2255,6 +2278,8 @@ const DS_UI = (function () {
     if (importQueueButton) importQueueButton.addEventListener('click', () => field('queueFile').click());
     const exportQueueButton = shell.querySelector('[data-act="exportQueue"]');
     if (exportQueueButton) exportQueueButton.addEventListener('click', exportQueue);
+    const dedupeQueueButton = shell.querySelector('[data-act="dedupeQueue"]');
+    if (dedupeQueueButton) dedupeQueueButton.addEventListener('click', dedupeQueue);
     const queueFileInput = field('queueFile');
     if (queueFileInput) {
       queueFileInput.addEventListener('change', (event) => {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.0 - 2026-12-15
+
+- **Slowmode check**: `Check channel` reads `rate_limit_per_user` from the channel object. The checked line under the fields names it (`#general · slowmode 5 s · channel ready`), and the notice says `Slowmode 5 s.` or, in Legit when the delay is shorter, `Slowmode is 5 s; legit delay is 3 s.` A live run that starts with too short a delay also writes that warning to the log. **Check my setup** shows the slowmode on the Send channel row and warns when the Legit delay is below it; Rage waits on `retry_after`, so it never warns. The slowmode value is clamped to Discord's 6-hour cap.
+- **Dedupe queue**: a `dedupe queue` button in the queue tools drops repeated lines from MESSAGES in one click, keeping the first copy and the original order. Fenced blocks stay whole and count as one row, the same rule the duplicate warning uses. With no repeats the notice says `Every line is different.`; otherwise it says `Removed N duplicate line(s).` and the board, next up, repeats and budget repaint.
+- Docs: README updated with both features; `docs/ROUND67.md` and `docs/VERIFY.md` section 21 added.
+- Tests: `tests/round67.test.js` covers the helpers, the API slowmode read, the doctor row and the panel contract; `tools/round67-check.js` proves both features in headless Chromium.
+
 ## 1.9.0 - 2026-12-15
 
 - **Run time cap**: TIMING has `run time cap` in minutes (0 = off, 1 to 1440), saved with the config. The deadline counts from the real run start, so a scheduled start or a start delay does not eat it. A run that reaches the cap stops as `STOPPED` with `Stopped after N min.` in the log and a Stopped receipt; a gap longer than the time left is cut to the deadline. `repeat 0` runs now have a hard stop that does not depend on the 2000-send safety cap.

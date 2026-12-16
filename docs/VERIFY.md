@@ -272,3 +272,19 @@ Pass: two chips sit under CHANNEL ID with the names Discord returned (`#name`), 
 2. In TIMING set **run time cap** to `1`, put two lines in MESSAGES, set **Repeat** to `0`, keep **Dry run** on and turn the typing pause off.
 
 Pass: the run sends until one minute has passed, then stops as `STOPPED` with `Stopped after 1 min.` in the log and `Stopped` in the receipt, even though the queue is not spent. A long gap that crosses the deadline stops the run right at the deadline. The cap stays in the saved config after a reload.
+
+## 21. Slowmode check and dedupe queue (1.10.0)
+
+1. In COMPOSE, paste a valid channel ID for a channel with slowmode (for example 10 s), add a token and press **Check channel**.
+
+Pass: the line under the fields reads `#general · slowmode 10 s · channel ready`, and the notice reads `Channel checked: #general. Slowmode is 10 s; legit delay is 3 s.` Set the Legit delay to `12` and check again: the notice reads `Channel checked: #general. Slowmode 10 s.` and the Chromium check with a stubbed channel route covers the same text.
+
+2. Open **CHECK** and press **Run check**. Read **Send channel**.
+
+Pass: the detail names the slowmode, and with a Legit delay below it the row is `WARN` and says `Legit delay is 3 s; raise it or use Rage.` In Rage the row stays `OK`.
+
+3. Put `alpha`, `bravo`, `alpha` in MESSAGES and press `dedupe queue`.
+
+Pass: MESSAGES holds `alpha` and `bravo`, the board, next up, repeats and budget repaint and the notice says `Removed 1 duplicate line.` Pressing it again says `Every line is different.` A repeated fenced block is dropped whole.
+
+The automated `tools/round67-check.js` covers the slowmode line and notice and the dedupe button in headless Chromium with a stubbed channel route; no real request leaves the machine.

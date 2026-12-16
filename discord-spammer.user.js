@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.9.0
+// @version      1.10.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.9.0
+* Discord Spammer 1.10.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -48,6 +48,7 @@ failLimitMin: 1,
 failLimitMax: 10,
 autoPauseMax: 500,
 stopAfterMax: 1440,
+slowmodeMax: 21600,
 };
 // A live send repeats the same line to the same channel inside this window
 // when skipRepeats is on. Dry runs never record and never skip.
@@ -170,6 +171,26 @@ const at = Math.round(Number(index));
 if (!Number.isFinite(at) || at < 0 || at >= blocks.length) return raw;
 blocks.splice(at, 1);
 return blocks.join('\n');
+}
+// Drop repeated queue rows, keeping the first copy of each line and the
+// original order. Fenced blocks count as one row, same as the board, so a
+// deduped queue matches what duplicateLines counted. With no repeats the
+// text is returned unchanged.
+function dedupeMessages(text) {
+const raw = String(text == null ? '' : text);
+const blocks = messageBlocks(raw);
+const seen = new Set();
+const kept = [];
+let removed = 0;
+for (const block of blocks) {
+if (seen.has(block)) {
+removed += 1;
+continue;
+}
+seen.add(block);
+kept.push(block);
+}
+return { text: removed ? kept.join('\n') : raw, removed, count: kept.length };
 }
 // First column of an RFC-4180 CSV: quoted fields may hold commas, doubled
 // quotes and line breaks. Other columns are read and dropped.
@@ -879,6 +900,25 @@ label: count ? count + (count === 1 ? ' repeat' : ' repeats') : 'no repeats',
 detail: count ? 'Line ' + first + ' repeats line ' + firstOf + '.' : 'Every line is different.',
 };
 }
+// Discord slowmode is `rate_limit_per_user` on the channel object: 0 is off,
+// Discord caps it at 6 hours. The value is rounded and clamped so a bad
+// payload cannot store a wild number.
+function slowmodeSeconds(value) {
+const n = Math.round(Number(value) || 0);
+if (!Number.isFinite(n) || n <= 0) return 0;
+return Math.min(LIMITS.slowmodeMax, n);
+}
+// A Legit run that sends faster than the channel slowmode will meet 429s.
+// Rage waits on retry_after, so only Legit gets a warning. An empty string
+// means the timing is fine.
+function slowmodeWarning(slowmode, config) {
+const secs = slowmodeSeconds(slowmode);
+const cfg = config || {};
+if (!secs || cfg.paceMode === 'rage') return '';
+const delay = Math.max(1, Math.round(Number(cfg.legitDelay) || 0));
+if (delay >= secs) return '';
+return 'Slowmode is ' + secs + ' s; legit delay is ' + delay + ' s.';
+}
 // The next line that will send. It shows the text, its length and the
 // repeat pass, so the reader can check the paste before Start. It reads
 // saved queue data and never touches the token.
@@ -1049,6 +1089,9 @@ pushChannel,
 channelLine,
 removeMessage,
 messageBlocks,
+dedupeMessages,
+slowmodeSeconds,
+slowmodeWarning,
 parseQueueFile,
 formatQueueFile,
 repeatKey,
@@ -1661,6 +1704,9 @@ const apiChannel = access.name
 : access.channelId
 ? 'channel ' + String(access.channelId).slice(-6)
 : '';
+const slowmode = Math.max(0, Math.round(Number(access.slowmode) || 0));
+const legitDelay = Math.max(1, Math.round(Number(config.legitDelay) || 0));
+const slowShort = slowmode > 0 && config.paceMode !== 'rage' && legitDelay < slowmode;
 rows.push({
 key: 'channel',
 label: 'Send channel',
@@ -1669,8 +1715,10 @@ detail: access.direct
 ? 'Direct messages are blocked by design.'
 : access.channelId
 ? 'The API run sends to this channel even when it is not open.'
++ (slowmode ? ' Slowmode ' + slowmode + ' s.' : '')
++ (slowShort ? ' Legit delay is ' + legitDelay + ' s; raise it or use Rage.' : '')
 : 'Add a channel ID in Compose before a run.',
-state: access.direct || !access.channelId ? 'bad' : 'ok',
+state: access.direct || !access.channelId ? 'bad' : slowShort ? 'warn' : 'ok',
 });
 const board = data.queue || null;
 rows.push({
@@ -1788,6 +1836,8 @@ root.DS_API = api;
 'use strict';
 const BASE = 'https://discord.com/api/v9';
 const DM_TYPES = [1, 3];
+// Discord caps channel slowmode at 6 hours.
+const SLOWMODE_MAX = 21600;
 function clean(value) {
 return String(value == null ? '' : value).trim();
 }
@@ -1825,6 +1875,12 @@ Authorization: secret,
 body: JSON.stringify({ content: String(content == null ? '' : content) }),
 },
 };
+}
+// Channel slowmode in seconds from `rate_limit_per_user`: 0 is off.
+function slowmode(value) {
+const n = Math.round(Number(value) || 0);
+if (!Number.isFinite(n) || n <= 0) return 0;
+return Math.min(SLOWMODE_MAX, n);
 }
 function retryAfter(json) {
 const raw = json && Number(json.retry_after);
@@ -1916,6 +1972,7 @@ id,
 name: clean(json && json.name),
 type,
 direct: DM_TYPES.includes(type),
+slowmode: slowmode(json && json.rate_limit_per_user),
 };
 }
 // A live run must know the channel type. A checked channel is reused; an
@@ -1952,6 +2009,7 @@ channelId,
 token,
 messageUrl,
 channelUrl,
+slowmode,
 buildRequest,
 classify,
 retryDelayMs,
@@ -2124,6 +2182,7 @@ return `
 <div class="queue-tools">
 <button data-act="importQueue" type="button">import queue</button>
 <button data-act="exportQueue" type="button">export queue</button>
+<button data-act="dedupeQueue" type="button">dedupe queue</button>
 <input id="queueFile" type="file" accept=".txt,.csv,text/plain,text/csv" hidden>
 </div>
 </div>
@@ -2241,7 +2300,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -2482,6 +2541,7 @@ channelId: apiState.channelId,
 hasToken: Boolean(apiState.token),
 name: apiChannel && apiChannel.name,
 direct: Boolean(apiChannel && apiChannel.direct),
+slowmode: apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0,
 },
 config,
 receipt: lastReceipt,
@@ -2840,7 +2900,8 @@ node.className = 'api-name bad';
 return;
 }
 if (apiChannel && apiChannel.name) {
-node.textContent = '#' + apiChannel.name + ' · channel ready';
+const slow = C.slowmodeSeconds ? C.slowmodeSeconds(apiChannel.slowmode) : 0;
+node.textContent = '#' + apiChannel.name + (slow ? ' · slowmode ' + slow + ' s' : '') + ' · channel ready';
 node.className = 'api-name ok';
 return;
 }
@@ -2881,9 +2942,13 @@ return;
 apiChannel = info;
 if (!info.direct) rememberChannel({ id: info.id, name: info.name });
 paintApi();
+const warning = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, config) : '';
+const slow = C.slowmodeSeconds ? C.slowmodeSeconds(info.slowmode) : 0;
+const slowLine = warning || (slow ? 'Slowmode ' + slow + ' s.' : '');
 setNotice(info.direct
 ? 'Direct messages are blocked.'
-: 'Channel checked: ' + (info.name ? '#' + info.name : info.id) + '.');
+: 'Channel checked: ' + (info.name ? '#' + info.name : info.id) + '.' + (slowLine ? ' ' + slowLine : ''),
+warning ? 'bad' : '');
 paint();
 } finally {
 if (button) {
@@ -3665,6 +3730,8 @@ return;
 apiChannel = info;
 paintApi();
 if (!info.direct) rememberChannel({ id: info.id, name: info.name });
+const slowWarn = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, config) : '';
+if (slowWarn) logEntry('warn', apiTarget() + ' · ' + slowWarn);
 if (info.direct) {
 setState(checkState);
 setNotice('Direct messages are blocked.', 'bad');
@@ -3991,6 +4058,20 @@ setNotice('Line ' + (at + 1) + ' removed.');
 const buttons = refs.queueBoard.querySelectorAll('[data-remove]');
 if (count && buttons.length) buttons[Math.min(at, buttons.length - 1)].focus();
 else area.focus();
+}
+// Dedupe queue: drop repeated lines from the composer, keeping the first
+// copy and fenced blocks whole. The board, next up and budget repaint
+// through the same input event a paste uses.
+function dedupeQueue() {
+const area = field('messages');
+const result = C.dedupeMessages(area.value);
+if (!result.removed) {
+setNotice('Every line is different.');
+return;
+}
+area.value = result.text;
+area.dispatchEvent(new Event('input', { bubbles: true }));
+setNotice('Removed ' + result.removed + ' duplicate line' + (result.removed === 1 ? '' : 's') + '.');
 }
 function exportQueue() {
 const board = parsed().board;
@@ -4358,6 +4439,8 @@ const importQueueButton = shell.querySelector('[data-act="importQueue"]');
 if (importQueueButton) importQueueButton.addEventListener('click', () => field('queueFile').click());
 const exportQueueButton = shell.querySelector('[data-act="exportQueue"]');
 if (exportQueueButton) exportQueueButton.addEventListener('click', exportQueue);
+const dedupeQueueButton = shell.querySelector('[data-act="dedupeQueue"]');
+if (dedupeQueueButton) dedupeQueueButton.addEventListener('click', dedupeQueue);
 const queueFileInput = field('queueFile');
 if (queueFileInput) {
 queueFileInput.addEventListener('change', (event) => {
