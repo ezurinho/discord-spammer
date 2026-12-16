@@ -21,6 +21,7 @@
     failLimitMin: 1,
     failLimitMax: 10,
     autoPauseMax: 500,
+    stopAfterMax: 1440,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -49,6 +50,7 @@
     startAt: '',
     failLimit: 3,
     autoPauseEvery: 0,
+    stopAfter: 0,
     skipRepeats: true,
     dryRun: true,
     holdHidden: false,
@@ -100,6 +102,21 @@
     const rest = seconds % 60;
     if (hours) return hours + 'h ' + String(minutes).padStart(2, '0') + 'm';
     return String(minutes).padStart(2, '0') + ':' + String(rest).padStart(2, '0');
+  }
+
+  // A run time cap in minutes: 0 is off. The deadline is measured from the
+  // moment the run really starts, after any scheduled wait or start delay.
+  function stopDeadline(startedAt, minutes) {
+    const start = Number(startedAt);
+    const mins = Math.max(0, Math.round(Number(minutes) || 0));
+    if (!Number.isFinite(start) || start <= 0 || !mins) return 0;
+    return start + mins * 60000;
+  }
+
+  function stopReached(startedAt, minutes, now) {
+    const deadline = stopDeadline(startedAt, minutes);
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    return deadline > 0 && end >= deadline;
   }
 
   // Raw message blocks with the same fence rule as parseMessages. Rebuilding
@@ -247,6 +264,47 @@
     return out;
   }
 
+  // Recent channels: the IDs that were checked or used, newest first. The row
+  // keeps the channel ID, the name Discord returned and the last time. It
+  // never holds the token and it is capped so a long session stays small.
+  const CHANNELS_MAX = 5;
+
+  function channelEntry(input) {
+    const data = input && typeof input === 'object' ? input : {};
+    const id = String(data.id == null ? '' : data.id).replace(/\D+/g, '');
+    if (!/^\d{15,22}$/.test(id)) return null;
+    const name = normalizeText(data.name).slice(0, 80);
+    const at = Number(data.at);
+    return { id, name, at: Number.isFinite(at) && at > 0 ? Math.round(at) : 0 };
+  }
+
+  // Adds or refreshes one channel at the top, dropping the oldest past the
+  // cap. A refresh without a name keeps the name the last check returned.
+  function pushChannel(list, entry, max) {
+    const limit = Math.max(1, Math.min(CHANNELS_MAX, Math.round(Number(max) || CHANNELS_MAX)));
+    const next = channelEntry(entry);
+    const rows = (Array.isArray(list) ? list : [])
+      .map((row) => channelEntry(row))
+      .filter((row) => row && (!next || row.id !== next.id));
+    if (next) {
+      if (!next.name) {
+        const old = (Array.isArray(list) ? list : [])
+          .map((row) => channelEntry(row))
+          .find((row) => row && row.id === next.id);
+        if (old) next.name = old.name;
+      }
+      rows.unshift(next);
+    }
+    return rows.slice(0, limit);
+  }
+
+  // Chip text: the name Discord returned when there is one, else the ID.
+  function channelLine(entry) {
+    const row = channelEntry(entry);
+    if (!row) return '';
+    return row.name ? '#' + row.name : 'channel ' + row.id;
+  }
+
   function parseMessages(text) {
     const raw = String(text == null ? '' : text).split(/\r?\n/);
     const lines = [];
@@ -369,6 +427,9 @@
       // 0 is off. Any other value pauses the run after that many sends so a
       // long queue can be checked before it keeps going.
       autoPauseEvery: trimNumber(value.autoPauseEvery, 0, LIMITS.autoPauseMax, DEFAULTS.autoPauseEvery),
+      // Runtime cap in minutes. 0 is off; a run stops once the deadline passes,
+      // so repeat 0 cannot run past the cap. 1..1440.
+      stopAfter: trimNumber(value.stopAfter, 0, LIMITS.stopAfterMax, DEFAULTS.stopAfter),
       skipRepeats: value.skipRepeats !== false,
       dryRun: value.dryRun !== false,
       holdHidden: value.holdHidden !== false,
@@ -1024,6 +1085,12 @@
     normalizeStartAt,
     nextStartMs,
     formatCountdown,
+    stopDeadline,
+    stopReached,
+    CHANNELS_MAX,
+    channelEntry,
+    pushChannel,
+    channelLine,
     removeMessage,
     messageBlocks,
     parseQueueFile,

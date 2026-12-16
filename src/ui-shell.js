@@ -323,6 +323,18 @@ const DS_UI_SHELL = (function () {
         .notice[hidden] { display: none; }
         .api-box { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 8px; margin-bottom: 10px; }
         .api-head { display: flex; justify-content: space-between; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 6px; }
+        .recent-channels { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 8px; }
+        .recent-channels[hidden] { display: none; }
+        .recent-channels button {
+          border: 1px solid var(--line); background: var(--card); color: var(--muted);
+          border-radius: 5px; padding: 4px 8px; min-height: 24px; max-width: 100%;
+          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+          font: 600 9px "Segoe UI", system-ui, sans-serif; transition: color .14s ease, background .14s ease, transform .14s ease;
+        }
+        .recent-channels button:hover { color: var(--ink); background: var(--soft); }
+        .recent-channels button:active { transform: translateY(1px); }
+        .recent-channels button[aria-pressed="true"] { color: var(--ink); border-color: var(--line-strong); background: var(--soft); }
+        @media (prefers-reduced-motion: reduce) { .recent-channels button { transition: none; } }
         .token-state { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--muted); font-size: 9px; line-height: 1.35; }
         .token-state.ok { color: var(--accent); }
         .token-state.bad { color: var(--bad); }
@@ -792,6 +804,7 @@ const DS_UI_SHELL = (function () {
               <section class="api-box" id="apiBox" aria-labelledby="apiTitle">
                 <div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
                 <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                <div class="recent-channels" id="recentChannels" role="group" aria-label="Recent channels" hidden></div>
                 <label class="field" for="apiToken">TOKEN</label>
                 <p class="token-state" id="tokenState">No token detected. Paste one by hand or press Detect again.</p>
                 <div class="token-row">
@@ -858,6 +871,7 @@ const DS_UI_SHELL = (function () {
               <label class="field" for="failLimit">STOP AFTER <span>failed sends · 1–10</span><input id="failLimit" type="number" min="1" max="10" step="1"></label>
               <label class="field" for="autoPauseEvery">PAUSE AFTER <span>sends · 0 = off</span><input id="autoPauseEvery" type="number" min="0" max="500" step="1"></label>
               <label class="field" for="startAt">start at <span>HH:MM · empty = now</span><input id="startAt" type="time" step="60"></label>
+              <label class="field" for="stopAfter">run time cap <span>minutes · 0 = off</span><input id="stopAfter" type="number" min="0" max="1440" step="1"></label>
               <label class="switch"><input id="skipRepeats" type="checkbox"><i></i><span><b>skip repeats for 60 s</b><small>Do not send the same line to the same channel twice inside a minute. Live runs only.</small></span></label>
               <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
               <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>

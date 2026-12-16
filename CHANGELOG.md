@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.9.0 - 2026-12-15
+
+- **Run time cap**: TIMING has `run time cap` in minutes (0 = off, 1 to 1440), saved with the config. The deadline counts from the real run start, so a scheduled start or a start delay does not eat it. A run that reaches the cap stops as `STOPPED` with `Stopped after N min.` in the log and a Stopped receipt; a gap longer than the time left is cut to the deadline. `repeat 0` runs now have a hard stop that does not depend on the 2000-send safety cap.
+- **Recent channels**: the last five channel IDs that were checked or started stay in this browser, newest first, as chips under CHANNEL ID with the name Discord returned (`#general`). One click fills the channel ID, moves that channel to the top and marks the chip current; the list survives a reload, never holds the token, and is locked while a run or a scheduled start is active. It lives in `ds.channels.v1`.
+- Docs: README updated with both features; `docs/ROUND66.md` and `docs/VERIFY.md` section 20 added.
+- Tests: `tests/round66.test.js` covers the helpers and the panel contract; `tools/round66-check.js` proves both features in headless Chromium with a fake page clock.
+
 ## 1.8.0 - 2026-12-15
 
 - **Queue row remove**: each row of the queue board has a `×` button. It removes that line from MESSAGES and repaints the board, next up, repeats and budget. Multi-line fenced blocks stay whole; focus moves to the next remove button or the textarea. The button has a 140 ms hover/press with reduce-motion off.

@@ -262,3 +262,13 @@ Pass: state reads `SCHEDULED`, NEXT IN and the status line count down, Stop read
 Pass: one POST leaves the browser, the first row reads `sent`, the second `skipped repeat`, the log says `skipped repeat`, and the receipt says 1 sent. Turn `skip repeats for 60 s` off and start again: both POSTs go out. A dry run of two equal lines paints both `dry`, never `skipped repeat`.
 
 `tools/round65-check.js` covers all four paths in headless Chromium with a fake page clock; no real request leaves the machine.
+
+## 20. Run time cap and recent channels (1.9.0)
+
+1. In COMPOSE, paste one valid channel ID and press **Check channel**. Then paste a second valid channel ID and press **Check channel** again.
+
+Pass: two chips sit under CHANNEL ID with the names Discord returned (`#name`), the newest first, and the current channel chip is pressed. Click the older chip: the channel ID field fills with that ID, the line under the fields reads `#name · channel ready`, the notice says `Channel set to #name.`, the chip moves to the front and the pressed chip follows it. Reload the page: both chips are still there, and `ds.channels.v1` in the browser storage holds the IDs, names and times but no token.
+
+2. In TIMING set **run time cap** to `1`, put two lines in MESSAGES, set **Repeat** to `0`, keep **Dry run** on and turn the typing pause off.
+
+Pass: the run sends until one minute has passed, then stops as `STOPPED` with `Stopped after 1 min.` in the log and `Stopped` in the receipt, even though the queue is not spent. A long gap that crosses the deadline stops the run right at the deadline. The cap stays in the saved config after a reload.

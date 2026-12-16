@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.8.0';
+  const VERSION = '1.9.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -17,6 +17,7 @@ const DS_UI = (function () {
   const STORE_MOUNT = 'ds.mount.v1';
   const STORE_LOG_FILTER = 'ds.logFilter.v1';
   const STORE_REPEATS = 'ds.repeats.v1';
+  const STORE_CHANNELS = 'ds.channels.v1';
   const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
   const LATEST_TTL = 6 * 60 * 60 * 1000;
 
@@ -64,6 +65,7 @@ const DS_UI = (function () {
   let parseCache = { text: null, board: null, messages: [] };
   let queueCache = { key: '', count: 0 };
   let repeatLog = {};
+  let recentChannels = [];
   let scheduledAt = 0;
 
   // The hue rides a registered property so the browser can ease it between
@@ -511,6 +513,60 @@ const DS_UI = (function () {
     saveJson(STORE_API, { channelId: apiState.channelId, token: apiState.token });
   }
 
+  // Recent channels: five IDs with the name Discord returned. The list lives
+  // in this browser, never holds the token, and a click fills the channel ID.
+  function loadChannels() {
+    if (!C || typeof C.pushChannel !== 'function') return [];
+    return C.pushChannel(loadJson(STORE_CHANNELS, []), null, C.CHANNELS_MAX);
+  }
+
+  function rememberChannel(input) {
+    if (!C || typeof C.pushChannel !== 'function') return;
+    const entry = C.channelEntry(input);
+    if (!entry) return;
+    entry.at = Date.now();
+    recentChannels = C.pushChannel(recentChannels, entry, C.CHANNELS_MAX);
+    saveJson(STORE_CHANNELS, recentChannels);
+    paintChannels();
+  }
+
+  function paintChannels() {
+    if (!refs.recentChannels) return;
+    const rows = Array.isArray(recentChannels) ? recentChannels : [];
+    refs.recentChannels.hidden = !rows.length;
+    const current = API.channelId(apiState.channelId);
+    const key = rows.map((row) => row.id + '|' + row.name + '|' + (row.id === current ? '1' : '0')).join('\n');
+    if (refs.recentChannels.dataset.channelKey === key) return;
+    refs.recentChannels.dataset.channelKey = key;
+    refs.recentChannels.textContent = '';
+    for (const row of rows) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.recent = row.id;
+      button.textContent = C.channelLine(row);
+      button.title = row.name ? '#' + row.name + ' · ' + row.id : row.id;
+      button.setAttribute('aria-pressed', String(row.id === current));
+      button.setAttribute('aria-label', 'Use channel ' + (row.name ? '#' + row.name : row.id));
+      refs.recentChannels.appendChild(button);
+    }
+  }
+
+  function useRecentChannel(id) {
+    if (state === 'running' || state === 'waiting' || state === 'paused' || state === 'scheduled') return;
+    const row = (Array.isArray(recentChannels) ? recentChannels : []).find((item) => item.id === id);
+    if (!row) return;
+    const input = field('apiChannel');
+    input.value = row.id;
+    apiState.channelId = row.id;
+    apiState.token = String(field('apiToken').value || '').trim();
+    apiChannel = row.name ? { ok: true, id: row.id, name: row.name, type: 0, direct: false } : null;
+    saveApi();
+    // Using a chip counts as using the channel: it goes back to the top.
+    rememberChannel({ id: row.id, name: row.name });
+    paintTokenAndApi();
+    setNotice('Channel set to ' + (row.name ? '#' + row.name : row.id) + '.');
+  }
+
   function tokenTime(entry) {
     if (!entry || !entry.at) return 'now';
     const date = new Date(entry.at);
@@ -633,6 +689,7 @@ const DS_UI = (function () {
         return;
       }
       apiChannel = info;
+      if (!info.direct) rememberChannel({ id: info.id, name: info.name });
       paintApi();
       setNotice(info.direct
         ? 'Direct messages are blocked.'
@@ -928,6 +985,7 @@ const DS_UI = (function () {
       startAt: field('startAt').value,
       failLimit: field('failLimit').value,
       autoPauseEvery: field('autoPauseEvery').value,
+      stopAfter: field('stopAfter').value,
     };
     const messages = parsed().messages;
     const next = C.normalizeConfig({
@@ -1053,6 +1111,7 @@ const DS_UI = (function () {
     paintToken();
     paintApi();
     paintReadiness();
+    paintChannels();
   }
 
   function paintButtons() {
@@ -1239,6 +1298,7 @@ const DS_UI = (function () {
     field('startAt').value = config.startAt || '';
     field('failLimit').value = String(config.failLimit);
     field('autoPauseEvery').value = String(config.autoPauseEvery);
+    field('stopAfter').value = String(config.stopAfter);
     field('typing').checked = config.typing;
     field('dryRun').checked = config.dryRun;
     field('skipRepeats').checked = config.skipRepeats !== false;
@@ -1446,6 +1506,7 @@ const DS_UI = (function () {
       return;
     }
     saveApi();
+    rememberChannel({ id: apiState.channelId, name: apiChannel && apiChannel.name });
     // The live channel check is a network round trip. Show STARTING at once so
     // the old DONE from the last run is gone, and so a click on Stop during the
     // check wins: stop() bumps the token, and the check result is dropped.
@@ -1468,6 +1529,7 @@ const DS_UI = (function () {
       }
       apiChannel = info;
       paintApi();
+      if (!info.direct) rememberChannel({ id: info.id, name: info.name });
       if (info.direct) {
         setState(checkState);
         setNotice('Direct messages are blocked.', 'bad');
@@ -1552,6 +1614,14 @@ const DS_UI = (function () {
     try {
       const endless = cfg.repeat === 0;
       let skippedRun = 0;
+      // Runtime cap in minutes, measured from the moment the run really
+      // starts, so a scheduled start or a start delay does not eat the cap.
+      let stopAtMs = 0;
+      const stopCap = () => {
+        if (!stopAtMs || nowMs() < stopAtMs) return false;
+        stop('Stopped after ' + cfg.stopAfter + ' min.');
+        return true;
+      };
       if (scheduledTarget) {
         const waitMs = Math.max(0, scheduledTarget - nowMs());
         if (waitMs > 0) {
@@ -1562,6 +1632,7 @@ const DS_UI = (function () {
         scheduledAt = 0;
         if (state !== 'scheduled') return;
         runStartedAt = Date.now();
+        stopAtMs = C.stopDeadline(nowMs(), cfg.stopAfter);
         setState('running');
       }
       if (cfg.startDelay) {
@@ -1572,17 +1643,23 @@ const DS_UI = (function () {
       if (id !== token) return;
       setState('running');
       runStartedAt = Date.now();
+      stopAtMs = C.stopDeadline(nowMs(), cfg.stopAfter);
       while (id === token && (endless || index < queue.length) && (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)) {
+        if (stopCap()) return;
         if (index >= queue.length) {
           if (!endless || !appendBatch(cfg)) break;
           paint();
         }
         if (index > 0) {
           const gap = C.nextGap(cfg, index);
-          if (gap > 0) {
-            const ok = await wait(gap, id);
+          // A long gap must not carry the run past the cap: wait only until
+          // the deadline, then stop before the next send.
+          const capped = stopAtMs ? Math.min(gap, Math.max(0, stopAtMs - nowMs())) : gap;
+          if (capped > 0) {
+            const ok = await wait(capped, id);
             if (!ok) return;
           }
+          if (stopCap()) return;
         }
         if (!(await holdUntilRunning(id))) return;
         const item = queue[index];
@@ -2254,6 +2331,12 @@ const DS_UI = (function () {
       paintTokenAndApi();
     });
     field('apiChannel').addEventListener('change', saveApi);
+    if (refs.recentChannels) {
+      refs.recentChannels.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-recent]');
+        if (button) useRecentChannel(button.dataset.recent);
+      });
+    }
     field('apiToken').addEventListener('input', () => {
       readApiFields();
       paintTokenAndApi();
@@ -2419,6 +2502,7 @@ const DS_UI = (function () {
       queueEmpty: $('#queueEmpty'),
       queueRepeats: $('#queueRepeats'),
       queueError: $('#queueError'),
+      recentChannels: $('#recentChannels'),
       checkChannel: $('[data-act="checkChannel"]'),
       apiBox: $('#apiBox'),
       mountButton: $('[data-act="mount"]'),
@@ -2506,6 +2590,7 @@ const DS_UI = (function () {
       clampHost();
     }
     loadApi();
+    recentChannels = loadChannels();
     fillForm();
     fillApi();
     paintPresets();
