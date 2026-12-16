@@ -171,6 +171,18 @@ const DS_UI_SHELL = (function () {
         }
         .receipt-actions button:hover { background: var(--soft); }
         .receipt-note { margin: 5px 0 0; color: var(--muted); font-size: 8px; line-height: 1.35; }
+        .preflight {
+          margin: 0 0 8px; padding: 8px 9px; border: 1px solid var(--line);
+          border-left: 2px solid var(--muted); border-radius: 8px; background: var(--card);
+        }
+        .preflight[data-state="ready"] { border-left-color: var(--accent); }
+        .preflight[data-state="check"] { border-left-color: var(--warn); }
+        .preflight-head { display: flex; align-items: baseline; gap: 8px; }
+        .preflight-head span { font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .1em; color: var(--muted); text-transform: lowercase; }
+        .preflight-head b { margin-left: auto; font: 700 10px ui-monospace, monospace; color: var(--ink); text-transform: lowercase; }
+        .preflight[data-state="ready"] .preflight-head b { color: var(--accent); }
+        .preflight[data-state="check"] .preflight-head b { color: var(--warn); }
+        .preflight-detail { margin: 5px 0 0; color: var(--muted); font-size: 10px; line-height: 1.4; }
         .history {
           margin: 0 0 8px; padding: 8px 9px; border: 1px solid var(--line);
           border-left: 2px solid var(--accent); border-radius: 8px; background: var(--card);
@@ -186,6 +198,7 @@ const DS_UI_SHELL = (function () {
           transition: color 140ms ease-out, transform 140ms ease-out, border-color 140ms ease-out;
         }
         .history-head button:hover { color: var(--ink); border-color: var(--muted); transform: translateY(-1px); }
+        .history-head button + button { margin-left: 0; }
         .history-head button:active { transform: translateY(0) scale(.97); }
         .history-head button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         .history-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; }
@@ -805,7 +818,8 @@ const DS_UI_SHELL = (function () {
             <div class="history-head">
               <span id="historyTitle">RECENT RUNS</span>
               <b id="historyCount">none yet</b>
-              <button data-act="clearHistory" type="button">Clear</button>
+              <button data-act="exportHistory" type="button">export csv</button>
+              <button data-act="clearHistory" type="button">clear</button>
             </div>
             <ol class="history-list" id="historyList"></ol>
             <p class="history-note">The last five runs stay in this browser. No token is stored.</p>
@@ -815,6 +829,10 @@ const DS_UI_SHELL = (function () {
             <button class="ready-step" data-goto="apiChannel" type="button"><span>02</span><b>CHANNEL</b><em id="readyChannel">missing</em></button>
             <button class="ready-step" data-goto="messages" type="button"><span>03</span><b>QUEUE</b><em id="readyQueue">0 lines</em></button>
           </nav>
+          <section class="preflight" id="preflightCard" data-state="empty" aria-labelledby="preflightTitle">
+            <div class="preflight-head"><span id="preflightTitle">PREFLIGHT</span><b id="preflightState">no queue</b></div>
+            <p class="preflight-detail" id="preflightDetail">Add one message to see the run plan.</p>
+          </section>
           <div class="transport">
             <button class="btn primary" data-act="start" type="button">Start</button>
             <button class="btn" data-act="pause" type="button" disabled>Pause</button>

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.12.0';
+  const VERSION = '1.13.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1096,6 +1096,7 @@ const DS_UI = (function () {
     paintMode();
     paintBoard();
     paintReadiness();
+    paintPreflight();
   }
 
   function paintBoard() {
@@ -1171,6 +1172,18 @@ const DS_UI = (function () {
       board.count ? board.label : 'Add one message per line.');
     field('apiChannel').setAttribute('aria-invalid', String(Boolean(apiState.channelId) && !channelOk));
     field('apiToken').setAttribute('aria-invalid', String(Boolean(apiState.token) && !tokenOk));
+  }
+
+  function paintPreflight() {
+    if (!refs.preflightCard || !C.preflight) return;
+    const report = C.preflight({ ...config, messages: parsed().messages }, {
+      now: nowMs(),
+      slowmode: apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0,
+    });
+    refs.preflightCard.dataset.state = report.state;
+    refs.preflightState.textContent = report.label;
+    refs.preflightDetail.textContent = report.detail;
+    refs.preflightCard.setAttribute('aria-label', 'Preflight: ' + report.label + '. ' + report.detail);
   }
 
   function paintTokenAndApi() {
@@ -1441,6 +1454,26 @@ const DS_UI = (function () {
     saveJson(STORE_HISTORY, runHistory);
     paintHistory();
     setNotice('Run history cleared.');
+  }
+
+  function exportHistory() {
+    const rows = Array.isArray(runHistory) ? runHistory : [];
+    if (!rows.length) {
+      setNotice('No runs to export yet.', 'bad');
+      return;
+    }
+    const text = C.historyCsv(rows);
+    const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'discord-spammer-runs.csv';
+    link.style.display = 'none';
+    shell.appendChild(link);
+    link.click();
+    setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 1000);
+    logEntry('info', 'Run history exported as ' + link.download + ' · ' + rows.length + (rows.length === 1 ? ' run.' : ' runs.'));
+    setNotice('Run history exported as ' + link.download + '.');
   }
 
   function showReceipt(outcome, reason) {
@@ -2404,6 +2437,8 @@ const DS_UI = (function () {
     if (retryButton) retryButton.addEventListener('click', retryFailed);
     const clearHistoryButton = shell.querySelector('[data-act="clearHistory"]');
     if (clearHistoryButton) clearHistoryButton.addEventListener('click', clearHistory);
+    const exportHistoryButton = shell.querySelector('[data-act="exportHistory"]');
+    if (exportHistoryButton) exportHistoryButton.addEventListener('click', exportHistory);
     for (const button of shell.querySelectorAll('[data-mode]')) {
       button.addEventListener('click', () => mode(button.dataset.mode));
     }
@@ -2629,6 +2664,9 @@ const DS_UI = (function () {
       historyCard: $('#historyCard'),
       historyList: $('#historyList'),
       historyCount: $('#historyCount'),
+      preflightCard: $('#preflightCard'),
+      preflightState: $('#preflightState'),
+      preflightDetail: $('#preflightDetail'),
       readyToken: $('#readyToken'),
       readyChannel: $('#readyChannel'),
       readyQueue: $('#readyQueue'),

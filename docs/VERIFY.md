@@ -324,3 +324,31 @@ Pass: the panel turns rgb, the rgb swatch strip slides its colours, the pressed 
 Pass: with a newer release the update bar appears with the short changelog line of that version and the notice says `Update available: vX.Y.Z. Read the notes in the update bar.` With the current version the notice says `You are on the latest version (v1.12.0).` The token is never shown.
 
 The automated `tools/round69-check.js` covers the window hold and opening, the saved times, the variation count, the rgb swatch animation, the update button and the TIMING layout at 1920x1080, 1366x768 and 360x800 in headless Chromium with a fake page clock; no real request leaves the machine.
+
+## 24. Preflight and recent runs CSV (1.13.0)
+
+1. Open COMPOSE with an empty MESSAGES box.
+
+Pass: PREFLIGHT reads `no queue` and `Add one message to see the run plan.`
+
+2. Put `hello` and `world` in MESSAGES, keep Dry run on and Legit at 3 s.
+
+Pass: PREFLIGHT reads `all clear` and a line with `Dry run · 2 sends · ~...` and `all clear`; changing to live says `Live send`.
+
+3. Put `alpha`, `bravo`, `alpha`, `@everyone hi` in MESSAGES and set repeat 20 and max sends 5.
+
+Pass: PREFLIGHT reads `4 notes` and names `1 repeated line`, `1 mass mention will be neutralized`, `run is capped at 5 sends`; with 1800+ characters on a line it adds `long` note.
+
+4. Set `send from` 09:00 and `send until` 18:00 while the local clock is 20:00.
+
+Pass: PREFLIGHT reads `1 note` and `held outside the window until 09:00`; inside the window it says `inside window 09:00–18:00`.
+
+5. Check a channel with 10 s slowmode and Legit delay 3 s.
+
+Pass: PREFLIGHT adds `slowmode 10s is above the 3s delay`; pressing `match slowmode` or using Rage clears it.
+
+6. Run a dry run once, then press `export csv` in RECENT RUNS.
+
+Pass: `discord-spammer-runs.csv` downloads with header `finished_at,outcome,sent,failed,mode` and one row per kept run; the file never contains the token. With no history the notice says `No runs to export yet.`
+
+Automated `tools/round70-check.js` covers the preflight states, the CSV download and the layout at 1920x1080, 1366x768 and 360x800 in headless Chromium.

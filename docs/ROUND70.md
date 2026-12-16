@@ -1,0 +1,6 @@
+# Round 70 — Preflight and recent runs CSV (1.13.0)
+
+- Source: `src/core.js` adds `preflight(config, info)` and `historyCsv(history)`. Preflight normalises the saved form, counts messages, chars, long lines, repeats, mass mentions and planned sends from `buildQueue`, and checks send window, slowmode and run cap. It returns a state (`empty`, `check`, `ready`), a label, a detail line and the notes. `historyCsv` writes ISO finished time, outcome, sent, failed and mode from the stored run rows.
+- UI: COMPOSE gets the `PREFLIGHT` card between readiness and the transport buttons (`#preflightCard`, `#preflightState`, `#preflightDetail`), and the RECENT RUNS card gets `export csv`. Both use existing night/rgb/paper tokens, flat borders and lowercase labels.
+- Limits: preflight is a read-only summary, not a blocker; Start keeps its own token/channel checks. The CSV only contains the five stored history columns; the token never exists in a history entry. No Discord request is added and no sending behaviour changes.
+- Tests: `tests/round70.test.js` covers the core contract and `tools/round70-check.js` drives the card states, the CSV download and the 1920/1366/360 layout in headless Chromium with stubbed release routes.

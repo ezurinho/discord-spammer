@@ -1308,6 +1308,108 @@
     return rows.filter((entry) => entry && logBucket(entry.kind) === filter);
   }
 
+  // A small CSV of the runs kept in this browser for a spreadsheet. Only the
+  // stored receipt columns leave; the token never exists in a history row.
+  function historyCsv(history) {
+    const rows = (Array.isArray(history) ? history : [])
+      .map((row) => historyEntry(row))
+      .filter((row) => row.at > 0);
+    const cell = (value) => {
+      const text = String(value == null ? '' : value);
+      return /[",\n\r]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+    };
+    const head = 'finished_at,outcome,sent,failed,mode';
+    if (!rows.length) return head + '\n';
+    const lines = rows.map((row) => [
+      new Date(row.at).toISOString(),
+      row.outcome,
+      row.sent,
+      row.failed,
+      row.dryRun ? 'dry run' : 'live',
+    ].map(cell).join(','));
+    return head + '\n' + lines.join('\n') + '\n';
+  }
+
+  // Pre-flight for the composer: what the saved form would do before Start.
+  // It reads the worst cases into a short list of notes and never invents a
+  // stat: planned sends come from buildQueue (already capped by maxSends).
+  function preflight(config, info) {
+    const raw = Array.isArray(config && config.messages) ? config.messages : [];
+    const cfg = normalizeConfig(config || {});
+    // normalizeConfig falls back to the demo messages on an empty list; the
+    // preflight must read the real composer, including the empty one.
+    cfg.messages = raw;
+    const data = info || {};
+    const now = Number.isFinite(Number(data.now)) ? Number(data.now) : Date.now();
+    const board = queueBoard(cfg.messages.join('\n'));
+    let sends = 0;
+    const emptyInput = !raw.some((line) => String(line == null ? '' : line).trim());
+    const invalid = !emptyInput && Boolean(board.error);
+    if (board.count && raw.length) {
+      try {
+        sends = buildQueue({ ...cfg, messages: raw }).length;
+      } catch (_) {
+        sends = 0;
+      }
+    }
+    const plan = runwayPlan(cfg, sends);
+    const repeats = duplicateLines(cfg.messages);
+    const mentions = cfg.messages.reduce((sum, line) => sum + massMentionCount(line), 0);
+    const window = windowRange(cfg.windowFrom, cfg.windowTo);
+    const inWindow = !window || inSendWindow(now, cfg.windowFrom, cfg.windowTo);
+    const nextOpen = window && !inWindow ? nextWindowOpen(now, cfg.windowFrom, cfg.windowTo) : 0;
+    const slow = Math.max(0, Math.round(Number(data.slowmode) || 0));
+    const slowShort = slow > 0 && cfg.paceMode !== 'rage' && cfg.legitDelay < slow;
+    const want = cfg.repeat === 0 ? cfg.maxSends : board.count * cfg.repeat;
+    const trimmed = sends > 0 && want > sends;
+    const notes = [];
+    if (invalid) notes.push('queue is not valid');
+    if (board.warnings) notes.push(board.warnings + (board.warnings === 1 ? ' line over 1800 chars' : ' lines over 1800 chars'));
+    if (repeats.count) notes.push(repeats.count + (repeats.count === 1 ? ' repeated line' : ' repeated lines'));
+    if (mentions) notes.push(mentions + ' mass mention' + (mentions === 1 ? '' : 's') + ' will be neutralized');
+    if (slowShort) notes.push('slowmode ' + slow + 's is above the ' + cfg.legitDelay + 's delay');
+    if (window && !inWindow && nextOpen) {
+      const when = new Date(nextOpen).toTimeString().slice(0, 5);
+      notes.push('held outside the window until ' + when);
+    }
+    if (trimmed) notes.push('run is capped at ' + sends + ' sends');
+    const ready = board.count > 0 && !invalid;
+    const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
+    const mode = cfg.dryRun ? 'Dry run' : 'Live send';
+    let detail;
+    if (!ready) {
+      detail = invalid ? 'Fix the queue to see the run plan.' : 'Add one message to see the run plan.';
+    } else {
+      const parts = [mode + ' · ' + sends + (sends === 1 ? ' send' : ' sends') + ' · ~' + formatDuration(plan.totalSeconds)];
+      if (window) parts.push(inWindow ? 'inside window ' + windowText(cfg.windowFrom, cfg.windowTo) : 'outside window');
+      if (notes.length) parts.push(notes.join(' · '));
+      else parts.push('all clear');
+      detail = parts.join(' · ');
+    }
+    return {
+      state,
+      ready,
+      dryRun: cfg.dryRun,
+      sends,
+      lines: board.count,
+      chars: board.totalChars,
+      duplicates: repeats.count,
+      long: board.warnings,
+      invalid,
+      mentions,
+      trimmed,
+      seconds: plan.totalSeconds,
+      inWindow,
+      nextOpen,
+      window: window ? windowText(cfg.windowFrom, cfg.windowTo) : '',
+      slowShort,
+      notes,
+      noteCount: notes.length,
+      label: state === 'empty' ? 'no queue' : state === 'check' ? notes.length + (notes.length === 1 ? ' note' : ' notes') : 'all clear',
+      detail,
+    };
+  }
+
   return {
     LIMITS,
     REPEAT_WINDOW_MS,
@@ -1371,6 +1473,8 @@
     pushHistory,
     historyLine,
     HISTORY_MAX,
+    historyCsv,
+    preflight,
     runBudget,
     nextUp,
     duplicateLines,

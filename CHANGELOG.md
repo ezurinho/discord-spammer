@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.13.0 - 2026-12-16
+
+- **Preflight**: COMPOSE shows a flat plan card under the readiness rail before Start. It reads the saved form and names the mode (dry run / live), planned sends (capped by the run limit), estimated duration, send-window state and the notes that matter: lines over 1800 chars, repeated lines, mass mentions that will be neutralised, slowmode above the Legit delay, a window hold with its opening time, and a run capped at the send limit. The left edge and label go green (`all clear`), amber (`N notes`) or neutral (`no queue`); no new storage key, no API call and no token.
+- **Export recent runs**: the RECENT RUNS card has an `export csv` button that downloads `discord-spammer-runs.csv` with `finished_at,outcome,sent,failed,mode` from the saved rows (newest first, ISO timestamps, dry run / live). Empty history shows a notice instead of an empty file; no token is included.
+- Docs: README, `docs/ROUND70.md` and `docs/VERIFY.md` section 24. Tests: `tests/round70.test.js` and `tools/round70-check.js` (headless Chromium, download check and 1920/1366/360 layout).
+
+
 ## 1.12.0 - 2026-12-16
 
 - **Send window**: TIMING has `send from` and `send until` (HH:MM local, both needed), with a note under them. `core.windowRange`, `core.inSendWindow`, `core.nextWindowOpen` and `core.windowText` decide it: an overnight window (22:00 to 06:00) wraps midnight, and a half-filled or equal pair is off. Outside the window a run shows `WAITING`, keeps the opening time in NEXT IN, writes one log line and the notice, and resumes by itself when the window opens. Pause and Stop still work and the held time is added back to the run time cap. Saved as `windowFrom` / `windowTo`; no new storage key, no extra API call, no token.
