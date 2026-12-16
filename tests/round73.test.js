@@ -90,7 +90,7 @@ test('preflight names the rotation and leaves a single channel alone', () => {
 
 test('the doctor names a rotated send channel', () => {
   const saved = {
-    version: '1.17.0',
+    version: '1.18.0',
     userscript: 'Tampermonkey 5.3.0',
     browser: { ua: 'Mozilla/5.0 Chrome/143.0.0.0 Safari/537.36' },
     channel: { label: '#general', direct: false },
@@ -101,7 +101,7 @@ test('the doctor names a rotated send channel', () => {
     nextUp: { hasNext: true, text: 'one', chars: 3, index: 1, count: 2, pass: 1, passTotal: 0, passLabel: '1' },
     repeats: { count: 0, first: 0, firstOf: 0, label: 'no repeats', detail: 'Every line is different.' },
     lastError: null,
-    latest: { tag: 'v1.17.0', checkedAt: '2026-12-16T00:00:00.000Z' },
+    latest: { tag: 'v1.18.0', checkedAt: '2026-12-16T00:00:00.000Z' },
   };
   const row = doctor.buildReport(saved).rows.find((item) => item.key === 'channel');
   assert.equal(row.value, '3 channels');
@@ -114,21 +114,21 @@ test('the doctor names a rotated send channel', () => {
 test('the receipt carries the rotation name and never the token', () => {
   const receipt = core.runReceipt({
     sent: 4, failed: 0, outcome: 'done', dryRun: true,
-    channel: 'channel ' + A + ' + 2 more', version: '1.17.0',
+    channel: 'channel ' + A + ' + 2 more', version: '1.18.0',
   });
   assert.match(receipt.text, new RegExp('Channel: channel ' + A + ' \\+ 2 more'));
   assert.match(receipt.text, /Token: not included/);
 });
 
 test('the panel ships the extra channels field and the rotation wiring', () => {
-  assert.equal(pkg.version, '1.17.0');
-  assert.match(ui, /const VERSION = '1\.17\.0'/);
+  assert.equal(pkg.version, '1.18.0');
+  assert.match(ui, /const VERSION = '1\.18\.0'/);
   assert.match(shell, /id="apiExtra"/);
   assert.match(shell, /EXTRA CHANNELS/);
   assert.match(ui, /C\.targetList/);
   assert.match(ui, /C\.targetAt/);
   assert.match(ui, /extraChannels/);
   assert.match(ui, /sends rotate over|rotates over/);
-  assert.match(built, /@version\s+1\.17\.0/);
+  assert.match(built, /@version\s+1\.18\.0/);
   assert.match(built, /id="apiExtra"/);
 });

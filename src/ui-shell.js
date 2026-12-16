@@ -183,6 +183,16 @@ const DS_UI_SHELL = (function () {
         .preflight[data-state="ready"] .preflight-head b { color: var(--accent); }
         .preflight[data-state="check"] .preflight-head b { color: var(--warn); }
         .preflight-detail { margin: 5px 0 0; color: var(--muted); font-size: 10px; line-height: 1.4; }
+        .preflight-fixes { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+        .preflight-fixes[hidden] { display: none; }
+        .preflight-fixes button {
+          border: 1px solid var(--line); background: var(--card); color: var(--ink);
+          border-radius: 5px; padding: 4px 8px; min-height: 24px;
+          font: 600 9px "Segoe UI", system-ui, sans-serif; text-transform: lowercase; cursor: pointer;
+          transition: color 140ms ease-out, background 140ms ease-out, transform 140ms ease-out;
+        }
+        .preflight-fixes button:hover { background: var(--soft); color: var(--accent); }
+        .preflight-fixes button:active { transform: translateY(1px); }
         .history {
           margin: 0 0 8px; padding: 8px 9px; border: 1px solid var(--line);
           border-left: 2px solid var(--accent); border-radius: 8px; background: var(--card);
@@ -487,6 +497,7 @@ const DS_UI_SHELL = (function () {
         .queue-filter button:active { transform: translateY(1px); }
         .queue-filter button[hidden] { display: none; }
         @media (prefers-reduced-motion: reduce) { .queue-del, .queue-tools button, .queue-filter button { transition: none; } }
+        @media (prefers-reduced-motion: reduce) { .preflight-fixes button { transition: none; } .preflight-fixes button:active { transform: none; } }
         .draft-save { display: flex; gap: 5px; padding: 0 8px 6px; }
         .draft-save input {
           flex: 1 1 auto; min-width: 0; min-height: 28px; border: 1px solid var(--line);
@@ -878,6 +889,7 @@ const DS_UI_SHELL = (function () {
           <section class="preflight" id="preflightCard" data-state="empty" aria-labelledby="preflightTitle">
             <div class="preflight-head"><span id="preflightTitle">PREFLIGHT</span><b id="preflightState">no queue</b></div>
             <p class="preflight-detail" id="preflightDetail">Add one message to see the run plan.</p>
+            <div class="preflight-fixes" id="preflightFixes" hidden></div>
           </section>
           <div class="transport">
             <button class="btn primary" data-act="start" type="button">Start</button>

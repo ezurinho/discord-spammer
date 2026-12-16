@@ -436,3 +436,21 @@ Pass: the meta line says `1 long` and the `drop over 1800` button appears beside
 Pass: the 1.17.0 docs agreement, `filterQueue`, `dropLongMessages`, the panel contract, reduced-motion rules and the no-token checks pass.
 
 Automated `tools/round74-check.js` covers filter matching, the no-match state, Escape clear, the composer staying intact, the drop-long click and the layout at 1920x1080, 1366x768 and 360x800 in headless Chromium (renders in `docs/renders/panel-queue-filter-*.png`).
+
+## 29. Preflight quick fixes and paused ETA (1.18.0)
+
+1. Paste `same line`, `same line`, one line over 1800 characters and `keep me`.
+
+Pass: PREFLIGHT shows `drop duplicates · 1` and `drop long · 1`. Press `drop duplicates · 1`: the composer keeps one `same line`, the button disappears and the long-line button stays. Press `drop long · 1`: the long line is gone, the notice reads `Removed 1 long line.` and the fixes row hides.
+
+2. Check a channel whose slowmode is above the Legit delay in Legit mode.
+
+Pass: PREFLIGHT adds `match slowmode · Ns`. One click raises the Legit delay to that value, the notice names it and the fix button goes away. In Rage mode no slowmode fix appears; 429 waits still apply.
+
+3. Add four lines, keep dry run on and press Start; press Pause while it is STARTING or RUNNING.
+
+Pass: the state reads `PAUSED` and the ETA chip reads `paused · N left · ~X to finish` with the real remaining lines. Stop still works.
+
+4. Run `npm run check` and `node tools/round75-check.js`.
+
+Pass: the 1.18.0 docs agreement, `preflightFixes`, the paused ETA, the panel contract, reduced-motion rules and the no-token checks pass; the browser check clicks both fixes, reads the paused ETA and renders 1920x1080, 1366x768 and 390x844 in `docs/renders/panel-preflight-fixes-*.png`.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.18.0 - 2026-12-16
+
+- **Preflight quick fixes**: the PREFLIGHT card now paints flat buttons for the notes it already shows: `drop duplicates · N` when the queue repeats a line, `drop long · N` when a line is over 1800 characters, and `match slowmode · Ns` when the checked channel slowmode is above the Legit delay (never in Rage, never when already matching). Each click runs the existing local edit or raises the Legit delay, then repaints the board, preflight and budget; the row hides when nothing is left to fix. `core.preflightFixes` decides the list.
+- **Paused ETA**: pausing a run shows `paused · N left · ~X to finish` in the ETA chip, computed from the saved queue and config with the same schedule estimate as the runway.
+- Checks: `tests/round75.test.js` and `tools/round75-check.js` (headless Chromium: both queue fixes, paused ETA, 1920/1366/390 layout and renders). Docs: README, `docs/ROUND75.md` and `docs/VERIFY.md` section 29.
+- Security/ToS: local composer/config edits and a read-only ETA string only. No new Discord request, no new storage key, no change to sends, delays, caps, window, retries, rotation or slowmode, no token read or stored.
+
 ## 1.17.0 - 2026-12-16
 
 - **Queue filter**: a `filter lines` box under the queue board header narrows the painted rows by every word typed (any case), keeps the original line numbers and row remove buttons, shows `· N shown` in the board meta and an honest `No lines match "..."` line when nothing matches. Escape or the native search clear empties it. The composer text, queue count, prev/next sends and stored config stay unchanged; the filter is never saved and adds no storage key or API call.

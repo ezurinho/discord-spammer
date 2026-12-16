@@ -1299,6 +1299,24 @@
     return target > delay ? target : 0;
   }
 
+  // One-click fixes for the notes the preflight already shows. It reads the
+  // report and the same config/channel data, adds no request or storage key,
+  // and names only fixes that can change something right now.
+  function preflightFixes(config, report, data) {
+    const cfg = config || {};
+    const info = data || {};
+    const r = report || {};
+    const fixes = [];
+    const dupes = Math.max(0, Math.round(Number(r.duplicates) || 0));
+    if (dupes > 0) fixes.push({ id: 'dedupe', label: 'drop duplicates · ' + dupes });
+    const long = Math.max(0, Math.round(Number(r.long) || 0));
+    if (long > 0) fixes.push({ id: 'long', label: 'drop long · ' + long });
+    const slow = slowmodeSeconds(info.slowmode);
+    const target = slowmodeMatch(slow, cfg);
+    if (r.slowShort && target > 0) fixes.push({ id: 'slowmode', label: 'match slowmode · ' + target + 's', seconds: target });
+    return fixes;
+  }
+
   // The next line that will send. It shows the text, its length and the
   // repeat pass, so the reader can check the paste before Start. It reads
   // saved queue data and never touches the token.
@@ -1755,6 +1773,7 @@
     draftSummary,
     DRAFTS_MAX,
     preflight,
+    preflightFixes,
     runBudget,
     nextUp,
     duplicateLines,

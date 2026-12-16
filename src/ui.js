@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.17.0';
+  const VERSION = '1.18.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1207,15 +1207,33 @@ const DS_UI = (function () {
 
   function paintPreflight() {
     if (!refs.preflightCard || !C.preflight) return;
-    const report = C.preflight({ ...config, messages: parsed().messages }, {
+    const messages = parsed().messages;
+    const slow = apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0;
+    const report = C.preflight({ ...config, messages }, {
       now: nowMs(),
-      slowmode: apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0,
+      slowmode: slow,
       channels: C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels).length : 0,
     });
     refs.preflightCard.dataset.state = report.state;
     refs.preflightState.textContent = report.label;
     refs.preflightDetail.textContent = report.detail;
     refs.preflightCard.setAttribute('aria-label', 'Preflight: ' + report.label + '. ' + report.detail);
+    if (refs.preflightFixes) {
+      const fixes = C.preflightFixes ? C.preflightFixes({ ...config, messages }, report, { slowmode: slow }) : [];
+      const key = fixes.map((fix) => fix.id + ':' + fix.label).join('|');
+      if (refs.preflightFixes.dataset.fixesKey !== key) {
+        refs.preflightFixes.dataset.fixesKey = key;
+        refs.preflightFixes.textContent = '';
+        for (const fix of fixes) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.fix = fix.id;
+          button.textContent = fix.label;
+          refs.preflightFixes.appendChild(button);
+        }
+        refs.preflightFixes.hidden = !fixes.length;
+      }
+    }
   }
 
   function paintTokenAndApi() {
@@ -1315,7 +1333,12 @@ const DS_UI = (function () {
   function etaText() {
     if (state === 'done') return 'run complete';
     if (state === 'stopped') return 'stopped';
-    if (state === 'paused') return 'paused';
+    if (state === 'paused') {
+      const left = Math.max(0, queue.length - sent);
+      if (!left) return 'paused';
+      const seconds = C.estimateSeconds(config, left, nowMs(), { start: false, delayMs: 0 });
+      return 'paused · ' + left + ' left' + (seconds ? ' · ~' + C.formatDuration(seconds) + ' to finish' : '');
+    }
     if (state === 'scheduled' && scheduledAt) return 'starts in ' + C.formatCountdown(scheduledAt - nowMs());
     if (config.repeat === 0 && (state === 'running' || state === 'waiting' || state === 'window')) return 'until Stop';
     if (state === 'running' || state === 'waiting' || state === 'window') {
@@ -2622,6 +2645,15 @@ const DS_UI = (function () {
         paintBoard();
       });
     }
+    if (refs.preflightFixes) {
+      refs.preflightFixes.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-fix]');
+        if (!button) return;
+        if (button.dataset.fix === 'dedupe') dedupeQueue();
+        else if (button.dataset.fix === 'long') dropLongQueue();
+        else if (button.dataset.fix === 'slowmode') matchSlowmode();
+      });
+    }
     const saveDraftButton = shell.querySelector('[data-act="saveDraft"]');
     if (saveDraftButton) saveDraftButton.addEventListener('click', saveDraftFromQueue);
     if (refs.draftList) {
@@ -2892,6 +2924,7 @@ const DS_UI = (function () {
       preflightCard: $('#preflightCard'),
       preflightState: $('#preflightState'),
       preflightDetail: $('#preflightDetail'),
+      preflightFixes: $('#preflightFixes'),
       readyToken: $('#readyToken'),
       readyChannel: $('#readyChannel'),
       readyQueue: $('#readyQueue'),
