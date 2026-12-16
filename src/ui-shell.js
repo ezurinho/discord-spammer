@@ -914,6 +914,7 @@ const DS_UI_SHELL = (function () {
                 <div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
                 <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                 <div class="recent-channels" id="recentChannels" role="group" aria-label="Recent channels" hidden></div>
+                <label class="field" for="apiExtra">EXTRA CHANNELS <span>optional · rotates per send</span><input id="apiExtra" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="comma separated channel IDs"></label>
                 <label class="field" for="apiToken">TOKEN</label>
                 <p class="token-state" id="tokenState">No token detected. Paste one by hand or press Detect again.</p>
                 <div class="token-row">

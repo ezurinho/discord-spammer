@@ -154,16 +154,16 @@ test('the panel wires slowmode and dedupe queue', () => {
   assert.ok(ui.includes("setNotice('Removed ' + result.removed + ' duplicate line'"));
   assert.ok(ui.includes("setNotice('Every line is different.');"));
   assert.ok(ui.includes("shell.querySelector('[data-act=\"dedupeQueue\"]')"));
-  assert.ok(ui.includes("node.textContent = '#' + apiChannel.name + (slow ? ' · slowmode ' + slow + ' s' : '') + ' · channel ready';"));
+  assert.ok(ui.includes("node.textContent = '#' + apiChannel.name + (slow ? ' · slowmode ' + slow + ' s' : '') + ' · channel ready'"));
   assert.ok(ui.includes('C.slowmodeWarning(info.slowmode, config)'));
   assert.ok(ui.includes('slowmode: apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0,'));
   assert.ok(ui.includes("if (slowWarn) logEntry('warn', apiTarget() + ' · ' + slowWarn);"));
 });
 
-test('docs, package and built bundle agree on 1.15.0', () => {
-  assert.equal(pkg.version, '1.15.0');
-  assert.match(built, /\/\/ @version\s+1.15.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.15.0';"));
+test('docs, package and built bundle agree on 1.16.0', () => {
+  assert.equal(pkg.version, '1.16.0');
+  assert.match(built, /\/\/ @version\s+1.16.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.16.0';"));
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
   assert.ok(readme.includes('Slowmode'));
   assert.ok(readme.includes('Dedupe queue'));

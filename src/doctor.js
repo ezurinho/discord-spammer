@@ -298,14 +298,20 @@
     const slowmode = Math.max(0, Math.round(Number(access.slowmode) || 0));
     const legitDelay = Math.max(1, Math.round(Number(config.legitDelay) || 0));
     const slowShort = slowmode > 0 && config.paceMode !== 'rage' && legitDelay < slowmode;
+    const channels = Math.max(0, Math.round(Number(access.channels) || 0));
     rows.push({
       key: 'channel',
       label: 'Send channel',
-      value: access.direct ? 'direct message' : apiChannel || channel.label || 'no channel',
+      value: access.direct
+        ? 'direct message'
+        : channels > 1
+          ? channels + ' channels'
+          : apiChannel || channel.label || 'no channel',
       detail: access.direct
         ? 'Direct messages are blocked by design.'
         : access.channelId
           ? 'The API run sends to this channel even when it is not open.'
+            + (channels > 1 ? ' Each send rotates to the next of the ' + channels + ' channels.' : '')
             + (slowmode ? ' Slowmode ' + slowmode + ' s.' : '')
             + (slowShort ? ' Legit delay is ' + legitDelay + ' s; raise it or use Rage.' : '')
           : 'Add a channel ID in Compose before a run.',

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.16.0 - 2026-12-16
+
+- **Channel rotation**: COMPOSE has an `EXTRA CHANNELS` field under CHANNEL ID (optional, comma, space or newline separated IDs). Every send moves to the next channel in the list and wraps back to the first, so one queue covers several channels with the same pacing, breaks, 429 waits, retries and exits. `core.parseChannelList`, `core.targetList`, `core.targetAt` and `core.rotationText` decide the list: valid IDs only, duplicates collapse, the primary channel is always first and the list caps at 10. Extra channels are saved with the channel ID in `ds.api.v1` (`extraChannels`, never in an export and no token added). In a live run every extra channel is read once before the first send, so a channel the token cannot post to stops the run up front with its name; a direct message extra is blocked like the primary. Each log line, retry, 429 wait and failure names the channel it happened on; the repeat guard is keyed per channel, the receipt reads `#general + 2 more`, the preflight adds `sends rotate over N channels`, the doctor reads `N channels` and the checked line says `rotates over N channels`. A single channel behaves exactly as before.
+- Checks: `tools/round69-check.js` derives the offered version from `package.json` (next minor, then the local version) instead of pinning `1.14.1` / `1.15.0`, so the check passes again on this release.
+- Docs: README, `docs/ROUND73.md` and `docs/VERIFY.md` section 27. Tests: `tests/round73.test.js` and `tools/round73-check.js` (headless Chromium: a dry run over three channels, saved `extraChannels`, preflight note, 1920/1366/360 layout).
+- Security/ToS: rotation changes no pacing, cap, window, retry or limit. A live run with extra channels adds one `GET /channels/{id}` per extra channel before the first send (the same read `Check channel` already does); dry run makes no API call. No new storage key and no token in the field.
+
 ## 1.15.0 - 2026-12-16
 
 - **Saved drafts**: COMPOSE keeps up to 20 named queue drafts in this browser (`ds.drafts.v1`). Type a name in `draft name`, press `save draft` (up to 50 lines) and the DRAFTS list shows each name with line and character count plus `load` (puts the text back in MESSAGES and updates the board) and `delete`. Names trim to 40 characters and duplicate names replace the old text; no token is stored and nothing is sent.

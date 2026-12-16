@@ -24,6 +24,7 @@
     stopAfterMax: 1440,
     slowmodeMax: 21600,
     maxJitter: 50,
+    maxTargets: 10,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -382,6 +383,55 @@
     const row = channelEntry(entry);
     if (!row) return '';
     return row.name ? '#' + row.name : 'channel ' + row.id;
+  }
+
+  // Channel rotation: the primary channel ID plus extra IDs pasted in the
+  // EXTRA CHANNELS field, comma, space, semicolon or newline separated. Only
+  // valid Discord IDs survive, duplicates collapse and the list caps at
+  // maxTargets so a paste of junk cannot grow an unbounded rotation.
+  function parseChannelList(text) {
+    const raw = String(text == null ? '' : text);
+    const ids = [];
+    const seen = new Set();
+    for (const part of raw.split(/\D+/)) {
+      if (!/^\d{15,22}$/.test(part)) continue;
+      if (seen.has(part)) continue;
+      seen.add(part);
+      ids.push(part);
+      if (ids.length >= LIMITS.maxTargets) break;
+    }
+    return ids;
+  }
+
+  // The full rotation: the primary channel first, then the extras in the order
+  // they were pasted. A blank or bad primary lets the extras stand alone, and
+  // a channel already in the list is never repeated.
+  function targetList(primary, extras) {
+    const raw = String(primary == null ? '' : primary).trim();
+    const first = /^\d{15,22}$/.test(raw) ? raw : '';
+    const list = [];
+    const seen = new Set();
+    for (const id of [first].concat(parseChannelList(extras))) {
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      list.push(id);
+      if (list.length >= LIMITS.maxTargets) break;
+    }
+    return list;
+  }
+
+  // Which channel a send goes to: the turn counter walks the list and wraps.
+  function targetAt(list, turn) {
+    const rows = Array.isArray(list) ? list : [];
+    if (!rows.length) return '';
+    const n = Math.round(Number(turn) || 0);
+    return rows[((n % rows.length) + rows.length) % rows.length];
+  }
+
+  // A word for the rotation count, or empty when there is nothing to rotate.
+  function rotationText(count) {
+    const n = Math.max(0, Math.round(Number(count) || 0));
+    return n > 1 ? n + ' channels' : '';
   }
 
   function parseMessages(text) {
@@ -1263,6 +1313,9 @@
   function cleanPaste(kind, text) {
     const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
     if (kind === 'channel') return raw.replace(/\D+/g, '');
+    // A paste of several channel IDs keeps its separators; words around the
+    // numbers become spaces so two IDs glued by text never merge into one.
+    if (kind === 'channels') return raw.replace(/[^\d,\s;]+/g, ' ');
     if (kind === 'token') return raw.replace(/\s+/g, '');
     return raw;
   }
@@ -1550,6 +1603,8 @@
       notes.push('run holds ' + formatDuration(plan.heldSeconds) + ' outside the window');
     }
     if (trimmed) notes.push('run is capped at ' + sends + ' sends');
+    const channels = Math.max(0, Math.round(Number(data.channels) || 0));
+    if (channels > 1) notes.push('sends rotate over ' + channels + ' channels');
     const ready = board.count > 0 && !invalid;
     const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
     const mode = cfg.dryRun ? 'Dry run' : 'Live send';
@@ -1575,6 +1630,7 @@
       invalid,
       mentions,
       trimmed,
+      channels,
       seconds: plan.totalSeconds,
       inWindow,
       nextOpen,
@@ -1599,6 +1655,10 @@
     channelEntry,
     pushChannel,
     channelLine,
+    parseChannelList,
+    targetList,
+    targetAt,
+    rotationText,
     removeMessage,
     messageBlocks,
     dedupeMessages,

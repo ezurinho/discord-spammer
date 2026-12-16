@@ -396,3 +396,27 @@ Pass: a line above the rows reads like `2 runs · 5 sent · 1 failed · 1 done �
 Pass: the 1.15.0 docs agreement, `historyStats` bucket counts, draft cleaning/dedupe/cap, the panel contract and reduced-motion rules pass.
 
 Automated `tools/round72-check.js` covers save/load/reload/delete of drafts, the history summary and the layout at 1920x1080, 1366x768 and 360x800 in headless Chromium.
+
+## 27. Channel rotation (1.16.0)
+
+1. Fill CHANNEL ID with one channel the token can post in, and EXTRA CHANNELS with two more IDs separated by commas.
+
+Pass: the field saves with the channel ID (`ds.api.v1.extraChannels`), survives a reload and never holds the token. After **Check channel** the checked line reads `#name · rotates over 3 channels · channel ready`. PREFLIGHT adds `sends rotate over N channels`.
+
+2. Put four short lines in MESSAGES, keep Dry run on, switch the pace to Rage (or leave Legit with a short delay) and press Start.
+
+Pass: the log reads `Run started. #name · rotates over 3 channels · 4 in queue. Dry run.` and the four rows name the channels in order: primary, extra 1, extra 2, then primary again. No API call is made. The receipt names the channels (`#name + 2 more`).
+
+3. Turn off Dry run against a real channel set where one extra ID is wrong or a DM.
+
+Pass: the run stops before the first send with the channel named and the Start gate is not left half-open. A 401/403 on an extra stops the run the same way. An extra with a slowmode above the Legit delay writes one warning line per extra in the log.
+
+4. Leave EXTRA CHANNELS empty.
+
+Pass: every send goes to the primary channel exactly as before; the checked line, receipt, preflight and doctor read the single-channel text.
+
+5. Run `npm run check`.
+
+Pass: the 1.16.0 docs agreement, `parseChannelList` / `targetList` / `targetAt` / `rotationText`, paste cleaning, the preflight note, the doctor `N channels` row and the panel contract pass.
+
+Automated `tools/round73-check.js` covers the rotated dry run, the saved `extraChannels`, the preflight note and the layout at 1920x1080, 1366x768 and 360x800 in headless Chromium.

@@ -146,6 +146,8 @@ const assert = require('node:assert/strict');
   assert.equal(await host.locator('#apiChannel').inputValue(), '123456789', 'pasted channel ID keeps digits only');
   await host.locator('#apiChannel').focus();
   await page.keyboard.press('Tab');
+  assert.equal(await activeId(), 'apiExtra', 'Tab moves to the extra channels field');
+  await page.keyboard.press('Tab');
   assert.equal(await activeId(), 'apiToken', 'Tab moves to the token field');
   await host.locator('#apiChannel').click();
   await page.keyboard.press('Control+A');

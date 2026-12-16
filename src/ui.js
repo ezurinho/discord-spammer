@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.15.0';
+  const VERSION = '1.16.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -50,8 +50,10 @@ const DS_UI = (function () {
   let lastError = null;
   let doctorBusy = false;
   let visibilityHeld = false;
-  let apiState = { channelId: '', token: '' };
+  let apiState = { channelId: '', token: '', extraChannels: '' };
   let apiChannel = null;
+  let targetInfo = {};
+  let runTargets = [];
   let runViaApi = false;
   let detectedToken = null;
   let runStartedAt = 0;
@@ -268,6 +270,7 @@ const DS_UI = (function () {
         name: apiChannel && apiChannel.name,
         direct: Boolean(apiChannel && apiChannel.direct),
         slowmode: apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0,
+        channels: C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels).length : 0,
       },
       config,
       receipt: lastReceipt,
@@ -496,9 +499,11 @@ const DS_UI = (function () {
   }
 
   function readApiFields() {
+    const extra = field('apiExtra');
     apiState = {
       channelId: String(field('apiChannel').value || '').trim(),
       token: String(field('apiToken').value || '').trim(),
+      extraChannels: extra ? String(extra.value || '').trim() : '',
     };
   }
 
@@ -512,11 +517,16 @@ const DS_UI = (function () {
         : detectedToken
           ? detectedToken.token
           : '',
+      extraChannels: saved && saved.extraChannels ? String(saved.extraChannels) : '',
     };
   }
 
   function saveApi() {
-    saveJson(STORE_API, { channelId: apiState.channelId, token: apiState.token });
+    saveJson(STORE_API, {
+      channelId: apiState.channelId,
+      extraChannels: apiState.extraChannels || '',
+      token: apiState.token,
+    });
   }
 
   // Recent channels: five IDs with the name Discord returned. The list lives
@@ -565,6 +575,7 @@ const DS_UI = (function () {
     input.value = row.id;
     apiState.channelId = row.id;
     apiState.token = String(field('apiToken').value || '').trim();
+    apiState.extraChannels = String((field('apiExtra') && field('apiExtra').value) || '').trim();
     apiChannel = row.name ? { ok: true, id: row.id, name: row.name, type: 0, direct: false } : null;
     saveApi();
     // Using a chip counts as using the channel: it goes back to the top.
@@ -635,6 +646,7 @@ const DS_UI = (function () {
   function fillApi() {
     field('apiChannel').value = apiState.channelId;
     field('apiToken').value = apiState.token;
+    if (field('apiExtra')) field('apiExtra').value = apiState.extraChannels || '';
     syncDetected(false);
     paintTokenAndApi();
   }
@@ -655,7 +667,9 @@ const DS_UI = (function () {
     }
     if (apiChannel && apiChannel.name) {
       const slow = C.slowmodeSeconds ? C.slowmodeSeconds(apiChannel.slowmode) : 0;
-      node.textContent = '#' + apiChannel.name + (slow ? ' · slowmode ' + slow + ' s' : '') + ' · channel ready';
+      const rotating = C.rotationText ? C.rotationText(C.targetList(apiState.channelId, apiState.extraChannels).length) : '';
+      node.textContent = '#' + apiChannel.name + (slow ? ' · slowmode ' + slow + ' s' : '') + ' · channel ready'
+        + (rotating ? ' · rotates over ' + rotating : '');
       node.className = 'api-name ok';
       return;
     }
@@ -787,9 +801,11 @@ const DS_UI = (function () {
     }
     if (TOKEN) TOKEN.clear(window);
     detectedToken = null;
-    apiState = { channelId: '', token: '' };
+    apiState = { channelId: '', token: '', extraChannels: '' };
     apiChannel = null;
+    targetInfo = {};
     field('apiChannel').value = '';
+    if (field('apiExtra')) field('apiExtra').value = '';
     field('apiToken').value = '';
     field('apiToken').type = 'password';
     const button = shell.querySelector('[data-act="showToken"]');
@@ -1185,6 +1201,7 @@ const DS_UI = (function () {
     const report = C.preflight({ ...config, messages: parsed().messages }, {
       now: nowMs(),
       slowmode: apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0,
+      channels: C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels).length : 0,
     });
     refs.preflightCard.dataset.state = report.state;
     refs.preflightState.textContent = report.label;
@@ -1592,7 +1609,8 @@ const DS_UI = (function () {
       reason,
       dryRun: config.dryRun,
       paceMode: config.paceMode,
-      channel: apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel,
+      channel: (apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel)
+        + (runTargets.length > 1 ? ' + ' + (runTargets.length - 1) + ' more' : ''),
       version: VERSION,
     });
     paintReceipt(lastReceipt);
@@ -1715,6 +1733,14 @@ const DS_UI = (function () {
     }
     saveApi();
     rememberChannel({ id: apiState.channelId, name: apiChannel && apiChannel.name });
+    // Channel rotation: the primary channel plus the extra IDs in the field.
+    // The run keeps its own copy so an edit mid-run cannot retarget a send.
+    runTargets = C.targetList
+      ? C.targetList(apiState.channelId, apiState.extraChannels)
+      : [API.channelId(apiState.channelId)];
+    if (!runTargets.length) runTargets = [API.channelId(apiState.channelId)];
+    targetInfo = {};
+    if (apiChannel && apiChannel.ok) targetInfo[API.channelId(apiState.channelId)] = apiChannel;
     // The live channel check is a network round trip. Show STARTING at once so
     // the old DONE from the last run is gone, and so a click on Stop during the
     // check wins: stop() bumps the token, and the check result is dropped.
@@ -1746,6 +1772,25 @@ const DS_UI = (function () {
         refs.apiName.textContent = 'Direct messages are blocked.';
         refs.apiName.className = 'api-name bad';
         return;
+      }
+      // Every extra channel in the rotation is read once before the first
+      // send, so a channel that cannot be posted to stops the run up front
+      // instead of failing a send half way through the queue.
+      for (const id of runTargets.slice(1)) {
+        const extra = await API.verifyChannel({ channelId: id, token: apiState.token });
+        if (token !== checkToken) return;
+        if (!extra.ok || extra.direct) {
+          setState(checkState);
+          const message = extra.ok ? 'Direct messages are blocked.' : extra.error;
+          const shown = API.target({ channelId: id, name: extra.name }) + ' · ' + message;
+          setNotice(shown, 'bad');
+          refs.apiName.textContent = shown;
+          refs.apiName.className = 'api-name bad';
+          return;
+        }
+        targetInfo[id] = extra;
+        const extraWarn = C.slowmodeWarning ? C.slowmodeWarning(extra.slowmode, config) : '';
+        if (extraWarn) logEntry('warn', API.target({ channelId: id, name: extra.name }) + ' · ' + extraWarn);
       }
     }
     runViaApi = true;
@@ -1782,7 +1827,9 @@ const DS_UI = (function () {
       return;
     }
     setState('waiting');
-    logEntry('info', 'Run started. ' + apiTarget() + ' · ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
+    logEntry('info', 'Run started. ' + apiTarget()
+      + (runTargets.length > 1 ? ' · rotates over ' + runTargets.length + ' channels' : '')
+      + ' · ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
     startClock();
     keepAwake();
     run(token, C.snapshotConfig(config));
@@ -1821,6 +1868,12 @@ const DS_UI = (function () {
     // The form stays editable during a run. Every send reads this frozen copy,
     // so a mid-run edit cannot turn a dry run into a live one.
     const cfg = frozen || C.snapshotConfig(config);
+    // Rotation: each send moves to the next channel and wraps. The labels come
+    // from the channel names read before the run, else the raw ID.
+    const rotation = runTargets.length ? runTargets.slice() : [API.channelId(apiState.channelId)];
+    const names = { ...targetInfo };
+    let turn = 0;
+    const labelFor = (channelId) => API.target({ channelId, name: names[channelId] && names[channelId].name });
     try {
       const endless = cfg.repeat === 0;
       let skippedRun = 0;
@@ -1921,14 +1974,17 @@ const DS_UI = (function () {
           paint();
           continue;
         }
-        const guardKey = C.repeatKey(API.channelId(apiState.channelId), C.normalizeText(text));
+        const sendChannel = C.targetAt ? C.targetAt(rotation, turn) : API.channelId(apiState.channelId);
+        const sendLabel = labelFor(sendChannel);
+        turn += 1;
+        const guardKey = C.repeatKey(sendChannel, C.normalizeText(text));
         // The repeat guard is a live-run rule: a dry run neither reads nor
         // writes the recent send map, and turning the switch off restores
         // the old behaviour where repeated lines go out again.
         if (!cfg.dryRun && cfg.skipRepeats && C.isRecentRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS)) {
           skippedRun += 1;
           setLineState(item.text, 'skipped repeat', slot);
-          logEntry('info', apiTarget() + ' · skipped repeat · ' + text);
+          logEntry('info', sendLabel + ' · skipped repeat · ' + text);
           index += 1;
           paint();
           if (endless && skippedRun >= cfg.messages.length) {
@@ -1944,7 +2000,7 @@ const DS_UI = (function () {
         while (true) {
           try {
             result = await options.send(text, cfg, runKey, {
-              channelId: apiState.channelId,
+              channelId: sendChannel,
               token: apiState.token,
             });
           } catch (error) {
@@ -1955,7 +2011,7 @@ const DS_UI = (function () {
           if (attempt >= 2) break;
           attempt += 1;
           const retryMs = 800 * attempt;
-          logEntry('warn', apiTarget() + ' · retry ' + attempt + ' in ' + Math.ceil(retryMs / 1000) + 's');
+          logEntry('warn', sendLabel + ' · retry ' + attempt + ' in ' + Math.ceil(retryMs / 1000) + 's');
           setNotice('Send failed. Retrying in ' + Math.ceil(retryMs / 1000) + ' second' + (retryMs > 1000 ? 's.' : '.'), 'bad');
           const ready = await wait(retryMs, id);
           if (!ready) return;
@@ -1972,7 +2028,7 @@ const DS_UI = (function () {
           recordSend();
           setNotice('');
           setLineState(item.text, result.dry ? 'dry' : 'sent', slot);
-          logEntry('ok', apiTarget() + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
+          logEntry('ok', sendLabel + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
           // Auto pause: stop at a round number of sends while more work is
           // left, then hold here until Resume (or Stop, which bumps token).
           const moreLeft = (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)
@@ -1987,7 +2043,7 @@ const DS_UI = (function () {
           }
         } else if (result && result.rateLimited) {
           const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
-          logEntry('warn', apiTarget() + ' · 429 · wait ' + seconds + 's');
+          logEntry('warn', sendLabel + ' · 429 · wait ' + seconds + 's');
           setNotice('Discord rate limit. Waiting ' + seconds + ' seconds before the next try.', 'bad');
           paint();
           const ok = await wait(API.retryDelayMs(result), id);
@@ -2006,7 +2062,7 @@ const DS_UI = (function () {
           const errorText = (result && result.error) || 'Send failed.';
           rememberError(errorText);
           setNotice(errorText, 'bad');
-          logEntry('err', apiTarget() + ' · ' + label + ' · ' + errorText);
+          logEntry('err', sendLabel + ' · ' + label + ' · ' + errorText);
           // A failed line is spent: the run moves to the next one instead of
           // hammering the same message until the fail-limit stop.
           index += 1;
@@ -2393,15 +2449,16 @@ const DS_UI = (function () {
   function panelFieldFrom(path) {
     const node = path && path[0];
     if (!node) return null;
-    return node === field('apiChannel') || node === field('apiToken') || node === field('messages')
+    return node === field('apiChannel') || node === field('apiExtra')
+      || node === field('apiToken') || node === field('messages')
       ? node
       : null;
   }
 
   function syncFieldInput(input) {
-    if (input.id === 'apiChannel' || input.id === 'apiToken') {
+    if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
       readApiFields();
-      apiChannel = null;
+      if (input.id !== 'apiExtra') apiChannel = null;
       paintTokenAndApi();
       return;
     }
@@ -2409,7 +2466,11 @@ const DS_UI = (function () {
   }
 
   function writePaste(input, raw) {
-    const kind = input.id === 'apiChannel' ? 'channel' : input.id === 'apiToken' ? 'token' : 'message';
+    const kind = input.id === 'apiChannel'
+      ? 'channel'
+      : input.id === 'apiExtra'
+        ? 'channels'
+        : input.id === 'apiToken' ? 'token' : 'message';
     const clean = C.cleanPaste(kind, raw);
     if (!clean) return false;
     const start = input.selectionStart == null ? input.value.length : input.selectionStart;
@@ -2626,18 +2687,25 @@ const DS_UI = (function () {
       paintTokenAndApi();
     });
     field('apiToken').addEventListener('change', saveApi);
+    if (field('apiExtra')) {
+      field('apiExtra').addEventListener('input', () => {
+        readApiFields();
+        paintTokenAndApi();
+      });
+      field('apiExtra').addEventListener('change', saveApi);
+    }
     shell.querySelector('[data-act="showToken"]').addEventListener('click', toggleToken);
     shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
     const matchSlowmodeButton = shell.querySelector('[data-act="matchSlowmode"]');
     if (matchSlowmodeButton) matchSlowmodeButton.addEventListener('click', matchSlowmode);
     shell.querySelector('[data-act="useChannel"]').addEventListener('click', useOpenChannel);
-    for (const id of ['apiChannel', 'apiToken', 'messages']) {
-      field(id).addEventListener('paste', pasteIntoField);
+    for (const id of ['apiChannel', 'apiExtra', 'apiToken', 'messages']) {
+      if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'draftName') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'draftName') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
       if (input.type === 'number') input.addEventListener('blur', () => {
