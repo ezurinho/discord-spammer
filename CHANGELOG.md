@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.12.0 - 2026-12-16
+
+- **Send window**: TIMING has `send from` and `send until` (HH:MM local, both needed), with a note under them. `core.windowRange`, `core.inSendWindow`, `core.nextWindowOpen` and `core.windowText` decide it: an overnight window (22:00 to 06:00) wraps midnight, and a half-filled or equal pair is off. Outside the window a run shows `WAITING`, keeps the opening time in NEXT IN, writes one log line and the notice, and resumes by itself when the window opens. Pause and Stop still work and the held time is added back to the run time cap. Saved as `windowFrom` / `windowTo`; no new storage key, no extra API call, no token.
+- **Spintax**: `renderTemplate` expands nested `{a|b|c}` choices before the token step (`{hi|hello} {there|friend}`, `{a|{b|c}}`), depth 8; `{pick:...}`, `{n}` and json braces are unchanged. `core.countVariants(text)` counts the different texts a line can produce (nested groups add, separate groups multiply, cap 100000) and `queueBoard().variations` totals the queue; the queue line reads `3 in queue · 12 variations` when there is more than one. A `spintax` insert button drops `{a|b}` at the caret.
+- **Themes panel**: TIMING shows a themes panel with three swatches (night, rgb, paper). The pressed swatch carries the accent border, the rgb swatch runs its own rainbow strip with a `transform: translateX` keyframe so the preview really cycles, transitions stay on transform/background at 160 ms and `prefers-reduced-motion` stops the strip and the lift. The head `themeToggle` cycle and the saved pick stay as they were.
+- **Check update**: CHECK has a `Check update` button that runs the update pass on demand: the update bar with the short changelog line of the offered version, or `You are on the latest version (vX.Y.Z).` Fixes a real bug behind it: `DOCTOR.updateText` was never exported, so the update bar threw when it went to read the changelog note and always fell back to the plain install line.
+- **Build check**: `tools/build.js` normalises CRLF in the sources and in the built file before comparing, so a fresh Windows checkout with `core.autocrlf` no longer fails `npm run check` as stale.
+- Docs: README, `docs/ROUND69.md` and `docs/VERIFY.md` section 23. Tests: `tests/round69.test.js` and `tools/round69-check.js` (headless Chromium, fake page clock).
+
 ## 1.11.0 - 2026-12-16
 
 - **Match slowmode**: `core.slowmodeMatch(slowmode, config)` returns the slowmode capped at `LIMITS.maxLegitDelay` (3600) when Legit is shorter, else 0 (Rage, no slowmode, already slow enough or at the cap). After **Check channel**, TIMING shows a strip with the warning and `match slowmode`; one click sets and saves the delay, hides the strip and clears the warning. Above the cap the notice says 429 waits still apply.

@@ -421,6 +421,9 @@
     compareVersions,
     metaValue,
     parseUpdateMeta,
+    // The panel reads the changelog entry of the offered version through
+    // updateText; it was documented in the tests but never exported.
+    updateText,
     readUpdate,
     browserLabel,
     explainError,

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.11.0';
+  const VERSION = '1.12.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -553,7 +553,7 @@ const DS_UI = (function () {
   }
 
   function useRecentChannel(id) {
-    if (state === 'running' || state === 'waiting' || state === 'paused' || state === 'scheduled') return;
+    if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') return;
     const row = (Array.isArray(recentChannels) ? recentChannels : []).find((item) => item.id === id);
     if (!row) return;
     const input = field('apiChannel');
@@ -661,6 +661,22 @@ const DS_UI = (function () {
   }
 
 
+  // The send window line under the two time fields: all day, a real window,
+  // or a short ask when only one of the two times is filled.
+  function paintWindowNote() {
+    const node = refs.windowNote;
+    if (!node) return;
+    const from = field('windowFrom').value;
+    const to = field('windowTo').value;
+    const range = C.windowRange(from, to);
+    node.classList.toggle('on', Boolean(range));
+    node.textContent = range
+      ? 'Sends only between ' + range.from + ' and ' + range.to + ' local time. Outside it the run shows WAITING until the window opens.'
+      : (from || to)
+        ? 'Set both send from and send until to use a send window.'
+        : 'Sends all day. Set both times to hold a run outside the window.';
+  }
+
   // When the checked channel has a slowmode above the Legit delay, offer one
   // click to raise the delay (capped at maxLegitDelay). Rage waits on
   // retry_after and gets no button; a channel with no slowmode hides it.
@@ -756,7 +772,7 @@ const DS_UI = (function () {
   }
 
   function clearApi() {
-    if (state === 'running' || state === 'waiting' || state === 'paused') {
+    if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused') {
       stop('Saved token cleared. Run stopped.');
     }
     try {
@@ -960,6 +976,9 @@ const DS_UI = (function () {
     if (!C.THEMES.includes(name)) return;
     config.theme = name;
     shell.dataset.theme = name;
+    for (const button of shell.querySelectorAll('.swatch')) {
+      button.setAttribute('aria-pressed', String(button.dataset.theme === name));
+    }
     const toggle = shell.querySelector('#themeToggle');
     if (toggle) {
       const labels = { night: 'rgb theme', rgb: 'light theme', paper: 'dark theme' };
@@ -1024,6 +1043,8 @@ const DS_UI = (function () {
       breakFor: field('breakFor').value,
       startDelay: field('startDelay').value,
       startAt: field('startAt').value,
+      windowFrom: field('windowFrom').value,
+      windowTo: field('windowTo').value,
       failLimit: field('failLimit').value,
       autoPauseEvery: field('autoPauseEvery').value,
       stopAfter: field('stopAfter').value,
@@ -1060,7 +1081,11 @@ const DS_UI = (function () {
     const text = field('messages').value;
     field('chars').textContent = text.length + ' chars';
     const count = countQueue();
-    field('queueCount').textContent = config.repeat === 0 ? 'until Stop' : count + ' in queue';
+    const variants = parsed().board.variations || 0;
+    const variantText = variants > 1
+      ? ' · ' + (variants >= 100000 ? '100k+' : variants) + ' variations'
+      : '';
+    field('queueCount').textContent = (config.repeat === 0 ? 'until Stop' : count + ' in queue') + variantText;
     field('total').textContent = String(count);
     field('left').textContent = String(Math.max(0, count - sent));
     field('gap').textContent = config.paceMode === 'rage' ? 'none' : config.legitDelay + 's';
@@ -1157,7 +1182,7 @@ const DS_UI = (function () {
   }
 
   function paintButtons() {
-    const running = state === 'running' || state === 'waiting';
+    const running = state === 'running' || state === 'waiting' || state === 'window';
     const paused = state === 'paused';
     const scheduled = state === 'scheduled';
     const stopped = state === 'idle' || state === 'done' || state === 'error' || state === 'stopped';
@@ -1173,6 +1198,7 @@ const DS_UI = (function () {
   const LABELS = {
     idle: 'STANDBY',
     waiting: 'STARTING',
+    window: 'WAITING',
     scheduled: 'SCHEDULED',
     running: 'RUNNING',
     paused: 'PAUSED',
@@ -1183,7 +1209,7 @@ const DS_UI = (function () {
 
   function paint() {
     shell.dataset.minimized = String(config.minimized);
-    refs.dot.className = 'dot' + (state === 'running' || state === 'waiting' || state === 'scheduled' ? ' running' : state === 'paused' ? ' paused' : state === 'done' ? ' done' : state === 'error' ? ' error' : '');
+    refs.dot.className = 'dot' + (state === 'running' || state === 'waiting' || state === 'window' || state === 'scheduled' ? ' running' : state === 'paused' ? ' paused' : state === 'done' ? ' done' : state === 'error' ? ' error' : '');
     refs.state.textContent = LABELS[state] || state.toUpperCase();
     refs.dry.textContent = config.dryRun ? 'DRY RUN' : 'LIVE';
     refs.dry.className = 'tag' + (config.dryRun ? '' : ' live');
@@ -1208,6 +1234,7 @@ const DS_UI = (function () {
     paintSlowmodeMatch();
     paintBudget();
     paintNextUp();
+    paintWindowNote();
     const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
     if (announce !== lastAnnounce) {
       lastAnnounce = announce;
@@ -1245,8 +1272,8 @@ const DS_UI = (function () {
     if (state === 'stopped') return 'stopped';
     if (state === 'paused') return 'paused';
     if (state === 'scheduled' && scheduledAt) return 'starts in ' + C.formatCountdown(scheduledAt - nowMs());
-    if (config.repeat === 0 && (state === 'running' || state === 'waiting')) return 'until Stop';
-    if (state === 'running' || state === 'waiting') {
+    if (config.repeat === 0 && (state === 'running' || state === 'waiting' || state === 'window')) return 'until Stop';
+    if (state === 'running' || state === 'waiting' || state === 'window') {
       const left = Math.max(0, queue.length - sent);
       return left ? '~' + C.formatDuration(C.estimateSeconds(config, left)) + ' left' : 'finishing';
     }
@@ -1257,6 +1284,7 @@ const DS_UI = (function () {
     if (state === 'paused') return 'paused';
     if (state === 'scheduled' && scheduledAt) return C.formatCountdown(scheduledAt - nowMs());
     if (state === 'waiting' && nextAt) return Math.max(0, Math.ceil((nextAt - nowMs()) / 1000)) + 's';
+    if (state === 'window' && nextAt) return C.formatCountdown(nextAt - nowMs());
     if (state === 'running' && nextAt) return Math.max(0, Math.ceil((nextAt - nowMs()) / 1000)) + 's';
     return '—';
   }
@@ -1270,8 +1298,8 @@ const DS_UI = (function () {
     if (config && config.minimized && state === 'idle') return;
     const next = nextText();
     if (refs.next.textContent !== next) refs.next.textContent = next;
-    if (state === 'running' || state === 'scheduled') refs.eta.textContent = etaText();
-    if (state === 'running' || state === 'waiting') {
+    if (state === 'running' || state === 'window' || state === 'scheduled') refs.eta.textContent = etaText();
+    if (state === 'running' || state === 'waiting' || state === 'window') {
       paintRate();
       paintPace();
     }
@@ -1285,7 +1313,7 @@ const DS_UI = (function () {
   function rateText() {
     const stats = rateWindow();
     if (!stats.count) {
-      if (state === 'running' || state === 'waiting') return '0/min';
+      if (state === 'running' || state === 'waiting' || state === 'window') return '0/min';
       return sent ? 'last run' : '—';
     }
     return stats.rate + '/min';
@@ -1318,7 +1346,7 @@ const DS_UI = (function () {
   }
 
   function setRunMode(value) {
-    if (!C.PACES.includes(value) || state === 'running' || state === 'waiting' || state === 'paused') return;
+    if (!C.PACES.includes(value) || state === 'running' || state === 'waiting' || state === 'window' || state === 'paused') return;
     config.paceMode = value;
     const cap = value === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap;
     config.maxSends = Math.min(config.maxSends, cap);
@@ -1339,6 +1367,8 @@ const DS_UI = (function () {
     field('breakFor').value = String(config.breakFor);
     field('startDelay').value = String(config.startDelay);
     field('startAt').value = config.startAt || '';
+    field('windowFrom').value = config.windowFrom || '';
+    field('windowTo').value = config.windowTo || '';
     field('failLimit').value = String(config.failLimit);
     field('autoPauseEvery').value = String(config.autoPauseEvery);
     field('stopAfter').value = String(config.stopAfter);
@@ -1511,7 +1541,7 @@ const DS_UI = (function () {
   // The live channel check is async. The flag stops a second click from
   // starting a second loop while the first one still waits on the API.
   async function start() {
-    if (starting || state === 'running' || state === 'paused' || state === 'waiting') return;
+    if (starting || state === 'running' || state === 'paused' || state === 'waiting' || state === 'window') return;
     if (!options) return;
     starting = true;
     try {
@@ -1667,6 +1697,34 @@ const DS_UI = (function () {
         stop('Stopped after ' + cfg.stopAfter + ' min.');
         return true;
       };
+      // Send window: outside the daily window the run holds on the clock with
+      // the opening time in NEXT IN. The held time is added back to the run
+      // time cap, so a forced wait does not spend the run's budget.
+      const holdWindow = async () => {
+        if (!cfg.windowFrom || !cfg.windowTo) return id === token;
+        let heldFrom = 0;
+        while (id === token && !C.inSendWindow(nowMs(), cfg.windowFrom, cfg.windowTo)) {
+          const openAt = C.nextWindowOpen(nowMs(), cfg.windowFrom, cfg.windowTo);
+          if (!openAt) break;
+          const waitMs = Math.max(0, openAt - nowMs());
+          if (state !== 'window') {
+            const label = C.windowText(cfg.windowFrom, cfg.windowTo);
+            setState('window');
+            logEntry('info', 'Outside the send window (' + label + '). Waiting ' + C.formatCountdown(waitMs) + '.');
+            setNotice('Outside the send window (' + label + '). Next open in ' + C.formatCountdown(waitMs) + '.');
+          }
+          if (!heldFrom) heldFrom = nowMs();
+          const ok = await wait(waitMs, id);
+          if (!ok) return false;
+        }
+        if (heldFrom && stopAtMs > 0) stopAtMs += Math.max(0, nowMs() - heldFrom);
+        if (id !== token) return false;
+        if (state === 'window') {
+          setState('running');
+          setNotice('');
+        }
+        return true;
+      };
       if (scheduledTarget) {
         const waitMs = Math.max(0, scheduledTarget - nowMs());
         if (waitMs > 0) {
@@ -1690,6 +1748,8 @@ const DS_UI = (function () {
       runStartedAt = Date.now();
       stopAtMs = C.stopDeadline(nowMs(), cfg.stopAfter);
       while (id === token && (endless || index < queue.length) && (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)) {
+        if (stopCap()) return;
+        if (!(await holdWindow())) return;
         if (stopCap()) return;
         if (index >= queue.length) {
           if (!endless || !appendBatch(cfg)) break;
@@ -1843,7 +1903,7 @@ const DS_UI = (function () {
   }
 
   function pause() {
-    if (state === 'running' || state === 'waiting') {
+    if (state === 'running' || state === 'waiting' || state === 'window') {
       setState('paused');
       logEntry('info', 'Paused.');
     } else if (state === 'paused') {
@@ -2128,7 +2188,7 @@ const DS_UI = (function () {
   }
 
   function sendRandomPresets() {
-    if (!PRESETS || state === 'running' || state === 'waiting' || state === 'paused') return;
+    if (!PRESETS || state === 'running' || state === 'waiting' || state === 'window' || state === 'paused') return;
     const items = C.shuffled(PRESETS.PRESETS, Math.random);
     config.mode = 'sequence';
     mode('sequence');
@@ -2140,8 +2200,8 @@ const DS_UI = (function () {
     start();
   }
 
-  async function checkUpdate() {
-    if (!DOCTOR || !refs.updateBar) return;
+  async function checkUpdate(manual) {
+    if (!DOCTOR || !refs.updateBar) return null;
     let meta = '';
     let hint = '';
     try {
@@ -2156,7 +2216,14 @@ const DS_UI = (function () {
       updateURL: hint || UPDATE_URL,
       GM: globalThis.GM || null,
     });
-    if (!result.ok || !result.newer) return;
+    if (!result.ok) {
+      if (manual) setNotice('Update check failed: ' + (result.error || 'network error.'), 'bad');
+      return result;
+    }
+    if (!result.newer) {
+      if (manual) setNotice('You are on the latest version (v' + VERSION + ').');
+      return result;
+    }
     updateUrl = result.downloadURL || result.url;
     refs.updateVersion.textContent = 'v' + result.latest;
     refs.updateLink.href = updateUrl;
@@ -2176,6 +2243,8 @@ const DS_UI = (function () {
           /* The install line stays. */
         });
     }
+    if (manual) setNotice('Update available: v' + result.latest + '. Read the notes in the update bar.');
+    return result;
   }
 
   // Discord listens for keys on document. The panel sits in a shadow root, so
@@ -2374,6 +2443,8 @@ const DS_UI = (function () {
       paintLog();
     });
     refs.doctorButton.addEventListener('click', () => runDoctor(true));
+    const checkUpdateButton = shell.querySelector('[data-act="checkUpdate"]');
+    if (checkUpdateButton) checkUpdateButton.addEventListener('click', () => checkUpdate(true));
     refs.mountButton.addEventListener('click', switchMount);
     for (const step of shell.querySelectorAll('[data-goto]')) {
       step.addEventListener('click', () => {
@@ -2506,7 +2577,7 @@ const DS_UI = (function () {
   function setChannel(label, direct, key) {
     const nextLabel = label || 'no channel';
     const nextKey = key || '';
-    if (!runViaApi && runKey && nextKey !== runKey && (state === 'running' || state === 'waiting' || state === 'paused')) {
+    if (!runViaApi && runKey && nextKey !== runKey && (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused')) {
       stop('Channel changed. Run stopped.');
     }
     channelLabel = nextLabel;
@@ -2634,6 +2705,7 @@ const DS_UI = (function () {
       updateVersion: $('#updateVersion'),
       updateNote: $('#updateNote'),
       updateLink: $('#updateLink'),
+      windowNote: $('#windowNote'),
     };
     try {
       const savedFilter = localStorage.getItem(STORE_LOG_FILTER);

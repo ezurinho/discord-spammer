@@ -49,6 +49,8 @@
     breakFor: 45,
     startDelay: 0,
     startAt: '',
+    windowFrom: '',
+    windowTo: '',
     failLimit: 3,
     autoPauseEvery: 0,
     stopAfter: 0,
@@ -92,6 +94,57 @@
     const parts = target.split(':').map(Number);
     const at = new Date(base.getFullYear(), base.getMonth(), base.getDate(), parts[0], parts[1], 0, 0);
     if (at.getTime() <= base.getTime()) at.setDate(at.getDate() + 1);
+    return at.getTime();
+  }
+
+  // A send window is two HH:MM values in local time. Both are needed and
+  // they must differ, so a single filled field is off and an overnight window
+  // (22:00 to 06:00) wraps midnight. Null means the window is off.
+  function windowRange(from, to) {
+    const a = normalizeStartAt(from);
+    const b = normalizeStartAt(to);
+    if (!a || !b || a === b) return null;
+    return { from: a, to: b };
+  }
+
+  function clockMinutes(text) {
+    const target = normalizeStartAt(text);
+    if (!target) return -1;
+    const parts = target.split(':');
+    return Number(parts[0]) * 60 + Number(parts[1]);
+  }
+
+  // Text for the panel: `09:00–18:00`, or empty when the window is off.
+  function windowText(from, to) {
+    const range = windowRange(from, to);
+    return range ? range.from + '\u2013' + range.to : '';
+  }
+
+  // True when a send is allowed at now. A window that is off or malformed
+  // allows every send, so an old config or a half-typed field never holds a run.
+  function inSendWindow(now, from, to) {
+    const range = windowRange(from, to);
+    if (!range) return true;
+    const base = new Date(Number.isFinite(Number(now)) ? Number(now) : Date.now());
+    const minutes = base.getHours() * 60 + base.getMinutes();
+    const start = clockMinutes(range.from);
+    const end = clockMinutes(range.to);
+    if (start < end) return minutes >= start && minutes < end;
+    return minutes >= start || minutes < end;
+  }
+
+  // Timestamp of the next window opening, or 0 when now is already inside or
+  // the window is off. A time already passed today opens tomorrow.
+  function nextWindowOpen(now, from, to) {
+    const range = windowRange(from, to);
+    if (!range) return 0;
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    if (inSendWindow(end, range.from, range.to)) return 0;
+    const base = new Date(end);
+    const start = clockMinutes(range.from);
+    const at = new Date(base.getFullYear(), base.getMonth(), base.getDate(),
+      Math.floor(start / 60), start % 60, 0, 0);
+    if (at.getTime() <= end) at.setDate(at.getDate() + 1);
     return at.getTime();
   }
 
@@ -390,11 +443,13 @@
     }));
     const totalChars = items.reduce((sum, item) => sum + item.length, 0);
     const warnings = items.filter((item) => item.long).length;
+    const variations = Math.min(VARIANT_CAP, items.reduce((sum, item) => sum + countVariants(item.text), 0));
     return {
       items,
       count: items.length,
       totalChars,
       longest: items.reduce((most, item) => Math.max(most, item.length), 0),
+      variations,
       warnings,
       error,
       label: items.length
@@ -443,6 +498,10 @@
       startDelay: trimNumber(value.startDelay, 0, 3600, DEFAULTS.startDelay),
       // Wall clock start (HH:MM, local). Empty means start now.
       startAt: normalizeStartAt(value.startAt),
+      // Daily send window (HH:MM local). Both empty = all day; outside the
+      // window a run holds until it opens again instead of sending.
+      windowFrom: normalizeStartAt(value.windowFrom),
+      windowTo: normalizeStartAt(value.windowTo),
       // A run stops after this many failed sends, so a dead token or a missing
       // permission cannot burn the whole queue. 1..10, default 3.
       failLimit: trimNumber(value.failLimit, LIMITS.failLimitMin, LIMITS.failLimitMax, DEFAULTS.failLimit),
@@ -486,6 +545,120 @@
     return list[Math.floor(random() * list.length) % list.length];
   }
 
+  // Nested spintax: `{a|b|c}` picks one choice at random. The innermost group
+  // is picked first, so `{hi|hello} {there|friend}` and `{a|{b|c}}` both
+  // resolve. `{pick:...}` is left for the token step, a group with no pipe is
+  // a token, and the depth cap stops a pathological paste from spinning.
+  const SPINTAX_DEPTH = 8;
+
+  // Walk the string: a {...} group with a top-level pipe picks one of its
+  // parts at random and walks the pick, so {hi|hello} and {a|{b|c}} resolve.
+  // {pick:...} stays whole for the token step, and a group without a pipe is
+  // a token or a nested group, kept with its own groups expanded.
+  function spreadParts(inner) {
+    const parts = [];
+    let depth = 0;
+    let last = 0;
+    for (let i = 0; i < inner.length; i += 1) {
+      const ch = inner[i];
+      if (ch === '{') depth += 1;
+      else if (ch === '}') depth -= 1;
+      else if (ch === '|' && depth === 0) {
+        parts.push(inner.slice(last, i));
+        last = i + 1;
+      }
+    }
+    parts.push(inner.slice(last));
+    return parts;
+  }
+
+  function expandRange(st, rnd, depth) {
+    let out = '';
+    let i = 0;
+    while (i < st.length) {
+      if (st[i] !== '{') {
+        out += st[i];
+        i += 1;
+        continue;
+      }
+      let level = 1;
+      let j = i + 1;
+      while (j < st.length && level > 0) {
+        if (st[j] === '{') level += 1;
+        else if (st[j] === '}') level -= 1;
+        j += 1;
+      }
+      if (level !== 0) {
+        out += st.slice(i);
+        break;
+      }
+      const inner = st.slice(i + 1, j - 1);
+      if (/^\s*pick\s*:/i.test(inner)) out += st.slice(i, j);
+      else {
+        const parts = spreadParts(inner);
+        if (parts.length > 1) {
+          const choice = pick(parts, rnd).trim();
+          out += depth > 1 ? expandRange(choice, rnd, depth - 1) : choice;
+        } else {
+          out += '{' + (depth > 1 ? expandRange(inner, rnd, depth - 1) : inner) + '}';
+        }
+      }
+      i = j;
+    }
+    return out;
+  }
+
+  function expandSpintax(text, random, depth) {
+    const rnd = typeof random === 'function' ? random : Math.random;
+    const limit = Math.max(1, Math.min(SPINTAX_DEPTH, Math.round(Number(depth) || SPINTAX_DEPTH)));
+    return expandRange(String(text == null ? '' : text), rnd, limit);
+  }
+
+  // How many different texts a template can produce: nested groups add their
+  // alternatives, separate groups multiply. `{n}` and an unknown token count
+  // as one. Capped so a pasted wall of braces cannot overflow the number.
+  const VARIANT_CAP = 100000;
+
+  function countVariants(text) {
+    const src = String(text == null ? '' : text);
+    const mul = (a, b) => Math.min(VARIANT_CAP, a * b);
+    function splitTop(inner) {
+      return spreadParts(inner);
+    }
+    function scan(st) {
+      let total = 1;
+      let i = 0;
+      while (i < st.length) {
+        if (st[i] !== '{') {
+          i += 1;
+          continue;
+        }
+        let depth = 1;
+        let j = i + 1;
+        while (j < st.length && depth > 0) {
+          if (st[j] === '{') depth += 1;
+          else if (st[j] === '}') depth -= 1;
+          j += 1;
+        }
+        if (depth !== 0) break;
+        const inner = st.slice(i + 1, j - 1);
+        const parts = splitTop(inner);
+        if (parts.length > 1) {
+          let sum = 0;
+          for (const part of parts) sum += scan(part);
+          total = mul(total, Math.max(1, Math.min(VARIANT_CAP, sum)));
+        } else {
+          const pickParts = /^\s*pick\s*:([\s\S]*)$/i.exec(inner);
+          if (pickParts) total = mul(total, Math.max(1, pickParts[1].split('|').length));
+          else if (!/^[a-z]+$/i.test(inner)) total = mul(total, scan(inner));
+        }
+        i = j;
+      }
+      return total;
+    }
+    return Math.max(1, scan(src));
+  }
+
   function renderTemplate(text, context, random) {
     const ctx = context || {};
     const rnd = typeof random === 'function' ? random : Math.random;
@@ -500,7 +673,7 @@
       date: now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()),
       random: String(Math.floor(rnd() * 9000) + 1000),
     };
-    return String(text).replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (whole, name, arg) => {
+    return expandSpintax(text, rnd).replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (whole, name, arg) => {
       const key = String(name).toLowerCase();
       if (key === 'pick' && arg) return pick(arg.split('|'), rnd).trim();
       return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : whole;
@@ -1175,6 +1348,13 @@
     normalizeText,
     renderTemplate,
     renderMessage,
+    expandSpintax,
+    countVariants,
+    VARIANT_CAP,
+    windowRange,
+    windowText,
+    inSendWindow,
+    nextWindowOpen,
     buildQueue,
     nextGap,
     estimateSeconds,

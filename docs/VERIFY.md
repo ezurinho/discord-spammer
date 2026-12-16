@@ -300,3 +300,27 @@ Pass: the strip under LEGIT DELAY reads `Slowmode is 10 s; legit delay is 3 s. R
 Pass: the strip says `Raise it to 3600 s.`. Pressing it sets `3600`, hides the strip, and the notice reads `Legit delay raised to 3600 s. Slowmode is 7200 s, above the 3600 s max; 429 waits still apply.`
 
 The automated `tools/round68-check.js` covers both paths in headless Chromium with a stubbed channel route; it reloads the preview, checks the saved delay, and makes no real request.
+
+## 23. Send window, spintax, themes panel and update button (1.12.0)
+
+1. Open `preview.html?preview=1`, set a Channel ID and a test token, add two messages and keep **Dry run** on. Open **TIMING** and set `send from` to `09:00` and `send until` to `18:00`.
+
+Pass: the line under the fields reads `Sends only between 09:00 and 18:00 local time. Outside it the run shows WAITING until the window opens.` Clear `send until`: the line asks for both times. Reload: both times come back.
+
+2. With the window set and the local clock outside it, press **Start**.
+
+Pass: the state reads `WAITING`, the notice says `Outside the send window (09:00–18:00). Next open in N`, NEXT IN counts down to the opening, the log has one `Outside the send window` line, nothing is sent, and the run starts by itself when the window opens. Pause and Stop still work during the wait. A window that wraps midnight (`22:00` to `06:00`) allows the night and holds the day. `run time cap` does not count the held time.
+
+3. Put `{hi|hello} {there|friend}` in **MESSAGES**.
+
+Pass: the queue count line reads `1 in queue · 4 variations`, NEXT UP shows one of the four filled texts, and each send picks its own combination. `{a|{b|c}}` gives three variations, `{pick:a|b|c}` three, `{n}` none. The `spintax` button under MESSAGES drops `{a|b}` at the caret.
+
+4. Open **TIMING** and press the `rgb` swatch.
+
+Pass: the panel turns rgb, the rgb swatch strip slides its colours, the pressed swatch has the accent border, and the panel keeps rgb after a reload. Pick `paper` and back to `night`: each swatch is pressed in turn. With **prefers-reduced-motion** the strip holds still and the hover lift is off.
+
+5. Open **CHECK** and press **Check update**.
+
+Pass: with a newer release the update bar appears with the short changelog line of that version and the notice says `Update available: vX.Y.Z. Read the notes in the update bar.` With the current version the notice says `You are on the latest version (v1.12.0).` The token is never shown.
+
+The automated `tools/round69-check.js` covers the window hold and opening, the saved times, the variation count, the rgb swatch animation, the update button and the TIMING layout at 1920x1080, 1366x768 and 360x800 in headless Chromium with a fake page clock; no real request leaves the machine.

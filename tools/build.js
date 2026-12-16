@@ -5,7 +5,12 @@ const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const read = (name) => fs.readFileSync(path.join(root, 'src', name), 'utf8');
+const read = (name) => fs.readFileSync(path.join(root, 'src', name), 'utf8').replace(/\r\n?/g, '\n');
+
+// Git on Windows checks text out with CRLF when core.autocrlf is on, while the
+// stored blob is LF. Normalising both sides keeps --check honest there: a
+// fresh clone used to fail the build check before a single line changed.
+const normalEnds = (text) => text.replace(/\r\n?/g, '\n');
 
 // The panel CSS is a large part of the userscript. It ships minified: the
 // build keeps one copy of each rule and drops comments and indentation. The
@@ -82,7 +87,7 @@ if (process.argv.includes('--check')) {
     console.error('build: discord-spammer.user.js is missing. Run npm run build.');
     process.exit(1);
   }
-  const current = fs.readFileSync(target, 'utf8');
+  const current = normalEnds(fs.readFileSync(target, 'utf8'));
   if (current !== output) {
     console.error('build: discord-spammer.user.js is stale. Run npm run build.');
     process.exit(1);

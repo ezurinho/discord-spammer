@@ -516,12 +516,47 @@ const DS_UI_SHELL = (function () {
         .theme-row span { font-size: 9px; font-weight: 800; letter-spacing: .08em; color: var(--muted); margin-right: auto; }
         /* One toggle for the whole panel. It names the theme it will switch to. */
         .theme-row .bar-button { min-height: 26px; padding: 0 9px; text-transform: lowercase; }
+        /* Themes panel: three skins in one row, the rgb swatch slides its own
+           rainbow with a transform, so the preview really cycles. */
+        .themes { border-top: 1px solid var(--line); padding-top: 9px; margin-top: 2px; }
+        .themes-head { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; }
+        .themes-head span { font-size: 9px; font-weight: 800; letter-spacing: .08em; color: var(--muted); margin-right: auto; text-transform: lowercase; }
+        .themes-head .bar-button { min-height: 26px; padding: 0 9px; text-transform: lowercase; }
+        .theme-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+        .swatch {
+          display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0;
+          border: 1px solid var(--line); border-radius: 7px; background: var(--card);
+          color: var(--muted); padding: 6px 7px; min-height: 48px; cursor: pointer; text-align: left;
+          font: 600 9px "Segoe UI", system-ui, sans-serif;
+          transition: transform .16s ease, background .16s ease, border-color .16s ease;
+        }
+        .swatch:hover { background: var(--soft); color: var(--ink); transform: translateY(-1px); }
+        .swatch:active { transform: translateY(0) scale(.98); }
+        .swatch[aria-pressed="true"] { border-color: var(--accent); background: var(--soft); }
+        .swatch b { font-size: 10px; font-weight: 700; color: var(--ink); }
+        .swatch small { font-size: 8px; color: var(--muted); line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+        .swatch .sw { position: relative; display: block; width: 20px; height: 11px; border-radius: 4px; border: 1px solid var(--line-strong); overflow: hidden; }
+        .swatch .sw-night { background: #171a18; border-color: #485149; }
+        .swatch .sw-night::after { content: ""; position: absolute; inset: 2px; border-radius: 2px; background: #63d69b; }
+        .swatch .sw-paper { background: #f2efe6; border-color: #bdb6a6; }
+        .swatch .sw-paper::after { content: ""; position: absolute; inset: 2px; border-radius: 2px; background: #2f6b4f; }
+        .swatch .sw-rgb { border-color: transparent; }
+        .swatch .sw-rgb em {
+          position: absolute; top: 0; left: 0; bottom: 0; width: 300%;
+          background: linear-gradient(90deg, hsl(0 86% 62%), hsl(60 86% 62%), hsl(120 86% 62%), hsl(180 86% 62%), hsl(240 86% 62%), hsl(300 86% 62%), hsl(360 86% 62%));
+          animation: ds-rgb-slide 2.4s linear infinite;
+        }
+        @keyframes ds-rgb-slide { from { transform: translateX(0); } to { transform: translateX(-66.6667%); } }
+        @media (prefers-reduced-motion: reduce) {
+          .swatch, .swatch .sw-rgb em { transition: none; animation: none; }
+          .swatch:hover, .swatch:active { transform: none; }
+        }
+        .window-note { color: var(--muted); font-size: 10px; line-height: 1.4; margin: 0 0 9px; }
+        .window-note.on { color: var(--ink); }
         .fineprint { color: var(--muted); font-size: 9px; line-height: 1.45; margin: 8px 0 0; border-left: 2px solid var(--line); padding-left: 7px; }
         /* Labels speak lowercase; state values keep their own case. */
         .status-head span, .metrics span, .mode-row > span, .theme-row span,
         .ready-step span, .field, .nextup-head span, .budget span { text-transform: lowercase; }
-        .swatch[aria-pressed="true"] { border-color: var(--ink); }
-        .swatch { display: none; }
         .log-tools { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 7px; }
         .log-tools button {
           border: 1px solid var(--line); background: var(--card); color: var(--muted);
@@ -869,6 +904,7 @@ const DS_UI_SHELL = (function () {
                 <button data-token="{time}" type="button">time</button>
                 <button data-token="{random}" type="button">4 digits</button>
                 <button data-token="{pick:a|b|c}" type="button">pick</button>
+                <button data-token="{a|b}" type="button" title="Pick one of the choices at random. Nest braces for more.">spintax</button>
               </div>
               <label class="field" for="maxSends">RUN LIMIT <span id="maxHint">legit cap 200</span><input id="maxSends" type="number" min="1" max="200" step="1"></label>
             </section>
@@ -892,14 +928,26 @@ const DS_UI_SHELL = (function () {
               <label class="field" for="failLimit">STOP AFTER <span>failed sends · 1–10</span><input id="failLimit" type="number" min="1" max="10" step="1"></label>
               <label class="field" for="autoPauseEvery">PAUSE AFTER <span>sends · 0 = off</span><input id="autoPauseEvery" type="number" min="0" max="500" step="1"></label>
               <label class="field" for="startAt">start at <span>HH:MM · empty = now</span><input id="startAt" type="time" step="60"></label>
+              <div class="two">
+                <label class="field" for="windowFrom">send from <span>HH:MM</span><input id="windowFrom" type="time" step="60"></label>
+                <label class="field" for="windowTo">send until <span>HH:MM</span><input id="windowTo" type="time" step="60"></label>
+              </div>
+              <p class="window-note" id="windowNote">Sends all day. Set both times to hold a run outside the window.</p>
               <label class="field" for="stopAfter">run time cap <span>minutes · 0 = off</span><input id="stopAfter" type="number" min="0" max="1440" step="1"></label>
               <label class="switch"><input id="skipRepeats" type="checkbox"><i></i><span><b>skip repeats for 60 s</b><small>Do not send the same line to the same channel twice inside a minute. Live runs only.</small></span></label>
               <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
               <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
               <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
-              <div class="theme-row">
-                <span>theme</span>
-                <button class="bar-button" id="themeToggle" data-act="theme" type="button" aria-pressed="false" title="Switch to the light theme">light theme</button>
+              <div class="themes" role="group" aria-label="Themes">
+                <div class="themes-head">
+                  <span>themes</span>
+                  <button class="bar-button" id="themeToggle" data-act="theme" type="button" aria-pressed="false" title="Switch to the light theme">light theme</button>
+                </div>
+                <div class="theme-grid">
+                  <button class="swatch" data-theme="night" type="button" aria-pressed="true" title="Night: dark panel"><i class="sw sw-night" aria-hidden="true"></i><b>night</b><small>dark</small></button>
+                  <button class="swatch" data-theme="rgb" type="button" aria-pressed="false" title="RGB: the hue cycles"><i class="sw sw-rgb" aria-hidden="true"><em></em></i><b>rgb</b><small>cycles hue</small></button>
+                  <button class="swatch" data-theme="paper" type="button" aria-pressed="false" title="Paper: light panel"><i class="sw sw-paper" aria-hidden="true"></i><b>paper</b><small>light</small></button>
+                </div>
               </div>
               <p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. Legit delay is 1 second or more. Rage sends back to back and still stops on a 429 or after 3 failures.</p>
             </section>
@@ -939,6 +987,7 @@ const DS_UI_SHELL = (function () {
               <div class="doctor-head">
                 <div><b>Check my setup</b><small>Read-only checks. The storage test writes one key, then removes it.</small></div>
                 <button data-act="doctor" type="button">Run check</button>
+                <button data-act="checkUpdate" type="button">Check update</button>
               </div>
               <div class="mount-switch">
                 <div><b>Panel mount</b><small id="mountNote">Light DOM is the main mount. The panel uses a normal container and prefixed CSS.</small></div>

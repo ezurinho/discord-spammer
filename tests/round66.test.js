@@ -134,10 +134,10 @@ test('panel wires the run time cap and the recent channels list', () => {
   assert.ok(ui.includes('saveJson(STORE_CHANNELS, recentChannels);'));
 });
 
-test('docs, package and built bundle agree on 1.11.0', () => {
-  assert.equal(pkg.version, '1.11.0');
-  assert.match(built, /\/\/ @version\s+1\.11\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.11.0';"));
+test('docs, package and built bundle agree on 1.12.0', () => {
+  assert.equal(pkg.version, '1.12.0');
+  assert.match(built, /\/\/ @version\s+1\.12\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.12.0';"));
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
   assert.ok(readme.includes('Recent channels'));
   assert.ok(readme.includes('Run time cap'));
