@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.0 - 2026-12-16
+
+- **Match slowmode**: `core.slowmodeMatch(slowmode, config)` returns the slowmode capped at `LIMITS.maxLegitDelay` (3600) when Legit is shorter, else 0 (Rage, no slowmode, already slow enough or at the cap). After **Check channel**, TIMING shows a strip with the warning and `match slowmode`; one click sets and saves the delay, hides the strip and clears the warning. Above the cap the notice says 429 waits still apply.
+- UI: a flat bordered strip in the panel's card colour, lowercase label, 28 px button with a 160 ms transform/background transition and a reduce-motion rule. No new API calls, no new storage and no token in it.
+- Docs: README, `docs/ROUND68.md` and `docs/VERIFY.md` section 22. Tests: `tests/round68.test.js` and `tools/round68-check.js` (headless Chromium, stubbed channel route).
+
 ## 1.10.0 - 2026-12-15
 
 - **Slowmode check**: `Check channel` reads `rate_limit_per_user` from the channel object. The checked line under the fields names it (`#general · slowmode 5 s · channel ready`), and the notice says `Slowmode 5 s.` or, in Legit when the delay is shorter, `Slowmode is 5 s; legit delay is 3 s.` A live run that starts with too short a delay also writes that warning to the log. **Check my setup** shows the slowmode on the Send channel row and warns when the Legit delay is below it; Rage waits on `retry_after`, so it never warns. The slowmode value is clamped to Discord's 6-hour cap.

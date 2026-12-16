@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.10.0';
+  const VERSION = '1.11.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -661,12 +661,46 @@ const DS_UI = (function () {
   }
 
 
+  // When the checked channel has a slowmode above the Legit delay, offer one
+  // click to raise the delay (capped at maxLegitDelay). Rage waits on
+  // retry_after and gets no button; a channel with no slowmode hides it.
+  function paintSlowmodeMatch() {
+    const box = refs.slowmodeMatch;
+    if (!box) return;
+    const slow = apiChannel && apiChannel.slowmode && C.slowmodeSeconds ? C.slowmodeSeconds(apiChannel.slowmode) : 0;
+    const target = C.slowmodeMatch ? C.slowmodeMatch(slow, config) : 0;
+    box.hidden = !target;
+    if (!target) {
+      if (refs.slowmodeMatchText) refs.slowmodeMatchText.textContent = '';
+      return;
+    }
+    if (refs.slowmodeMatchText) {
+      refs.slowmodeMatchText.textContent = C.slowmodeWarning(slow, config) + ' Raise it to ' + target + ' s.';
+    }
+  }
+
+  function matchSlowmode() {
+    const slow = apiChannel && apiChannel.slowmode && C.slowmodeSeconds ? C.slowmodeSeconds(apiChannel.slowmode) : 0;
+    const target = C.slowmodeMatch ? C.slowmodeMatch(slow, config) : 0;
+    if (!target) return;
+    config.legitDelay = target;
+    field('legitDelay').value = String(target);
+    saveConfig();
+    summary();
+    paint();
+    const capped = target < slow;
+    setNotice(capped
+      ? 'Legit delay raised to ' + target + ' s. Slowmode is ' + slow + ' s, above the ' + C.LIMITS.maxLegitDelay + ' s max; 429 waits still apply.'
+      : 'Legit delay raised to ' + target + ' s to match the slowmode.');
+  }
+
   async function checkChannel() {
     readApiFields();
     saveApi();
     const gate = API.startCheck({ channelId: apiState.channelId, token: apiState.token });
     if (!gate.ok) {
       apiChannel = null;
+      paintSlowmodeMatch();
       refs.apiName.textContent = gate.message;
       refs.apiName.className = 'api-name bad';
       setNotice(gate.message, 'bad');
@@ -685,6 +719,7 @@ const DS_UI = (function () {
       const info = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token });
       if (!info.ok) {
         apiChannel = null;
+        paintSlowmodeMatch();
         refs.apiName.textContent = info.error;
         refs.apiName.className = 'api-name bad';
         setNotice(info.error, 'bad');
@@ -1116,6 +1151,7 @@ const DS_UI = (function () {
   function paintTokenAndApi() {
     paintToken();
     paintApi();
+    paintSlowmodeMatch();
     paintReadiness();
     paintChannels();
   }
@@ -1169,6 +1205,7 @@ const DS_UI = (function () {
     paintRunway(total);
     paintMode();
     paintReadiness();
+    paintSlowmodeMatch();
     paintBudget();
     paintNextUp();
     const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
@@ -2369,6 +2406,8 @@ const DS_UI = (function () {
     field('apiToken').addEventListener('change', saveApi);
     shell.querySelector('[data-act="showToken"]').addEventListener('click', toggleToken);
     shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
+    const matchSlowmodeButton = shell.querySelector('[data-act="matchSlowmode"]');
+    if (matchSlowmodeButton) matchSlowmodeButton.addEventListener('click', matchSlowmode);
     shell.querySelector('[data-act="useChannel"]').addEventListener('click', useOpenChannel);
     for (const id of ['apiChannel', 'apiToken', 'messages']) {
       field(id).addEventListener('paste', pasteIntoField);
@@ -2529,6 +2568,8 @@ const DS_UI = (function () {
       queueError: $('#queueError'),
       recentChannels: $('#recentChannels'),
       checkChannel: $('[data-act="checkChannel"]'),
+      slowmodeMatch: $('#slowmodeMatch'),
+      slowmodeMatchText: $('#slowmodeMatchText'),
       apiBox: $('#apiBox'),
       mountButton: $('[data-act="mount"]'),
       mountNote: $('#mountNote'),

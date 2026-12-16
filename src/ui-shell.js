@@ -399,6 +399,22 @@ const DS_UI_SHELL = (function () {
         .api-name.ok { color: var(--accent); }
         .api-name.bad { color: var(--bad); }
         .api-note { margin: 5px 0 0; font-size: 9px; color: var(--muted); }
+        .slowmode-match {
+          display: flex; align-items: center; gap: 8px; margin: 2px 0 9px; padding: 7px 9px;
+          border: 1px solid var(--warn); border-radius: 7px; background: var(--card);
+          color: var(--muted); font-size: 11px; line-height: 1.35;
+        }
+        .slowmode-match[hidden] { display: none; }
+        .slowmode-match span { flex: 1; min-width: 0; }
+        .slowmode-match b { color: var(--ink); font-weight: 700; }
+        .slowmode-match button {
+          flex: 0 0 auto; min-height: 28px; border: 1px solid var(--line-strong);
+          background: var(--soft); color: var(--ink); border-radius: 6px; padding: 4px 9px;
+          font: 700 10px "Segoe UI", system-ui, sans-serif; text-transform: lowercase;
+          cursor: pointer; transition: background .16s ease, transform .16s ease;
+        }
+        .slowmode-match button:hover { background: var(--card); transform: translateY(-1px); }
+        @media (prefers-reduced-motion: reduce) { .slowmode-match button { transition: none; } }
         .tabs { display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--line); gap: 2px; }
         .tab {
           width: 100%; min-height: 38px; border: 0; border-bottom: 2px solid transparent;
@@ -860,6 +876,10 @@ const DS_UI_SHELL = (function () {
               <div class="two">
                 <label class="field" for="legitDelay">LEGIT DELAY (S)<input id="legitDelay" type="number" min="1" max="3600" step="1"></label>
                 <label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
+              </div>
+              <div class="slowmode-match" id="slowmodeMatch" role="status" hidden>
+                <span id="slowmodeMatchText"></span>
+                <button data-act="matchSlowmode" type="button">match slowmode</button>
               </div>
               <div class="two">
                 <label class="field" for="typeMin">TYPE MIN (MS)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>

@@ -950,6 +950,19 @@
     return 'Slowmode is ' + secs + ' s; legit delay is ' + delay + ' s.';
   }
 
+  // One click for a Legit delay that is shorter than the checked slowmode:
+  // the target is the slowmode capped at maxLegitDelay. 0 means there is no
+  // useful change (Rage, no slowmode, already slow enough or at the cap).
+  function slowmodeMatch(slowmode, config) {
+    const secs = slowmodeSeconds(slowmode);
+    const cfg = config || {};
+    if (!secs || cfg.paceMode === 'rage') return 0;
+    const delay = Math.max(1, Math.round(Number(cfg.legitDelay) || 0));
+    if (delay >= secs) return 0;
+    const target = Math.min(secs, LIMITS.maxLegitDelay);
+    return target > delay ? target : 0;
+  }
+
   // The next line that will send. It shows the text, its length and the
   // repeat pass, so the reader can check the paste before Start. It reads
   // saved queue data and never touches the token.
@@ -1139,6 +1152,7 @@
     dedupeMessages,
     slowmodeSeconds,
     slowmodeWarning,
+    slowmodeMatch,
     parseQueueFile,
     formatQueueFile,
     repeatKey,

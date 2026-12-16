@@ -288,3 +288,15 @@ Pass: the detail names the slowmode, and with a Legit delay below it the row is 
 Pass: MESSAGES holds `alpha` and `bravo`, the board, next up, repeats and budget repaint and the notice says `Removed 1 duplicate line.` Pressing it again says `Every line is different.` A repeated fenced block is dropped whole.
 
 The automated `tools/round67-check.js` covers the slowmode line and notice and the dedupe button in headless Chromium with a stubbed channel route; no real request leaves the machine.
+
+## 22. Match slowmode (1.11.0)
+
+1. Put a valid channel ID for a channel with a 10 s slowmode and a token, keep **Legit** and the Legit delay at 3 s, press **Check channel**, then open **TIMING**.
+
+Pass: the strip under LEGIT DELAY reads `Slowmode is 10 s; legit delay is 3 s. Raise it to 10 s.` with a `match slowmode` button. Press it: the delay becomes `10`, the strip hides, and the notice reads `Legit delay raised to 10 s to match the slowmode.` Reloading keeps `10` in LEGIT DELAY. In Rage the strip never shows, and a channel with no slowmode never shows it.
+
+2. Check a channel with a slowmode above the 3600 s input max (for example 7200 s) with the delay at 3 s.
+
+Pass: the strip says `Raise it to 3600 s.`. Pressing it sets `3600`, hides the strip, and the notice reads `Legit delay raised to 3600 s. Slowmode is 7200 s, above the 3600 s max; 429 waits still apply.`
+
+The automated `tools/round68-check.js` covers both paths in headless Chromium with a stubbed channel route; it reloads the preview, checks the saved delay, and makes no real request.
