@@ -480,7 +480,13 @@ const DS_UI_SHELL = (function () {
         .queue-tools button { border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 5px; padding: 4px 8px; min-height: 24px; font: 600 9px "Segoe UI", system-ui, sans-serif; text-transform: lowercase; cursor: pointer; transition: color .14s ease, background .14s ease, transform .14s ease; }
         .queue-tools button:hover { color: var(--ink); background: var(--soft); }
         .queue-tools button:active { transform: translateY(1px); }
-        @media (prefers-reduced-motion: reduce) { .queue-del, .queue-tools button { transition: none; } }
+        .queue-filter { display: flex; align-items: center; gap: 5px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+        .queue-filter input { flex: 1 1 auto; min-width: 0; min-height: 26px; font: 600 10px "Segoe UI", system-ui, sans-serif; }
+        .queue-filter button { border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 5px; padding: 4px 8px; min-height: 24px; font: 600 9px "Segoe UI", system-ui, sans-serif; text-transform: lowercase; cursor: pointer; transition: color .14s ease, background .14s ease, transform .14s ease; }
+        .queue-filter button:hover { color: var(--ink); background: var(--soft); }
+        .queue-filter button:active { transform: translateY(1px); }
+        .queue-filter button[hidden] { display: none; }
+        @media (prefers-reduced-motion: reduce) { .queue-del, .queue-tools button, .queue-filter button { transition: none; } }
         .draft-save { display: flex; gap: 5px; padding: 0 8px 6px; }
         .draft-save input {
           flex: 1 1 auto; min-width: 0; min-height: 28px; border: 1px solid var(--line);
@@ -935,6 +941,10 @@ const DS_UI_SHELL = (function () {
               <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
               <div class="queue-board" aria-labelledby="queueTitle">
                 <div class="queue-head"><span id="queueTitle">QUEUE BOARD</span><b id="queueMeta">0 lines</b></div>
+                <div class="queue-filter">
+                  <input id="queueSearch" type="search" placeholder="filter lines" aria-label="Filter queue lines" autocomplete="off" spellcheck="false">
+                  <button data-act="dropLong" type="button" hidden>drop over 1800</button>
+                </div>
                 <ol class="queue-list" id="queueBoard" aria-label="Queue lines"></ol>
                 <p class="queue-empty" id="queueEmpty">Add one message per line. The board shows each line and its length.</p>
                 <p class="queue-repeats" id="queueRepeats" role="status" hidden></p>

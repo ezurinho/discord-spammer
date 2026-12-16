@@ -237,6 +237,37 @@
     return { text: removed ? kept.join('\n') : raw, removed, count: kept.length };
   }
 
+  // Queue filter: keeps the rows whose text holds every word of the query,
+  // in any case. It reads the board rows only; the composer text is untouched.
+  // An empty query returns every row in order.
+  function filterQueue(items, query) {
+    const rows = Array.isArray(items) ? items : [];
+    const words = String(query == null ? '' : query).toLowerCase().trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return rows.slice();
+    return rows.filter((item) => {
+      const text = String(item && item.text != null ? item.text : '').toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+  }
+
+  // Drop queue blocks longer than the limit (default: the 1800-character
+  // warning line). Fenced blocks count as one row, same as the board and
+  // dedupeMessages. With nothing over the limit the raw text comes back
+  // unchanged so the caller can tell there was no edit.
+  function dropLongMessages(text, limit) {
+    const raw = String(text == null ? '' : text);
+    const cap = Math.round(Number(limit));
+    const max = Number.isFinite(cap) && cap > 0 ? cap : LIMITS.softLength;
+    const blocks = messageBlocks(raw);
+    const kept = [];
+    let removed = 0;
+    for (const block of blocks) {
+      if (block.length > max) removed += 1;
+      else kept.push(block);
+    }
+    return { text: removed ? kept.join('\n') : raw, removed, count: kept.length, limit: max };
+  }
+
   // First column of an RFC-4180 CSV: quoted fields may hold commas, doubled
   // quotes and line breaks. Other columns are read and dropped.
   function csvFirstColumn(text) {
@@ -1662,6 +1693,8 @@
     removeMessage,
     messageBlocks,
     dedupeMessages,
+    filterQueue,
+    dropLongMessages,
     slowmodeSeconds,
     slowmodeWarning,
     slowmodeMatch,

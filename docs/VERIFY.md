@@ -420,3 +420,19 @@ Pass: every send goes to the primary channel exactly as before; the checked line
 Pass: the 1.16.0 docs agreement, `parseChannelList` / `targetList` / `targetAt` / `rotationText`, paste cleaning, the preflight note, the doctor `N channels` row and the panel contract pass.
 
 Automated `tools/round73-check.js` covers the rotated dry run, the saved `extraChannels`, the preflight note and the layout at 1920x1080, 1366x768 and 360x800 in headless Chromium.
+
+## 28. Queue filter and long-line cleanup (1.17.0)
+
+1. Put four short lines in MESSAGES and open COMPOSE. Type `beta` in the `filter lines` box under QUEUE BOARD.
+
+Pass: only rows holding `beta` stay, the meta line ends with `· 1 shown`, row numbers and `×` remove buttons still point at the original lines, and the MESSAGES box still holds all four lines. Type `ALPHA three`: a row appears only when it holds both words (any case). Type `zzz`: the board says `No lines match "zzz".` and the queue count stays four. Press Escape or the native search clear: all rows return and `· N shown` is gone.
+
+2. Paste one line over 1800 characters beside two short lines.
+
+Pass: the meta line says `1 long` and the `drop over 1800` button appears beside the filter. One click leaves the two short lines in MESSAGES, writes `Removed 1 long line.` in the notice and hides the button; the long line is gone from the board, next up and budget.
+
+3. Run `npm run check`.
+
+Pass: the 1.17.0 docs agreement, `filterQueue`, `dropLongMessages`, the panel contract, reduced-motion rules and the no-token checks pass.
+
+Automated `tools/round74-check.js` covers filter matching, the no-match state, Escape clear, the composer staying intact, the drop-long click and the layout at 1920x1080, 1366x768 and 360x800 in headless Chromium (renders in `docs/renders/panel-queue-filter-*.png`).

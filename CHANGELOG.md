@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17.0 - 2026-12-16
+
+- **Queue filter**: a `filter lines` box under the queue board header narrows the painted rows by every word typed (any case), keeps the original line numbers and row remove buttons, shows `· N shown` in the board meta and an honest `No lines match "..."` line when nothing matches. Escape or the native search clear empties it. The composer text, queue count, prev/next sends and stored config stay unchanged; the filter is never saved and adds no storage key or API call.
+- **Long-line cleanup**: a `drop over 1800` button appears beside the filter only while the board flags at least one line over 1800 characters. One click removes those lines (fenced blocks stay whole), repaints through the normal queue input event and reports `Removed N long line(s).` in the notice.
+- Checks: `tests/round74.test.js` and `tools/round74-check.js` (headless Chromium: filter matches, no-match state, Escape clear, drop long button, 1920/1366/360 layout and renders). Docs: README, `docs/ROUND74.md` and `docs/VERIFY.md` section 28.
+- Security/ToS: local composer edits only. No new Discord request, no change to sends, delays, caps, window, retries or slowmode, no token read or stored.
+
 ## 1.16.0 - 2026-12-16
 
 - **Channel rotation**: COMPOSE has an `EXTRA CHANNELS` field under CHANNEL ID (optional, comma, space or newline separated IDs). Every send moves to the next channel in the list and wraps back to the first, so one queue covers several channels with the same pacing, breaks, 429 waits, retries and exits. `core.parseChannelList`, `core.targetList`, `core.targetAt` and `core.rotationText` decide the list: valid IDs only, duplicates collapse, the primary channel is always first and the list caps at 10. Extra channels are saved with the channel ID in `ds.api.v1` (`extraChannels`, never in an export and no token added). In a live run every extra channel is read once before the first send, so a channel the token cannot post to stops the run up front with its name; a direct message extra is blocked like the primary. Each log line, retry, 429 wait and failure names the channel it happened on; the repeat guard is keyed per channel, the receipt reads `#general + 2 more`, the preflight adds `sends rotate over N channels`, the doctor reads `N channels` and the checked line says `rotates over N channels`. A single channel behaves exactly as before.

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.16.0';
+  const VERSION = '1.17.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1124,18 +1124,23 @@ const DS_UI = (function () {
   function paintBoard() {
     if (!refs.queueBoard) return;
     const board = parsed().board;
+    const query = refs.queueSearch ? refs.queueSearch.value : '';
+    const visible = C.filterQueue ? C.filterQueue(board.items, query) : board.items;
     field('messages').setAttribute('aria-invalid', String(Boolean(board.error)));
     // Rebuilding the rows on every paint replaces a remove button between
     // mousedown and mouseup (the textarea blur commits the form first), and
     // the browser then never fires the click. Paint only when the board or a
     // row state really changed.
-    const stateKey = board.label + '\u0000' + board.warnings + '\u0000' + board.error + '\u0000'
+    const stateKey = query + '\u0003' + board.label + '\u0000' + board.warnings + '\u0000' + board.error + '\u0000'
       + board.items.map((item) => item.text + '\u0001' + (lineStates.get(item.index - 1) || '')).join('\u0002');
     if (refs.queueBoard.dataset.boardKey === stateKey) return;
     refs.queueBoard.dataset.boardKey = stateKey;
-    refs.queueMeta.textContent = board.label + (board.warnings ? ' · ' + board.warnings + ' long' : '');
+    refs.queueMeta.textContent = board.label
+      + (board.warnings ? ' · ' + board.warnings + ' long' : '')
+      + (query.trim() ? ' · ' + visible.length + ' shown' : '');
+    if (refs.queueLong) refs.queueLong.hidden = !board.warnings;
     refs.queueBoard.textContent = '';
-    for (const item of board.items) {
+    for (const item of visible) {
       const li = document.createElement('li');
       li.className = 'queue-row' + (item.long ? ' long' : '');
       li.setAttribute('aria-label', 'Line ' + item.index + ': ' + item.length + ' characters');
@@ -1169,7 +1174,11 @@ const DS_UI = (function () {
     const repeats = C.duplicateLines(board.items.map((item) => item.text));
     refs.queueRepeats.hidden = !repeats.count;
     refs.queueRepeats.textContent = repeats.count ? repeats.label + ' · ' + repeats.detail : '';
-    refs.queueEmpty.hidden = board.items.length > 0;
+    const noMatch = board.items.length > 0 && visible.length === 0;
+    refs.queueEmpty.hidden = board.items.length > 0 && !noMatch;
+    refs.queueEmpty.textContent = noMatch
+      ? 'No lines match "' + query.trim() + '".'
+      : 'Add one message per line. The board shows each line and its length.';
     refs.queueError.hidden = !board.error;
     refs.queueError.textContent = board.error;
   }
@@ -2181,6 +2190,21 @@ const DS_UI = (function () {
     setNotice('Removed ' + result.removed + ' duplicate line' + (result.removed === 1 ? '' : 's') + '.');
   }
 
+  // Drop the lines the board flags as long (over 1800 characters). The button
+  // only shows while such a line exists, and removing them repaints through
+  // the same input event a paste uses.
+  function dropLongQueue() {
+    const area = field('messages');
+    const result = C.dropLongMessages(area.value, C.LIMITS ? C.LIMITS.softLength : 1800);
+    if (!result.removed) {
+      setNotice('No lines over the long-line limit.');
+      return;
+    }
+    area.value = result.text;
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    setNotice('Removed ' + result.removed + ' long line' + (result.removed === 1 ? '' : 's') + '.');
+  }
+
   function exportQueue() {
     const board = parsed().board;
     if (board.error || !board.items.length) {
@@ -2586,6 +2610,18 @@ const DS_UI = (function () {
     if (exportQueueButton) exportQueueButton.addEventListener('click', exportQueue);
     const dedupeQueueButton = shell.querySelector('[data-act="dedupeQueue"]');
     if (dedupeQueueButton) dedupeQueueButton.addEventListener('click', dedupeQueue);
+    const dropLongButton = shell.querySelector('[data-act="dropLong"]');
+    if (dropLongButton) dropLongButton.addEventListener('click', dropLongQueue);
+    if (refs.queueSearch) {
+      refs.queueSearch.addEventListener('input', paintBoard);
+      refs.queueSearch.addEventListener('search', paintBoard);
+      refs.queueSearch.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || !refs.queueSearch.value) return;
+        event.stopPropagation();
+        refs.queueSearch.value = '';
+        paintBoard();
+      });
+    }
     const saveDraftButton = shell.querySelector('[data-act="saveDraft"]');
     if (saveDraftButton) saveDraftButton.addEventListener('click', saveDraftFromQueue);
     if (refs.draftList) {
@@ -2705,7 +2741,7 @@ const DS_UI = (function () {
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'draftName') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'draftName' || input.id === 'queueSearch') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
       if (input.type === 'number') input.addEventListener('blur', () => {
@@ -2864,6 +2900,8 @@ const DS_UI = (function () {
       queueEmpty: $('#queueEmpty'),
       queueRepeats: $('#queueRepeats'),
       queueError: $('#queueError'),
+      queueSearch: $('#queueSearch'),
+      queueLong: $('[data-act="dropLong"]'),
       recentChannels: $('#recentChannels'),
       checkChannel: $('[data-act="checkChannel"]'),
       slowmodeMatch: $('#slowmodeMatch'),
