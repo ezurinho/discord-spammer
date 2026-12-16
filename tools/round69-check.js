@@ -220,13 +220,13 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
   assert.match(await host.locator('#updateLink').getAttribute('href'), /discord-spammer\.user\.js$/);
   assert.equal(await host.locator('#notice').innerText(),
     'Update available: v1.14.1. Read the notes in the update bar.');
-  remote = '1.14.0';
+  remote = '1.15.0';
   await host.locator('[data-act="checkUpdate"]').click();
   await page.waitForFunction(() => {
     const el = document.querySelector('#discord-spammer-host #notice');
     return el && /latest version/.test(el.textContent);
   }, null, { timeout: 10000 });
-  assert.equal(await host.locator('#notice').innerText(), 'You are on the latest version (v1.14.0).');
+  assert.equal(await host.locator('#notice').innerText(), 'You are on the latest version (v1.15.0).');
 
   // 5) Layout of the TIMING pane with the window note and the themes panel.
   const outDir = path.resolve(__dirname, '..', 'docs', 'renders');

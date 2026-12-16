@@ -372,3 +372,27 @@ Pass: the mode hint reads `10s delay ±20%`, the runway detail says `±20%`, the
 Pass: the 1.14.0 docs agreement, the spacing arithmetic (start delay, typing pause per message, breaks), the window holds (close, outside, overnight wrap, Rage burst), the jitter bounds and 1 s floor, and the panel contract all pass.
 
 Automated `tools/round71-check.js` covers the runway/ETA hold with a fake page clock, the hold crossing after the gap, the jitter field and the TIMING layout at 1920x1080, 1366x768 and 360x800 in headless Chromium.
+
+## 26. Saved drafts and recent runs breakdown (1.15.0)
+
+1. Put two lines in MESSAGES, type `promo` in `draft name` and press `save draft`.
+
+Pass: a DRAFTS card appears with `promo`, `2 lines · N chars`, `load` and `delete`; the name box clears; the notice says `Draft saved as promo.`; the queue is unchanged.
+
+2. Change MESSAGES, then press `load` on the draft.
+
+Pass: MESSAGES holds the saved lines again, the form and queue board update and the notice says `Draft loaded: promo.`. Nothing is sent.
+
+3. Reload the page.
+
+Pass: the drafts card still lists `promo` (stored in `ds.drafts.v1`, up to 20, newest first, case-insensitive duplicate names replace the old text). Press `delete` removes only that draft.
+
+4. Keep two finished runs in RECENT RUNS (or reload with saved rows).
+
+Pass: a line above the rows reads like `2 runs · 5 sent · 1 failed · 1 done · 1 error · 1 dry · 1 live`; with no runs it stays hidden. `export csv` still exports the same columns and no token.
+
+5. Run `npm run check`.
+
+Pass: the 1.15.0 docs agreement, `historyStats` bucket counts, draft cleaning/dedupe/cap, the panel contract and reduced-motion rules pass.
+
+Automated `tools/round72-check.js` covers save/load/reload/delete of drafts, the history summary and the layout at 1920x1080, 1366x768 and 360x800 in headless Chromium.

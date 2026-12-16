@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.15.0 - 2026-12-16
+
+- **Saved drafts**: COMPOSE keeps up to 20 named queue drafts in this browser (`ds.drafts.v1`). Type a name in `draft name`, press `save draft` (up to 50 lines) and the DRAFTS list shows each name with line and character count plus `load` (puts the text back in MESSAGES and updates the board) and `delete`. Names trim to 40 characters and duplicate names replace the old text; no token is stored and nothing is sent.
+- **Recent runs breakdown**: RECENT RUNS paints a summary line over the saved rows: `N runs · sent · failed · done · stopped · error · dry · live` (only non-zero done/stopped/error buckets are named). It reads the same stored receipts as the list and CSV, never the token.
+- Docs: README, `docs/ROUND72.md` and `docs/VERIFY.md` section 26. Tests: `tests/round72.test.js` and `tools/round72-check.js` (headless Chromium: save/load/reload/delete, history summary, 1920/1366/360 layout).
+- Security/ToS: no new Discord request, no change to sends, delays, limits or retries; drafts live only in localStorage.
+
 ## 1.14.0 - 2026-12-16
 
 - **Window-aware runway and ETA**: `core.sendSchedule(config, count, now, options)` is now the single plan behind the runway, the status ETA and the preflight. It pins the exact per-message spacing (start delay, legit delay plus the mean typing pause, planned breaks) and applies the daily send window: a send that would land outside the window holds until the next opening, so the duration, the label (`hold 13h 00m`) and the projected finish clock (`Ends ~tomorrow 09:00.`) are honest. The ETA subtracts the window and the gap already ticking toward the next send, and the runway, ETA and preflight re-plan when the minute moves. Fixed: a gap that crossed the window close let one send go out outside the window; the window is checked again right before every send.

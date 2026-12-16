@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.14.0';
+  const VERSION = '1.15.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -18,6 +18,7 @@ const DS_UI = (function () {
   const STORE_LOG_FILTER = 'ds.logFilter.v1';
   const STORE_REPEATS = 'ds.repeats.v1';
   const STORE_CHANNELS = 'ds.channels.v1';
+  const STORE_DRAFTS = 'ds.drafts.v1';
   const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
   const LATEST_TTL = 6 * 60 * 60 * 1000;
 
@@ -67,6 +68,7 @@ const DS_UI = (function () {
   let queueCache = { key: '', count: 0 };
   let repeatLog = {};
   let recentChannels = [];
+  let drafts = [];
   let scheduledAt = 0;
 
   // The hue rides a registered property so the browser can ease it between
@@ -1463,6 +1465,83 @@ const DS_UI = (function () {
     if (refs.historyCount) {
       refs.historyCount.textContent = rows.length ? String(rows.length) + ' kept' : 'none yet';
     }
+    if (refs.historySummary) {
+      const stats = rows.length && typeof C.historyStats === 'function' ? C.historyStats(rows) : null;
+      refs.historySummary.textContent = stats ? stats.label : '';
+      refs.historySummary.hidden = !stats;
+    }
+  }
+
+  // Saved drafts live in this browser only. A draft is the composer text under
+  // a short name; load writes it back into the messages box, never sends it.
+  function paintDrafts() {
+    if (!refs.draftList) return;
+    const rows = Array.isArray(drafts) ? drafts : [];
+    refs.draftList.textContent = '';
+    for (const draft of rows) {
+      const item = document.createElement('li');
+      item.className = 'draft-row';
+      item.dataset.draft = draft.name;
+      const name = document.createElement('b');
+      name.textContent = draft.name;
+      const meta = document.createElement('small');
+      meta.textContent = C.draftSummary(draft);
+      const load = document.createElement('button');
+      load.type = 'button';
+      load.dataset.draftLoad = draft.name;
+      load.textContent = 'load';
+      load.setAttribute('aria-label', 'Load draft ' + draft.name);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.dataset.draftDelete = draft.name;
+      del.textContent = 'delete';
+      del.setAttribute('aria-label', 'Delete draft ' + draft.name);
+      item.append(name, meta, load, del);
+      refs.draftList.appendChild(item);
+    }
+    if (refs.draftsBox) refs.draftsBox.hidden = !rows.length;
+    if (refs.draftsCount) refs.draftsCount.textContent = rows.length ? rows.length + ' kept' : '0 kept';
+  }
+
+  function saveDraftFromQueue() {
+    const name = C.cleanDraftName(refs.draftName ? refs.draftName.value : '');
+    const text = field('messages').value;
+    if (!name) {
+      setNotice('Name the draft first.', 'bad');
+      if (refs.draftName) refs.draftName.focus();
+      return;
+    }
+    if (!text.trim()) {
+      setNotice('Add one message before saving a draft.', 'bad');
+      return;
+    }
+    const count = C.parseMessages(text).length;
+    if (count > 50) {
+      setNotice('A draft holds up to 50 lines.', 'bad');
+      return;
+    }
+    drafts = C.saveDraft(drafts, name, text, Date.now());
+    saveJson(STORE_DRAFTS, drafts);
+    paintDrafts();
+    if (refs.draftName) refs.draftName.value = '';
+    setNotice('Draft saved as ' + name + '.');
+  }
+
+  function loadDraft(name) {
+    const draft = (Array.isArray(drafts) ? drafts : []).find((item) => item.name === name);
+    if (!draft) return;
+    const area = field('messages');
+    area.value = draft.text;
+    commitForm();
+    setNotice('Draft loaded: ' + draft.name + '.');
+    area.focus();
+  }
+
+  function deleteDraft(name) {
+    drafts = C.removeDraft(drafts, name);
+    saveJson(STORE_DRAFTS, drafts);
+    paintDrafts();
+    setNotice('Draft deleted: ' + name + '.');
   }
 
   function rememberRun(receipt) {
@@ -2446,6 +2525,16 @@ const DS_UI = (function () {
     if (exportQueueButton) exportQueueButton.addEventListener('click', exportQueue);
     const dedupeQueueButton = shell.querySelector('[data-act="dedupeQueue"]');
     if (dedupeQueueButton) dedupeQueueButton.addEventListener('click', dedupeQueue);
+    const saveDraftButton = shell.querySelector('[data-act="saveDraft"]');
+    if (saveDraftButton) saveDraftButton.addEventListener('click', saveDraftFromQueue);
+    if (refs.draftList) {
+      refs.draftList.addEventListener('click', (event) => {
+        const load = event.target.closest('[data-draft-load]');
+        if (load) { loadDraft(load.dataset.draftLoad); return; }
+        const del = event.target.closest('[data-draft-delete]');
+        if (del) deleteDraft(del.dataset.draftDelete);
+      });
+    }
     const queueFileInput = field('queueFile');
     if (queueFileInput) {
       queueFileInput.addEventListener('change', (event) => {
@@ -2548,7 +2637,7 @@ const DS_UI = (function () {
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiToken') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'draftName') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
       if (input.type === 'number') input.addEventListener('blur', () => {
@@ -2691,6 +2780,11 @@ const DS_UI = (function () {
       historyCard: $('#historyCard'),
       historyList: $('#historyList'),
       historyCount: $('#historyCount'),
+      historySummary: $('#historySummary'),
+      draftsBox: $('#draftsBox'),
+      draftList: $('#draftList'),
+      draftsCount: $('#draftsCount'),
+      draftName: $('#draftName'),
       preflightCard: $('#preflightCard'),
       preflightState: $('#preflightState'),
       preflightDetail: $('#preflightDetail'),
@@ -2801,6 +2895,10 @@ const DS_UI = (function () {
       ? C.pushHistory(loadJson(STORE_HISTORY, []), null, C.HISTORY_MAX)
       : [];
     paintHistory();
+    drafts = C && typeof C.normalizeDrafts === 'function'
+      ? C.normalizeDrafts(loadJson(STORE_DRAFTS, []))
+      : [];
+    paintDrafts();
     paint();
     paintCadence();
     paintPace();

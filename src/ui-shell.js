@@ -201,6 +201,8 @@ const DS_UI_SHELL = (function () {
         .history-head button + button { margin-left: 0; }
         .history-head button:active { transform: translateY(0) scale(.97); }
         .history-head button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .history-summary { margin: 4px 0 0; color: var(--muted); font: 600 9px/1.35 ui-monospace, monospace; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+        .history-summary[hidden] { display: none; }
         .history-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 3px; }
         .history-list li {
           display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -479,6 +481,43 @@ const DS_UI_SHELL = (function () {
         .queue-tools button:hover { color: var(--ink); background: var(--soft); }
         .queue-tools button:active { transform: translateY(1px); }
         @media (prefers-reduced-motion: reduce) { .queue-del, .queue-tools button { transition: none; } }
+        .draft-save { display: flex; gap: 5px; padding: 0 8px 6px; }
+        .draft-save input {
+          flex: 1 1 auto; min-width: 0; min-height: 28px; border: 1px solid var(--line);
+          background: var(--bg); color: var(--ink); border-radius: 5px; padding: 4px 7px;
+          font: 600 10px "Segoe UI", system-ui, sans-serif;
+        }
+        .draft-save input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+        .draft-save button {
+          border: 1px solid var(--line); background: var(--card); color: var(--muted);
+          border-radius: 5px; padding: 4px 8px; min-height: 28px;
+          font: 600 10px "Segoe UI", system-ui, sans-serif; cursor: pointer;
+          transition: color 140ms ease-out, transform 140ms ease-out, border-color 140ms ease-out;
+        }
+        .draft-save button:hover { color: var(--ink); background: var(--soft); border-color: var(--muted); transform: translateY(-1px); }
+        .draft-save button:active { transform: translateY(0) scale(.97); }
+        .drafts { border-top: 1px solid var(--line); padding: 6px 8px; }
+        .drafts[hidden] { display: none; }
+        .drafts-head { display: flex; align-items: baseline; gap: 7px; }
+        .drafts-head span { color: var(--muted); font: 800 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
+        .drafts-head b { margin-left: auto; color: var(--muted); font: 600 9px ui-monospace, monospace; }
+        .draft-list { list-style: none; margin: 5px 0 0; padding: 0; display: grid; gap: 4px; }
+        .draft-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 5px; align-items: center; }
+        .draft-row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 700 10px "Segoe UI", system-ui, sans-serif; }
+        .draft-row small { color: var(--muted); font: 600 9px ui-monospace, monospace; white-space: nowrap; }
+        .draft-row button {
+          border: 1px solid var(--line); background: transparent; color: var(--muted);
+          border-radius: 4px; padding: 3px 6px; min-height: 24px; cursor: pointer;
+          font: 600 9px "Segoe UI", system-ui, sans-serif;
+          transition: color 140ms ease-out, transform 140ms ease-out, border-color 140ms ease-out;
+        }
+        .draft-row button:hover { color: var(--ink); border-color: var(--muted); transform: translateY(-1px); }
+        .draft-row button:active { transform: translateY(0) scale(.97); }
+        .draft-row button:focus-visible, .draft-save button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+        @media (prefers-reduced-motion: reduce) {
+          .draft-save button, .draft-row button { transition: none; }
+          .draft-save button:hover, .draft-save button:active, .draft-row button:hover, .draft-row button:active { transform: none; }
+        }
         .queue-num { color: var(--muted); font: 600 8px ui-monospace, monospace; }
         .queue-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 10px/1.4 ui-monospace, monospace; }
         .queue-len { color: var(--muted); font: 600 9px ui-monospace, monospace; text-align: right; }
@@ -821,6 +860,7 @@ const DS_UI_SHELL = (function () {
               <button data-act="exportHistory" type="button">export csv</button>
               <button data-act="clearHistory" type="button">clear</button>
             </div>
+            <p class="history-summary" id="historySummary" hidden></p>
             <ol class="history-list" id="historyList"></ol>
             <p class="history-note">The last five runs stay in this browser. No token is stored.</p>
           </section>
@@ -903,6 +943,14 @@ const DS_UI_SHELL = (function () {
                   <button data-act="exportQueue" type="button">export queue</button>
                   <button data-act="dedupeQueue" type="button">dedupe queue</button>
                   <input id="queueFile" type="file" accept=".txt,.csv,text/plain,text/csv" hidden>
+                </div>
+                <div class="draft-save">
+                  <input id="draftName" type="text" maxlength="40" placeholder="draft name" aria-label="Draft name" spellcheck="false">
+                  <button data-act="saveDraft" type="button">save draft</button>
+                </div>
+                <div class="drafts" id="draftsBox" hidden aria-labelledby="draftsTitle">
+                  <div class="drafts-head"><span id="draftsTitle">DRAFTS</span><b id="draftsCount">0 kept</b></div>
+                  <ol class="draft-list" id="draftList"></ol>
                 </div>
               </div>
               <div class="two">

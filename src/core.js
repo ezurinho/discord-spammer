@@ -1412,6 +1412,98 @@
     return head + '\n' + lines.join('\n') + '\n';
   }
 
+  // Counts over the saved run list. It only reads stored receipt rows, so the
+  // token can never appear here.
+  function historyStats(history) {
+    const rows = (Array.isArray(history) ? history : [])
+      .map((row) => historyEntry(row))
+      .filter((row) => row.at > 0);
+    const stats = {
+      runs: rows.length, sent: 0, failed: 0, done: 0, stopped: 0, error: 0,
+      dry: 0, live: 0, label: 'no runs yet',
+    };
+    for (const row of rows) {
+      stats.sent += row.sent;
+      stats.failed += row.failed;
+      stats[row.outcome] += 1;
+      if (row.dryRun) stats.dry += 1; else stats.live += 1;
+    }
+    if (rows.length) {
+      const parts = [
+        rows.length + (rows.length === 1 ? ' run' : ' runs'),
+        stats.sent + ' sent',
+        stats.failed + ' failed',
+      ];
+      if (stats.done) parts.push(stats.done + ' done');
+      if (stats.stopped) parts.push(stats.stopped + ' stopped');
+      if (stats.error) parts.push(stats.error + ' error');
+      parts.push(stats.dry + ' dry', stats.live + ' live');
+      stats.label = parts.join(' · ');
+    }
+    return stats;
+  }
+
+  // Saved drafts: a named snapshot of the composer text, kept in this browser.
+  // Names are trimmed to 40 chars and dedupe by case; the text keeps its lines.
+  const DRAFTS_MAX = 20;
+
+  function cleanDraftName(value) {
+    return String(value == null ? '' : value)
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40);
+  }
+
+  function normalizeDraft(value) {
+    const data = value && typeof value === 'object' ? value : {};
+    const name = cleanDraftName(data.name);
+    const text = String(data.text == null ? '' : data.text).replace(/\r\n?/g, '\n');
+    const at = Number(data.at);
+    if (!name || !text.trim()) return null;
+    return {
+      name,
+      text,
+      at: Number.isFinite(at) && at > 0 ? Math.round(at) : 0,
+    };
+  }
+
+  function normalizeDrafts(list) {
+    const out = [];
+    const seen = new Set();
+    for (const item of Array.isArray(list) ? list : []) {
+      const draft = normalizeDraft(item);
+      if (!draft) continue;
+      const key = draft.name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(draft);
+      if (out.length >= DRAFTS_MAX) break;
+    }
+    return out;
+  }
+
+  function saveDraft(list, name, text, at) {
+    const draft = normalizeDraft({ name, text, at });
+    const saved = normalizeDrafts(list);
+    if (!draft) return saved;
+    const key = draft.name.toLowerCase();
+    return [draft].concat(saved.filter((item) => item.name.toLowerCase() !== key))
+      .slice(0, DRAFTS_MAX);
+  }
+
+  function removeDraft(list, name) {
+    const key = cleanDraftName(name).toLowerCase();
+    return normalizeDrafts(list).filter((item) => item.name.toLowerCase() !== key);
+  }
+
+  function draftSummary(draft) {
+    const row = normalizeDraft(draft);
+    if (!row) return '';
+    const lines = row.text.split('\n').filter((line) => line.trim()).length;
+    return lines + (lines === 1 ? ' line' : ' lines') + ' · ' + row.text.length + ' chars';
+  }
+
   // Pre-flight for the composer: what the saved form would do before Start.
   // It reads the worst cases into a short list of notes and never invents a
   // stat: planned sends come from buildQueue (already capped by maxSends).
@@ -1562,6 +1654,13 @@
     historyLine,
     HISTORY_MAX,
     historyCsv,
+    historyStats,
+    cleanDraftName,
+    normalizeDrafts,
+    saveDraft,
+    removeDraft,
+    draftSummary,
+    DRAFTS_MAX,
     preflight,
     runBudget,
     nextUp,
