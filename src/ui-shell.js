@@ -708,6 +708,27 @@ const DS_UI_SHELL = (function () {
           .track i, .switch i, .switch i::after, .queue-state { transition: none; }
         }
               .queue-repeats { margin: 5px 0 0; color: var(--warn); font: 600 10px/1.35 ui-monospace, monospace; }
+        .queue-render { border-top: 1px solid var(--line); }
+        .queue-render[hidden] { display: none; }
+        .render-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 4px; color: var(--muted); font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
+        .render-head b { margin-left: auto; color: var(--muted); font: 600 9px ui-monospace, monospace; letter-spacing: 0; }
+        .render-list { list-style: none; margin: 0; padding: 0 8px 4px; display: grid; gap: 3px; }
+        .render-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 6px; align-items: baseline; }
+        .render-row .r-num { color: var(--muted); font: 600 8px ui-monospace, monospace; }
+        .render-row .r-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 10px/1.4 ui-monospace, monospace; color: var(--ink); }
+        .render-row .r-len { color: var(--muted); font: 600 9px ui-monospace, monospace; text-align: right; }
+        .render-row[data-flag="empty"] .r-text, .render-row[data-flag="empty"] .r-len { color: var(--bad); }
+        .render-row[data-flag="long"] .r-text, .render-row[data-flag="long"] .r-len { color: var(--warn); }
+        .render-row[data-flag="empty"] .r-text, .render-row[data-flag="long"] .r-text { font-style: italic; }
+        .render-note { margin: 0 8px 7px; color: var(--muted); font: 600 9px/1.4 "Segoe UI", system-ui, sans-serif; }
+        .render-tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 7px; }
+        .render-tools button { border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 5px; padding: 4px 8px; min-height: 24px; font: 600 9px "Segoe UI", system-ui, sans-serif; cursor: pointer; transition: color .14s ease, background .14s ease, transform .14s ease; }
+        .render-tools button:hover { color: var(--ink); background: var(--soft); }
+        .render-tools button:active { transform: translateY(1px); }
+        .render-tools button[hidden] { display: none; }
+        .render-row { animation: ds-row-in 140ms ease-out both; }
+        @keyframes ds-row-in { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+        @media (prefers-reduced-motion: reduce) { .render-tools button { transition: none; } .render-tools button:active { transform: none; } .render-row { animation: none; } }
         .queue-row .queue-text { font-size: 12px; }
         .ready-step em { font-weight: 700; letter-spacing: .02em; }
 
@@ -962,6 +983,16 @@ const DS_UI_SHELL = (function () {
                   <button data-act="dropLong" type="button" hidden>drop over 1800</button>
                 </div>
                 <ol class="queue-list" id="queueBoard" aria-label="Queue lines"></ol>
+                <div class="queue-render" id="previewBox" hidden aria-labelledby="previewTitle">
+                  <div class="render-head"><span id="previewTitle">DRY-RUN PREVIEW</span><b id="previewMeta">0 lines</b></div>
+                  <ol class="render-list" id="previewList" aria-label="Lines as they render"></ol>
+                  <p class="render-note" id="previewNote"></p>
+                  <div class="render-tools" id="previewTools">
+                    <button data-act="refreshPreview" type="button">refresh preview</button>
+                    <button data-act="dropEmpty" type="button" hidden>drop empty</button>
+                    <button data-act="dropRenderedLong" type="button" hidden>drop over 2000</button>
+                  </div>
+                </div>
                 <p class="queue-empty" id="queueEmpty">Add one message per line. The board shows each line and its length.</p>
                 <p class="queue-repeats" id="queueRepeats" role="status" hidden></p>
                 <p class="queue-error" id="queueError" hidden></p>

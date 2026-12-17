@@ -484,3 +484,17 @@ Pass: the meta reads `2 vars · name +1`; NEXT UP reads `hi ana from channel <A>
 3. Run `npm run check` and `node tools/round77-check.js`.
 
 Pass: the 1.20.0 docs agreement, `parseVariables`/`normalizeVariables` caps, `renderTemplate` variables and the panel contract pass; the browser check proves preview, dry run, reload persistence, RGB/reduced motion, Check update changelog and renders 1920x1080, 1440x900 and 390x844 in `docs/renders/panel-round77-*.png`.
+
+## 32. Dry-run preview (1.21.0)
+
+1. Open COMPOSE, put `123456789012345678` in CHANNEL ID and `123456789012345678` in EXTRA CHANNELS as a second value if you want the rotation, `name=ana` in VARIABLES, and `hi {{name}} #{n} {a|b} {channel}` plus a second line in MESSAGES.
+
+Pass: under QUEUE BOARD the `DRY-RUN PREVIEW` card shows `hi ana #1 a channel 123456789012345678` (or `a #name` after Check channel) with its length, NEXT UP shows the same text, and `refresh preview` repaints the card.
+
+2. Put `   ` (spaces) on one line and a line with `{{x}}` while VARIABLES has `x=@everyone`. Put `long=` + 200 `x` characters in VARIABLES and a line `{{long}} {{long}} {{long}}` after it.
+
+Pass: the whitespace line and the mention render as `renders empty · skipped at send`, the long line is amber and shows `3801`, the card note names both counts, and `drop empty · N` / `drop over 2000 · N` appear. One click on each removes those lines from MESSAGES, the notice reads `Removed N empty line(s).` / `Removed N rendered long line(s).`, the buttons go away and the card says the remaining texts render clean.
+
+3. Run `npm run check` and `node tools/round78-check.js` (headless Chromium; needs `PLAYWRIGHT_PATH` or a local `playwright`).
+
+Pass: the 1.21.0 docs agreement, `renderPreview` / `rendersEmpty` / `previewFixes`, the panel contract and the no-token check pass; the browser check proves the preview rows, the empty and long flags and drops, reload persistence, RGB/reduced motion and renders 1920x1080, 1440x900 and 390x844 in `docs/renders/panel-round78-*.png`.

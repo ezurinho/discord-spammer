@@ -925,6 +925,83 @@
     return stripMassMentions(renderTemplate(text, context, random));
   }
 
+  // Dry-run preview: the text each queue line really renders to. Pass 1 is the
+  // first pass (the one the next-up preview shows), and pass 0 is every pass,
+  // which can catch a spintax choice that only empties on a later send. Each
+  // line uses the first channel of the rotation, the same as next up. The
+  // limit keeps a 2000-send repeat cheap; the loop never touches the network.
+  const RENDER_PREVIEW_CAP = 400;
+  const RENDER_PREVIEW_TIMEOUT_MS = 750;
+  const PREVIEW_EMPTY_MS = 20;
+
+  function renderPreview(messages, context, options) {
+    const list = (Array.isArray(messages) ? messages : [])
+      .filter((line) => typeof line === 'string' && line.length > 0);
+    const ctx = context && typeof context === 'object' ? context : {};
+    const opts = options && typeof options === 'object' ? options : {};
+    const passesMax = opts.pass === 1 ? 1 : Math.max(1, Math.round(Number(opts.passes) || 1));
+    const cap = Math.max(1, Math.round(Number(opts.cap) || RENDER_PREVIEW_CAP));
+    const budgetMs = Math.max(1, Number(opts.budgetMs) || RENDER_PREVIEW_TIMEOUT_MS);
+    const clock = typeof opts.now === 'function' ? opts.now : Date.now;
+    const deadlines = ctx.now instanceof Date ? ctx.now : new Date();
+    const started = clock();
+    const base = {
+      variables: ctx.variables,
+      vars: ctx.vars,
+      channel: ctx.channel,
+      channelId: ctx.channelId,
+      now: deadlines,
+    };
+    const items = [];
+    let truncated = false;
+    let empty = 0;
+    const total = list.length * passesMax;
+    for (let k = 0; k < total; k += 1) {
+      if (k >= cap || clock() - started > budgetMs) {
+        truncated = true;
+        break;
+      }
+      const lineIndex = k % list.length;
+      const pass = Math.floor(k / list.length);
+      const variables = Object.assign({}, base, { index: k, total: list.length, cycle: pass });
+      const text = stripMassMentions(renderTemplate(list[lineIndex], variables));
+      const blank = !normalizeText(text);
+      if (blank) empty += 1;
+      items.push({ lineIndex, pass, src: list[lineIndex], text, blank });
+    }
+    return {
+      items,
+      empty,
+      checked: items.length,
+      total,
+      truncated,
+      label: items.length + ' of ' + total + ' sends checked',
+    };
+  }
+
+  // True when a send would arrive as whitespace only. The run loop uses this to
+  // decide the `Empty message skipped.` branch instead of sending a blank.
+  function rendersEmpty(text, context, random) {
+    return !normalizeText(renderMessage(text, context, random));
+  }
+
+  // One-click fixes for dry-run preview problems: a line that renders empty,
+  // then lines that render past Discord's 2000-character limit.
+  function previewFixes(preview) {
+    const p = preview || {};
+    const items = Array.isArray(p.items) ? p.items : [];
+    const lines = new Set();
+    const long = new Set();
+    for (const item of items) {
+      if (item.blank) lines.add(item.lineIndex);
+      else if (String(item.text || '').length > LIMITS.maxLength) long.add(item.lineIndex);
+    }
+    const fixes = [];
+    if (lines.size) fixes.push({ id: 'empty', label: 'drop empty · ' + lines.size, lines: lines.size });
+    if (long.size) fixes.push({ id: 'longer', label: 'drop over 2000 · ' + long.size, lines: long.size });
+    return { fixes, emptyLines: lines.size, longLines: long.size };
+  }
+
   function massMentionCount(text) {
     const found = String(text == null ? '' : text).match(/@(everyone|here)\b/gi);
     return found ? found.length : 0;
@@ -1932,6 +2009,10 @@
     DRAFTS_MAX,
     preflight,
     preflightFixes,
+    renderPreview,
+    rendersEmpty,
+    previewFixes,
+    RENDER_PREVIEW_CAP,
     runBudget,
     nextUp,
     duplicateLines,

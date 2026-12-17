@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.20.0';
+  const VERSION = '1.21.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -684,6 +684,7 @@ const DS_UI = (function () {
       node.textContent = '#' + apiChannel.name + (slow ? ' · slowmode ' + slow + ' s' : '') + ' · channel ready'
         + (rotating ? ' · rotates over ' + rotating : '');
       node.className = 'api-name ok';
+      paintPreview();
       return;
     }
     node.className = 'api-name';
@@ -1229,6 +1230,119 @@ const DS_UI = (function () {
     field('apiToken').setAttribute('aria-invalid', String(Boolean(apiState.token) && !tokenOk));
   }
 
+  // Dry-run preview: the text each queue line really renders to (tokens,
+  // spintax, variables, the first channel of the rotation), so a template that
+  // renders empty or too long is visible before Start. It reads the composer
+  // and the saved API field only and never calls Discord or stores anything.
+  function computePreview() {
+    if (!C.renderPreview || !refs.previewBox) return null;
+    const board = parsed().board;
+    const items = board.error ? [] : board.items;
+    if (!items.length) return null;
+    const targets = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [];
+    const firstId = targets[0] || '';
+    const firstInfo = firstId && targetInfo[firstId] ? targetInfo[firstId] : null;
+    const firstLabel = firstId ? (firstInfo && firstInfo.name ? '#' + firstInfo.name : 'channel ' + firstId) : '';
+    const passes = Math.max(1, Math.min(config.repeat > 0 ? config.repeat : 1, 2000));
+    return C.renderPreview(items.map((item) => item.text), {
+      variables: field('variables') ? field('variables').value : config.variables,
+      channel: firstLabel,
+      channelId: firstId,
+    }, { passes });
+  }
+
+  function paintPreview() {
+    if (!refs.previewBox || !C.renderPreview) return;
+    const preview = computePreview();
+    if (!preview || !preview.items.length) {
+      refs.previewBox.hidden = true;
+      refs.previewList.textContent = '';
+      if (refs.previewMeta) refs.previewMeta.textContent = '0 lines';
+      return;
+    }
+    refs.previewBox.hidden = false;
+    const shows = [];
+    const seen = new Set();
+    for (const item of preview.items) {
+      const key = shows.findIndex((s) => s.lineIndex === item.lineIndex);
+      const flag = item.blank ? 'empty' : item.text.length > C.LIMITS.maxLength ? 'long' : '';
+      if (key === -1) shows.push({ lineIndex: item.lineIndex, text: item.text, length: item.text.length, flag, pass: item.pass });
+      else if (flag && !shows[key].flag) shows[key].flag = flag;
+    }
+    // The preview repeats the first pass; a later pass that changes (random
+    // spintax, a pick) shows a count in the note instead of more rows.
+    const variants = new Set(preview.items.map((item) => item.lineIndex + ':' + item.text)).size;
+    refs.previewList.textContent = '';
+    for (const row of shows.slice(0, 50)) {
+      const li = document.createElement('li');
+      li.className = 'render-row';
+      li.dataset.line = String(row.lineIndex + 1);
+      if (row.flag) li.dataset.flag = row.flag;
+      const num = document.createElement('span');
+      num.className = 'r-num';
+      num.textContent = String(row.lineIndex + 1).padStart(2, '0');
+      const text = document.createElement('span');
+      text.className = 'r-text';
+      text.textContent = row.flag === 'empty'
+        ? 'renders empty · skipped at send'
+        : row.text.replace(/\n/g, ' / ');
+      text.title = row.text;
+      const len = document.createElement('span');
+      len.className = 'r-len';
+      len.textContent = row.flag === 'empty' ? 'empty' : String(row.length);
+      li.append(num, text, len);
+      refs.previewList.appendChild(li);
+    }
+    const fixes = C.previewFixes ? C.previewFixes(preview) : { fixes: [], emptyLines: 0, longLines: 0 };
+    refs.previewMeta.textContent = shows.length + (shows.length === 1 ? ' line' : ' lines')
+      + (variants > shows.length ? ' · ' + variants + ' renders' : '')
+      + (preview.truncated ? ' · partial' : '');
+    const parts = [];
+    if (fixes.emptyLines) parts.push(fixes.emptyLines + ' line' + (fixes.emptyLines === 1 ? ' renders' : ' render') + ' empty and ' + (fixes.emptyLines === 1 ? 'is' : 'are') + ' skipped at send.');
+    if (fixes.longLines) parts.push(fixes.longLines + ' line' + (fixes.longLines === 1 ? '' : 's') + ' renders over ' + C.LIMITS.maxLength + ' and is split at the next break, or refused at send.');
+    if (preview.truncated) parts.push('Preview stopped after ' + preview.checked + ' of ' + preview.total + ' sends.');
+    if (!parts.length) parts.push((config.dryRun ? 'Dry run sends these texts as shown.' : 'The real send replaces {time}, {date} and {random} each time.') + (preview.total > preview.checked ? ' Checked the first ' + preview.checked + ' sends.' : ''));
+    refs.previewNote.textContent = parts.join(' ');
+    const fixKey = fixes.fixes.map((f) => f.id + ':' + f.label).join('|');
+    if (refs.previewTools && refs.previewTools.dataset.fixKey !== fixKey) {
+      refs.previewTools.dataset.fixKey = fixKey;
+      for (const id of ['dropEmpty', 'dropRenderedLong']) {
+        const button = refs.previewTools.querySelector('[data-act="' + id + '"]');
+        if (button) button.hidden = !fixes.fixes.some((f) => (id === 'dropEmpty' ? f.id === 'empty' : f.id === 'longer'));
+      }
+    }
+    if (refs.previewTools) {
+      for (const fix of fixes.fixes) {
+        const button = refs.previewTools.querySelector('[data-act="' + (fix.id === 'empty' ? 'dropEmpty' : 'dropRenderedLong') + '"]');
+        if (button) button.textContent = fix.label;
+      }
+    }
+  }
+
+  // Drop the composer lines whose rendered text is empty (whitespace-only)
+  // or over Discord's 2000-character limit after tokens fill in. One click
+  // edits MESSAGES, repaints through the normal input event and names how
+  // many lines left; the preview rows keep the source line numbers.
+  function dropByPreview(kind) {
+    const preview = computePreview();
+    if (!preview) return;
+    const targets = new Set();
+    for (const item of preview.items) {
+      if (kind === 'empty' && item.blank) targets.add(item.lineIndex);
+      if (kind === 'longer' && !item.blank && item.text.length > C.LIMITS.maxLength) targets.add(item.lineIndex);
+    }
+    if (!targets.size) {
+      setNotice(kind === 'empty' ? 'No line renders empty.' : 'No line renders over ' + C.LIMITS.maxLength + ' characters.');
+      return;
+    }
+    const board = parsed().board;
+    const kept = board.items.filter((item, i) => !targets.has(i)).map((item) => item.text);
+    const area = field('messages');
+    area.value = kept.join('\n');
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    setNotice('Removed ' + targets.size + (kind === 'empty' ? ' empty' : ' rendered long') + ' line' + (targets.size === 1 ? '' : 's') + '.');
+  }
+
   function paintPreflight() {
     if (!refs.preflightCard || !C.preflight) return;
     const messages = parsed().messages;
@@ -1266,6 +1380,7 @@ const DS_UI = (function () {
     paintSlowmodeMatch();
     paintReadiness();
     paintChannels();
+    paintPreview();
   }
 
   function paintButtons() {
@@ -1321,6 +1436,7 @@ const DS_UI = (function () {
     paintSlowmodeMatch();
     paintBudget();
     paintNextUp();
+    paintPreview();
     paintWindowNote();
     const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
     if (announce !== lastAnnounce) {
@@ -2684,6 +2800,17 @@ const DS_UI = (function () {
     if (dropLongButton) dropLongButton.addEventListener('click', dropLongQueue);
     const splitLongButton = shell.querySelector('[data-act="splitLong"]');
     if (splitLongButton) splitLongButton.addEventListener('click', splitLongQueue);
+    if (refs.previewTools) {
+      refs.previewTools.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-act]');
+        if (!button) return;
+        if (button.dataset.act === 'refreshPreview') {
+          paintPreview();
+          setNotice('Preview refreshed.');
+        } else if (button.dataset.act === 'dropEmpty') dropByPreview('empty');
+        else if (button.dataset.act === 'dropRenderedLong') dropByPreview('longer');
+      });
+    }
     if (refs.queueSearch) {
       refs.queueSearch.addEventListener('input', paintBoard);
       refs.queueSearch.addEventListener('search', paintBoard);
@@ -2985,6 +3112,11 @@ const DS_UI = (function () {
       queueRepeats: $('#queueRepeats'),
       queueError: $('#queueError'),
       queueSearch: $('#queueSearch'),
+      previewBox: $('#previewBox'),
+      previewList: $('#previewList'),
+      previewMeta: $('#previewMeta'),
+      previewNote: $('#previewNote'),
+      previewTools: $('#previewTools'),
       queueLong: $('[data-act="dropLong"]'),
       queueSplit: $('[data-act="splitLong"]'),
       recentChannels: $('#recentChannels'),

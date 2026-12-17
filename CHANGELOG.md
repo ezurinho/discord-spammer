@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.21.0 - 2026-12-17
+
+- **Dry-run preview**: COMPOSE shows a `DRY-RUN PREVIEW` card under the queue board with each line as it really renders: built-in tokens, spintax, custom variables and the first channel of the rotation fill in the same way the next-up preview and a send do. A line that renders empty (whitespace only, including after a mass mention is defused) is flagged `renders empty · skipped at send`, and a line that renders over Discord's 2000-character limit is flagged amber with its count. The tool row has `refresh preview`, and shows `drop empty · N` / `drop over 2000 · N` only while there is something to drop; one click removes those lines from MESSAGES and names how many left. The preview stops after 400 renders or 750 ms and says it is partial. `core.renderPreview`, `core.rendersEmpty` and `core.previewFixes` hold the rules. It reads only the composer and the saved channel field: no new storage key, API call, token read or change to sends, delays, caps, window, retries, rotation or slowmode.
+- Checks: `tests/round78.test.js` (12 tests) and `tools/round78-check.js` (headless Chromium: tokens/spintax/variables in the preview, an empty and a long render flagged and dropped, reload keeps the composer, RGB/reduced motion and 1920/1440/390 renders in `docs/renders/panel-round78-*.png`). Docs: README, `docs/ROUND78.md` and `docs/VERIFY.md` section 32.
+
 ## 1.20.0 - 2026-12-16
 
 - **Template variables**: COMPOSE has a `VARIABLES` box with one `name=value` per line (`#` comments, up to 20 names, values up to 200 characters, a repeated name keeps the last value). Use `{{name}}` in any message: names are case-insensitive, values can point at other variables or carry built-in tokens and spintax, and unknown names stay literal. The next-up preview and every real send resolve them; `{channel}` and `{channelid}` still resolve per rotated target and `renderMessage` strips mass mentions after variables fill in. A `variable` insert button adds `{{name}}`. Variables live inside the existing config object, so export/import keeps them and no new storage key or API call is added.
