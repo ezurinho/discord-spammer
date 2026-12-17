@@ -472,3 +472,15 @@ Pass: night is the default theme, the themes panel has night, rgb and paper; pic
 4. Run `npm run check` and `node tools/round76-check.js`.
 
 Pass: the 1.19.0 docs agreement, `renderTemplate` channel tokens, `splitLongMessages`, `queueBoard().over`, the panel contract and the no-storage/no-network checks pass; the browser check proves the tokens across a rotated dry run, the split click, the RGB animation and renders 1920x1080, 1366x768, 1280x800, 1024x768 and 360x800 in `docs/renders/panel-round76-*.png`.
+
+## 31. Custom template variables (1.20.0)
+
+1. Open COMPOSE. Type `name=ana` and `msg=hi {{name}} from {channel}` in VARIABLES (one per line), `{{msg}} #{n}` in MESSAGES, set CHANNEL ID and one EXTRA CHANNEL, repeat 2 and keep dry run on.
+
+Pass: the meta reads `2 vars · name +1`; NEXT UP reads `hi ana from channel <A> #1`; Start writes logs `... · dry run · hi ana from channel <A> #1` and `... · dry run · hi ana from channel <B> #2`. A reload keeps both variables and messages. Export/import config keeps the same variables.
+
+2. Put `hey {{missing}}` in MESSAGES: NEXT UP keeps `{{missing}}` literal. Put `x=@everyone` in VARIABLES and `hey {{x}}`: NEXT UP neutralises the mass mention. Values can use `{n}`, `{channel}`, spintax or another `{{name}}`; a cycle stays literal after the depth cap.
+
+3. Run `npm run check` and `node tools/round77-check.js`.
+
+Pass: the 1.20.0 docs agreement, `parseVariables`/`normalizeVariables` caps, `renderTemplate` variables and the panel contract pass; the browser check proves preview, dry run, reload persistence, RGB/reduced motion, Check update changelog and renders 1920x1080, 1440x900 and 390x844 in `docs/renders/panel-round77-*.png`.

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.19.0';
+  const VERSION = '1.20.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -437,6 +437,7 @@ const DS_UI = (function () {
         cycle: Math.max(0, plan.pass - 1),
         channel: firstLabel,
         channelId: firstId,
+        variables: field('variables') ? field('variables').value : config.variables,
       })
       : plan.detail;
     refs.nextUp.dataset.state = plan.hasNext ? 'ready' : 'empty';
@@ -1067,6 +1068,7 @@ const DS_UI = (function () {
 
   function readForm() {
     const numbers = {
+      variables: field('variables') ? field('variables').value : config.variables,
       repeat: field('repeat').value,
       maxSends: field('maxSends').value,
       legitDelay: field('legitDelay').value,
@@ -1114,6 +1116,15 @@ const DS_UI = (function () {
   function summary() {
     const text = field('messages').value;
     field('chars').textContent = text.length + ' chars';
+    const vars = C.parseVariables ? C.parseVariables(field('variables') ? field('variables').value : config.variables) : [];
+    if (refs.varsCount) {
+      refs.varsCount.textContent = vars.length
+        ? vars.length + (vars.length === 1 ? ' var' : ' vars') + ' · ' + vars[0].name + (vars.length > 1 ? ' +' + (vars.length - 1) : '')
+        : '0 vars';
+    }
+    if (refs.varsHint) {
+      refs.varsHint.textContent = vars.length ? '{{name}} fills at send' : 'use {{name}} in any message';
+    }
     const count = countQueue();
     const variants = parsed().board.variations || 0;
     const variantText = variants > 1
@@ -1457,6 +1468,7 @@ const DS_UI = (function () {
 
   function fillForm() {
     field('messages').value = config.messages.join('\n');
+    if (field('variables')) field('variables').value = config.variables || '';
     field('repeat').value = String(config.repeat);
     field('maxSends').value = String(config.maxSends);
     field('legitDelay').value = String(config.legitDelay);
@@ -2016,6 +2028,7 @@ const DS_UI = (function () {
           cycle: item.cycle,
           channel: sendLabel,
           channelId: sendChannel,
+          variables: cfg.variables,
         });
         if (!C.normalizeText(text)) {
           failed += 1;
@@ -2531,6 +2544,7 @@ const DS_UI = (function () {
     if (!node) return null;
     return node === field('apiChannel') || node === field('apiExtra')
       || node === field('apiToken') || node === field('messages')
+      || node === field('variables')
       ? node
       : null;
   }
@@ -2802,7 +2816,7 @@ const DS_UI = (function () {
     const matchSlowmodeButton = shell.querySelector('[data-act="matchSlowmode"]');
     if (matchSlowmodeButton) matchSlowmodeButton.addEventListener('click', matchSlowmode);
     shell.querySelector('[data-act="useChannel"]').addEventListener('click', useOpenChannel);
-    for (const id of ['apiChannel', 'apiExtra', 'apiToken', 'messages']) {
+    for (const id of ['apiChannel', 'apiExtra', 'apiToken', 'messages', 'variables']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     guardPanelKeys();
@@ -2964,6 +2978,8 @@ const DS_UI = (function () {
       readyChannel: $('#readyChannel'),
       readyQueue: $('#readyQueue'),
       queueBoard: $('#queueBoard'),
+      varsCount: $('#varsCount'),
+      varsHint: $('#varsHint'),
       queueMeta: $('#queueMeta'),
       queueEmpty: $('#queueEmpty'),
       queueRepeats: $('#queueRepeats'),

@@ -454,7 +454,7 @@ const DS_UI_SHELL = (function () {
         .field { display: block; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 8px; }
         .field > span { float: right; font-weight: 500; letter-spacing: 0; color: var(--muted); text-transform: none; }
         .field, .field > span, label.field { user-select: text; -webkit-user-select: text; }
-        #apiChannel, #apiToken, #messages {
+        #apiChannel, #apiToken, #messages, #variables {
           user-select: text; -webkit-user-select: text; pointer-events: auto; cursor: text;
         }
         textarea, input[type="number"], input[type="text"], input[type="password"], input[type="search"] {
@@ -463,6 +463,7 @@ const DS_UI_SHELL = (function () {
           font: 12px/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace; padding: 7px 8px;
         }
         textarea { resize: vertical; min-height: 96px; max-height: 190px; }
+        textarea.vars-box { min-height: 48px; max-height: 120px; }
         textarea:focus, input:focus, button:focus-visible {
           outline: 2px solid var(--accent); outline-offset: 1px;
         }
@@ -951,6 +952,9 @@ const DS_UI_SHELL = (function () {
               <label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
               <textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
               <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
+              <label class="field" for="variables">VARIABLES <span>optional · name=value · 20 max</span></label>
+              <textarea id="variables" class="vars-box" rows="2" spellcheck="false" placeholder="name=ezur&#10;greeting=hello {{name}}"></textarea>
+              <div class="meta-row"><span id="varsCount">0 vars</span><span id="varsHint">use {{name}} in any message</span></div>
               <div class="queue-board" aria-labelledby="queueTitle">
                 <div class="queue-head"><span id="queueTitle">QUEUE BOARD</span><b id="queueMeta">0 lines</b></div>
                 <div class="queue-filter">
@@ -996,6 +1000,7 @@ const DS_UI_SHELL = (function () {
                 <button data-token="{channel}" type="button" title="The channel this send goes to (#name, or channel ID when the name is not read yet)">channel</button>
                 <button data-token="{channelid}" type="button" title="The numeric channel ID this send goes to">channel id</button>
                 <button data-token="{pick:a|b|c}" type="button">pick</button>
+                <button data-token="{{name}}" type="button" title="Custom variable from VARIABLES">variable</button>
                 <button data-token="{a|b}" type="button" title="Pick one of the choices at random. Nest braces for more.">spintax</button>
               </div>
               <label class="field" for="maxSends">RUN LIMIT <span id="maxHint">legit cap 200</span><input id="maxSends" type="number" min="1" max="200" step="1"></label>

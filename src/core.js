@@ -25,6 +25,9 @@
     slowmodeMax: 21600,
     maxJitter: 50,
     maxTargets: 10,
+    maxVars: 20,
+    maxVarName: 24,
+    maxVarValue: 200,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -66,6 +69,7 @@
     theme: 'night',
     themePicked: false,
     minimized: false,
+    variables: '',
   };
 
   function clamp(value, low, high) {
@@ -683,6 +687,7 @@
       // preference may choose the theme, and the choice is not saved.
       themePicked: value.themePicked === true,
       minimized: value.minimized === true,
+      variables: normalizeVariables(value.variables),
     };
   }
 
@@ -701,6 +706,63 @@
       .replace(/\r?\n/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+
+  // Custom template variables: one `name=value` per line. Names are simple
+  // identifiers so `{{name}}` never collides with spintax or the built-in
+  // `{token}` syntax. Comments start with `#`, duplicate names keep the last
+  // value, and the caps stop a pasted wall from growing without bound.
+  function cleanVariableName(value) {
+    const name = String(value == null ? '' : value).trim().toLowerCase();
+    return /^[a-z0-9_-]{1,24}$/.test(name) ? name : '';
+  }
+
+  function parseVariables(raw) {
+    const text = Array.isArray(raw) ? raw.join('\n') : String(raw == null ? '' : raw);
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    const out = [];
+    const seen = new Map();
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const at = trimmed.indexOf('=');
+      if (at < 1) continue;
+      const name = cleanVariableName(trimmed.slice(0, at));
+      if (!name) continue;
+      const value = trimmed.slice(at + 1).trim().slice(0, LIMITS.maxVarValue);
+      if (seen.has(name)) {
+        out[seen.get(name)].value = value;
+      } else {
+        if (out.length >= LIMITS.maxVars) break;
+        seen.set(name, out.length);
+        out.push({ name, value });
+      }
+    }
+    return out;
+  }
+
+  function normalizeVariables(raw) {
+    return parseVariables(raw).map((item) => item.name + '=' + item.value).join('\n');
+  }
+
+  function variablesMap(raw) {
+    const map = {};
+    for (const item of parseVariables(raw)) map[item.name] = item.value;
+    return map;
+  }
+
+  // Expand `{{name}}` in a template. Values can point at other variables or
+  // carry built-in `{tokens}` and spintax; the depth cap keeps cycles literal
+  // instead of hanging the panel.
+  function expandVariables(text, vars, depth) {
+    const limit = Math.max(0, Math.min(4, Number(depth) || 0));
+    const source = String(text == null ? '' : text);
+    if (!limit || !vars || !Object.keys(vars).length) return source;
+    const replaced = source.replace(/\{\{\s*([a-z0-9_-]+)\s*\}\}/gi, (whole, rawName) => {
+      const name = String(rawName).toLowerCase();
+      return Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : whole;
+    });
+    return replaced === source ? source : expandVariables(replaced, vars, limit - 1);
   }
 
   function pick(list, random) {
@@ -826,6 +888,15 @@
     const ctx = context || {};
     const rnd = typeof random === 'function' ? random : Math.random;
     const now = ctx.now instanceof Date ? ctx.now : new Date();
+    const custom = {};
+    if (ctx.variables != null) Object.assign(custom, variablesMap(ctx.variables));
+    if (ctx.vars && typeof ctx.vars === 'object') {
+      for (const [rawName, rawValue] of Object.entries(ctx.vars)) {
+        const name = cleanVariableName(rawName);
+        if (name) custom[name] = String(rawValue == null ? '' : rawValue).slice(0, LIMITS.maxVarValue);
+      }
+    }
+    const withVariables = expandVariables(text, custom, 4);
     const pad = (n) => String(n).padStart(2, '0');
     const values = {
       n: String((ctx.index || 0) + 1),
@@ -841,7 +912,7 @@
     // preview never invents a channel name.
     if (ctx.channel) values.channel = String(ctx.channel);
     if (ctx.channelId) values.channelid = String(ctx.channelId);
-    return expandSpintax(text, rnd).replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (whole, name, arg) => {
+    return expandSpintax(withVariables, rnd).replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (whole, name, arg) => {
       const key = String(name).toLowerCase();
       if (key === 'pick' && arg) return pick(arg.split('|'), rnd).trim();
       return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : whole;
@@ -1819,6 +1890,10 @@
     stripMassMentions,
     massMentionCount,
     normalizeText,
+    cleanVariableName,
+    parseVariables,
+    normalizeVariables,
+    variablesMap,
     renderTemplate,
     renderMessage,
     expandSpintax,

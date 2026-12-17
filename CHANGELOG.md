@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.20.0 - 2026-12-16
+
+- **Template variables**: COMPOSE has a `VARIABLES` box with one `name=value` per line (`#` comments, up to 20 names, values up to 200 characters, a repeated name keeps the last value). Use `{{name}}` in any message: names are case-insensitive, values can point at other variables or carry built-in tokens and spintax, and unknown names stay literal. The next-up preview and every real send resolve them; `{channel}` and `{channelid}` still resolve per rotated target and `renderMessage` strips mass mentions after variables fill in. A `variable` insert button adds `{{name}}`. Variables live inside the existing config object, so export/import keeps them and no new storage key or API call is added.
+- Checks: `tests/round77.test.js` and `tools/round77-check.js` (headless Chromium: nested variables in the preview and a rotated dry run, reload persistence, mass-mention strip, RGB/reduced motion and 1920/1440/390 renders). Docs: README, `docs/ROUND77.md` and `docs/VERIFY.md` section 31.
+- Security/ToS: local composer/template rendering only. No new Discord request, no new storage key, no change to sends, delays, caps, window, retries, rotation or slowmode, no token read or stored.
+
 ## 1.19.0 - 2026-12-16
 
 - **Channel tokens**: `{channel}` fills in with the channel a send really lands on (`#general` when the name was read, otherwise `channel <id>`) and `{channelid}` with the numeric channel ID. The rotation picks the channel before the template resolves, so one queue over several channels names each target as it goes; the next-up preview fills both with the first channel in the rotation and leaves them literal until a channel exists. COMPOSE has `channel` and `channel id` insert buttons. No new storage key, API call or token read.
