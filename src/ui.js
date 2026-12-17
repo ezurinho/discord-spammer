@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.21.0';
+  const VERSION = '1.22.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1258,6 +1258,7 @@ const DS_UI = (function () {
       refs.previewBox.hidden = true;
       refs.previewList.textContent = '';
       if (refs.previewMeta) refs.previewMeta.textContent = '0 lines';
+      if (refs.queueStats) refs.queueStats.textContent = '';
       return;
     }
     refs.previewBox.hidden = false;
@@ -1303,6 +1304,17 @@ const DS_UI = (function () {
     if (preview.truncated) parts.push('Preview stopped after ' + preview.checked + ' of ' + preview.total + ' sends.');
     if (!parts.length) parts.push((config.dryRun ? 'Dry run sends these texts as shown.' : 'The real send replaces {time}, {date} and {random} each time.') + (preview.total > preview.checked ? ' Checked the first ' + preview.checked + ' sends.' : ''));
     refs.previewNote.textContent = parts.join(' ');
+    if (refs.queueStats) {
+      const board = parsed().board;
+      const lines = board.error ? [] : board.items.map((item) => item.text);
+      const targets = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [];
+      const stats = C.queueStats ? C.queueStats(lines, {
+        variables: field('variables') ? field('variables').value : config.variables,
+        channel: targets[0] || '',
+        channelId: targets[0] || '',
+      }) : null;
+      refs.queueStats.textContent = stats && C.statsLine ? C.statsLine(stats) : '';
+    }
     const fixKey = fixes.fixes.map((f) => f.id + ':' + f.label).join('|');
     if (refs.previewTools && refs.previewTools.dataset.fixKey !== fixKey) {
       refs.previewTools.dataset.fixKey = fixKey;
@@ -3116,6 +3128,7 @@ const DS_UI = (function () {
       previewList: $('#previewList'),
       previewMeta: $('#previewMeta'),
       previewNote: $('#previewNote'),
+      queueStats: $('#queueStats'),
       previewTools: $('#previewTools'),
       queueLong: $('[data-act="dropLong"]'),
       queueSplit: $('[data-act="splitLong"]'),

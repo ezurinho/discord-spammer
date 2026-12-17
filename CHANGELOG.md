@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.22.0 - 2026-12-17
+
+- **Queue stats**: the `DRY-RUN PREVIEW` card ends with one line (`#queueStats`) that sums up the composer: lines, unique, repeated, empty, lines with tokens, spintax or custom variables, average and longest rendered length. `queueStats()` and `statsLine()` in `core.js` read the same rendered text as the preview.
+- Checks: `tests/round79.test.js` (counts, unique vs repeated, empty, token/spintax/variable lines, average and longest, no text, panel contract, no-token check) and `tools/build.js --check`.
+- Security/ToS: local composer summary only. No new Discord request, no new storage key, no change to sends, delays, caps, window, retries, rotation or slowmode, no token read.
+
 ## 1.21.0 - 2026-12-17
 
 - **Dry-run preview**: COMPOSE shows a `DRY-RUN PREVIEW` card under the queue board with each line as it really renders: built-in tokens, spintax, custom variables and the first channel of the rotation fill in the same way the next-up preview and a send do. A line that renders empty (whitespace only, including after a mass mention is defused) is flagged `renders empty · skipped at send`, and a line that renders over Discord's 2000-character limit is flagged amber with its count. The tool row has `refresh preview`, and shows `drop empty · N` / `drop over 2000 · N` only while there is something to drop; one click removes those lines from MESSAGES and names how many left. The preview stops after 400 renders or 750 ms and says it is partial. `core.renderPreview`, `core.rendersEmpty` and `core.previewFixes` hold the rules. It reads only the composer and the saved channel field: no new storage key, API call, token read or change to sends, delays, caps, window, retries, rotation or slowmode.

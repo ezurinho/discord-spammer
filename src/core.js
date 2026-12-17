@@ -1002,6 +1002,69 @@
     return { fixes, emptyLines: lines.size, longLines: long.size };
   }
 
+  // Round 79: queue stats for the composer. One pure pass over the lines the
+  // user typed: how many are unique, repeated, empty, use tokens/spintax or
+  // custom variables, and how long the rendered text runs. Local only: reads
+  // the text and the saved variables/channel, never the token.
+  function queueStats(messages, context) {
+    const list = (Array.isArray(messages) ? messages : [])
+      .map((line) => (typeof line === 'string' ? line : ''))
+      .filter((line) => line.length > 0);
+    const ctx = context && typeof context === 'object' ? context : {};
+    const seen = new Set();
+    let unique = 0;
+    let duplicate = 0;
+    let empty = 0;
+    let tokenLines = 0;
+    let spintaxLines = 0;
+    let variableLines = 0;
+    let totalLength = 0;
+    let longest = 0;
+    for (const line of list) {
+      const key = normalizeText(line);
+      if (!key) { empty += 1; continue; }
+      if (seen.has(key)) duplicate += 1;
+      else { seen.add(key); unique += 1; }
+      if (/\{\{[^}]*\}\}/.test(line)) tokenLines += 1;
+      if (/\{[^{}]*\|[^{}]*\}/.test(line)) spintaxLines += 1;
+      if (/(?<!\{)\{[a-z][a-z0-9_]*\}(?!\})|#\{[a-z0-9_]+\}/i.test(line)) variableLines += 1;
+      const rendered = stripMassMentions(renderTemplate(line, {
+        variables: ctx.variables,
+        vars: ctx.vars,
+        channel: ctx.channel,
+        channelId: ctx.channelId,
+      }));
+      const length = rendered.length;
+      totalLength += length;
+      if (length > longest) longest = length;
+    }
+    const counted = unique + duplicate;
+    return {
+      lines: list.length,
+      unique,
+      duplicate,
+      empty,
+      tokenLines,
+      spintaxLines,
+      variableLines,
+      longest,
+      average: counted ? Math.round(totalLength / counted) : 0,
+    };
+  }
+
+  function statsLine(stats) {
+    const s = stats || {};
+    if (!s.lines) return 'No lines to summarize.';
+    const parts = [s.lines + (s.lines === 1 ? ' line' : ' lines')];
+    parts.push(s.unique + ' unique' + (s.duplicate ? ' · ' + s.duplicate + ' repeated' : ''));
+    if (s.empty) parts.push(s.empty + ' empty');
+    if (s.tokenLines) parts.push(s.tokenLines + ' with tokens');
+    if (s.spintaxLines) parts.push(s.spintaxLines + ' with spintax');
+    if (s.variableLines) parts.push(s.variableLines + ' with variables');
+    parts.push('avg ' + s.average + ' chars · longest ' + s.longest);
+    return parts.join(' · ');
+  }
+
   function massMentionCount(text) {
     const found = String(text == null ? '' : text).match(/@(everyone|here)\b/gi);
     return found ? found.length : 0;
@@ -2010,6 +2073,8 @@
     preflight,
     preflightFixes,
     renderPreview,
+    queueStats,
+    statsLine,
     rendersEmpty,
     previewFixes,
     RENDER_PREVIEW_CAP,
