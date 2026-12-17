@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.24.0 - 2026-12-17
+
+- **Copy plan**: the `DRY-RUN PREVIEW` tools row has a `copy plan` button (`[data-act="copyPlan"]`) that copies the shown lines of the first pass as `01  hi ana` rows, then the stats line and the run estimate, as plain text; empty lines copy as `renders empty · skipped at send`.
+- Checks: `tests/round81.test.js` (ordering and numbering, first pass only, empty rows, multi-line folding, the 50-row cap, scheduleLine object input, panel contract, no-token check) and `tools/round81-check.js` (headless Chromium: button visible, clipboard text, follows edits, layout at 1920/1440/390 with renders in `docs/renders/panel-round81-*.png`).
+- Security/ToS: local text copy only. No new Discord request, no new storage key, no change to sends, delays, caps, window, retries, rotation or slowmode, no token read.
+
 ## 1.23.0 - 2026-12-17
 
 - **Run estimate line**: the `DRY-RUN PREVIEW` card shows one more line (`#queueSched`) built from `runwayPlan()` (the same plan the runway card uses): `about 4s for 2 sends · ends about 09:19`, with breaks and window holds when the saved settings plan them. It follows the composer, the repeat and the run limit; no saved settings means no invented numbers.

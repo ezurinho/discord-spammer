@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.23.0
+// @version      1.24.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.23.0
+* Discord Spammer 1.24.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -1046,6 +1046,29 @@ const text = 'about ' + formatDuration(plan.totalSeconds) + ' for ' + sends + (s
 + (plan.finishText ? ' · ends about ' + plan.finishText : '');
 return { text, sends, totalSeconds: plan.totalSeconds, finishAt: plan.finishAt, finishText: plan.finishText, breaks: plan.breaks, heldSeconds: plan.heldSeconds };
 }
+// Round 81: plain-text copy of the dry-run preview. One row per shown line
+// of the first pass (the same 50-row cap and text the list prints), then the
+// stats line and the run estimate. Copy plan puts this on the clipboard;
+// local string building only.
+function planText(preview, stats, sched) {
+const items = preview && Array.isArray(preview.items) ? preview.items : [];
+const rows = [];
+const seen = new Set();
+for (const item of items) {
+if (!item || seen.has(item.lineIndex)) continue;
+seen.add(item.lineIndex);
+const content = item.blank ? 'renders empty · skipped at send'
+: String(item.text == null ? '' : item.text).replace(/\r?\n/g, ' / ');
+rows.push(String(item.lineIndex + 1).padStart(2, '0') + '  ' + content);
+if (rows.length >= 50) break;
+}
+if (!rows.length) return '';
+const statText = typeof stats === 'string' ? stats : (stats && stats.text ? String(stats.text) : '');
+const schedText = typeof sched === 'string' ? sched : (sched && sched.text ? String(sched.text) : '');
+if (statText) rows.push(statText);
+if (schedText) rows.push(schedText);
+return rows.join('\n');
+}
 function massMentionCount(text) {
 const found = String(text == null ? '' : text).match(/@(everyone|here)\b/gi);
 return found ? found.length : 0;
@@ -2003,6 +2026,7 @@ renderPreview,
 queueStats,
 statsLine,
 scheduleLine,
+planText,
 rendersEmpty,
 previewFixes,
 RENDER_PREVIEW_CAP,
@@ -3084,6 +3108,7 @@ return `
 <p class="render-stats render-sched" id="queueSched"></p>
 <div class="render-tools" id="previewTools">
 <button data-act="refreshPreview" type="button">refresh preview</button>
+<button data-act="copyPlan" type="button">copy plan</button>
 <button data-act="dropEmpty" type="button" hidden>drop empty</button>
 <button data-act="dropRenderedLong" type="button" hidden>drop over 2000</button>
 </div>
@@ -3243,7 +3268,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.23.0';
+const VERSION = '1.24.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -4980,6 +5005,34 @@ setNotice('Copy failed. The receipt stays in the panel.', 'bad');
 }
 }
 }
+// Round 81: copy the dry-run preview as plain text (shown lines, stats,
+// run estimate) through the same clipboard path the receipt uses.
+async function copyPlan() {
+const text = C.planText ? C.planText(computePreview(),
+refs.queueStats ? refs.queueStats.textContent : '',
+refs.queueSched ? refs.queueSched.textContent : '') : '';
+if (!text) {
+setNotice('Nothing to copy yet. Add a message first.', 'bad');
+return;
+}
+try {
+await navigator.clipboard.writeText(text);
+setNotice('Plan copied.');
+} catch (_) {
+try {
+const area = document.createElement('textarea');
+area.value = text;
+area.className = 'sr-only';
+shell.appendChild(area);
+area.select();
+document.execCommand('copy');
+area.remove();
+setNotice('Plan copied.');
+} catch (_) {
+setNotice('Copy failed. The preview stays in the panel.', 'bad');
+}
+}
+}
 function dismissReceipt() {
 hideReceipt();
 setNotice('Run receipt dismissed.');
@@ -5927,7 +5980,8 @@ if (!button) return;
 if (button.dataset.act === 'refreshPreview') {
 paintPreview();
 setNotice('Preview refreshed.');
-} else if (button.dataset.act === 'dropEmpty') dropByPreview('empty');
+} else if (button.dataset.act === 'copyPlan') copyPlan();
+else if (button.dataset.act === 'dropEmpty') dropByPreview('empty');
 else if (button.dataset.act === 'dropRenderedLong') dropByPreview('longer');
 });
 }

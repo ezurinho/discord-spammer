@@ -1086,6 +1086,30 @@
     return { text, sends, totalSeconds: plan.totalSeconds, finishAt: plan.finishAt, finishText: plan.finishText, breaks: plan.breaks, heldSeconds: plan.heldSeconds };
   }
 
+  // Round 81: plain-text copy of the dry-run preview. One row per shown line
+  // of the first pass (the same 50-row cap and text the list prints), then the
+  // stats line and the run estimate. Copy plan puts this on the clipboard;
+  // local string building only.
+  function planText(preview, stats, sched) {
+    const items = preview && Array.isArray(preview.items) ? preview.items : [];
+    const rows = [];
+    const seen = new Set();
+    for (const item of items) {
+      if (!item || seen.has(item.lineIndex)) continue;
+      seen.add(item.lineIndex);
+      const content = item.blank ? 'renders empty · skipped at send'
+        : String(item.text == null ? '' : item.text).replace(/\r?\n/g, ' / ');
+      rows.push(String(item.lineIndex + 1).padStart(2, '0') + '  ' + content);
+      if (rows.length >= 50) break;
+    }
+    if (!rows.length) return '';
+    const statText = typeof stats === 'string' ? stats : (stats && stats.text ? String(stats.text) : '');
+    const schedText = typeof sched === 'string' ? sched : (sched && sched.text ? String(sched.text) : '');
+    if (statText) rows.push(statText);
+    if (schedText) rows.push(schedText);
+    return rows.join('\n');
+  }
+
   function massMentionCount(text) {
     const found = String(text == null ? '' : text).match(/@(everyone|here)\b/gi);
     return found ? found.length : 0;
@@ -2097,6 +2121,7 @@
     queueStats,
     statsLine,
     scheduleLine,
+    planText,
     rendersEmpty,
     previewFixes,
     RENDER_PREVIEW_CAP,

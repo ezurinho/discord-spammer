@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.23.0';
+  const VERSION = '1.24.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1850,6 +1850,35 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 81: copy the dry-run preview as plain text (shown lines, stats,
+  // run estimate) through the same clipboard path the receipt uses.
+  async function copyPlan() {
+    const text = C.planText ? C.planText(computePreview(),
+      refs.queueStats ? refs.queueStats.textContent : '',
+      refs.queueSched ? refs.queueSched.textContent : '') : '';
+    if (!text) {
+      setNotice('Nothing to copy yet. Add a message first.', 'bad');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice('Plan copied.');
+    } catch (_) {
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.className = 'sr-only';
+        shell.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+        setNotice('Plan copied.');
+      } catch (_) {
+        setNotice('Copy failed. The preview stays in the panel.', 'bad');
+      }
+    }
+  }
+
   function dismissReceipt() {
     hideReceipt();
     setNotice('Run receipt dismissed.');
@@ -2837,7 +2866,8 @@ const DS_UI = (function () {
         if (button.dataset.act === 'refreshPreview') {
           paintPreview();
           setNotice('Preview refreshed.');
-        } else if (button.dataset.act === 'dropEmpty') dropByPreview('empty');
+        } else if (button.dataset.act === 'copyPlan') copyPlan();
+        else if (button.dataset.act === 'dropEmpty') dropByPreview('empty');
         else if (button.dataset.act === 'dropRenderedLong') dropByPreview('longer');
       });
     }

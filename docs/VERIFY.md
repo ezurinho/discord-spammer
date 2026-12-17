@@ -485,7 +485,7 @@ Pass: the meta reads `2 vars · name +1`; NEXT UP reads `hi ana from channel <A>
 
 Pass: the 1.20.0 docs agreement, `parseVariables`/`normalizeVariables` caps, `renderTemplate` variables and the panel contract pass; the browser check proves preview, dry run, reload persistence, RGB/reduced motion, Check update changelog and renders 1920x1080, 1440x900 and 390x844 in `docs/renders/panel-round77-*.png`.
 
-## 32. Dry-run preview (1.23.0)
+## 32. Dry-run preview (1.24.0)
 
 1. Open COMPOSE, put `123456789012345678` in CHANNEL ID and `123456789012345678` in EXTRA CHANNELS as a second value if you want the rotation, `name=ana` in VARIABLES, and `hi {{name}} #{n} {a|b} {channel}` plus a second line in MESSAGES.
 
@@ -497,18 +497,26 @@ Pass: the whitespace line and the mention render as `renders empty · skipped at
 
 3. Run `npm run check` and `node tools/round78-check.js` (headless Chromium; needs `PLAYWRIGHT_PATH` or a local `playwright`).
 
-Pass: the 1.23.0 docs agreement, `renderPreview` / `rendersEmpty` / `previewFixes`, the panel contract and the no-token check pass; the browser check proves the preview rows, the empty and long flags and drops, reload persistence, RGB/reduced motion and renders 1920x1080, 1440x900 and 390x844 in `docs/renders/panel-round78-*.png`.
+Pass: the 1.24.0 docs agreement, `renderPreview` / `rendersEmpty` / `previewFixes`, the panel contract and the no-token check pass; the browser check proves the preview rows, the empty and long flags and drops, reload persistence, RGB/reduced motion and renders 1920x1080, 1440x900 and 390x844 in `docs/renders/panel-round78-*.png`.
 
-## 33. Queue stats (1.23.0)
+## 33. Queue stats (1.24.0)
 
 1. Open COMPOSE and put three lines: `hi {{name}}`, `hi {{name}}`, `{a|b} #{n}` with VARIABLES `name=ana`.
 2. Run `npm run check` and `node tools/build.js --check`.
 
 Pass: under the `DRY-RUN PREVIEW` note a line reads `3 lines · 2 unique · 1 repeated · 1 with spintax · 1 with variables · avg N chars · longest M`; the panel contract and the no-token check pass.
 
-## 34. Run estimate line (1.23.0)
+## 34. Run estimate line (1.24.0)
 
 1. Open COMPOSE, put two lines and set the repeat to 1; keep the default timing.
 2. Run `npm run check` and `node tools/round80-check.js`.
 
 Pass: under the stats line the card reads `about Ns for 2 sends · ends about HH:MM`; the line changes when a line is added; the layout check passes at 1920, 1440 and 390.
+
+## 35. Copy plan (1.24.0)
+
+1. Open COMPOSE, put three lines and set the repeat to 1; the `DRY-RUN PREVIEW` card shows the `copy plan` button next to `refresh preview`.
+2. Click it and paste: the clipboard reads the three shown lines (`01  ...`), then the stats line and the run estimate.
+3. Run `npm run check` and `node tools/round81-check.js`.
+
+Pass: the 1.24.0 docs agreement, `planText` rows, the panel contract and the no-token check pass; the browser check proves the copied text, the notice `Plan copied.`, the copy following edits, and the layout at 1920, 1440 and 390.

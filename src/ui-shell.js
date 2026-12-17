@@ -996,6 +996,7 @@ const DS_UI_SHELL = (function () {
                   <p class="render-stats render-sched" id="queueSched"></p>
                   <div class="render-tools" id="previewTools">
                     <button data-act="refreshPreview" type="button">refresh preview</button>
+                    <button data-act="copyPlan" type="button">copy plan</button>
                     <button data-act="dropEmpty" type="button" hidden>drop empty</button>
                     <button data-act="dropRenderedLong" type="button" hidden>drop over 2000</button>
                   </div>
