@@ -144,12 +144,12 @@ test('the panel markup carries the preflight card and the export csv button', ()
   assert.ok(shell.includes('.preflight[data-state="check"] .preflight-head b { color: var(--warn); }'));
 });
 
-test('docs, package and built bundle agree on 1.22.0', () => {
-  assert.equal(pkg.version, '1.22.0');
-  assert.match(built, /\/\/ @version\s+1.22.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.22.0';"));
+test('docs, package and built bundle agree on 1.23.0', () => {
+  assert.equal(pkg.version, '1.23.0');
+  assert.match(built, /\/\/ @version\s+1.23.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.23.0';"));
   const changelog = fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8');
-  assert.match(changelog, /^## 1.22.0\b/m);
+  assert.match(changelog, /^## 1.23.0\b/m);
   const verify = fs.readFileSync(path.join(__dirname, '..', 'docs', 'VERIFY.md'), 'utf8');
   assert.ok(verify.includes('## 24. Preflight and recent runs CSV (1.13.0)'));
 });

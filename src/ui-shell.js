@@ -722,6 +722,10 @@ const DS_UI_SHELL = (function () {
         .render-row[data-flag="empty"] .r-text, .render-row[data-flag="long"] .r-text { font-style: italic; }
         .render-note { margin: 0 8px 7px; color: var(--muted); font: 600 9px/1.4 "Segoe UI", system-ui, sans-serif; }
         .render-stats { margin: 0 8px 7px; color: var(--fg, #e6e6ef); opacity: .82; font: 700 9px/1.4 ui-monospace, monospace; letter-spacing: .01em; }
+        .render-sched { margin-top: -5px; opacity: .92; }
+        .render-sched:not(:empty) { animation: sched-in 160ms ease-out both; }
+        @keyframes sched-in { from { opacity: 0; transform: translateY(3px); } to { opacity: .92; transform: none; } }
+        @media (prefers-reduced-motion: reduce) { .render-sched:not(:empty) { animation: none; } }
         .render-tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 7px; }
         .render-tools button { border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 5px; padding: 4px 8px; min-height: 24px; font: 600 9px "Segoe UI", system-ui, sans-serif; cursor: pointer; transition: color .14s ease, background .14s ease, transform .14s ease; }
         .render-tools button:hover { color: var(--ink); background: var(--soft); }
@@ -989,6 +993,7 @@ const DS_UI_SHELL = (function () {
                   <ol class="render-list" id="previewList" aria-label="Lines as they render"></ol>
                   <p class="render-note" id="previewNote"></p>
                   <p class="render-stats" id="queueStats"></p>
+                  <p class="render-stats render-sched" id="queueSched"></p>
                   <div class="render-tools" id="previewTools">
                     <button data-act="refreshPreview" type="button">refresh preview</button>
                     <button data-act="dropEmpty" type="button" hidden>drop empty</button>

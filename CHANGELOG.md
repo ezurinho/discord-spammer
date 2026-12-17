@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.23.0 - 2026-12-17
+
+- **Run estimate line**: the `DRY-RUN PREVIEW` card shows one more line (`#queueSched`) built from `runwayPlan()` (the same plan the runway card uses): `about 4s for 2 sends · ends about 09:19`, with breaks and window holds when the saved settings plan them. It follows the composer, the repeat and the run limit; no saved settings means no invented numbers.
+- Checks: `tests/round80.test.js` (sends from repeat, run-until-stop limited by the run limit, no lines, run limit cap, panel contract, no-token check) and `tools/round80-check.js` (headless Chromium: the line at 1920, 1440 and 390, no sideways scroll).
+- Security/ToS: local composer estimate only. No new Discord request, no new storage key, no change to sends, delays, caps, window, retries, rotation or slowmode, no token read.
+
 ## 1.22.0 - 2026-12-17
 
 - **Queue stats**: the `DRY-RUN PREVIEW` card ends with one line (`#queueStats`) that sums up the composer: lines, unique, repeated, empty, lines with tokens, spintax or custom variables, average and longest rendered length. `queueStats()` and `statsLine()` in `core.js` read the same rendered text as the preview.

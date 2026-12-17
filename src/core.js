@@ -1065,6 +1065,27 @@
     return parts.join(' · ');
   }
 
+  // Round 80: one line under the preview stats that projects the run: how
+  // many sends the visible lines make, how long they take and when they end,
+  // from the same runwayPlan() the runway card uses. Local math only.
+  function scheduleLine(messages, config, now) {
+    const lines = (Array.isArray(messages) ? messages : []).filter((line) => typeof line === 'string' && line.length > 0).length;
+    const cfg = config && typeof config === 'object' ? config : {};
+    const base = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    if (!lines) return { text: 'No sends planned.', sends: 0, totalSeconds: 0, finishAt: 0, finishText: '', breaks: 0, heldSeconds: 0 };
+    const repeat = Math.max(0, Math.round(Number(cfg.repeat) || 0));
+    const limit = Math.max(1, Math.round(Number(cfg.maxSends) || 0) || 1);
+    const cycles = repeat === 0 ? Math.max(1, Math.ceil(limit / lines)) : repeat;
+    const wanted = repeat === 0 ? limit : Math.min(lines * cycles, limit);
+    const plan = runwayPlan(cfg, wanted, base);
+    const sends = plan.sends;
+    if (!sends) return { text: 'No sends planned.', sends: 0, totalSeconds: 0, finishAt: 0, finishText: '', breaks: 0, heldSeconds: 0 };
+    const text = 'about ' + formatDuration(plan.totalSeconds) + ' for ' + sends + (sends === 1 ? ' send' : ' sends')
+      + (plan.breaks ? ' · ' + plan.breaks + ' break' + (plan.breaks === 1 ? '' : 's') : '')
+      + (plan.finishText ? ' · ends about ' + plan.finishText : '');
+    return { text, sends, totalSeconds: plan.totalSeconds, finishAt: plan.finishAt, finishText: plan.finishText, breaks: plan.breaks, heldSeconds: plan.heldSeconds };
+  }
+
   function massMentionCount(text) {
     const found = String(text == null ? '' : text).match(/@(everyone|here)\b/gi);
     return found ? found.length : 0;
@@ -2075,6 +2096,7 @@
     renderPreview,
     queueStats,
     statsLine,
+    scheduleLine,
     rendersEmpty,
     previewFixes,
     RENDER_PREVIEW_CAP,
