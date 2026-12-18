@@ -1228,6 +1228,40 @@
     };
   }
 
+  // Round 84: run mix. How many sends each message line gets in one run, so
+  // a short cap or a partial last pass is visible before Start. Sequence and
+  // shuffle fill every pass with every line, so the counts are fixed by the
+  // repeat target and maxSends. Random mode picks per send and has no count.
+  // Local math only.
+  function runMix(config) {
+    const cfg = normalizeConfig(config);
+    const lines = (Array.isArray(cfg.messages) ? cfg.messages : []).filter((line) => typeof line === 'string' && line.length > 0);
+    const cap = Math.max(0, Math.round(Number(cfg.maxSends) || 0));
+    if (!lines.length) return { total: 0, counts: [], text: 'mix \u2014 no messages' };
+    if (cfg.mode === 'random') {
+      return {
+        total: cap,
+        counts: [],
+        text: 'mix \u00b7 ' + cap + ' sends \u00b7 ' + lines.length + (lines.length === 1 ? ' line' : ' lines') + ' \u00b7 random pick each send',
+      };
+    }
+    const perPass = lines.length;
+    const passes = cfg.repeat === 0 ? Math.max(1, Math.ceil(cap / Math.max(1, perPass))) : cfg.repeat;
+    const total = Math.min(cap, passes * perPass);
+    const each = Math.floor(total / perPass);
+    const extra = total % perPass;
+    const counts = lines.map((_, at) => each + (at < extra ? 1 : 0));
+    const unseen = counts.filter((n) => n === 0).length;
+    const same = counts.every((n) => n === counts[0]);
+    const list = same ? counts[0] + '\u00d7 each' : counts.map((n) => n + '\u00d7').join(' \u00b7 ');
+    return {
+      total,
+      counts,
+      text: 'mix \u00b7 ' + total + (total === 1 ? ' send' : ' sends') + ' \u00b7 ' + perPass + (perPass === 1 ? ' line' : ' lines') + ' \u00b7 ' + list
+        + (unseen ? ' \u00b7 ' + unseen + (unseen === 1 ? ' line' : ' lines') + ' never sent' : ''),
+    };
+  }
+
   function spanTag(min) {
     return min >= 60 ? Math.round(min / 60) + 'h' : Math.round(min) + 'm';
   }
@@ -2206,6 +2240,7 @@
     RENDER_PREVIEW_CAP,
     runBudget,
     nextUp,
+    runMix,
     duplicateLines,
     paceStats,
     planPeak,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.27.0 - 2026-12-18
+
+- **Run mix**: the run monitor ends with one more line (`#runMix`) built from `runMix()` in `core.js`: it counts how many sends each message line gets in one run (`mix · 3 sends · 3 lines · 1× each`). A partial last pass names the extra send (`7× · 7× · 6×`) and any line that never goes out (`1 line never sent`). Random mode says `random pick each send`.
+- Checks: `tests/round84.test.js` (default, partial pass, shuffle, single line, random, panel contract, no-token check) and `tools/round84-check.js` (headless Chromium: the line follows the repeat, the run limit and the mode; Simple / Advanced toggle; layout at 1920, 1440 and 390).
+- Security/ToS: local math and UI text only. No new Discord request, no new storage key, no change to sends, delays, caps, window, retries, rotation or slowmode.
+
 ## 1.26.0 - 2026-12-18
 
 - **Dry-run send estimate**: one line (`#dryRun`) under the gap range line shows the rate the saved timing allows in one hour: `dry-run 1h · rate ~378 sends · cap 30/run · avg gap 3.9s · last at 59m 42s`. `dryRun()` in `core.js` averages the gap range (legit delay with jitter plus the typing pause), adds the break share, cuts the span to a shorter send window and notes the run cap when the rate is above it. Rage mode reads `dry-run 1h · rage sends with no gap · 429 retry_after sets the pace` because Discord publishes no fixed per-route send quota (its docs say to read the `X-RateLimit` headers and honour `retry_after`). Local math only, no token read, no new key.

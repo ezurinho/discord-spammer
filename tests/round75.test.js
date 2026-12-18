@@ -52,8 +52,8 @@ test('preflightFixes names only fixes that change something right now', () => {
 });
 
 test('the panel ships the preflight fixes and the paused ETA', () => {
-  assert.equal(pkg.version, '1.26.0');
-  assert.match(ui, /const VERSION = '1.26.0'/);
+  assert.equal(pkg.version, '1.27.0');
+  assert.match(ui, /const VERSION = '1.27.0'/);
   assert.match(shell, /id="preflightFixes"/);
   assert.match(ui, /C\.preflightFixes/);
   assert.match(ui, /dataset\.fix = fix\.id/);
@@ -63,13 +63,13 @@ test('the panel ships the preflight fixes and the paused ETA', () => {
   assert.match(ui, /paused · ' \+ left \+ ' left'/);
   assert.match(shell, /\.preflight-fixes button[\s\S]*transition: color 140ms ease-out/);
   assert.match(shell, /prefers-reduced-motion: reduce\)[^\n]*\.preflight-fixes button/);
-  assert.match(built, /@version\s+1.26.0/);
+  assert.match(built, /@version\s+1.27.0/);
   assert.match(built, /id="preflightFixes"/);
 });
 
-test('docs, package and built bundle agree on 1.26.0', () => {
+test('docs, package and built bundle agree on 1.27.0', () => {
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
-  assert.match(changelog, /^## 1.26.0\b/m);
+  assert.match(changelog, /^## 1.27.0\b/m);
   const verify = fs.readFileSync(path.join(root, 'docs', 'VERIFY.md'), 'utf8');
   assert.ok(verify.includes('## 29. Preflight quick fixes and paused ETA (1.18.0)'));
 });
