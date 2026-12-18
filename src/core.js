@@ -1190,6 +1190,58 @@
     return { minMs, maxMs, text: parts.join(' \u00b7 ') };
   }
 
+  // Round 83: dry-run estimate for one hour. The fastest and slowest gaps from
+  // gapRange average out to one mean gap per send; the break rule adds its
+  // share. A send window narrower than an hour cuts the span. Discord does not
+  // publish a fixed per-route send quota (the docs say to read the
+  // X-RateLimit headers and honour retry_after), so rage mode names the 429
+  // bucket instead of promising a count. Local math only.
+  function dryRun(config) {
+    const cfg = normalizeConfig(config);
+    const win = windowRange(cfg.windowFrom, cfg.windowTo);
+    let spanMin = 60;
+    if (win) {
+      const len = (clockMinutes(win.to) - clockMinutes(win.from) + 1440) % 1440;
+      spanMin = Math.min(60, len);
+    }
+    if (cfg.paceMode === 'rage') {
+      return { perHour: 0, spanMin, meanMs: 0, text: 'dry-run 1h \u00b7 rage sends with no gap \u00b7 429 retry_after sets the pace' };
+    }
+    const range = gapRange(cfg);
+    const meanMs = (range.minMs + range.maxMs) / 2;
+    const breakMs = cfg.breakEvery > 0 ? (cfg.breakFor * 1000) / cfg.breakEvery : 0;
+    const perSendMs = Math.max(1, meanMs + breakMs);
+    const perHour = Math.max(0, Math.floor((spanMin * 60000) / perSendMs));
+    if (!perHour) {
+      return { perHour: 0, spanMin, meanMs, text: 'dry-run ' + spanTag(spanMin) + ' \u00b7 under 1 send' };
+    }
+    const lastMs = cfg.startDelay * 1000 + (perHour - 1) * perSendMs;
+    const span = spanTag(spanMin);
+    const sec = (ms) => (ms / 1000).toFixed(1).replace(/\.0$/, '') + 's';
+    return {
+      perHour,
+      spanMin,
+      meanMs,
+      text: 'dry-run ' + span + ' \u00b7 rate ~' + perHour + (perHour === 1 ? ' send' : ' sends')
+        + (perHour > cfg.maxSends ? ' \u00b7 cap ' + cfg.maxSends + '/run' : '')
+        + ' \u00b7 avg gap ' + sec(meanMs) + ' \u00b7 last at ' + spanClock(lastMs),
+    };
+  }
+
+  function spanTag(min) {
+    return min >= 60 ? Math.round(min / 60) + 'h' : Math.round(min) + 'm';
+  }
+
+  function spanClock(ms) {
+    const s = Math.max(0, Math.round(ms / 1000));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    if (h) return h + 'h ' + m + 'm ' + r + 's';
+    if (m) return m + 'm ' + r + 's';
+    return r + 's';
+  }
+
   // One schedule for the runway, the ETA and the preflight. It starts at `now`
   // (`options.start === false` drops the start delay, `options.delayMs` starts
   // the first send that far from now). Each send lands after the gap (legit
@@ -2116,6 +2168,7 @@
     buildQueue,
     nextGap,
     gapRange,
+    dryRun,
     jitterDelay,
     sendSchedule,
     clockText,

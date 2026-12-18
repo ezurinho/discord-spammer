@@ -277,6 +277,7 @@ const DS_UI_SHELL = (function () {
         .metrics span { display: block; font-size: 9px; font-weight: 800; letter-spacing: .1em; color: var(--muted); }
         .metrics b { display: block; font: 700 12px ui-monospace, monospace; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         .gap-range { margin: 6px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
+        .dry-run { margin: 2px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
         .transport { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 6px; margin: 9px 0 7px; }
         .mode-row { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--line); }
         .mode-row > span { font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
@@ -896,6 +897,7 @@ const DS_UI_SHELL = (function () {
               <div><span>LEFT</span><b id="left">0</b></div>
             </div>
             <p class="gap-range" id="gapRange">gap 3s\u20134.3s</p>
+            <p class="dry-run" id="dryRun">dry-run 1h</p>
           </section>
           <section class="receipt" id="receiptCard" hidden aria-labelledby="receiptTitle" role="status" aria-live="polite" aria-atomic="true">
             <div class="receipt-head"><span id="receiptTitle">RUN RECEIPT</span><b id="receiptHead">Complete</b></div>

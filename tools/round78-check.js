@@ -35,8 +35,8 @@ const A = '123456789012345678';
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      tag_name: 'v1.25.0',
-      html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.25.0',
+      tag_name: 'v1.26.0',
+      html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.26.0',
     }),
   }));
   await page.route('https://raw.githubusercontent.com/**', (route) => {
@@ -45,14 +45,14 @@ const A = '123456789012345678';
       return route.fulfill({
         status: 200,
         contentType: 'text/plain',
-        body: ['// ==UserScript==','// @name         Discord Spammer','// @version      1.25.0','// @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js','// @downloadURL  https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js','// ==/UserScript=='].join('\n'),
+        body: ['// ==UserScript==','// @name         Discord Spammer','// @version      1.26.0','// @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js','// @downloadURL  https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js','// ==/UserScript=='].join('\n'),
       });
     }
     if (url.endsWith('CHANGELOG.md')) {
       return route.fulfill({
         status: 200,
         contentType: 'text/plain',
-        body: '# Changelog\n\n## 1.25.0 - 2026-12-17\n\n- Dry-run preview of every queue line.\n',
+        body: '# Changelog\n\n## 1.26.0 - 2026-12-17\n\n- Dry-run preview of every queue line.\n',
       });
     }
     return route.fulfill({ status: 404, body: 'not found' });

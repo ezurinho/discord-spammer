@@ -529,3 +529,11 @@ Pass: the 1.24.0 docs agreement, `planText` rows, the panel contract and the no-
 4. Run `npm run check` and `node tools/round82-check.js`.
 
 Pass: the 1.25.0 docs agreement, `uiMode` and `gapRange` tests, the panel contract and the no-token check pass; the browser check proves the toggle, the saved mode, the gap line and the layout at 1920, 1440 and 390.
+
+## 37. Dry-run send estimate (1.26.0)
+
+1. Open the panel fresh: the line under the gap range reads `dry-run 1h · rate ~378 sends · cap 30/run · avg gap 3.9s · last at 59m 42s`.
+2. In TIMING set LEGIT DELAY to 10: the line reads `dry-run 1h · rate ~218 sends · cap 30/run · avg gap 10.9s · last at 59m 41s`. Set the delay back to 3.
+3. Run `npm run check` and `node tools/round83-check.js`.
+
+Pass: the 1.26.0 docs agreement, `dryRun` tests, the panel contract and the no-token check pass; the browser check proves the dry-run line, its change with the timing, the Simple / Advanced toggle and the layout at 1920, 1440 and 390.

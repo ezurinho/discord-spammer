@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.25.0';
+  const VERSION = '1.26.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1155,6 +1155,7 @@ const DS_UI = (function () {
     field('left').textContent = String(Math.max(0, count - sent));
     field('gap').textContent = config.paceMode === 'rage' ? 'none' : config.legitDelay + 's';
     if (refs.gapRange) refs.gapRange.textContent = C.gapRange(config).text;
+    if (refs.dryRun) refs.dryRun.textContent = C.dryRun(config).text;
     refs.mini.textContent = sent + '/' + count;
     paintRunway(count);
     paintPace();
@@ -3268,6 +3269,7 @@ const DS_UI = (function () {
       presetEmpty: $('#presetEmpty'),
       randomPresets: $('[data-act="randomPresets"]'),
       gapRange: $('#gapRange'),
+      dryRun: $('#dryRun'),
       updateBar: $('#updateBar'),
       updateVersion: $('#updateVersion'),
       updateNote: $('#updateNote'),

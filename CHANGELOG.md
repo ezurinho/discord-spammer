@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.26.0 - 2026-12-18
+
+- **Dry-run send estimate**: one line (`#dryRun`) under the gap range line shows the rate the saved timing allows in one hour: `dry-run 1h · rate ~378 sends · cap 30/run · avg gap 3.9s · last at 59m 42s`. `dryRun()` in `core.js` averages the gap range (legit delay with jitter plus the typing pause), adds the break share, cuts the span to a shorter send window and notes the run cap when the rate is above it. Rage mode reads `dry-run 1h · rage sends with no gap · 429 retry_after sets the pace` because Discord publishes no fixed per-route send quota (its docs say to read the `X-RateLimit` headers and honour `retry_after`). Local math only, no token read, no new key.
+
 ## 1.25.0 - 2026-12-18
 
 - **Simple / Advanced mode**: the header has a `simple` / `advanced` button (`[data-act="uiMode"]`, `#uiModeToggle`). Simple is the default and keeps the run monitor, the preview and the tabs; Advanced adds the cadence, pace, runway and readiness strips. The choice is saved in the config (`uiMode`), so export/import keeps it and a reload restores it. The Advanced content rises in 180 ms on opacity and transform, off under reduce-motion.

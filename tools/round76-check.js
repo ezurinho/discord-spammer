@@ -32,19 +32,19 @@ const B = '223456789012345678';
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      tag_name: 'v1.25.0',
-      html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.25.0',
+      tag_name: 'v1.26.0',
+      html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.26.0',
     }),
   }));
   await page.route('https://raw.githubusercontent.com/**', (route) => {
     const url = route.request().url();
     if (url.endsWith('CHANGELOG.md')) {
-      return route.fulfill({ status: 200, contentType: 'text/plain', body: '# Changelog\n\n## 1.25.0 - 2026-12-17\n\n- Channel tokens and split long lines.\n' });
+      return route.fulfill({ status: 200, contentType: 'text/plain', body: '# Changelog\n\n## 1.26.0 - 2026-12-17\n\n- Channel tokens and split long lines.\n' });
     }
     return route.fulfill({
       status: 200,
       contentType: 'text/plain',
-      body: '// ==UserScript==\n// @name         Discord Spammer\n// @version      1.25.0\n// @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js\n// @downloadURL  https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js\n// ==/UserScript==\n',
+      body: '// ==UserScript==\n// @name         Discord Spammer\n// @version      1.26.0\n// @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js\n// @downloadURL  https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js\n// ==/UserScript==\n',
     });
   });
   const preview = pathToFileURL(path.join(__dirname, '..', 'preview.html')).href + '?preview=1&path=%2Fchannels%2F111%2F222';
