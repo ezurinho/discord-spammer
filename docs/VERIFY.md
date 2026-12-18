@@ -520,3 +520,12 @@ Pass: under the stats line the card reads `about Ns for 2 sends · ends about HH
 3. Run `npm run check` and `node tools/round81-check.js`.
 
 Pass: the 1.24.0 docs agreement, `planText` rows, the panel contract and the no-token check pass; the browser check proves the copied text, the notice `Plan copied.`, the copy following edits, and the layout at 1920, 1440 and 390.
+
+## 36. Simple / Advanced mode and gap range (1.25.0)
+
+1. Open the panel fresh: the header button reads `simple` and the cadence, pace, runway and readiness strips are hidden; the run monitor, the preview and the tabs stay.
+2. Click the header button: it reads `advanced`, the strips show, and the content rises in 180 ms. Reload: the panel comes back in Advanced.
+3. In TIMING set jitter to 20: the line under the metrics reads `gap 2.9s–4.9s · jitter ±20% · typing 0.5s–1.3s · break 45s every 8`.
+4. Run `npm run check` and `node tools/round82-check.js`.
+
+Pass: the 1.25.0 docs agreement, `uiMode` and `gapRange` tests, the panel contract and the no-token check pass; the browser check proves the toggle, the saved mode, the gap line and the layout at 1920, 1440 and 390.

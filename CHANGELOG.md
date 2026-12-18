@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.25.0 - 2026-12-18
+
+- **Simple / Advanced mode**: the header has a `simple` / `advanced` button (`[data-act="uiMode"]`, `#uiModeToggle`). Simple is the default and keeps the run monitor, the preview and the tabs; Advanced adds the cadence, pace, runway and readiness strips. The choice is saved in the config (`uiMode`), so export/import keeps it and a reload restores it. The Advanced content rises in 180 ms on opacity and transform, off under reduce-motion.
+- **Gap range line**: the run monitor ends with one line (`#gapRange`) built from `gapRange()` in `core.js`: the fastest and slowest gap the saved settings can produce (`gap 3.4s–5.2s · jitter ±20% · typing 0.5s–1.3s · break 45s every 8`). Rage reads `gap none · rage sends back to back`.
+- **Update bar rule**: the update bar stays hidden unless a newer release truly exists; an up-to-date or failed check shows nothing. The manual `Check update` button in CHECK still reports the result in the notice.
+- Checks: `tests/round82.test.js` (mode default, toggle and save, gapRange math, panel contract, no-token check) and `tools/round82-check.js` (headless Chromium: toggle flips the strips, reload keeps the choice, gap line follows the timing, layout at 1920/1440/390 with renders in `docs/renders/panel-round82-*.png`).
+- Security/ToS: local UI and string math only. No new Discord request, no new storage key, no change to sends, delays, caps, window, retries, rotation or slowmode, no token read.
+
 ## 1.24.0 - 2026-12-17
 
 - **Copy plan**: the `DRY-RUN PREVIEW` tools row has a `copy plan` button (`[data-act="copyPlan"]`) that copies the shown lines of the first pass as `01  hi ana` rows, then the stats line and the run estimate, as plain text; empty lines copy as `renders empty · skipped at send`.

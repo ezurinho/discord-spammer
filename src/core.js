@@ -69,6 +69,9 @@
     theme: 'night',
     themePicked: false,
     minimized: false,
+    // Simple keeps the essentials (run monitor, preview, tabs); advanced adds
+    // the cadence, pace, runway and readiness strips.
+    uiMode: 'simple',
     variables: '',
   };
 
@@ -687,6 +690,7 @@
       // preference may choose the theme, and the choice is not saved.
       themePicked: value.themePicked === true,
       minimized: value.minimized === true,
+      uiMode: value.uiMode === 'advanced' ? 'advanced' : 'simple',
       variables: normalizeVariables(value.variables),
     };
   }
@@ -1163,6 +1167,27 @@
     const sent = Number(sentCount) || 0;
     const rest = cfg.breakEvery > 0 && sent > 0 && sent % cfg.breakEvery === 0 ? cfg.breakFor * 1000 : 0;
     return Math.round(delay * 1000 + typing + rest);
+  }
+
+  // The real spread of one gap: the legit delay with its jitter, the typing
+  // pause range and the break rule. The GAP metric shows the base delay; this
+  // line names the fastest and slowest gap the saved settings can produce.
+  function gapRange(config) {
+    const cfg = normalizeConfig(config);
+    if (cfg.paceMode === 'rage') return { minMs: 0, maxMs: 0, text: 'gap none \u00b7 rage sends back to back' };
+    const spread = cfg.legitDelay * cfg.jitter / 100;
+    const delayMin = Math.max(1, cfg.legitDelay - spread);
+    const delayMax = cfg.legitDelay + spread;
+    const typeMin = cfg.typing ? cfg.typeMin : 0;
+    const typeMax = cfg.typing ? cfg.typeMax : 0;
+    const minMs = Math.round(delayMin * 1000 + typeMin);
+    const maxMs = Math.round(delayMax * 1000 + typeMax);
+    const sec = (ms) => (ms / 1000).toFixed(1).replace(/\.0$/, '') + 's';
+    const parts = ['gap ' + sec(minMs) + '\u2013' + sec(maxMs)];
+    if (cfg.jitter) parts.push('jitter \u00b1' + cfg.jitter + '%');
+    if (cfg.typing) parts.push('typing ' + sec(typeMin) + '\u2013' + sec(typeMax));
+    if (cfg.breakEvery > 0) parts.push('break ' + cfg.breakFor + 's every ' + cfg.breakEvery);
+    return { minMs, maxMs, text: parts.join(' \u00b7 ') };
   }
 
   // One schedule for the runway, the ETA and the preflight. It starts at `now`
@@ -2090,6 +2115,7 @@
     nextWindowOpen,
     buildQueue,
     nextGap,
+    gapRange,
     jitterDelay,
     sendSchedule,
     clockText,

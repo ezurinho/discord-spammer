@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.24.0';
+  const VERSION = '1.25.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1040,6 +1040,25 @@ const DS_UI = (function () {
     theme(nextTheme(config.theme));
   }
 
+  // Simple is the default: the run monitor, the preview and the tabs. Advanced
+  // adds the cadence, pace, runway and readiness strips. The choice is saved.
+  function applyUiMode(mode) {
+    const value = mode === 'advanced' ? 'advanced' : 'simple';
+    config.uiMode = value;
+    shell.dataset.uiMode = value;
+    const toggle = shell.querySelector('#uiModeToggle');
+    if (toggle) {
+      toggle.textContent = value;
+      toggle.setAttribute('aria-pressed', String(value === 'advanced'));
+      toggle.title = value === 'advanced' ? 'Switch to Simple mode' : 'Switch to Advanced mode';
+    }
+  }
+
+  function toggleUiMode() {
+    applyUiMode(config.uiMode === 'advanced' ? 'simple' : 'advanced');
+    saveConfig();
+  }
+
   // Dark is the default on every machine, light OS or not. The light theme is
   // one click away and a picked theme is kept.
   function themeBeforeChoice() {
@@ -1135,6 +1154,7 @@ const DS_UI = (function () {
     field('total').textContent = String(count);
     field('left').textContent = String(Math.max(0, count - sent));
     field('gap').textContent = config.paceMode === 'rage' ? 'none' : config.legitDelay + 's';
+    if (refs.gapRange) refs.gapRange.textContent = C.gapRange(config).text;
     refs.mini.textContent = sent + '/' + count;
     paintRunway(count);
     paintPace();
@@ -2949,6 +2969,8 @@ const DS_UI = (function () {
     for (const button of shell.querySelectorAll('[data-act="theme"]')) {
       button.addEventListener('click', cycleTheme);
     }
+    const uiModeButton = shell.querySelector('[data-act="uiMode"]');
+    if (uiModeButton) uiModeButton.addEventListener('click', toggleUiMode);
     shell.querySelector('[data-act="minimize"]').addEventListener('click', toggleMinimize);
     shell.querySelector('[data-act="export"]').addEventListener('click', exportConfig);
     shell.querySelector('[data-act="import"]').addEventListener('click', () => field('file').click());
@@ -3245,6 +3267,7 @@ const DS_UI = (function () {
       presetCount: $('#presetCount'),
       presetEmpty: $('#presetEmpty'),
       randomPresets: $('[data-act="randomPresets"]'),
+      gapRange: $('#gapRange'),
       updateBar: $('#updateBar'),
       updateVersion: $('#updateVersion'),
       updateNote: $('#updateNote'),
@@ -3275,6 +3298,7 @@ const DS_UI = (function () {
     recentChannels = loadChannels();
     fillForm();
     fillApi();
+    applyUiMode(config.uiMode);
     paintPresets();
     runHistory = C && typeof C.pushHistory === 'function'
       ? C.pushHistory(loadJson(STORE_HISTORY, []), null, C.HISTORY_MAX)

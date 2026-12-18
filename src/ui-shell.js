@@ -134,6 +134,15 @@ const DS_UI_SHELL = (function () {
           font: 700 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .04em; cursor: pointer;
         }
         .bar-button:hover { background: var(--soft); color: var(--ink); }
+        .bar-button[aria-pressed="true"] { color: var(--accent); border-color: var(--line-strong); }
+        /* Simple mode keeps the essentials; advanced adds the analytics strips. */
+        .shell[data-ui-mode="simple"] .cadence,
+        .shell[data-ui-mode="simple"] .pace,
+        .shell[data-ui-mode="simple"] .runway,
+        .shell[data-ui-mode="simple"] .readiness { display: none; }
+        .shell[data-ui-mode="advanced"] .content { animation: ds-mode-in 180ms ease-out both; }
+        @keyframes ds-mode-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+        @media (prefers-reduced-motion: reduce) { .shell[data-ui-mode="advanced"] .content { animation: none; } }
         .content { padding: 14px; }
         .sr-only {
           position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
@@ -267,6 +276,7 @@ const DS_UI_SHELL = (function () {
         .metrics div { border-left: 2px solid var(--line); padding-left: 7px; }
         .metrics span { display: block; font-size: 9px; font-weight: 800; letter-spacing: .1em; color: var(--muted); }
         .metrics b { display: block; font: 700 12px ui-monospace, monospace; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .gap-range { margin: 6px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
         .transport { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 6px; margin: 9px 0 7px; }
         .mode-row { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--line); }
         .mode-row > span { font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
@@ -815,6 +825,11 @@ const DS_UI_SHELL = (function () {
         @media (max-width: 460px) {
           .shell { width: calc(100vw - 20px); }
           .content { padding: 12px; }
+          .bar { gap: 6px; padding: 10px 10px; }
+          .bar-button { padding: 0 6px; }
+          .name { font-size: 12px; letter-spacing: 0; }
+          .name em { display: none; }
+          .sub { display: none; }
         }
         @media (prefers-reduced-motion: reduce) {
           .receipt-actions button, .history-head button, .token-state button, .btn {
@@ -834,6 +849,7 @@ const DS_UI_SHELL = (function () {
             </div>
           </div>
           <div class="top-actions">
+            <button class="bar-button" data-act="uiMode" id="uiModeToggle" type="button" title="Switch Simple / Advanced" aria-label="Switch Simple or Advanced mode" aria-pressed="false">simple</button>
             <button class="bar-button" data-act="theme" type="button" title="Switch the theme" aria-label="Switch the theme">theme</button>
             <button class="bar-button" data-act="minimize" type="button" title="Minimize panel" aria-label="Minimize panel">hide</button>
           </div>
@@ -879,6 +895,7 @@ const DS_UI_SHELL = (function () {
               <div><span>RATE · 60S</span><b id="rate" title="Real sends in the last 60 seconds">—</b></div>
               <div><span>LEFT</span><b id="left">0</b></div>
             </div>
+            <p class="gap-range" id="gapRange">gap 3s\u20134.3s</p>
           </section>
           <section class="receipt" id="receiptCard" hidden aria-labelledby="receiptTitle" role="status" aria-live="polite" aria-atomic="true">
             <div class="receipt-head"><span id="receiptTitle">RUN RECEIPT</span><b id="receiptHead">Complete</b></div>

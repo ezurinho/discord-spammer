@@ -2,6 +2,8 @@
 
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 
+Release 1.25.0 adds a **Simple / Advanced** toggle in the header: Simple is the default and keeps the run monitor, the preview and the tabs; Advanced adds the cadence, pace, runway and readiness strips, and the choice is saved. The run monitor also ends with a **gap range** line (`gap 3.4s–5.2s · jitter ±20% · typing 0.5s–1.3s`) built by `gapRange()` from the saved timing. The update bar stays hidden unless a newer release truly exists.
+
 Release 1.24.0 adds a **Copy plan** button to the `DRY-RUN PREVIEW` tools: it copies the shown lines of the first pass (`01  hi ana`), then the queue stats line and the run estimate, as plain text for a note or a channel post. The estimate line from 1.23.0 stays.
 - **Copy plan**: `planText()` in `core.js` builds the text from the `renderPreview()` items, then `copyPlan()` in `ui.js` puts it on the clipboard with the same textarea fallback the receipt copy uses; local only, no new key.
 - **Run estimate**: `scheduleLine()` in `core.js` feeds the composer lines and the saved timing into `runwayPlan()` and prints the duration and the finish time in `#queueSched`; local only, no new key.
