@@ -2,6 +2,8 @@
 
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 
+Release 1.29.0 adds **message templates** and a **scheduled start line**: a `TEMPLATE` picker under the messages box fills the queue from a saved template (`save template` stores the current lines under a name, `delete` drops the active one and keeps its lines), and with a start time set a line reads `starts at 21:30 (in 2h 14m)`. The update check now asks the GitHub release API first (release asset links carry no CORS header) and names the script asset, with the raw main script as a retried fallback.
+
 Release 1.28.0 adds a **send timeline** line under the run mix: built from `timeline()` in `core.js`, it runs one schedule with the saved timing and prints how many sends land in each of the first minutes and when the run ends (`timeline 0:00 3 sends · ends 0:42`). Release 1.27.0 adds a **run mix** line (`mix · 3 sends · 3 lines · 1× each`).
 
 Release 1.26.0 adds a **dry-run send estimate** under the run monitor: one line (`#dryRun`) built from `dryRun()` in `core.js` reads the saved timing and prints the hourly rate, the run cap, the average gap and the time of the last send in the span (`dry-run 1h · rate ~378 sends · cap 30/run · avg gap 3.9s · last at 59m 42s`); a shorter send window cuts the span, and rage mode names the `429 retry_after` pace instead of a rate.

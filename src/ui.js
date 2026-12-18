@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.28.0';
+  const VERSION = '1.29.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1158,6 +1158,15 @@ const DS_UI = (function () {
     if (refs.dryRun) refs.dryRun.textContent = C.dryRun(config).text;
     if (refs.runMix) refs.runMix.textContent = C.runMix(config).text;
     if (refs.timeline) refs.timeline.textContent = C.timeline(config).text;
+    if (refs.startLine) {
+      const sd = C.startDelay(config, nowMs());
+      if (refs.startLine.textContent !== sd.text) refs.startLine.textContent = sd.text;
+      refs.startLine.hidden = !sd.text;
+    }
+    if (refs.templateLine) {
+      const tl = C.templateLine(config).text;
+      if (refs.templateLine.textContent !== tl) refs.templateLine.textContent = tl;
+    }
     refs.mini.textContent = sent + '/' + count;
     paintRunway(count);
     paintPace();
@@ -1660,6 +1669,7 @@ const DS_UI = (function () {
     applyTheme(themeBeforeChoice());
     mode(config.mode);
     paintMode();
+    paintTemplates();
     summary();
   }
 
@@ -2659,6 +2669,95 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 86: message templates. The picker lists the saved templates, picking
+  // one fills the messages box with its lines and saves config.template. Save
+  // takes the current queue under a name; delete drops the active template and
+  // keeps its lines in the box.
+  function paintTemplates() {
+    const pick = field('templatePick');
+    const list = Array.isArray(config.templates) ? config.templates : [];
+    const current = config.template || '';
+    if (pick) {
+      pick.textContent = '';
+      const none = document.createElement('option');
+      none.value = '';
+      none.textContent = list.length ? 'no template (' + list.length + ' saved)' : 'no template';
+      pick.appendChild(none);
+      for (const tpl of list) {
+        const opt = document.createElement('option');
+        opt.value = tpl.name;
+        opt.textContent = tpl.name + ' \u00b7 ' + tpl.lines.length;
+        pick.appendChild(opt);
+      }
+      pick.value = current;
+      if (pick.value !== current) pick.value = '';
+    }
+    if (refs.templateLine) refs.templateLine.textContent = C.templateLine(config).text;
+  }
+
+  function applyTemplate(name) {
+    const tpl = C.templateFind(config.templates, name);
+    if (!tpl) {
+      config.template = '';
+      saveConfig();
+      paintTemplates();
+      summary();
+      paint();
+      return;
+    }
+    config.template = tpl.name;
+    config.messages = tpl.lines.slice();
+    field('messages').value = config.messages.join('\n');
+    saveConfig();
+    paintTemplates();
+    summary();
+    paint();
+    setNotice('Template "' + tpl.name + '" fills the queue (' + tpl.lines.length + (tpl.lines.length === 1 ? ' line' : ' lines') + ').');
+  }
+
+  function saveTemplateFromQueue() {
+    const lines = parsed().messages.slice();
+    if (!lines.length) {
+      setNotice('Add at least one message line before saving a template.', 'bad');
+      return;
+    }
+    let raw = '';
+    if (typeof window.prompt === 'function') {
+      raw = window.prompt('Template name (up to 32 chars).', config.template || '');
+    } else {
+      raw = config.template || '';
+    }
+    const name = C.cleanTemplateName(raw);
+    if (!name) {
+      setNotice('Template not saved: a name is required.');
+      return;
+    }
+    config.templates = C.saveTemplate(config.templates, name, lines);
+    const saved = C.templateFind(config.templates, name);
+    config.template = saved ? saved.name : '';
+    saveConfig();
+    paintTemplates();
+    summary();
+    paint();
+    setNotice('Template "' + config.template + '" saved \u00b7 ' + lines.length + (lines.length === 1 ? ' line' : ' lines') + '.');
+  }
+
+  function deleteTemplateFromQueue() {
+    const pick = field('templatePick');
+    const name = config.template || (pick ? pick.value : '');
+    if (!name) {
+      setNotice('Pick a template to delete.');
+      return;
+    }
+    config.templates = C.removeTemplate(config.templates, name);
+    config.template = '';
+    saveConfig();
+    paintTemplates();
+    summary();
+    paint();
+    setNotice('Template "' + name + '" deleted. The queue keeps its lines.');
+  }
+
   function insertPreset(id) {
     const item = PRESETS && PRESETS.byId(id);
     if (!item) return;
@@ -2717,17 +2816,23 @@ const DS_UI = (function () {
     // A short changelog names what changed. The install still belongs to
     // Tampermonkey: the note only reads the published file.
     if (refs.updateNote) {
-      refs.updateNote.textContent = 'Open the raw script and install it again.';
-      DOCTOR.updateText(C.CHANGELOG_URL, { GM: globalThis.GM || null, timeoutMs: 5000 })
-        .then((text) => {
-          // The offered version, not the newest heading: an older release with
-          // no notes still falls back to the top entry.
-          const notes = C.changelogForVersion(text, result.latest);
-          if (notes) refs.updateNote.textContent = notes;
-        })
-        .catch(() => {
-          /* The install line stays. */
-        });
+      if (result.notes) {
+        // Round 86: the release API body already names the change; no second
+        // request and no empty line while the changelog loads.
+        refs.updateNote.textContent = result.notes;
+      } else {
+        refs.updateNote.textContent = 'Open the raw script and install it again.';
+        DOCTOR.updateText(C.CHANGELOG_URL, { GM: globalThis.GM || null, timeoutMs: 5000 })
+          .then((text) => {
+            // The offered version, not the newest heading: an older release with
+            // no notes still falls back to the top entry.
+            const notes = C.changelogForVersion(text, result.latest);
+            if (notes) refs.updateNote.textContent = notes;
+          })
+          .catch(() => {
+            /* The install line stays. */
+          });
+      }
     }
     if (manual) setNotice('Update available: v' + result.latest + '. Read the notes in the update bar.');
     return result;
@@ -2747,6 +2852,19 @@ const DS_UI = (function () {
       : null;
   }
 
+  // Round 86: editing the queue by hand leaves the template; the lines stay
+  // as typed. Runs from the window capture input handler, which stops the
+  // event before the field's own input listeners see it.
+  function leaveTemplateIfEdited() {
+    if (!config.template) return;
+    const tpl = C.templateFind(config.templates, config.template);
+    const lines = parsed().messages;
+    if (tpl && lines.join('\n') === tpl.lines.join('\n')) return;
+    config.template = '';
+    saveConfig();
+    paintTemplates();
+  }
+
   function syncFieldInput(input) {
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
       readApiFields();
@@ -2755,6 +2873,7 @@ const DS_UI = (function () {
       return;
     }
     commitForm();
+    if (input.id === 'messages') leaveTemplateIfEdited();
   }
 
   function writePaste(input, raw) {
@@ -3042,6 +3161,12 @@ const DS_UI = (function () {
         commitForm();
       });
     }
+    const templatePick = field('templatePick');
+    if (templatePick) templatePick.addEventListener('change', () => applyTemplate(templatePick.value));
+    const saveTemplateButton = shell.querySelector('[data-act="saveTemplate"]');
+    if (saveTemplateButton) saveTemplateButton.addEventListener('click', saveTemplateFromQueue);
+    const deleteTemplateButton = shell.querySelector('[data-act="deleteTemplate"]');
+    if (deleteTemplateButton) deleteTemplateButton.addEventListener('click', deleteTemplateFromQueue);
     shell.querySelector('[data-drag]').addEventListener('pointerdown', startDrag);
     window.addEventListener('pointermove', onDrag);
     window.addEventListener('pointerup', endDrag);
@@ -3274,6 +3399,9 @@ const DS_UI = (function () {
       dryRun: $('#dryRun'),
       runMix: $('#runMix'),
       timeline: $('#timeline'),
+      startLine: $('#startLine'),
+      templatePick: $('#templatePick'),
+      templateLine: $('#templateLine'),
       updateBar: $('#updateBar'),
       updateVersion: $('#updateVersion'),
       updateNote: $('#updateNote'),

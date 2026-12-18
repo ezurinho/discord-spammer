@@ -280,6 +280,8 @@ const DS_UI_SHELL = (function () {
         .dry-run { margin: 2px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
         .run-mix { margin: 2px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
         .timeline { margin: 2px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
+        .start-line { margin: 2px 0 0; color: var(--accent); font: 600 9px/1.4 ui-monospace, monospace; }
+        .start-line[hidden] { display: none; }
         .transport { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: 6px; margin: 9px 0 7px; }
         .mode-row { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--line); }
         .mode-row > span { font-size: 8px; font-weight: 800; letter-spacing: .12em; color: var(--muted); }
@@ -482,6 +484,14 @@ const DS_UI_SHELL = (function () {
         }
         input[type="number"] { height: 29px; }
         .meta-row { display: flex; justify-content: space-between; color: var(--muted); font: 10px ui-monospace, monospace; margin: -3px 0 7px; }
+        .tpl-row { margin: 0 0 8px; }
+        .tpl-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; align-items: center; margin-top: 3px; }
+        .tpl-tools select { min-width: 0; height: 26px; padding: 0 6px; font: inherit; font-size: 10px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; }
+        .tpl-tools button { height: 26px; padding: 0 8px; font: inherit; font-size: 10px; cursor: pointer; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; transition: transform 160ms ease, opacity 160ms ease; }
+        .tpl-tools button:hover { color: inherit; transform: translateY(-1px); }
+        .tpl-tools button:active { transform: translateY(0) scale(.98); }
+        .tpl-line { margin: 4px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
+        @media (prefers-reduced-motion: reduce) { .tpl-tools button { transition: none; } }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .queue-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 5px; border-bottom: 1px solid var(--line); }
         .queue-head span { color: var(--muted); font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
@@ -902,6 +912,7 @@ const DS_UI_SHELL = (function () {
             <p class="dry-run" id="dryRun">dry-run 1h</p>
             <p class="run-mix" id="runMix">mix</p>
             <p class="timeline" id="timeline">timeline</p>
+            <p class="start-line" id="startLine" hidden></p>
           </section>
           <section class="receipt" id="receiptCard" hidden aria-labelledby="receiptTitle" role="status" aria-live="polite" aria-atomic="true">
             <div class="receipt-head"><span id="receiptTitle">RUN RECEIPT</span><b id="receiptHead">Complete</b></div>
@@ -1001,6 +1012,15 @@ const DS_UI_SHELL = (function () {
               <label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
               <textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
               <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
+              <div class="tpl-row">
+                <label class="field" for="templatePick">TEMPLATE <span>optional \u00b7 fills the queue with saved lines</span></label>
+                <div class="tpl-tools">
+                  <select id="templatePick" aria-label="Message template"><option value="">no template</option></select>
+                  <button data-act="saveTemplate" type="button">save template</button>
+                  <button data-act="deleteTemplate" type="button">delete</button>
+                </div>
+                <p class="tpl-line" id="templateLine">template none \u00b7 free text</p>
+              </div>
               <label class="field" for="variables">VARIABLES <span>optional · name=value · 20 max</span></label>
               <textarea id="variables" class="vars-box" rows="2" spellcheck="false" placeholder="name=ezur&#10;greeting=hello {{name}}"></textarea>
               <div class="meta-row"><span id="varsCount">0 vars</span><span id="varsHint">use {{name}} in any message</span></div>

@@ -73,6 +73,8 @@
     // the cadence, pace, runway and readiness strips.
     uiMode: 'simple',
     variables: '',
+    templates: [],
+    template: '',
   };
 
   function clamp(value, low, high) {
@@ -168,6 +170,18 @@
     const rest = seconds % 60;
     if (hours) return hours + 'h ' + String(minutes).padStart(2, '0') + 'm';
     return String(minutes).padStart(2, '0') + ':' + String(rest).padStart(2, '0');
+  }
+
+  // Round 86: scheduled start line. The wall clock target in startAt becomes
+  // the wait from now plus a short text for the panel, from the same
+  // nextStartMs the Start button uses. No startAt means no wait and no line.
+  function startDelay(config, now) {
+    const cfg = normalizeConfig(config || {});
+    const base = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    if (!cfg.startAt) return { target: 0, ms: 0, text: '' };
+    const target = nextStartMs(base, cfg.startAt);
+    const ms = Math.max(0, target - base);
+    return { target, ms, text: 'starts at ' + cfg.startAt + ' (in ' + formatCountdown(ms) + ')' };
   }
 
   // A run time cap in minutes: 0 is off. The deadline is measured from the
@@ -650,8 +664,17 @@
     }
     const paceMode = PACES.includes(value.paceMode) ? value.paceMode : DEFAULTS.paceMode;
     const cap = paceMode === 'rage' ? LIMITS.rageCap : LIMITS.hardCap;
+    // Round 86: a named template fills the queue. The active name is kept only
+    // while the template exists, so a deleted or renamed one falls back to the
+    // free text in messages.
+    const templates = normalizeTemplates(value.templates);
+    const activeTemplate = templateFind(templates, value.template);
+    const template = activeTemplate ? activeTemplate.name : '';
+    if (activeTemplate) messages = activeTemplate.lines.slice();
     return {
       messages,
+      templates,
+      template,
       mode: MODES.includes(value.mode) ? value.mode : DEFAULTS.mode,
       paceMode,
       legitDelay: trimNumber(value.legitDelay, 1, LIMITS.maxLegitDelay, DEFAULTS.legitDelay),
@@ -2088,6 +2111,90 @@
     return lines + (lines === 1 ? ' line' : ' lines') + ' · ' + row.text.length + ' chars';
   }
 
+  // Round 86: message templates. A template is a named list of lines that can
+  // fill the queue with one pick. The active template name lives in
+  // config.template; saving the same name replaces it, and only the newest 30
+  // stay. Local data only: no token, no network.
+  const TEMPLATES_MAX = 30;
+  const TEMPLATE_NAME_MAX = 32;
+
+  function cleanTemplateName(value) {
+    return String(value == null ? '' : value)
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, TEMPLATE_NAME_MAX);
+  }
+
+  function normalizeTemplate(value) {
+    const data = value && typeof value === 'object' ? value : {};
+    const name = cleanTemplateName(data.name);
+    let lines = [];
+    try {
+      lines = parseMessages(Array.isArray(data.lines) ? data.lines.join('\n') : data.lines);
+    } catch (_) {
+      lines = [];
+    }
+    lines = lines.slice(0, 50);
+    if (!name || !lines.length) return null;
+    return { name, lines };
+  }
+
+  function normalizeTemplates(list) {
+    const out = [];
+    const seen = new Set();
+    for (const item of Array.isArray(list) ? list : []) {
+      const tpl = normalizeTemplate(item);
+      if (!tpl) continue;
+      const key = tpl.name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(tpl);
+      if (out.length >= TEMPLATES_MAX) break;
+    }
+    return out;
+  }
+
+  function templateFind(templates, name) {
+    const key = cleanTemplateName(name).toLowerCase();
+    if (!key) return null;
+    for (const tpl of normalizeTemplates(templates)) {
+      if (tpl.name.toLowerCase() === key) return tpl;
+    }
+    return null;
+  }
+
+  function saveTemplate(templates, name, messages) {
+    const tpl = normalizeTemplate({ name, lines: messages });
+    const saved = normalizeTemplates(templates);
+    if (!tpl) return saved;
+    const key = tpl.name.toLowerCase();
+    return saved.filter((item) => item.name.toLowerCase() !== key).concat([tpl]).slice(-TEMPLATES_MAX);
+  }
+
+  function removeTemplate(templates, name) {
+    const key = cleanTemplateName(name).toLowerCase();
+    return normalizeTemplates(templates).filter((item) => item.name.toLowerCase() !== key);
+  }
+
+  function templateLine(config) {
+    const cfg = normalizeConfig(config || {});
+    const tpl = cfg.template ? templateFind(cfg.templates, cfg.template) : null;
+    if (!tpl) {
+      return {
+        active: '',
+        count: cfg.templates.length,
+        text: cfg.templates.length ? 'template none · ' + cfg.templates.length + ' saved' : 'template none · free text',
+      };
+    }
+    const n = tpl.lines.length;
+    return {
+      active: tpl.name,
+      count: cfg.templates.length,
+      text: 'template ' + tpl.name + ' · ' + n + (n === 1 ? ' line' : ' lines') + ' · fills the queue',
+    };
+  }
+
   // Pre-flight for the composer: what the saved form would do before Start.
   // It reads the worst cases into a short list of notes and never invents a
   // stat: planned sends come from buildQueue (already capped by maxSends).
@@ -2180,6 +2287,16 @@
     normalizeStartAt,
     nextStartMs,
     formatCountdown,
+    startDelay,
+    TEMPLATES_MAX,
+    TEMPLATE_NAME_MAX,
+    cleanTemplateName,
+    normalizeTemplate,
+    normalizeTemplates,
+    templateFind,
+    saveTemplate,
+    removeTemplate,
+    templateLine,
     stopDeadline,
     stopReached,
     CHANNELS_MAX,

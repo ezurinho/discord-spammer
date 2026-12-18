@@ -555,3 +555,15 @@ Pass: the 1.28.0 docs agreement, `runMix` tests, the panel contract and the no-t
 4. Run `node --test tests/*.test.js` and `node tools/round85-check.js`.
 
 Pass: the timeline line follows the gap and the cap, the Simple / Advanced toggle works, and the line fits the panel at 1920, 1440 and 390.
+
+## 40. Message templates and scheduled start line (1.29.0)
+
+1. Open the panel fresh: under the messages box reads `template none · free text` and the `TEMPLATE` picker shows `no template`.
+2. Type two lines, click `save template`, accept the name `greet`: the picker shows `greet · 2` and the line reads `template greet · 2 lines · fills the queue`.
+3. Change the messages by hand: the picker goes back to `no template` and the typed lines stay.
+4. Pick `greet` again: the messages box fills with the template lines. Click `delete`: the template is gone and the lines stay in the box.
+5. Set `start at` to a time later today: a line under the timeline reads `starts at HH:MM (in ...)`; clear it and the line hides.
+6. Run `node --test tests/*.test.js` and `node tools/round86-check.js` (with the Playwright path).
+
+Pass: the template helpers, the panel wiring, the live browser check (save, pick, delete, start line, update bar from the release API with the asset URL, layout at 1920, 1440 and 390) and the no-token check pass.
+

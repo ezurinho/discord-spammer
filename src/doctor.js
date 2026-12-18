@@ -59,16 +59,16 @@
     };
   }
 
-  function updateText(url, opts) {
-    const options = opts || {};
-    const GM = options.GM || (typeof globalThis !== 'undefined' ? globalThis.GM : null);
-    const fetchImpl = options.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+  function updateTextOnce(url, options) {
+    const opts = options || {};
+    const GM = opts.GM || (typeof globalThis !== 'undefined' ? globalThis.GM : null);
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
     if (GM && typeof GM.xmlHttpRequest === 'function') {
       return new Promise((resolve, reject) => {
         GM.xmlHttpRequest({
           method: 'GET',
           url,
-          timeout: Number(options.timeoutMs) || 4000,
+          timeout: Number(opts.timeoutMs) || 4000,
           onload(response) {
             if (response.status < 200 || response.status >= 300) {
               reject(new Error('Update check returned ' + response.status + '.'));
@@ -88,34 +88,148 @@
     });
   }
 
+  // Round 86: a short network blip must not leave the update bar empty. The
+  // read retries a few times with a small wait; a final failure still reports
+  // the last real error.
+  function updateText(url, opts) {
+    const options = opts || {};
+    const retries = Math.max(0, Math.min(5, Number(options.retries) || 0));
+    const retryMs = Math.max(20, Number(options.retryMs) || 350);
+    const attempt = (left) => updateTextOnce(url, options).catch((error) => {
+      if (left <= 0) throw error;
+      return new Promise((resolve) => setTimeout(resolve, retryMs)).then(() => attempt(left - 1));
+    });
+    return attempt(retries);
+  }
+
   async function readUpdate(source, current, options) {
     const opts = options || {};
     const local = parseUpdateMeta(source, current);
     const url = opts.updateURL || local.updateURL;
-    if (!url) return { ok: false, error: 'The script has no @updateURL.', local };
+    // Round 86: the release API is the primary source. Release asset links
+    // (github.com/.../releases/latest/download/...) carry no CORS header, so a
+    // plain browser fetch fails there; api.github.com sends `*`. The @updateURL
+    // (raw main script) stays as the fallback and works from a browser too.
+    let apiError = '';
+    if (opts.api !== false) {
+      const readLatest = typeof opts.fetchLatest === 'function' ? opts.fetchLatest : fetchLatest;
+      try {
+        const release = await readLatest({ ...opts, timeoutMs: Number(opts.timeoutMs) || 6000 });
+        const latest = release.version || String(release.tag || '').replace(/^v/i, '');
+        const newer = Boolean(latest) && compareVersions(current, latest) < 0;
+        return {
+          ok: true,
+          via: 'api',
+          url: release.assetUrl || url,
+          downloadURL: release.assetUrl || url,
+          local,
+          latest,
+          newer,
+          notes: release.notes || '',
+          digest: release.digest || '',
+          tag: release.tag || '',
+          releaseUrl: release.url || '',
+        };
+      } catch (error) {
+        apiError = error && error.message ? error.message : 'release check failed';
+      }
+    }
+    if (!url) return { ok: false, error: apiError || 'The script has no @updateURL.', local };
     try {
-      const remote = parseUpdateMeta(await updateText(url, opts), current);
+      const text = await updateText(url, opts);
+      const remote = parseUpdateMeta(text, current);
       return {
         ok: true,
+        via: 'raw',
         url,
         local,
         latest: remote.version,
         newer: remote.newer,
         downloadURL: remote.downloadURL || url,
+        notes: '',
+        digest: '',
+        text,
       };
     } catch (error) {
-      return { ok: false, error: error && error.message ? error.message : 'Update check failed.', local, url };
+      return {
+        ok: false,
+        error: error && error.message ? error.message : (apiError || 'Update check failed.'),
+        local,
+        url,
+      };
     }
+  }
+
+  // One short line from a release body: the first line that has words in it,
+  // with markdown marks removed so the update bar can show it as plain text.
+  function firstNote(body) {
+    for (const raw of String(body || '').split(/\r?\n/)) {
+      const line = raw
+        .replace(/^#+\s*/, '')
+        .replace(/^[-*]\s*/, '')
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/[*_`]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (line) return line.slice(0, 120);
+    }
+    return '';
   }
 
   function latestFromJson(data) {
     if (!data || !data.tag_name) throw new Error('GitHub returned no tag');
+    const version = String(data.tag_name).replace(/^v/i, '');
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    const script = assets.find((asset) => asset && asset.name === 'discord-spammer.user.js') || null;
+    const assetUrl = script && script.browser_download_url ? String(script.browser_download_url) : '';
     return {
       tag: data.tag_name,
+      version,
       url: data.html_url || '',
+      assetUrl,
+      digest: script && script.digest ? String(script.digest) : '',
+      body: String(data.body || ''),
+      notes: firstNote(data.body),
       checkedAt: new Date().toISOString(),
       at: Date.now(),
     };
+  }
+
+  // SHA-256 of a text and a SHA256SUMS.txt lookup. The download button is a
+  // plain link, so the check runs on files read as text (the meta, a changelog
+  // or a copy pasted into the panel). Pure helpers, no network.
+  function sha256Hex(text, opts) {
+    const options = opts || {};
+    const subtle = options.subtle
+      || (typeof crypto !== 'undefined' && crypto.subtle ? crypto.subtle : null);
+    if (!subtle || typeof TextEncoder !== 'function') return Promise.reject(new Error('SHA-256 is not available.'));
+    return subtle.digest('SHA-256', new TextEncoder().encode(String(text == null ? '' : text))).then((buffer) => {
+      const bytes = new Uint8Array(buffer);
+      let out = '';
+      for (let i = 0; i < bytes.length; i += 1) out += bytes[i].toString(16).padStart(2, '0');
+      return out;
+    });
+  }
+
+  function checksumFor(sumsText, filename) {
+    const name = String(filename || '').replace(/^.*[\\/]/, '');
+    if (!name) return '';
+    for (const line of String(sumsText || '').replace(/\r\n/g, '\n').split('\n')) {
+      const match = /^([0-9a-fA-F]{64})\s+[* ]?(.+?)\s*$/.exec(line.trim());
+      if (match && match[2] === name) return match[1].toLowerCase();
+    }
+    return '';
+  }
+
+  function verifyChecksum(text, sumsText, filename, opts) {
+    const expected = checksumFor(sumsText, filename);
+    if (!expected) return Promise.resolve({ ok: false, expected: '', actual: '', error: 'no checksum for ' + filename });
+    return sha256Hex(text, opts).then((actual) => ({
+      ok: actual === expected,
+      expected,
+      actual,
+      error: actual === expected ? '' : 'checksum mismatch',
+    }));
   }
 
   function fetchLatest(options) {
@@ -436,5 +550,9 @@
     buildReport,
     latestFromJson,
     fetchLatest,
+    firstNote,
+    sha256Hex,
+    checksumFor,
+    verifyChecksum,
   };
 });

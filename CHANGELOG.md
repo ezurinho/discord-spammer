@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.29.0 - 2026-12-18
+
+- **Message templates**: a `TEMPLATE` picker under the messages box lists saved templates (`config.templates`, each `{ name, lines }`); picking one fills the messages box with its lines and remembers the choice in `config.template`. `save template` stores the current queue under a name, `delete` removes the active template and keeps its lines in the box. A line under the picker reads `template greet · 3 lines · fills the queue` or `template none · free text`. Editing the box by hand leaves the template. Local data only: no token, no network.
+- **Scheduled start line**: with a start time set, one more line prints `starts at 21:30 (in 2h 14m)`, from `startDelay()` in `core.js` using the same clock as the Start button.
+- **Update check fixed**: the check reads `https://api.github.com/repos/ezurinho/discord-spammer/releases/latest` first (GitHub release asset URLs send no CORS header, so a plain browser fetch of `releases/latest/download/...` fails); it names the matching `discord-spammer.user.js` asset download URL and the first line of the release body as the short note. The raw main script stays as the fallback and is retried up to 3 times. `sha256Hex`, `checksumFor` and `verifyChecksum` helpers read SHA256SUMS.txt text.
+- Checks: `tests/round86.test.js` and `tools/round86-check.js` (headless Chromium: template save/pick/delete, start line, update bar from the API with the asset URL, Simple / Advanced toggle, layout at 1920, 1440 and 390).
+- Security/ToS: local data and UI text only. No new Discord request, no new storage key, no change to sends.
+
 ## 1.28.0 - 2026-12-18
 
 - **Send timeline**: a new line (`#timeline`) under the run mix shows how many sends land in each of the first minutes and when the run ends (`timeline 0:00 3 sends · 1:00 3 · 2:00 3 · ends 0:59:42`). `timeline()` in `core.js` runs the same schedule as the runway (start delay, gap with mean typing pause, break rule, send window), so the first minutes and the end time match the real run.
