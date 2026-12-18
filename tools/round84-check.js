@@ -26,7 +26,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
   await page.route('https://api.github.com/**', (route) => route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ tag_name: 'v1.27.0', html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.27.0' }),
+    body: JSON.stringify({ tag_name: 'v1.28.0', html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.28.0' }),
   }));
   await page.route('https://raw.githubusercontent.com/**', (route) => route.fulfill({ status: 404, body: 'not found' }));
 

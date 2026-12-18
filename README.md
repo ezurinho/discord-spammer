@@ -2,7 +2,7 @@
 
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 
-Release 1.27.0 adds a **Run mix** line under the dry-run line: built from `runMix()` in `core.js`, it counts how many sends each message line gets in one run (`mix · 3 sends · 3 lines · 1× each`, or `mix · 20 sends · 3 lines · 7× · 7× · 6×` with repeat set to until Stop and max sends 20); a short cap or a partial last pass names the lines that get the extra send or never go out, and random mode says `random pick each send`.
+Release 1.28.0 adds a **send timeline** line under the run mix: built from `timeline()` in `core.js`, it runs one schedule with the saved timing and prints how many sends land in each of the first minutes and when the run ends (`timeline 0:00 3 sends · ends 0:42`). Release 1.27.0 adds a **run mix** line (`mix · 3 sends · 3 lines · 1× each`).
 
 Release 1.26.0 adds a **dry-run send estimate** under the run monitor: one line (`#dryRun`) built from `dryRun()` in `core.js` reads the saved timing and prints the hourly rate, the run cap, the average gap and the time of the last send in the span (`dry-run 1h · rate ~378 sends · cap 30/run · avg gap 3.9s · last at 59m 42s`); a shorter send window cuts the span, and rage mode names the `429 retry_after` pace instead of a rate.
 
@@ -174,7 +174,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 211 tests, no dependencies
+npm test        # 264 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse

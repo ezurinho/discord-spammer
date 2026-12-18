@@ -538,11 +538,20 @@ Pass: the 1.25.0 docs agreement, `uiMode` and `gapRange` tests, the panel contra
 
 Pass: the 1.26.0 docs agreement, `dryRun` tests, the panel contract and the no-token check pass; the browser check proves the dry-run line, its change with the timing, the Simple / Advanced toggle and the layout at 1920, 1440 and 390.
 
-## 38. Run mix (1.27.0)
+## 38. Run mix (1.28.0)
 
 1. Open the panel fresh: under the dry-run line reads `mix · 3 sends · 3 lines · 1× each`.
 2. Set REPEAT to until Stop and MAX SENDS to 20: the line reads `mix · 20 sends · 3 lines · 7× · 7× · 6×`. Set them back (repeat 1, max sends 30): `mix · 3 sends · 3 lines · 1× each`.
 3. Set MODE to random: the line reads `mix · 30 sends · 3 lines · random pick each send`.
 4. Run `npm run check` and `node tools/round84-check.js`.
 
-Pass: the 1.27.0 docs agreement, `runMix` tests, the panel contract and the no-token check pass; the browser check proves the mix line, its change with the composer and timing, the Simple / Advanced toggle and the layout at 1920, 1440 and 390.
+Pass: the 1.28.0 docs agreement, `runMix` tests, the panel contract and the no-token check pass; the browser check proves the mix line, its change with the composer and timing, the Simple / Advanced toggle and the layout at 1920, 1440 and 390.
+
+## 39. Send timeline (1.28.0)
+
+1. Open the panel fresh: under the run mix line reads `timeline 0:00 3 sends · ends 0:42`.
+2. Raise LEGIT DELAY: the minute counts and the end time move with the new gap.
+3. Set MAX SENDS to 2: the line reads `timeline 0:00 2 sends · ends ...`.
+4. Run `node --test tests/*.test.js` and `node tools/round85-check.js`.
+
+Pass: the timeline line follows the gap and the cap, the Simple / Advanced toggle works, and the line fits the panel at 1920, 1440 and 390.

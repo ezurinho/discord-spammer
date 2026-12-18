@@ -1262,6 +1262,39 @@
     };
   }
 
+  // Round 85: send timeline. One run simulated from now with the real gap,
+  // typing pause, break rule and send window, so the first minutes show how
+  // many sends land in each minute and when the run ends. Local math only.
+  function timeline(config, now) {
+    const cfg = normalizeConfig(config);
+    const lines = (Array.isArray(cfg.messages) ? cfg.messages : []).filter((line) => typeof line === 'string' && line.length > 0);
+    const cap = Math.max(0, Math.round(Number(cfg.maxSends) || 0));
+    if (!lines.length || !cap) return { sends: 0, minutes: [], text: 'timeline \u2014 no sends' };
+    const sends = cfg.repeat === 0 ? cap : Math.min(cap, cfg.repeat * lines.length);
+    if (!sends) return { sends: 0, minutes: [], text: 'timeline \u2014 no sends' };
+    const sched = sendSchedule(cfg, sends, now);
+    const ticks = sched.ticks;
+    const lastMin = Math.floor((ticks[ticks.length - 1].at || 0) / 60);
+    const mins = Math.min(5, lastMin + 1);
+    const minutes = [];
+    for (let m = 0; m < mins; m += 1) {
+      const n = ticks.filter((t) => t.at >= m * 60 && t.at < (m + 1) * 60).length;
+      minutes.push(n);
+    }
+    const parts = minutes.map((n, m) => m + ':00 ' + n + (m === 0 ? (n === 1 ? ' send' : ' sends') : ''));
+    const end = sched.totalSeconds;
+    const h = Math.floor(end / 3600);
+    const mm = Math.floor((end % 3600) / 60);
+    const ss = String(end % 60).padStart(2, '0');
+    const endText = h ? h + ':' + String(mm).padStart(2, '0') + ':' + ss : mm + ':' + ss;
+    return {
+      sends,
+      minutes,
+      endSeconds: end,
+      text: 'timeline ' + parts.join(' \u00b7 ') + ' \u00b7 ends ' + endText,
+    };
+  }
+
   function spanTag(min) {
     return min >= 60 ? Math.round(min / 60) + 'h' : Math.round(min) + 'm';
   }
@@ -2203,6 +2236,7 @@
     nextGap,
     gapRange,
     dryRun,
+    timeline,
     jitterDelay,
     sendSchedule,
     clockText,

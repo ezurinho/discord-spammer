@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.28.0 - 2026-12-18
+
+- **Send timeline**: a new line (`#timeline`) under the run mix shows how many sends land in each of the first minutes and when the run ends (`timeline 0:00 3 sends · 1:00 3 · 2:00 3 · ends 0:59:42`). `timeline()` in `core.js` runs the same schedule as the runway (start delay, gap with mean typing pause, break rule, send window), so the first minutes and the end time match the real run.
+- Checks: `tests/round85.test.js` and `tools/round85-check.js` (headless Chromium: the line follows the timing and the cap, Simple / Advanced toggle, layout at 1920, 1440 and 390).
+- Security/ToS: local math and UI text only. No new Discord request, no new storage key, no change to sends.
+
 ## 1.27.0 - 2026-12-18
 
 - **Run mix**: the run monitor ends with one more line (`#runMix`) built from `runMix()` in `core.js`: it counts how many sends each message line gets in one run (`mix · 3 sends · 3 lines · 1× each`). A partial last pass names the extra send (`7× · 7× · 6×`) and any line that never goes out (`1 line never sent`). Random mode says `random pick each send`.
