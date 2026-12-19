@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.30.0 - 2026-12-18
+
+- **Repeated lines named**: `duplicateReport(messages, limit)` in `core.js` lists the repeated queue lines with their counts (`repeats: 2× "hello world" · 3× "gg"`), sorted by count and capped at four entries plus `+N more`. The composer shows it under the queue stats (`.render-dup`, hidden when nothing repeats) with a tooltip naming how many extra lines `dedupe queue` would drop. Local text only: no token read, no network.
+- `tests/round87.test.js` covers the blank/empty state, the count sort, the cap and `+N more`, and the shell/UI wiring; tests run 279 checks.
+
 ## 1.29.0 - 2026-12-18
 
 - **Message templates**: a `TEMPLATE` picker under the messages box lists saved templates (`config.templates`, each `{ name, lines }`); picking one fills the messages box with its lines and remembers the choice in `config.template`. `save template` stores the current queue under a name, `delete` removes the active template and keeps its lines in the box. A line under the picker reads `template greet · 3 lines · fills the queue` or `template none · free text`. Editing the box by hand leaves the template. Local data only: no token, no network.

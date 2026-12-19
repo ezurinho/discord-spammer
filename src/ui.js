@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.29.0';
+  const VERSION = '1.30.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1291,6 +1291,7 @@ const DS_UI = (function () {
       refs.previewList.textContent = '';
       if (refs.previewMeta) refs.previewMeta.textContent = '0 lines';
       if (refs.queueStats) refs.queueStats.textContent = '';
+      if (refs.queueDup) { refs.queueDup.textContent = ''; refs.queueDup.hidden = true; }
       if (refs.queueSched) refs.queueSched.textContent = '';
       return;
     }
@@ -1347,6 +1348,14 @@ const DS_UI = (function () {
         channelId: targets[0] || '',
       }) : null;
       refs.queueStats.textContent = stats && C.statsLine ? C.statsLine(stats) : '';
+      if (refs.queueDup) {
+        const rep = C.duplicateReport ? C.duplicateReport(lines) : { total: 0, text: '' };
+        refs.queueDup.textContent = rep.total ? rep.text : '';
+        refs.queueDup.hidden = !rep.total;
+        refs.queueDup.title = rep.total
+          ? rep.total + ' extra line' + (rep.total === 1 ? '' : 's') + ' would be dropped by dedupe queue'
+          : '';
+      }
     }
     if (refs.queueSched) {
       const board = parsed().board;
@@ -3327,6 +3336,7 @@ const DS_UI = (function () {
       previewMeta: $('#previewMeta'),
       previewNote: $('#previewNote'),
       queueStats: $('#queueStats'),
+    queueDup: $('#queueDup'),
       queueSched: $('#queueSched'),
       previewTools: $('#previewTools'),
       queueLong: $('[data-act="dropLong"]'),

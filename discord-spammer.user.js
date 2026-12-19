@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.29.0
+// @version      1.30.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.29.0
+* Discord Spammer 1.30.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -1039,6 +1039,30 @@ variableLines,
 longest,
 average: counted ? Math.round(totalLength / counted) : 0,
 };
+}
+// Round 87: the repeated lines named, with their counts, so the dedupe
+// button is never a blind click. Local text only; no token, no network.
+function duplicateReport(messages, limit) {
+const max = Math.max(1, Math.min(10, Math.round(Number(limit) || 4)));
+const counts = new Map();
+for (const line of Array.isArray(messages) ? messages : []) {
+if (typeof line !== 'string') continue;
+const key = normalizeText(line);
+if (!key) continue;
+const entry = counts.get(key);
+if (entry) entry.count += 1;
+else counts.set(key, { text: line.trim().slice(0, 40), count: 1 });
+}
+const items = [...counts.values()]
+.filter((e) => e.count > 1)
+.sort((a, b) => b.count - a.count || a.text.localeCompare(b.text));
+const shown = items.slice(0, max);
+const more = items.length - shown.length;
+const total = items.reduce((n, e) => n + (e.count - 1), 0);
+if (!items.length) return { total: 0, items: [], more: 0, text: '' };
+const text = 'repeats: ' + shown.map((e) => e.count + '\u00d7 "' + e.text + '"').join(' \u00b7 ')
++ (more ? ' \u00b7 +' + more + ' more' : '');
+return { total, items: shown, more, text };
 }
 function statsLine(stats) {
 const s = stats || {};
@@ -2273,6 +2297,7 @@ preflight,
 preflightFixes,
 renderPreview,
 queueStats,
+duplicateReport,
 statsLine,
 scheduleLine,
 planText,
@@ -3483,6 +3508,7 @@ return `
 <ol class="render-list" id="previewList" aria-label="Lines as they render"></ol>
 <p class="render-note" id="previewNote"></p>
 <p class="render-stats" id="queueStats"></p>
+<p class="render-stats render-dup" id="queueDup" hidden></p>
 <p class="render-stats render-sched" id="queueSched"></p>
 <div class="render-tools" id="previewTools">
 <button data-act="refreshPreview" type="button">refresh preview</button>
@@ -3646,7 +3672,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.29.0';
+const VERSION = '1.30.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -4852,6 +4878,7 @@ refs.previewBox.hidden = true;
 refs.previewList.textContent = '';
 if (refs.previewMeta) refs.previewMeta.textContent = '0 lines';
 if (refs.queueStats) refs.queueStats.textContent = '';
+if (refs.queueDup) { refs.queueDup.textContent = ''; refs.queueDup.hidden = true; }
 if (refs.queueSched) refs.queueSched.textContent = '';
 return;
 }
@@ -4908,6 +4935,14 @@ channel: targets[0] || '',
 channelId: targets[0] || '',
 }) : null;
 refs.queueStats.textContent = stats && C.statsLine ? C.statsLine(stats) : '';
+if (refs.queueDup) {
+const rep = C.duplicateReport ? C.duplicateReport(lines) : { total: 0, text: '' };
+refs.queueDup.textContent = rep.total ? rep.text : '';
+refs.queueDup.hidden = !rep.total;
+refs.queueDup.title = rep.total
+? rep.total + ' extra line' + (rep.total === 1 ? '' : 's') + ' would be dropped by dedupe queue'
+: '';
+}
 }
 if (refs.queueSched) {
 const board = parsed().board;
@@ -6802,6 +6837,7 @@ previewList: $('#previewList'),
 previewMeta: $('#previewMeta'),
 previewNote: $('#previewNote'),
 queueStats: $('#queueStats'),
+queueDup: $('#queueDup'),
 queueSched: $('#queueSched'),
 previewTools: $('#previewTools'),
 queueLong: $('[data-act="dropLong"]'),

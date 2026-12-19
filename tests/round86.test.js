@@ -85,7 +85,7 @@ test('the panel ships the template picker, the start line and the wiring', () =>
   assert.ok(ui.includes('C.removeTemplate(config.templates'));
   assert.ok(ui.includes('C.startDelay(config, nowMs())'));
   assert.ok(ui.includes('C.templateLine(config)'));
-  assert.match(built, /@version\s+1\.29\.0/);
+  assert.match(built, /@version\s+1\.30\.0/);
   assert.ok(built.includes('id="templatePick"'));
   assert.ok(built.includes('id="startLine"'));
 });
@@ -106,11 +106,11 @@ test('the update check reads the release API first and names the script asset', 
       return {
         ok: true,
         json: async () => ({
-          tag_name: 'v1.29.0',
-          html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.29.0',
+          tag_name: 'v1.30.0',
+          html_url: 'https://github.com/ezurinho/discord-spammer/releases/tag/v1.30.0',
           body: '- **Message templates** and a start line\n\nMore notes here',
           assets: [
-            { name: 'discord-spammer.user.js', browser_download_url: 'https://github.com/ezurinho/discord-spammer/releases/download/v1.29.0/discord-spammer.user.js', digest: 'sha256:abc' },
+            { name: 'discord-spammer.user.js', browser_download_url: 'https://github.com/ezurinho/discord-spammer/releases/download/v1.30.0/discord-spammer.user.js', digest: 'sha256:abc' },
             { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.test/sums' },
           ],
         }),
@@ -121,13 +121,13 @@ test('the update check reads the release API first and names the script asset', 
   assert.match(calls[0], /^https:\/\/api\.github\.com\/repos\/ezurinho\/discord-spammer\/releases\/latest$/);
   assert.equal(result.ok, true);
   assert.equal(result.via, 'api');
-  assert.equal(result.latest, '1.29.0');
+  assert.equal(result.latest, '1.30.0');
   assert.equal(result.newer, true);
-  assert.equal(result.downloadURL, 'https://github.com/ezurinho/discord-spammer/releases/download/v1.29.0/discord-spammer.user.js');
+  assert.equal(result.downloadURL, 'https://github.com/ezurinho/discord-spammer/releases/download/v1.30.0/discord-spammer.user.js');
   assert.equal(result.notes, 'Message templates and a start line');
   assert.equal(result.digest, 'sha256:abc');
-  const same = await doctor.readUpdate(local, '1.29.0', {
-    fetchImpl: async () => ({ ok: true, json: async () => ({ tag_name: 'v1.29.0', assets: [] }) }),
+  const same = await doctor.readUpdate(local, '1.30.0', {
+    fetchImpl: async () => ({ ok: true, json: async () => ({ tag_name: 'v1.30.0', assets: [] }) }),
   });
   assert.equal(same.newer, false, 'the bar stays hidden when the installed copy is the latest');
 });

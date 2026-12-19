@@ -1079,6 +1079,31 @@
     };
   }
 
+  // Round 87: the repeated lines named, with their counts, so the dedupe
+  // button is never a blind click. Local text only; no token, no network.
+  function duplicateReport(messages, limit) {
+    const max = Math.max(1, Math.min(10, Math.round(Number(limit) || 4)));
+    const counts = new Map();
+    for (const line of Array.isArray(messages) ? messages : []) {
+      if (typeof line !== 'string') continue;
+      const key = normalizeText(line);
+      if (!key) continue;
+      const entry = counts.get(key);
+      if (entry) entry.count += 1;
+      else counts.set(key, { text: line.trim().slice(0, 40), count: 1 });
+    }
+    const items = [...counts.values()]
+      .filter((e) => e.count > 1)
+      .sort((a, b) => b.count - a.count || a.text.localeCompare(b.text));
+    const shown = items.slice(0, max);
+    const more = items.length - shown.length;
+    const total = items.reduce((n, e) => n + (e.count - 1), 0);
+    if (!items.length) return { total: 0, items: [], more: 0, text: '' };
+    const text = 'repeats: ' + shown.map((e) => e.count + '\u00d7 "' + e.text + '"').join(' \u00b7 ')
+      + (more ? ' \u00b7 +' + more + ' more' : '');
+    return { total, items: shown, more, text };
+  }
+
   function statsLine(stats) {
     const s = stats || {};
     if (!s.lines) return 'No lines to summarize.';
@@ -2383,6 +2408,7 @@
     preflightFixes,
     renderPreview,
     queueStats,
+  duplicateReport,
     statsLine,
     scheduleLine,
     planText,
