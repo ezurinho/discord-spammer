@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.30.0
+// @version      1.31.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.30.0
+* Discord Spammer 1.31.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -1226,6 +1226,43 @@ text: 'dry-run ' + span + ' \u00b7 rate ~' + perHour + (perHour === 1 ? ' send' 
 + ' \u00b7 avg gap ' + sec(meanMs) + ' \u00b7 last at ' + spanClock(lastMs),
 };
 }
+// Round 88: local wall-clock time of the first send. With a saved start
+// time it is that HH:MM (already rolled to the next day when passed); with
+// a send window that starts later than now it is the window start; with
+// neither it is now plus the saved start delay. Pure over config and now,
+// so the panel and the tests read the same answer.
+function nextSendClock(config, now) {
+const cfg = normalizeConfig(config);
+const base = new Date(Number.isFinite(Number(now)) ? Number(now) : Date.now());
+const pad = (n) => String(n).padStart(2, '0');
+const hm = (d) => pad(d.getHours()) + ':' + pad(d.getMinutes());
+const startAt = normalizeStartAt(cfg.startAt);
+if (startAt) {
+const parts = startAt.split(':').map(Number);
+const at = new Date(base.getFullYear(), base.getMonth(), base.getDate(), parts[0], parts[1], 0, 0);
+if (at.getTime() <= base.getTime()) at.setDate(at.getDate() + 1);
+return { text: 'next send ' + hm(at), kind: 'start-at', at: at.getTime() };
+}
+const win = windowRange(cfg.windowFrom, cfg.windowTo);
+if (win) {
+const fromMin = clockMinutes(win.from);
+const toMin = clockMinutes(win.to);
+const nowMin = base.getHours() * 60 + base.getMinutes();
+const inside = fromMin <= toMin ? (nowMin >= fromMin && nowMin < toMin) : (nowMin >= fromMin || nowMin < toMin);
+if (!inside) {
+const parts = win.from.split(':').map(Number);
+const at = new Date(base.getFullYear(), base.getMonth(), base.getDate(), parts[0], parts[1], 0, 0);
+if (at.getTime() <= base.getTime()) at.setDate(at.getDate() + 1);
+return { text: 'next send ' + hm(at) + ' (window opens ' + win.from + ')', kind: 'window', at: at.getTime() };
+}
+}
+// Round to the next whole minute so the label is a real clock time a
+// user can watch for (14:30:00 + 5 s reads 14:31, not 14:30).
+const delaySec = Math.max(0, cfg.startDelay);
+const at = new Date(base.getTime() + delaySec * 1000);
+if (delaySec > 0) at.setMinutes(at.getMinutes() + (at.getSeconds() > 0 ? 1 : 0), 0, 0);
+return { text: 'next send ' + hm(at), kind: 'delay', at: at.getTime() };
+}
 // Round 84: run mix. How many sends each message line gets in one run, so
 // a short cap or a partial last pass is visible before Start. Sequence and
 // shuffle fill every pass with every line, so the counts are fixed by the
@@ -2267,6 +2304,7 @@ buildQueue,
 nextGap,
 gapRange,
 dryRun,
+nextSendClock,
 timeline,
 jitterDelay,
 sendSchedule,
@@ -3329,8 +3367,8 @@ return `
 <div class="brand">
 <span class="logo" aria-hidden="true">DS</span>
 <div>
-<div class="name">DISCORD SPAMMER <em>v${version}</em><span class="mini" id="mini">0/0</span></div>
-<div class="sub">queue · repeat · log · <span class="by">made by ezur</span></div>
+<div class="name">DISCORD SPAMMER<span class="mini" id="mini">0/0</span></div>
+<div class="sub">v${version} · queue · repeat · log · <span class="by">made by ezur</span></div>
 </div>
 </div>
 <div class="top-actions">
@@ -3381,8 +3419,9 @@ return `
 <div><span>LEFT</span><b id="left">0</b></div>
 </div>
 <p class="gap-range" id="gapRange">gap 3s\u20134.3s</p>
-<p class="dry-run" id="dryRun">dry-run 1h</p>
+<p class="dry-run" id="dryRunLine">dry-run 1h</p>
 <p class="run-mix" id="runMix">mix</p>
+<p class="run-mix" id="nextSend" hidden></p>
 <p class="timeline" id="timeline">timeline</p>
 <p class="start-line" id="startLine" hidden></p>
 </section>
@@ -3672,7 +3711,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.30.0';
+const VERSION = '1.31.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -4746,8 +4785,14 @@ field('total').textContent = String(count);
 field('left').textContent = String(Math.max(0, count - sent));
 field('gap').textContent = config.paceMode === 'rage' ? 'none' : config.legitDelay + 's';
 if (refs.gapRange) refs.gapRange.textContent = C.gapRange(config).text;
-if (refs.dryRun) refs.dryRun.textContent = C.dryRun(config).text;
+if (refs.dryRunLine) refs.dryRunLine.textContent = C.dryRun(config).text;
 if (refs.runMix) refs.runMix.textContent = C.runMix(config).text;
+if (refs.nextSend) {
+const ns = C.nextSendClock(config, nowMs());
+if (refs.nextSend.textContent !== ns.text) refs.nextSend.textContent = ns.text;
+refs.nextSend.hidden = false;
+refs.nextSend.dataset.kind = ns.kind;
+}
 if (refs.timeline) refs.timeline.textContent = C.timeline(config).text;
 if (refs.startLine) {
 const sd = C.startDelay(config, nowMs());
@@ -6907,8 +6952,9 @@ presetCount: $('#presetCount'),
 presetEmpty: $('#presetEmpty'),
 randomPresets: $('[data-act="randomPresets"]'),
 gapRange: $('#gapRange'),
-dryRun: $('#dryRun'),
+dryRunLine: $('#dryRunLine'),
 runMix: $('#runMix'),
+nextSend: $('#nextSend'),
 timeline: $('#timeline'),
 startLine: $('#startLine'),
 templatePick: $('#templatePick'),

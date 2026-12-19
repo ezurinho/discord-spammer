@@ -857,8 +857,8 @@ const DS_UI_SHELL = (function () {
           <div class="brand">
             <span class="logo" aria-hidden="true">DS</span>
             <div>
-              <div class="name">DISCORD SPAMMER <em>v${version}</em><span class="mini" id="mini">0/0</span></div>
-              <div class="sub">queue · repeat · log · <span class="by">made by ezur</span></div>
+              <div class="name">DISCORD SPAMMER<span class="mini" id="mini">0/0</span></div>
+              <div class="sub">v${version} · queue · repeat · log · <span class="by">made by ezur</span></div>
             </div>
           </div>
           <div class="top-actions">
@@ -909,8 +909,9 @@ const DS_UI_SHELL = (function () {
               <div><span>LEFT</span><b id="left">0</b></div>
             </div>
             <p class="gap-range" id="gapRange">gap 3s\u20134.3s</p>
-            <p class="dry-run" id="dryRun">dry-run 1h</p>
+            <p class="dry-run" id="dryRunLine">dry-run 1h</p>
             <p class="run-mix" id="runMix">mix</p>
+          <p class="run-mix" id="nextSend" hidden></p>
             <p class="timeline" id="timeline">timeline</p>
             <p class="start-line" id="startLine" hidden></p>
           </section>

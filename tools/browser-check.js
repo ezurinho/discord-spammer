@@ -46,6 +46,9 @@ const assert = require('node:assert/strict');
   assert.equal(await host.locator('#readyToken').innerText(), 'missing');
   assert.equal(await host.locator('#readyChannel').innerText(), 'missing');
   assert.equal(await host.locator('#readyQueue').innerText(), '3 lines');
+  // Simple mode (the default) hides the readiness nav, so switch to Advanced
+  // (where the three ready-step buttons live) before clicking step 03.
+  await host.locator('#uiModeToggle').click();
   await host.locator('[data-goto="messages"]').click();
   assert.equal(await page.evaluate(() => document.activeElement.id), 'messages');
   const queueError = () => host.locator('#queueError');

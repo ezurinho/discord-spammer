@@ -37,7 +37,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 
   // 1) Default line.
   const first = await page.evaluate(() => {
-    const el = document.querySelector('#discord-spammer-host #dryRun');
+    const el = document.querySelector('#discord-spammer-host #dryRunLine');
     return el ? { text: el.textContent, shown: getComputedStyle(el).display !== 'none' } : null;
   });
   assert.ok(first, 'the dry-run line is in the panel');
@@ -48,11 +48,11 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
   await host.locator('#tab-timing').click();
   await host.locator('#legitDelay').fill('10');
   await page.waitForTimeout(260);
-  const slower = await page.evaluate(() => document.querySelector('#discord-spammer-host #dryRun').textContent);
+  const slower = await page.evaluate(() => document.querySelector('#discord-spammer-host #dryRunLine').textContent);
   assert.equal(slower, 'dry-run 1h \u00b7 rate ~218 sends \u00b7 cap 30/run \u00b7 avg gap 10.9s \u00b7 last at 59m 41s', 'dry-run follows the delay: ' + slower);
   await host.locator('#jitter').fill('20');
   await page.waitForTimeout(260);
-  const jittered = await page.evaluate(() => document.querySelector('#discord-spammer-host #dryRun').textContent);
+  const jittered = await page.evaluate(() => document.querySelector('#discord-spammer-host #dryRunLine').textContent);
   assert.equal(jittered, slower, 'jitter keeps the mean gap: ' + jittered);
   await host.locator('#legitDelay').fill('3');
   await host.locator('#jitter').fill('0');
@@ -86,7 +86,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
     const box = await page.evaluate(() => {
       const shell = document.querySelector('#discord-spammer-host .shell');
       const r = shell.getBoundingClientRect();
-      const dry = document.querySelector('#discord-spammer-host #dryRun').getBoundingClientRect();
+      const dry = document.querySelector('#discord-spammer-host #dryRunLine').getBoundingClientRect();
       return {
         left: Math.round(r.left), right: Math.round(r.right),
         scroll: shell.scrollWidth, client: shell.clientWidth,

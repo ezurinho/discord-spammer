@@ -162,7 +162,7 @@ const pageHtml = `<!doctype html><html lang="en"><head><meta charset="utf-8"><ti
   // A live run: the first POST returns 500, the retry returns 200.
   await host.locator('#maxSends').fill('1');
   await host.locator('#tab-timing').click();
-  await host.locator('#dryRun').evaluate((el) => {
+  await host.locator('input#dryRun').evaluate((el) => {
     el.checked = false;
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));

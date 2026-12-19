@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.31.0 - 2026-12-19
+
+- **Next send clock (`nextSendClock`)**: a `next send HH:MM` line under the run monitor (`#nextSend`, hidden until painted) shows the local wall-clock time of the first send: the saved start time (rolled to tomorrow when it already passed), the window start when the send window is closed (`next send 20:00 (window opens 20:00)`), or now plus the start delay rounded up to the next minute (`next send 14:31`). Pure over config and now, no token, no network.
+- **Browser check repaired**: `tools/browser-check.js` now switches to Advanced (`#uiModeToggle`) before clicking the readiness step that Simple mode hides, so the check runs end to end again (keyboard, paste, queue board, readiness, runway, tabs, mode, rate, repeat, preset search, receipt, token and setup check pass).
+- `tests/round88.test.js` (7 checks) pins the delay, passed and future start times, closed and open windows including the overnight wrap and a missing now; the panel shell assertion pins `id="nextSend"`. Tests run 286 checks.
+
 ## 1.30.0 - 2026-12-18
 
 - **Repeated lines named**: `duplicateReport(messages, limit)` in `core.js` lists the repeated queue lines with their counts (`repeats: 2× "hello world" · 3× "gg"`), sorted by count and capped at four entries plus `+N more`. The composer shows it under the queue stats (`.render-dup`, hidden when nothing repeats) with a tooltip naming how many extra lines `dedupe queue` would drop. Local text only: no token read, no network.

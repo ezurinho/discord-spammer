@@ -1,1 +1,1 @@
-41ae51811940042896b8538b3e37618c0b519a652bcad9e5f91164efa560f489  discord-spammer.user.js
+362ac807347a70001ced95d399ec27d452228bf0be3d31e37087eb2baa6e1fdf  discord-spammer.user.js

@@ -1276,6 +1276,44 @@
     };
   }
 
+  // Round 88: local wall-clock time of the first send. With a saved start
+  // time it is that HH:MM (already rolled to the next day when passed); with
+  // a send window that starts later than now it is the window start; with
+  // neither it is now plus the saved start delay. Pure over config and now,
+  // so the panel and the tests read the same answer.
+  function nextSendClock(config, now) {
+    const cfg = normalizeConfig(config);
+    const base = new Date(Number.isFinite(Number(now)) ? Number(now) : Date.now());
+    const pad = (n) => String(n).padStart(2, '0');
+    const hm = (d) => pad(d.getHours()) + ':' + pad(d.getMinutes());
+    const startAt = normalizeStartAt(cfg.startAt);
+    if (startAt) {
+      const parts = startAt.split(':').map(Number);
+      const at = new Date(base.getFullYear(), base.getMonth(), base.getDate(), parts[0], parts[1], 0, 0);
+      if (at.getTime() <= base.getTime()) at.setDate(at.getDate() + 1);
+      return { text: 'next send ' + hm(at), kind: 'start-at', at: at.getTime() };
+    }
+    const win = windowRange(cfg.windowFrom, cfg.windowTo);
+    if (win) {
+      const fromMin = clockMinutes(win.from);
+      const toMin = clockMinutes(win.to);
+      const nowMin = base.getHours() * 60 + base.getMinutes();
+      const inside = fromMin <= toMin ? (nowMin >= fromMin && nowMin < toMin) : (nowMin >= fromMin || nowMin < toMin);
+      if (!inside) {
+        const parts = win.from.split(':').map(Number);
+        const at = new Date(base.getFullYear(), base.getMonth(), base.getDate(), parts[0], parts[1], 0, 0);
+        if (at.getTime() <= base.getTime()) at.setDate(at.getDate() + 1);
+        return { text: 'next send ' + hm(at) + ' (window opens ' + win.from + ')', kind: 'window', at: at.getTime() };
+      }
+    }
+    // Round to the next whole minute so the label is a real clock time a
+    // user can watch for (14:30:00 + 5 s reads 14:31, not 14:30).
+    const delaySec = Math.max(0, cfg.startDelay);
+    const at = new Date(base.getTime() + delaySec * 1000);
+    if (delaySec > 0) at.setMinutes(at.getMinutes() + (at.getSeconds() > 0 ? 1 : 0), 0, 0);
+    return { text: 'next send ' + hm(at), kind: 'delay', at: at.getTime() };
+  }
+
   // Round 84: run mix. How many sends each message line gets in one run, so
   // a short cap or a partial last pass is visible before Start. Sequence and
   // shuffle fill every pass with every line, so the counts are fixed by the
@@ -2378,6 +2416,7 @@
     nextGap,
     gapRange,
     dryRun,
+    nextSendClock,
     timeline,
     jitterDelay,
     sendSchedule,

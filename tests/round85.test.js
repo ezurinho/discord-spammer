@@ -49,7 +49,7 @@ test('the panel ships the timeline line and the wiring', () => {
   assert.match(shell, /\.timeline \{ margin: 2px 0 0;/);
   assert.ok(ui.includes('C.timeline(config).text'));
   assert.ok(ui.includes("timeline: $('#timeline')"));
-  assert.match(built, /@version\s+1\.30\.0/);
+  assert.match(built, /@version\s+1\.31\.0/);
   assert.ok(built.includes('id="timeline"'));
 });
 
