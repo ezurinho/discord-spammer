@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.32.0 - 2026-12-19
+
+- **Queue reading load (`queueReadTime`)**: a new line (`#queueRead`, hidden while the queue is empty) under the queue stats shows how long a reader needs for the rendered queue: `read ~1.6s · 3 words avg · longest 14 chars`. `queueReadTime()` in `core.js` counts words per line, average words, longest line and the reading time at 220 words a minute, rounded to a tenth of a second (one word is at least 0.3 s). Local text only: no token, no network, no change to sends.
+- `tests/round89.test.js` (5 checks) pins the empty queue, the word/average/longest math, the minimum reading time and the shell/UI wiring. Tests run 291 checks.
+- Verified 1.31.0 (DeepAI): `next send` clock line, `round88` checks, 286 tests, CI green, release `v1.31.0` with both assets.
+
+
 ## 1.31.0 - 2026-12-19
 
 - **Next send clock (`nextSendClock`)**: a `next send HH:MM` line under the run monitor (`#nextSend`, hidden until painted) shows the local wall-clock time of the first send: the saved start time (rolled to tomorrow when it already passed), the window start when the send window is closed (`next send 20:00 (window opens 20:00)`), or now plus the start delay rounded up to the next minute (`next send 14:31`). Pure over config and now, no token, no network.

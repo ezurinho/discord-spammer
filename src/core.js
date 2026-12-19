@@ -1104,6 +1104,28 @@
     return { total, items: shown, more, text };
   }
 
+  // Round 89: reading load of the queue. A reader needs about 220 words a
+  // minute, so a long queue with heavy lines is named before the run starts.
+  // Local text only; no token, no network.
+  const READ_WPM = 220;
+  function queueReadTime(messages) {
+    const lines = (Array.isArray(messages) ? messages : [])
+      .map((m) => (typeof m === 'string' ? m.trim() : ''))
+      .filter(Boolean);
+    if (!lines.length) return { lines: 0, words: 0, avgWords: 0, seconds: 0, longest: 0, text: '' };
+    let words = 0;
+    let longest = 0;
+    for (const line of lines) {
+      const w = line.split(/\s+/).filter(Boolean).length;
+      words += w;
+      if (line.length > longest) longest = line.length;
+    }
+    const seconds = Math.max(0.1, Math.round((words / READ_WPM) * 60 * 10) / 10);
+    const avgWords = Math.round((words / lines.length) * 10) / 10;
+    const text = 'read ~' + seconds.toFixed(1) + 's \u00b7 ' + avgWords + ' words avg \u00b7 longest ' + longest + ' chars';
+    return { lines: lines.length, words, avgWords, seconds, longest, text };
+  }
+
   function statsLine(stats) {
     const s = stats || {};
     if (!s.lines) return 'No lines to summarize.';
@@ -2447,7 +2469,8 @@
     preflightFixes,
     renderPreview,
     queueStats,
-  duplicateReport,
+      duplicateReport,
+    queueReadTime,
     statsLine,
     scheduleLine,
     planText,

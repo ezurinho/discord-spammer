@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.31.0';
+  const VERSION = '1.32.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1298,6 +1298,7 @@ const DS_UI = (function () {
       if (refs.previewMeta) refs.previewMeta.textContent = '0 lines';
       if (refs.queueStats) refs.queueStats.textContent = '';
       if (refs.queueDup) { refs.queueDup.textContent = ''; refs.queueDup.hidden = true; }
+      if (refs.queueRead) { refs.queueRead.textContent = ''; refs.queueRead.hidden = true; }
       if (refs.queueSched) refs.queueSched.textContent = '';
       return;
     }
@@ -1354,6 +1355,12 @@ const DS_UI = (function () {
         channelId: targets[0] || '',
       }) : null;
       refs.queueStats.textContent = stats && C.statsLine ? C.statsLine(stats) : '';
+      if (refs.queueRead) {
+        const rd = C.queueReadTime ? C.queueReadTime(lines) : { lines: 0, text: '' };
+        refs.queueRead.textContent = rd.lines ? rd.text : '';
+        refs.queueRead.hidden = !rd.lines;
+        refs.queueRead.title = rd.lines ? 'a reader needs about ' + rd.seconds + 's for ' + rd.words + ' words' : '';
+      }
       if (refs.queueDup) {
         const rep = C.duplicateReport ? C.duplicateReport(lines) : { total: 0, text: '' };
         refs.queueDup.textContent = rep.total ? rep.text : '';
@@ -3342,7 +3349,8 @@ const DS_UI = (function () {
       previewMeta: $('#previewMeta'),
       previewNote: $('#previewNote'),
       queueStats: $('#queueStats'),
-    queueDup: $('#queueDup'),
+          queueDup: $('#queueDup'),
+      queueRead: $('#queueRead'),
       queueSched: $('#queueSched'),
       previewTools: $('#previewTools'),
       queueLong: $('[data-act="dropLong"]'),

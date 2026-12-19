@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.31.0
+// @version      1.32.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.31.0
+* Discord Spammer 1.32.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -1063,6 +1063,27 @@ if (!items.length) return { total: 0, items: [], more: 0, text: '' };
 const text = 'repeats: ' + shown.map((e) => e.count + '\u00d7 "' + e.text + '"').join(' \u00b7 ')
 + (more ? ' \u00b7 +' + more + ' more' : '');
 return { total, items: shown, more, text };
+}
+// Round 89: reading load of the queue. A reader needs about 220 words a
+// minute, so a long queue with heavy lines is named before the run starts.
+// Local text only; no token, no network.
+const READ_WPM = 220;
+function queueReadTime(messages) {
+const lines = (Array.isArray(messages) ? messages : [])
+.map((m) => (typeof m === 'string' ? m.trim() : ''))
+.filter(Boolean);
+if (!lines.length) return { lines: 0, words: 0, avgWords: 0, seconds: 0, longest: 0, text: '' };
+let words = 0;
+let longest = 0;
+for (const line of lines) {
+const w = line.split(/\s+/).filter(Boolean).length;
+words += w;
+if (line.length > longest) longest = line.length;
+}
+const seconds = Math.max(0.1, Math.round((words / READ_WPM) * 60 * 10) / 10);
+const avgWords = Math.round((words / lines.length) * 10) / 10;
+const text = 'read ~' + seconds.toFixed(1) + 's \u00b7 ' + avgWords + ' words avg \u00b7 longest ' + longest + ' chars';
+return { lines: lines.length, words, avgWords, seconds, longest, text };
 }
 function statsLine(stats) {
 const s = stats || {};
@@ -2336,6 +2357,7 @@ preflightFixes,
 renderPreview,
 queueStats,
 duplicateReport,
+queueReadTime,
 statsLine,
 scheduleLine,
 planText,
@@ -3548,6 +3570,7 @@ return `
 <p class="render-note" id="previewNote"></p>
 <p class="render-stats" id="queueStats"></p>
 <p class="render-stats render-dup" id="queueDup" hidden></p>
+<p class="render-stats" id="queueRead" hidden></p>
 <p class="render-stats render-sched" id="queueSched"></p>
 <div class="render-tools" id="previewTools">
 <button data-act="refreshPreview" type="button">refresh preview</button>
@@ -3711,7 +3734,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.31.0';
+const VERSION = '1.32.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -4924,6 +4947,7 @@ refs.previewList.textContent = '';
 if (refs.previewMeta) refs.previewMeta.textContent = '0 lines';
 if (refs.queueStats) refs.queueStats.textContent = '';
 if (refs.queueDup) { refs.queueDup.textContent = ''; refs.queueDup.hidden = true; }
+if (refs.queueRead) { refs.queueRead.textContent = ''; refs.queueRead.hidden = true; }
 if (refs.queueSched) refs.queueSched.textContent = '';
 return;
 }
@@ -4980,6 +5004,12 @@ channel: targets[0] || '',
 channelId: targets[0] || '',
 }) : null;
 refs.queueStats.textContent = stats && C.statsLine ? C.statsLine(stats) : '';
+if (refs.queueRead) {
+const rd = C.queueReadTime ? C.queueReadTime(lines) : { lines: 0, text: '' };
+refs.queueRead.textContent = rd.lines ? rd.text : '';
+refs.queueRead.hidden = !rd.lines;
+refs.queueRead.title = rd.lines ? 'a reader needs about ' + rd.seconds + 's for ' + rd.words + ' words' : '';
+}
 if (refs.queueDup) {
 const rep = C.duplicateReport ? C.duplicateReport(lines) : { total: 0, text: '' };
 refs.queueDup.textContent = rep.total ? rep.text : '';
@@ -6883,6 +6913,7 @@ previewMeta: $('#previewMeta'),
 previewNote: $('#previewNote'),
 queueStats: $('#queueStats'),
 queueDup: $('#queueDup'),
+queueRead: $('#queueRead'),
 queueSched: $('#queueSched'),
 previewTools: $('#previewTools'),
 queueLong: $('[data-act="dropLong"]'),

@@ -1038,6 +1038,7 @@ const DS_UI_SHELL = (function () {
                   <p class="render-note" id="previewNote"></p>
                   <p class="render-stats" id="queueStats"></p>
                   <p class="render-stats render-dup" id="queueDup" hidden></p>
+                  <p class="render-stats" id="queueRead" hidden></p>
                   <p class="render-stats render-sched" id="queueSched"></p>
                   <div class="render-tools" id="previewTools">
                     <button data-act="refreshPreview" type="button">refresh preview</button>
