@@ -121,14 +121,14 @@ test('the receipt carries the rotation name and never the token', () => {
 });
 
 test('the panel ships the extra channels field and the rotation wiring', () => {
-  assert.equal(pkg.version, '1.32.0');
-  assert.match(ui, /const VERSION = '1.32.0'/);
+  assert.equal(pkg.version, '1.33.0');
+  assert.match(ui, /const VERSION = '1.33.0'/);
   assert.match(shell, /id="apiExtra"/);
   assert.match(shell, /EXTRA CHANNELS/);
   assert.match(ui, /C\.targetList/);
   assert.match(ui, /C\.targetAt/);
   assert.match(ui, /extraChannels/);
   assert.match(ui, /sends rotate over|rotates over/);
-  assert.match(built, /@version\s+1.32.0/);
+  assert.match(built, /@version\s+1.33.0/);
   assert.match(built, /id="apiExtra"/);
 });

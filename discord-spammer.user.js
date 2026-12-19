@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.32.0
+// @version      1.33.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.32.0
+* Discord Spammer 1.33.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -60,6 +60,21 @@ maxVarValue: 200,
 const REPEAT_WINDOW_MS = 60000;
 const MODES = ['sequence', 'shuffle', 'random'];
 const PACES = ['legit', 'rage'];
+// Round 90: rage sends with NO limits. The rate limit wait, the 60 s repeat
+// guard (which skipped a burst of identical lines and stopped the run), the
+// auto pause, the failed-send stop and the per-run cap apply to legit only.
+function limitsFor(paceMode) {
+const rage = paceMode === 'rage';
+return Object.freeze({
+rage,
+rateLimited: !rage,
+repeatGuard: !rage,
+autoPause: !rage,
+failStop: !rage,
+unlimited: rage,
+maxSends: rage ? Number.POSITIVE_INFINITY : LIMITS.hardCap,
+});
+}
 // Three skins: dark is the default, rgb animates the accent hue, light is paper.
 const THEMES = ['night', 'rgb', 'paper'];
 const DEFAULTS = {
@@ -646,7 +661,8 @@ messages = parseMessages(Array.isArray(value.messages) ? value.messages.join('\n
 messages = DEFAULTS.messages;
 }
 const paceMode = PACES.includes(value.paceMode) ? value.paceMode : DEFAULTS.paceMode;
-const cap = paceMode === 'rage' ? LIMITS.rageCap : LIMITS.hardCap;
+// Rage has no per-run cap (round 90); legit keeps the 200 cap.
+const cap = limitsFor(paceMode).maxSends === Number.POSITIVE_INFINITY ? LIMITS.infiniteCap : LIMITS.hardCap;
 // Round 86: a named template fills the queue. The active name is kept only
 // while the template exists, so a deleted or renamed one falls back to the
 // free text in messages.
@@ -1883,7 +1899,10 @@ return raw;
 // Object.freeze only locks the top level.
 function snapshotConfig(raw) {
 const cfg = normalizeConfig(raw);
-return Object.freeze({ ...cfg, messages: Object.freeze(cfg.messages.slice()) });
+// Rage carries no per-run limit into the send loop: the run sends the
+// whole queue (or until Stop / the 2000 endless safety ceiling).
+const maxSends = limitsFor(cfg.paceMode).unlimited ? Number.POSITIVE_INFINITY : cfg.maxSends;
+return Object.freeze({ ...cfg, maxSends, messages: Object.freeze(cfg.messages.slice()) });
 }
 const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
 const CHANGELOG_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/CHANGELOG.md';
@@ -2298,6 +2317,7 @@ LOG_FILTERS,
 logBucket,
 filterLog,
 PACES,
+limitsFor,
 THEMES,
 DEFAULTS,
 normalizeConfig,
@@ -3734,7 +3754,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.32.0';
+const VERSION = '1.33.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -5283,16 +5303,16 @@ button.setAttribute('aria-pressed', String(button.dataset.pace === config.paceMo
 }
 if (refs.modeHint) {
 refs.modeHint.textContent = config.paceMode === 'rage'
-? 'no delay · 429 aware'
+? 'no delay · no limits'
 : config.legitDelay + 's delay' + (config.jitter ? ' ±' + config.jitter + '%' : '');
 }
-if (refs.maxHint) refs.maxHint.textContent = config.paceMode === 'rage' ? 'rage cap 500' : 'legit cap 200';
-if (refs.maxSends) refs.maxSends.max = String(config.paceMode === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap);
+if (refs.maxHint) refs.maxHint.textContent = config.paceMode === 'rage' ? 'rage · no cap' : 'legit cap 200';
+if (refs.maxSends) refs.maxSends.max = String(config.paceMode === 'rage' ? C.LIMITS.infiniteCap : C.LIMITS.hardCap);
 }
 function setRunMode(value) {
 if (!C.PACES.includes(value) || state === 'running' || state === 'waiting' || state === 'window' || state === 'paused') return;
 config.paceMode = value;
-const cap = value === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap;
+const cap = value === 'rage' ? C.LIMITS.infiniteCap : C.LIMITS.hardCap;
 config.maxSends = Math.min(config.maxSends, cap);
 field('maxSends').value = String(config.maxSends);
 saveConfig();
@@ -5764,6 +5784,9 @@ async function run(id, frozen, scheduledTarget) {
 // The form stays editable during a run. Every send reads this frozen copy,
 // so a mid-run edit cannot turn a dry run into a live one.
 const cfg = frozen || C.snapshotConfig(config);
+// Round 90: limits depend on the pace. Rage bypasses the rate limit wait,
+// the repeat guard, the auto pause, the failed-send stop and the run cap.
+const limits = C.limitsFor(cfg.paceMode);
 // Rotation: each send moves to the next channel and wraps. The labels come
 // from the channel names read before the run, else the raw ID.
 const rotation = runTargets.length ? runTargets.slice() : [API.channelId(apiState.channelId)];
@@ -5773,6 +5796,7 @@ const labelFor = (channelId) => API.target({ channelId, name: names[channelId] &
 try {
 const endless = cfg.repeat === 0;
 let skippedRun = 0;
+let rateHits = 0;
 // Runtime cap in minutes, measured from the moment the run really
 // starts, so a scheduled start or a start delay does not eat the cap.
 let stopAtMs = 0;
@@ -5882,7 +5906,7 @@ const guardKey = C.repeatKey(sendChannel, C.normalizeText(text));
 // The repeat guard is a live-run rule: a dry run neither reads nor
 // writes the recent send map, and turning the switch off restores
 // the old behaviour where repeated lines go out again.
-if (!cfg.dryRun && cfg.skipRepeats && C.isRecentRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS)) {
+if (!cfg.dryRun && limits.repeatGuard && cfg.skipRepeats && C.isRecentRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS)) {
 skippedRun += 1;
 setLineState(item.text, 'skipped repeat', slot);
 logEntry('info', sendLabel + ' · skipped repeat · ' + text);
@@ -5922,6 +5946,7 @@ if (id !== token) return;
 if (result && result.ok) {
 index += 1;
 sent += 1;
+rateHits = 0;
 if (!result.dry) {
 repeatLog = C.rememberRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS);
 saveJson(STORE_REPEATS, repeatLog);
@@ -5934,7 +5959,7 @@ logEntry('ok', sendLabel + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' +
 // left, then hold here until Resume (or Stop, which bumps token).
 const moreLeft = (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)
 && (endless || index < queue.length);
-if (cfg.autoPauseEvery > 0 && moreLeft && sent % cfg.autoPauseEvery === 0) {
+if (limits.autoPause && cfg.autoPauseEvery > 0 && moreLeft && sent % cfg.autoPauseEvery === 0) {
 setState('paused');
 setNotice('Paused after ' + sent + ' sends. Press Resume.', '');
 logEntry('info', 'Auto pause after ' + sent + ' sends.');
@@ -5942,6 +5967,21 @@ paint();
 if (!(await holdUntilRunning(id))) return;
 setNotice('');
 }
+} else if (result && result.rateLimited && !limits.rateLimited) {
+// Rage: no rate limit wait and no 'paused by rate limit' notice. Fire
+// the next try at once; after a long 429 streak move to the next line
+// instead of spinning forever.
+rateHits += 1;
+if (rateHits <= 20) {
+logEntry('warn', sendLabel + ' · 429 · rage retries at once');
+continue;
+}
+rateHits = 0;
+failed += 1;
+failedLines.push(item.text);
+setLineState(item.text, 'failed', slot);
+index += 1;
+logEntry('err', sendLabel + ' · 429 streak, next line');
 } else if (result && result.rateLimited) {
 const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
 logEntry('warn', sendLabel + ' · 429 · wait ' + seconds + 's');
@@ -5967,7 +6007,7 @@ logEntry('err', sendLabel + ' · ' + label + ' · ' + errorText);
 // A failed line is spent: the run moves to the next one instead of
 // hammering the same message until the fail-limit stop.
 index += 1;
-if (failed >= cfg.failLimit) {
+if (limits.failStop && failed >= cfg.failLimit) {
 stop('Stopped after ' + cfg.failLimit + ' failed sends.');
 return;
 }

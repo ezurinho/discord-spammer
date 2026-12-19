@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.32.0';
+  const VERSION = '1.33.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1648,17 +1648,17 @@ const DS_UI = (function () {
     }
     if (refs.modeHint) {
       refs.modeHint.textContent = config.paceMode === 'rage'
-        ? 'no delay · 429 aware'
+        ? 'no delay · no limits'
         : config.legitDelay + 's delay' + (config.jitter ? ' ±' + config.jitter + '%' : '');
     }
-    if (refs.maxHint) refs.maxHint.textContent = config.paceMode === 'rage' ? 'rage cap 500' : 'legit cap 200';
-    if (refs.maxSends) refs.maxSends.max = String(config.paceMode === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap);
+    if (refs.maxHint) refs.maxHint.textContent = config.paceMode === 'rage' ? 'rage · no cap' : 'legit cap 200';
+    if (refs.maxSends) refs.maxSends.max = String(config.paceMode === 'rage' ? C.LIMITS.infiniteCap : C.LIMITS.hardCap);
   }
 
   function setRunMode(value) {
     if (!C.PACES.includes(value) || state === 'running' || state === 'waiting' || state === 'window' || state === 'paused') return;
     config.paceMode = value;
-    const cap = value === 'rage' ? C.LIMITS.rageCap : C.LIMITS.hardCap;
+    const cap = value === 'rage' ? C.LIMITS.infiniteCap : C.LIMITS.hardCap;
     config.maxSends = Math.min(config.maxSends, cap);
     field('maxSends').value = String(config.maxSends);
     saveConfig();
@@ -2155,6 +2155,9 @@ const DS_UI = (function () {
     // The form stays editable during a run. Every send reads this frozen copy,
     // so a mid-run edit cannot turn a dry run into a live one.
     const cfg = frozen || C.snapshotConfig(config);
+    // Round 90: limits depend on the pace. Rage bypasses the rate limit wait,
+    // the repeat guard, the auto pause, the failed-send stop and the run cap.
+    const limits = C.limitsFor(cfg.paceMode);
     // Rotation: each send moves to the next channel and wraps. The labels come
     // from the channel names read before the run, else the raw ID.
     const rotation = runTargets.length ? runTargets.slice() : [API.channelId(apiState.channelId)];
@@ -2164,6 +2167,7 @@ const DS_UI = (function () {
     try {
       const endless = cfg.repeat === 0;
       let skippedRun = 0;
+      let rateHits = 0;
       // Runtime cap in minutes, measured from the moment the run really
       // starts, so a scheduled start or a start delay does not eat the cap.
       let stopAtMs = 0;
@@ -2273,7 +2277,7 @@ const DS_UI = (function () {
         // The repeat guard is a live-run rule: a dry run neither reads nor
         // writes the recent send map, and turning the switch off restores
         // the old behaviour where repeated lines go out again.
-        if (!cfg.dryRun && cfg.skipRepeats && C.isRecentRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS)) {
+        if (!cfg.dryRun && limits.repeatGuard && cfg.skipRepeats && C.isRecentRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS)) {
           skippedRun += 1;
           setLineState(item.text, 'skipped repeat', slot);
           logEntry('info', sendLabel + ' · skipped repeat · ' + text);
@@ -2313,6 +2317,7 @@ const DS_UI = (function () {
         if (result && result.ok) {
           index += 1;
           sent += 1;
+          rateHits = 0;
           if (!result.dry) {
             repeatLog = C.rememberRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS);
             saveJson(STORE_REPEATS, repeatLog);
@@ -2325,7 +2330,7 @@ const DS_UI = (function () {
           // left, then hold here until Resume (or Stop, which bumps token).
           const moreLeft = (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)
             && (endless || index < queue.length);
-          if (cfg.autoPauseEvery > 0 && moreLeft && sent % cfg.autoPauseEvery === 0) {
+          if (limits.autoPause && cfg.autoPauseEvery > 0 && moreLeft && sent % cfg.autoPauseEvery === 0) {
             setState('paused');
             setNotice('Paused after ' + sent + ' sends. Press Resume.', '');
             logEntry('info', 'Auto pause after ' + sent + ' sends.');
@@ -2333,6 +2338,21 @@ const DS_UI = (function () {
             if (!(await holdUntilRunning(id))) return;
             setNotice('');
           }
+        } else if (result && result.rateLimited && !limits.rateLimited) {
+          // Rage: no rate limit wait and no 'paused by rate limit' notice. Fire
+          // the next try at once; after a long 429 streak move to the next line
+          // instead of spinning forever.
+          rateHits += 1;
+          if (rateHits <= 20) {
+            logEntry('warn', sendLabel + ' · 429 · rage retries at once');
+            continue;
+          }
+          rateHits = 0;
+          failed += 1;
+          failedLines.push(item.text);
+          setLineState(item.text, 'failed', slot);
+          index += 1;
+          logEntry('err', sendLabel + ' · 429 streak, next line');
         } else if (result && result.rateLimited) {
           const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
           logEntry('warn', sendLabel + ' · 429 · wait ' + seconds + 's');
@@ -2358,7 +2378,7 @@ const DS_UI = (function () {
           // A failed line is spent: the run moves to the next one instead of
           // hammering the same message until the fail-limit stop.
           index += 1;
-          if (failed >= cfg.failLimit) {
+          if (limits.failStop && failed >= cfg.failLimit) {
             stop('Stopped after ' + cfg.failLimit + ' failed sends.');
             return;
           }

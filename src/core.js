@@ -35,6 +35,22 @@
   const REPEAT_WINDOW_MS = 60000;
   const MODES = ['sequence', 'shuffle', 'random'];
   const PACES = ['legit', 'rage'];
+
+  // Round 90: rage sends with NO limits. The rate limit wait, the 60 s repeat
+  // guard (which skipped a burst of identical lines and stopped the run), the
+  // auto pause, the failed-send stop and the per-run cap apply to legit only.
+  function limitsFor(paceMode) {
+    const rage = paceMode === 'rage';
+    return Object.freeze({
+      rage,
+      rateLimited: !rage,
+      repeatGuard: !rage,
+      autoPause: !rage,
+      failStop: !rage,
+      unlimited: rage,
+      maxSends: rage ? Number.POSITIVE_INFINITY : LIMITS.hardCap,
+    });
+  }
   // Three skins: dark is the default, rgb animates the accent hue, light is paper.
   const THEMES = ['night', 'rgb', 'paper'];
 
@@ -663,7 +679,8 @@
       messages = DEFAULTS.messages;
     }
     const paceMode = PACES.includes(value.paceMode) ? value.paceMode : DEFAULTS.paceMode;
-    const cap = paceMode === 'rage' ? LIMITS.rageCap : LIMITS.hardCap;
+    // Rage has no per-run cap (round 90); legit keeps the 200 cap.
+    const cap = limitsFor(paceMode).maxSends === Number.POSITIVE_INFINITY ? LIMITS.infiniteCap : LIMITS.hardCap;
     // Round 86: a named template fills the queue. The active name is kept only
     // while the template exists, so a deleted or renamed one falls back to the
     // free text in messages.
@@ -1965,7 +1982,10 @@
   // Object.freeze only locks the top level.
   function snapshotConfig(raw) {
     const cfg = normalizeConfig(raw);
-    return Object.freeze({ ...cfg, messages: Object.freeze(cfg.messages.slice()) });
+    // Rage carries no per-run limit into the send loop: the run sends the
+    // whole queue (or until Stop / the 2000 endless safety ceiling).
+    const maxSends = limitsFor(cfg.paceMode).unlimited ? Number.POSITIVE_INFINITY : cfg.maxSends;
+    return Object.freeze({ ...cfg, maxSends, messages: Object.freeze(cfg.messages.slice()) });
   }
 
   const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
@@ -2411,6 +2431,7 @@
     logBucket,
     filterLog,
     PACES,
+    limitsFor,
     THEMES,
     DEFAULTS,
     normalizeConfig,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.33.0 - 2026-12-19
+
+- **Rage is unlimited (`limitsFor`)**: the `rage` pace now sends with NO limits: the 429 wait and notice, the 60 s repeat guard (which skipped identical lines inside a burst and ended the run as `STOPPED` with `Skipped repeats inside 60 s`), the auto pause, the failed-send stop and the per-run cap apply to `legit` only. `limitsFor('rage')` returns `rateLimited: false, repeatGuard: false, autoPause: false, failStop: false, unlimited: true`; `snapshotConfig` removes the per-run cap in rage; a 429 in rage retries at once (`429 · rage retries at once`) without a pause, and after a 20-deep 429 streak moves to the next line instead of spinning. Hint reads `no delay · no limits` / `rage · no cap`.
+- **Channel errors**: the `STOPPED` stops on a burst of repeated lines came from the repeat guard; rage no longer uses it, so the whole burst goes out. Legit presets still use the repeat guard, auto pause, fail stop and 429 wait.
+- `tests/round90.test.js` (6 checks) pins the limits table, snapshot cap removal, normalize cap and the loop gates; `tools/round90-check.js` renders the panel at 1920/1440/390 (`docs/renders/panel-round90-*`). Tests run 297 checks.
+
 ## 1.32.0 - 2026-12-19
 
 - **Queue reading load (`queueReadTime`)**: a new line (`#queueRead`, hidden while the queue is empty) under the queue stats shows how long a reader needs for the rendered queue: `read ~1.6s · 3 words avg · longest 14 chars`. `queueReadTime()` in `core.js` counts words per line, average words, longest line and the reading time at 220 words a minute, rounded to a tenth of a second (one word is at least 0.3 s). Local text only: no token, no network, no change to sends.
