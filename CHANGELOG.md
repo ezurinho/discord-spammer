@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.34.0 - 2026-12-19
+
+- **Pause anywhere with `Alt+Shift+P`**: the panel shortcut toggles a running, waiting or window-held run to paused and a paused run back to running, the same path as the Pause button. Other states (idle, done, stopped) are untouched. The Pause button now carries a matching tooltip and the footer shortcut badge names all three chords.
+- `tests/round89.test.js` pins the keydown handler, the Pause button tooltip, the footer badge title and the version sync.
+
 ## 1.33.0 - 2026-12-19
 
 - **Rage is unlimited (`limitsFor`)**: the `rage` pace now sends with NO limits: the 429 wait and notice, the 60 s repeat guard (which skipped identical lines inside a burst and ended the run as `STOPPED` with `Skipped repeats inside 60 s`), the auto pause, the failed-send stop and the per-run cap apply to `legit` only. `limitsFor('rage')` returns `rateLimited: false, repeatGuard: false, autoPause: false, failStop: false, unlimited: true`; `snapshotConfig` removes the per-run cap in rage; a 429 in rage retries at once (`429 · rage retries at once`) without a pause, and after a 20-deep 429 streak moves to the next line instead of spinning. Hint reads `no delay · no limits` / `rage · no cap`.

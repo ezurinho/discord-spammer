@@ -955,7 +955,7 @@ const DS_UI_SHELL = (function () {
           </section>
           <div class="transport">
             <button class="btn primary" data-act="start" type="button">Start</button>
-            <button class="btn" data-act="pause" type="button" disabled>Pause</button>
+            <button class="btn" data-act="pause" type="button" title="Pause or resume (Alt+Shift+P)" disabled>Pause</button>
             <button class="btn danger" data-act="stop" type="button" disabled>Stop</button>
           </div>
           <section class="cadence" aria-label="Send cadence">
@@ -1186,7 +1186,7 @@ const DS_UI_SHELL = (function () {
           <footer>
             <b>made by ezur</b>
             <span>token stays here</span>
-            <span>Alt+Shift+S</span>
+            <span title="Alt+Shift+S show or hide the panel; Alt+Shift+X stop a run; Alt+Shift+P pause or resume">Alt+Shift+S</span>
             <span id="clock">--:--</span>
           </footer>
         </div>

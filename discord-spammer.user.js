@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.33.0
+// @version      1.34.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.33.0
+* Discord Spammer 1.34.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -3507,7 +3507,7 @@ return `
 </section>
 <div class="transport">
 <button class="btn primary" data-act="start" type="button">Start</button>
-<button class="btn" data-act="pause" type="button" disabled>Pause</button>
+<button class="btn" data-act="pause" type="button" title="Pause or resume (Alt+Shift+P)" disabled>Pause</button>
 <button class="btn danger" data-act="stop" type="button" disabled>Stop</button>
 </div>
 <section class="cadence" aria-label="Send cadence">
@@ -3738,7 +3738,7 @@ return `
 <footer>
 <b>made by ezur</b>
 <span>token stays here</span>
-<span>Alt+Shift+S</span>
+<span title="Alt+Shift+S show or hide the panel; Alt+Shift+X stop a run; Alt+Shift+P pause or resume">Alt+Shift+S</span>
 <span id="clock">--:--</span>
 </footer>
 </div>
@@ -3754,7 +3754,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.33.0';
+const VERSION = '1.34.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -6815,6 +6815,12 @@ toggleMinimize();
 if (event.altKey && event.shiftKey && event.code === 'KeyX') {
 event.preventDefault();
 stop('Stopped by keyboard.');
+}
+// 1.34.0: Alt+Shift+P pauses a running run or resumes a paused one, the
+// same action as the Pause button. Other states are left alone.
+if (event.altKey && event.shiftKey && event.code === 'KeyP') {
+event.preventDefault();
+pause();
 }
 });
 }

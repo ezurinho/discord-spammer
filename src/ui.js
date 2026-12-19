@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.33.0';
+  const VERSION = '1.34.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -3222,6 +3222,12 @@ const DS_UI = (function () {
       if (event.altKey && event.shiftKey && event.code === 'KeyX') {
         event.preventDefault();
         stop('Stopped by keyboard.');
+      }
+      // 1.34.0: Alt+Shift+P pauses a running run or resumes a paused one, the
+      // same action as the Pause button. Other states are left alone.
+      if (event.altKey && event.shiftKey && event.code === 'KeyP') {
+        event.preventDefault();
+        pause();
       }
     });
   }
