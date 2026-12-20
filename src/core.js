@@ -1727,6 +1727,19 @@
 
   // The run receipt is the visible end state of a run. It carries counts,
   // timing, mode and the channel label. It never carries the token.
+  // Round 91: per-channel sent tally. The map is label -> count; the text is
+  // `by channel: #general 12 · #other 3`, busiest first, labels sorted on ties.
+  function channelTally(map) {
+    const src = map && typeof map === 'object' ? map : {};
+    const rows = Object.keys(src)
+      .map((key) => ({ label: normalizeText(key) || 'channel', count: Math.max(0, Math.round(Number(src[key]) || 0)) }))
+      .filter((row) => row.count > 0)
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    if (!rows.length) return '';
+    const shown = rows.slice(0, 4).map((row) => row.label + ' ' + row.count).join(' · ');
+    return 'by channel: ' + shown + (rows.length > 4 ? ' · +' + (rows.length - 4) + ' more' : '');
+  }
+
   function runReceipt(input) {
     const data = input && typeof input === 'object' ? input : {};
     const sent = Math.max(0, Math.round(Number(data.sent) || 0));
@@ -1765,6 +1778,7 @@
       'Elapsed: ' + formatDuration(seconds),
       'Average: ' + (rate ? rate + ' per minute' : 'not enough data'),
       'Result: ' + reason,
+      ...(channelTally(data.channels) ? ['By channel: ' + channelTally(data.channels).replace(/^by channel: /, '')] : []),
       'Finished: ' + when,
       'Version: ' + String(data.version || ''),
       'Token: not included',
@@ -1782,6 +1796,7 @@
       dryRun,
       paceMode,
       reason,
+      channels: channelTally(data.channels),
       stats,
       text,
     };
@@ -2473,6 +2488,7 @@
     cadenceStats,
     runwayPlan,
     runReceipt,
+    channelTally,
     retryQueue,
     historyEntry,
     pushHistory,

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.34.0
+// @version      1.35.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.34.0
+* Discord Spammer 1.35.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -1658,6 +1658,18 @@ detail: total
 }
 // The run receipt is the visible end state of a run. It carries counts,
 // timing, mode and the channel label. It never carries the token.
+// Round 91: per-channel sent tally. The map is label -> count; the text is
+// `by channel: #general 12 · #other 3`, busiest first, labels sorted on ties.
+function channelTally(map) {
+const src = map && typeof map === 'object' ? map : {};
+const rows = Object.keys(src)
+.map((key) => ({ label: normalizeText(key) || 'channel', count: Math.max(0, Math.round(Number(src[key]) || 0)) }))
+.filter((row) => row.count > 0)
+.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+if (!rows.length) return '';
+const shown = rows.slice(0, 4).map((row) => row.label + ' ' + row.count).join(' · ');
+return 'by channel: ' + shown + (rows.length > 4 ? ' · +' + (rows.length - 4) + ' more' : '');
+}
 function runReceipt(input) {
 const data = input && typeof input === 'object' ? input : {};
 const sent = Math.max(0, Math.round(Number(data.sent) || 0));
@@ -1696,6 +1708,7 @@ const text = [
 'Elapsed: ' + formatDuration(seconds),
 'Average: ' + (rate ? rate + ' per minute' : 'not enough data'),
 'Result: ' + reason,
+...(channelTally(data.channels) ? ['By channel: ' + channelTally(data.channels).replace(/^by channel: /, '')] : []),
 'Finished: ' + when,
 'Version: ' + String(data.version || ''),
 'Token: not included',
@@ -1713,6 +1726,7 @@ channel,
 dryRun,
 paceMode,
 reason,
+channels: channelTally(data.channels),
 stats,
 text,
 };
@@ -2359,6 +2373,7 @@ windowRate,
 cadenceStats,
 runwayPlan,
 runReceipt,
+channelTally,
 retryQueue,
 historyEntry,
 pushHistory,
@@ -3754,7 +3769,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.34.0';
+const VERSION = '1.35.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -3780,6 +3795,7 @@ let failedLines = [];
 let lastFailed = [];
 let index = 0;
 let sent = 0;
+let sentByChannel = {};
 let failed = 0;
 let nextAt = 0;
 let token = 0;
@@ -5362,6 +5378,7 @@ refs.receiptFailed.textContent = String(receipt.failed);
 refs.receiptRate.textContent = receipt.rate ? receipt.rate + '/min' : '—';
 refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
 refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
++ (receipt.channels ? ' · ' + receipt.channels : '')
 + ' · the receipt never includes the token.';
 const retryButton = shell.querySelector('[data-act="retryFailed"]');
 if (retryButton) {
@@ -5511,6 +5528,7 @@ dryRun: config.dryRun,
 paceMode: config.paceMode,
 channel: (apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel)
 + (runTargets.length > 1 ? ' + ' + (runTargets.length - 1) + ' more' : ''),
+channels: sentByChannel,
 version: VERSION,
 });
 paintReceipt(lastReceipt);
@@ -5727,6 +5745,7 @@ return;
 }
 hideReceipt();
 sent = 0;
+sentByChannel = {};
 failed = 0;
 failedLines = [];
 index = 0;
@@ -5946,6 +5965,7 @@ if (id !== token) return;
 if (result && result.ok) {
 index += 1;
 sent += 1;
+if (!result.dry) sentByChannel[sendLabel] = (sentByChannel[sendLabel] || 0) + 1;
 rateHits = 0;
 if (!result.dry) {
 repeatLog = C.rememberRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS);
@@ -6816,7 +6836,7 @@ if (event.altKey && event.shiftKey && event.code === 'KeyX') {
 event.preventDefault();
 stop('Stopped by keyboard.');
 }
-// 1.34.0: Alt+Shift+P pauses a running run or resumes a paused one, the
+// 1.35.0: Alt+Shift+P pauses a running run or resumes a paused one, the
 // same action as the Pause button. Other states are left alone.
 if (event.altKey && event.shiftKey && event.code === 'KeyP') {
 event.preventDefault();

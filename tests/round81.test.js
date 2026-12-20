@@ -73,7 +73,7 @@ test('the panel ships the copy plan button and the wiring', () => {
   assert.ok(ui.includes('C.planText'));
   assert.match(ui, /button\.dataset\.act === 'copyPlan'/);
   assert.ok(ui.includes("setNotice('Plan copied.')"));
-  assert.match(built, /@version\s+1.34.0/);
+  assert.match(built, /@version\s+1.35.0/);
   assert.ok(built.includes('data-act="copyPlan"'));
 });
 

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.34.0';
+  const VERSION = '1.35.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -33,6 +33,7 @@ const DS_UI = (function () {
   let lastFailed = [];
   let index = 0;
   let sent = 0;
+  let sentByChannel = {};
   let failed = 0;
   let nextAt = 0;
   let token = 0;
@@ -1711,6 +1712,7 @@ const DS_UI = (function () {
     refs.receiptRate.textContent = receipt.rate ? receipt.rate + '/min' : '—';
     refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
     refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
+      + (receipt.channels ? ' · ' + receipt.channels : '')
       + ' · the receipt never includes the token.';
     const retryButton = shell.querySelector('[data-act="retryFailed"]');
     if (retryButton) {
@@ -1869,6 +1871,7 @@ const DS_UI = (function () {
       paceMode: config.paceMode,
       channel: (apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel)
         + (runTargets.length > 1 ? ' + ' + (runTargets.length - 1) + ' more' : ''),
+      channels: sentByChannel,
       version: VERSION,
     });
     paintReceipt(lastReceipt);
@@ -2094,6 +2097,7 @@ const DS_UI = (function () {
     }
     hideReceipt();
     sent = 0;
+    sentByChannel = {};
     failed = 0;
     failedLines = [];
     index = 0;
@@ -2317,6 +2321,7 @@ const DS_UI = (function () {
         if (result && result.ok) {
           index += 1;
           sent += 1;
+          if (!result.dry) sentByChannel[sendLabel] = (sentByChannel[sendLabel] || 0) + 1;
           rateHits = 0;
           if (!result.dry) {
             repeatLog = C.rememberRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS);
@@ -3223,7 +3228,7 @@ const DS_UI = (function () {
         event.preventDefault();
         stop('Stopped by keyboard.');
       }
-      // 1.34.0: Alt+Shift+P pauses a running run or resumes a paused one, the
+      // 1.35.0: Alt+Shift+P pauses a running run or resumes a paused one, the
       // same action as the Pause button. Other states are left alone.
       if (event.altKey && event.shiftKey && event.code === 'KeyP') {
         event.preventDefault();

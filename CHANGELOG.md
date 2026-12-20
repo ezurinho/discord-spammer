@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.35.0 - 2026-12-19
+
+- **Rage proven live**: `tools/round91-check.js` drives the real send loop in headless Chromium against a mocked Discord API. Rage (repeat 0, one identical line) sends 40+ POSTs back to back and stays RUNNING with no `STOPPED`, no rate-limit notice and no `skipped repeat`; a 22-deep 429 streak retries at once (`429 · rage retries at once`) and then sends the next line. Legit still skips repeats and stops with `Skipped repeats inside 60 s` after one send.
+- **By-channel tally**: the run keeps a per-channel sent count (`sentByChannel`); the receipt notes it (`Live send · by channel: #general 12 · #other 3 · the receipt never includes the token.`) and the copied receipt adds a `By channel:` line. `core.channelTally(map)` formats it (busiest first, up to 4 labels).
+- `tests/round91.test.js` pins `channelTally` and the receipt line; `docs/renders/panel-round91-*` at 1920/1440/390.
+
 ## 1.34.0 - 2026-12-19
 
 - **Pause anywhere with `Alt+Shift+P`**: the panel shortcut toggles a running, waiting or window-held run to paused and a paused run back to running, the same path as the Pause button. Other states (idle, done, stopped) are untouched. The Pause button now carries a matching tooltip and the footer shortcut badge names all three chords.
