@@ -160,10 +160,10 @@ test('the panel wires slowmode and dedupe queue', () => {
   assert.ok(ui.includes("if (slowWarn) logEntry('warn', apiTarget() + ' · ' + slowWarn);"));
 });
 
-test('docs, package and built bundle agree on 1.36.0', () => {
-  assert.equal(pkg.version, '1.36.0');
-  assert.match(built, /\/\/ @version\s+1.36.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.36.0';"));
+test('docs, package and built bundle agree on 1.37.0', () => {
+  assert.equal(pkg.version, '1.37.0');
+  assert.match(built, /\/\/ @version\s+1.37.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.37.0';"));
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
   assert.ok(readme.includes('Slowmode'));
   assert.ok(readme.includes('Dedupe queue'));

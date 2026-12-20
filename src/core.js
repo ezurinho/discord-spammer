@@ -1535,6 +1535,29 @@
     return { count: marks.length, perSec, peak, windowMs, text };
   }
 
+  // Round 93: pacing summary for a whole run: every send timestamp of the run
+  // (the panel keeps a bounded list), the average per second over the time
+  // they span, the busiest 1 s bucket and the total count. Pure, no network.
+  function pacingSummary(times, now, options) {
+    const opts = options || {};
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const marks = (Array.isArray(times) ? times : [])
+      .map(Number)
+      .filter((t) => Number.isFinite(t) && t <= end)
+      .sort((a, b) => a - b);
+    if (!marks.length) return { count: 0, perSec: 0, peak: 0, spanMs: 0, text: '' };
+    const spanMs = Math.max(1000, marks[marks.length - 1] - marks[0]);
+    const perSec = Math.round((marks.length / (spanMs / 1000)) * 10) / 10;
+    let peak = 0;
+    for (let i = 0; i < marks.length; i += 1) {
+      let j = i;
+      while (j < marks.length && marks[j] - marks[i] < 1000) j += 1;
+      if (j - i > peak) peak = j - i;
+    }
+    const text = 'pacing ' + perSec.toFixed(1) + ' msg/s avg · peak ' + peak + '/s · ' + marks.length + ' sent';
+    return { count: marks.length, perSec, peak, spanMs, text };
+  }
+
   // Keep only the recent sends. Two windows of history let the 60 second
   // meter stay correct after a reload without growing local storage.
   function trimSendTimes(times, now, keepMs) {
@@ -1783,6 +1806,7 @@
     const reason = normalizeText(data.reason)
       || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
     const rate = sent && seconds ? Math.round((sent * 60) / seconds) : 0;
+    const pacing = pacingSummary(data.sendTimes, endedAt || Date.now());
     const hasRun = sent > 0 || failed > 0 || outcome === 'error';
     const when = endedAt ? new Date(endedAt).toISOString() : new Date().toISOString();
     const stats = [
@@ -1804,6 +1828,7 @@
       'Average: ' + (rate ? rate + ' per minute' : 'not enough data'),
       'Result: ' + reason,
       ...(channelTally(data.channels) ? ['By channel: ' + channelTally(data.channels).replace(/^by channel: /, '')] : []),
+      ...(pacing.text ? ['Pacing: ' + pacing.text.replace(/^pacing /, '')] : []),
       'Finished: ' + when,
       'Version: ' + String(data.version || ''),
       'Token: not included',
@@ -1822,6 +1847,7 @@
       paceMode,
       reason,
       channels: channelTally(data.channels),
+      pacing: pacing.text,
       stats,
       text,
     };
@@ -2509,6 +2535,7 @@
     formatLog,
     liveRate,
     stormRate,
+    pacingSummary,
     trimSendTimes,
     windowRate,
     cadenceStats,

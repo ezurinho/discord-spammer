@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.36.0';
+  const VERSION = '1.37.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -35,6 +35,9 @@ const DS_UI = (function () {
   let sent = 0;
   let sentByChannel = {};
   let stormPeak = 0;
+  // Round 93: every send timestamp of the current run, bounded, so the run
+  // receipt can print the real pacing (average, peak, total).
+  let runSendTimes = [];
   let failed = 0;
   let nextAt = 0;
   let token = 0;
@@ -518,6 +521,8 @@ const DS_UI = (function () {
   function recordSend() {
     const now = Date.now();
     sendTimes = C.trimSendTimes([...sendTimes, now], now, 120000);
+    runSendTimes.push(now);
+    if (runSendTimes.length > 20000) runSendTimes.splice(0, runSendTimes.length - 20000);
     saveCadence();
     paintCadence();
     paintPace();
@@ -1753,6 +1758,7 @@ const DS_UI = (function () {
     refs.receiptRate.textContent = receipt.rate ? receipt.rate + '/min' : '—';
     refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
     refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
+      + (receipt.pacing ? ' · ' + receipt.pacing : '')
       + (receipt.channels ? ' · ' + receipt.channels : '')
       + ' · the receipt never includes the token.';
     const retryButton = shell.querySelector('[data-act="retryFailed"]');
@@ -1913,6 +1919,7 @@ const DS_UI = (function () {
       channel: (apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel)
         + (runTargets.length > 1 ? ' + ' + (runTargets.length - 1) + ' more' : ''),
       channels: sentByChannel,
+      sendTimes: runSendTimes.slice(),
       version: VERSION,
     });
     paintReceipt(lastReceipt);
@@ -2140,6 +2147,7 @@ const DS_UI = (function () {
     sent = 0;
     sentByChannel = {};
     stormPeak = 0;
+    runSendTimes = [];
     failed = 0;
     failedLines = [];
     index = 0;
@@ -3271,7 +3279,7 @@ const DS_UI = (function () {
         event.preventDefault();
         stop('Stopped by keyboard.');
       }
-      // 1.36.0: Alt+Shift+P pauses a running run or resumes a paused one, the
+      // 1.37.0: Alt+Shift+P pauses a running run or resumes a paused one, the
       // same action as the Pause button. Other states are left alone.
       if (event.altKey && event.shiftKey && event.code === 'KeyP') {
         event.preventDefault();

@@ -1,10 +1,16 @@
 # Changelog
+## 1.37.0 - 2026-12-20
+
+- **Run pacing summary in the receipt**: every send timestamp of the current run is kept in a bounded list (`runSendTimes`, max 20000, reset on Start) and the run receipt now carries a real pacing line: `pacing 162.5 msg/s avg · peak 175/s · 600 sent` (average over the time the sends span, busiest 1 s bucket, total sent). New pure helper `core.pacingSummary(times, now)` in `src/core.js`; `runReceipt()` adds a `Pacing:` line to the copied receipt text and a `pacing` field, and the panel receipt note shows it next to the channel tally (`Live send · pacing … · by channel: … · the receipt never includes the token.`). No pacing line when a run has no timestamps.
+- `tests/round93.test.js` (3 checks) and `tools/round93-check.js`: the real send loop in headless Chromium (mocked Discord API) sends a rage burst, stops, and asserts the receipt note shows the measured pacing line whose total matches the real POST count; renders `docs/renders/panel-round93-{1920x1080,1440x900,390x844}.png`.
+- Version 1.37.0.
+
 ## 1.36.0 - 2026-12-20
 
 - **Rage endless, proven past the old cap**: `tools/round92-check.js` drives the real send loop in headless Chromium against a mocked Discord API. Rage (repeat 0, one identical line) sent 2,104 messages in 11.9 s, stayed `RUNNING`, logged no `STOPPED`, no rate-limit notice, no `skipped repeat` and no `Safety cap reached`; the 2000-send safety cap no longer applies in Rage (`sendCap` is endless in Rage, unchanged in Legit). Legit still sends the identical line once and stops with `Skipped repeats inside 60 s`.
 - **Storm meter (`stormRate`)**: new line under the run monitor while a rage burst is active and for the next 5 seconds: `storm 179.9 msg/s · peak 192/s · 600 in 5s` (average over the time the sends span, busiest 1 s bucket, count in the 5 s window). Peak is kept per run and resets on Start. Pure over the send timestamps; hidden when idle.
 - **Lighter on weak PCs**: cadence timestamps are now written to storage at most every 400 ms (trailing save) instead of once per send, so a rage storm does not hit localStorage 180 times a second.
-- `tests/round92.test.js` (4 checks), renders `docs/renders/panel-round92-{1920x1080,1440x900,390x844}.png`, version 1.36.0. README safety rails updated: Rage has no cap, no repeat guard, no rate-limit wait and no failed-send stop.
+- `tests/round92.test.js` (4 checks), renders `docs/renders/panel-round92-{1920x1080,1440x900,390x844}.png`, version 1.37.0. README safety rails updated: Rage has no cap, no repeat guard, no rate-limit wait and no failed-send stop.
 
 
 ## 1.35.0 - 2026-12-19

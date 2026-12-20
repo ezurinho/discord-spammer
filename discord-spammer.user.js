@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.36.0
+// @version      1.37.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.36.0
+* Discord Spammer 1.37.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -1474,6 +1474,28 @@ const windowSec = Math.round(windowMs / 1000);
 const text = 'storm ' + perSec.toFixed(1) + ' msg/s · peak ' + peak + '/s · ' + marks.length + ' in ' + windowSec + 's';
 return { count: marks.length, perSec, peak, windowMs, text };
 }
+// Round 93: pacing summary for a whole run: every send timestamp of the run
+// (the panel keeps a bounded list), the average per second over the time
+// they span, the busiest 1 s bucket and the total count. Pure, no network.
+function pacingSummary(times, now, options) {
+const opts = options || {};
+const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+const marks = (Array.isArray(times) ? times : [])
+.map(Number)
+.filter((t) => Number.isFinite(t) && t <= end)
+.sort((a, b) => a - b);
+if (!marks.length) return { count: 0, perSec: 0, peak: 0, spanMs: 0, text: '' };
+const spanMs = Math.max(1000, marks[marks.length - 1] - marks[0]);
+const perSec = Math.round((marks.length / (spanMs / 1000)) * 10) / 10;
+let peak = 0;
+for (let i = 0; i < marks.length; i += 1) {
+let j = i;
+while (j < marks.length && marks[j] - marks[i] < 1000) j += 1;
+if (j - i > peak) peak = j - i;
+}
+const text = 'pacing ' + perSec.toFixed(1) + ' msg/s avg · peak ' + peak + '/s · ' + marks.length + ' sent';
+return { count: marks.length, perSec, peak, spanMs, text };
+}
 // Keep only the recent sends. Two windows of history let the 60 second
 // meter stay correct after a reload without growing local storage.
 function trimSendTimes(times, now, keepMs) {
@@ -1712,6 +1734,7 @@ const channel = normalizeText(data.channel) || 'No channel';
 const reason = normalizeText(data.reason)
 || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
 const rate = sent && seconds ? Math.round((sent * 60) / seconds) : 0;
+const pacing = pacingSummary(data.sendTimes, endedAt || Date.now());
 const hasRun = sent > 0 || failed > 0 || outcome === 'error';
 const when = endedAt ? new Date(endedAt).toISOString() : new Date().toISOString();
 const stats = [
@@ -1733,6 +1756,7 @@ const text = [
 'Average: ' + (rate ? rate + ' per minute' : 'not enough data'),
 'Result: ' + reason,
 ...(channelTally(data.channels) ? ['By channel: ' + channelTally(data.channels).replace(/^by channel: /, '')] : []),
+...(pacing.text ? ['Pacing: ' + pacing.text.replace(/^pacing /, '')] : []),
 'Finished: ' + when,
 'Version: ' + String(data.version || ''),
 'Token: not included',
@@ -1751,6 +1775,7 @@ dryRun,
 paceMode,
 reason,
 channels: channelTally(data.channels),
+pacing: pacing.text,
 stats,
 text,
 };
@@ -2393,6 +2418,7 @@ formatDuration,
 formatLog,
 liveRate,
 stormRate,
+pacingSummary,
 trimSendTimes,
 windowRate,
 cadenceStats,
@@ -3795,7 +3821,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.36.0';
+const VERSION = '1.37.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -3823,6 +3849,9 @@ let index = 0;
 let sent = 0;
 let sentByChannel = {};
 let stormPeak = 0;
+// Round 93: every send timestamp of the current run, bounded, so the run
+// receipt can print the real pacing (average, peak, total).
+let runSendTimes = [];
 let failed = 0;
 let nextAt = 0;
 let token = 0;
@@ -4278,6 +4307,8 @@ refs.storm.dataset.kind = config.paceMode;
 function recordSend() {
 const now = Date.now();
 sendTimes = C.trimSendTimes([...sendTimes, now], now, 120000);
+runSendTimes.push(now);
+if (runSendTimes.length > 20000) runSendTimes.splice(0, runSendTimes.length - 20000);
 saveCadence();
 paintCadence();
 paintPace();
@@ -5443,6 +5474,7 @@ refs.receiptFailed.textContent = String(receipt.failed);
 refs.receiptRate.textContent = receipt.rate ? receipt.rate + '/min' : '—';
 refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
 refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
++ (receipt.pacing ? ' · ' + receipt.pacing : '')
 + (receipt.channels ? ' · ' + receipt.channels : '')
 + ' · the receipt never includes the token.';
 const retryButton = shell.querySelector('[data-act="retryFailed"]');
@@ -5594,6 +5626,7 @@ paceMode: config.paceMode,
 channel: (apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel)
 + (runTargets.length > 1 ? ' + ' + (runTargets.length - 1) + ' more' : ''),
 channels: sentByChannel,
+sendTimes: runSendTimes.slice(),
 version: VERSION,
 });
 paintReceipt(lastReceipt);
@@ -5812,6 +5845,7 @@ hideReceipt();
 sent = 0;
 sentByChannel = {};
 stormPeak = 0;
+runSendTimes = [];
 failed = 0;
 failedLines = [];
 index = 0;
@@ -6903,7 +6937,7 @@ if (event.altKey && event.shiftKey && event.code === 'KeyX') {
 event.preventDefault();
 stop('Stopped by keyboard.');
 }
-// 1.36.0: Alt+Shift+P pauses a running run or resumes a paused one, the
+// 1.37.0: Alt+Shift+P pauses a running run or resumes a paused one, the
 // same action as the Pause button. Other states are left alone.
 if (event.altKey && event.shiftKey && event.code === 'KeyP') {
 event.preventDefault();
