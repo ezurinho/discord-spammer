@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.37.0
+// @version      1.38.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.37.0
+* Discord Spammer 1.38.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -1716,6 +1716,18 @@ if (!rows.length) return '';
 const shown = rows.slice(0, 4).map((row) => row.label + ' ' + row.count).join(' · ');
 return 'by channel: ' + shown + (rows.length > 4 ? ' · +' + (rows.length - 4) + ' more' : '');
 }
+// Round 94: error breakdown for the run receipt. The map is label -> count
+// (`429`, `5xx`, `403`, `401`, `network`, `other`); the text is
+// `errors: 429 ×3 · 5xx ×1`, busiest first, labels sorted on ties.
+function errorTally(map) {
+const src = map && typeof map === 'object' ? map : {};
+const rows = Object.keys(src)
+.map((key) => ({ label: normalizeText(key) || 'other', count: Math.max(0, Math.round(Number(src[key]) || 0)) }))
+.filter((row) => row.count > 0)
+.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+if (!rows.length) return '';
+return 'errors: ' + rows.map((row) => row.label + ' ×' + row.count).join(' · ');
+}
 function runReceipt(input) {
 const data = input && typeof input === 'object' ? input : {};
 const sent = Math.max(0, Math.round(Number(data.sent) || 0));
@@ -1735,6 +1747,7 @@ const reason = normalizeText(data.reason)
 || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
 const rate = sent && seconds ? Math.round((sent * 60) / seconds) : 0;
 const pacing = pacingSummary(data.sendTimes, endedAt || Date.now());
+const errors = errorTally(data.errors);
 const hasRun = sent > 0 || failed > 0 || outcome === 'error';
 const when = endedAt ? new Date(endedAt).toISOString() : new Date().toISOString();
 const stats = [
@@ -1757,6 +1770,7 @@ const text = [
 'Result: ' + reason,
 ...(channelTally(data.channels) ? ['By channel: ' + channelTally(data.channels).replace(/^by channel: /, '')] : []),
 ...(pacing.text ? ['Pacing: ' + pacing.text.replace(/^pacing /, '')] : []),
+...(errors ? ['Errors: ' + errors.replace(/^errors: /, '')] : []),
 'Finished: ' + when,
 'Version: ' + String(data.version || ''),
 'Token: not included',
@@ -1776,6 +1790,7 @@ paceMode,
 reason,
 channels: channelTally(data.channels),
 pacing: pacing.text,
+errors,
 stats,
 text,
 };
@@ -2424,6 +2439,7 @@ windowRate,
 cadenceStats,
 runwayPlan,
 runReceipt,
+errorTally,
 channelTally,
 retryQueue,
 historyEntry,
@@ -3325,15 +3341,42 @@ const n = Math.round(Number(value) || 0);
 if (!Number.isFinite(n) || n <= 0) return 0;
 return Math.min(SLOWMODE_MAX, n);
 }
-function retryAfter(json) {
+// Round 94: Retry-After can arrive as a header (seconds) as well as in the
+// JSON body. Headers are optional on mocked responses, so every read is
+// guarded. A value that is not a finite number >= 0 reads as 0 (no hint).
+function headerSeconds(headers, name) {
+if (!headers) return 0;
+let raw = null;
+try {
+if (typeof headers.get === 'function') raw = headers.get(name);
+else if (typeof headers === 'object') {
+const want = String(name).toLowerCase();
+const key = Object.keys(headers).find((k) => k.toLowerCase() === want);
+raw = key ? headers[key] : null;
+}
+} catch (_) {
+raw = null;
+}
+const n = Number(raw);
+return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+function retryHeader(headers) {
+return headerSeconds(headers, 'retry-after') || headerSeconds(headers, 'x-ratelimit-reset-after');
+}
+function retryAfter(json, headers) {
 const raw = json && Number(json.retry_after);
-return Number.isFinite(raw) && raw >= 0 ? raw : 1;
+const fromBody = Number.isFinite(raw) && raw >= 0 ? raw : 0;
+const fromHeader = retryHeader(headers);
+const best = Math.max(fromBody, fromHeader);
+return best > 0 ? best : 1;
 }
 function retryDelayMs(result) {
 const seconds = Math.max(1, Math.ceil(Number(result && result.retryAfter) || 1));
 return seconds * 1000 + 250;
 }
-function classify(status, json) {
+// Round 94: 5xx and 408 are marked retryable so the run loop retries them a
+// bounded number of times; 429 keeps `retryAfter` from body or headers.
+function classify(status, json, headers) {
 const code = Number(status) || 0;
 if (code >= 200 && code < 300) return { ok: true, kind: 'sent', status: code };
 if (code === 429) {
@@ -3342,7 +3385,7 @@ ok: false,
 kind: '429',
 status: code,
 rateLimited: true,
-retryAfter: retryAfter(json),
+retryAfter: retryAfter(json, headers),
 error: 'Discord rate limit.',
 };
 }
@@ -3351,6 +3394,28 @@ return { ok: false, kind: '401', status: code, error: 'Token expired or invalid.
 }
 if (code === 403) {
 return { ok: false, kind: '403', status: code, error: 'No permission in that channel.' };
+}
+if (code === 408) {
+return {
+ok: false,
+kind: '5xx',
+status: code,
+serverError: true,
+retryable: true,
+retryAfter: retryHeader(headers),
+error: 'Discord timed out the request (408). Retrying.',
+};
+}
+if (code >= 500) {
+return {
+ok: false,
+kind: '5xx',
+status: code,
+serverError: true,
+retryable: true,
+retryAfter: retryHeader(headers),
+error: 'Discord server error (' + code + '). Retrying.',
+};
 }
 return {
 ok: false,
@@ -3377,13 +3442,37 @@ return { ok: false, kind: 'other', error: error.message };
 }
 const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
 if (!fetchImpl) return { ok: false, kind: 'other', error: 'fetch is not available.' };
+// Round 94: a hung request must not stall the run forever. Each send gets
+// an AbortController; on timeout the loop can retry a bounded number of
+// times and then move to the next line.
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const sendOptions = controller
+? { ...request.options, signal: controller.signal }
+: request.options;
 let response;
 try {
-response = await fetchImpl(request.url, request.options);
-} catch (_) {
-return { ok: false, kind: 'other', error: 'Network error. Check the connection.' };
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
 }
-return classify(response.status, await readJson(response));
+response = await fetchImpl(request.url, sendOptions);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+return classify(response.status, await readJson(response), response.headers);
 }
 async function channelInfo(options) {
 const opts = options || {};
@@ -3455,6 +3544,7 @@ channelUrl,
 slowmode,
 buildRequest,
 classify,
+headerSeconds,
 retryDelayMs,
 send,
 channelInfo,
@@ -3821,7 +3911,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.37.0';
+const VERSION = '1.38.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -3852,6 +3942,10 @@ let stormPeak = 0;
 // Round 93: every send timestamp of the current run, bounded, so the run
 // receipt can print the real pacing (average, peak, total).
 let runSendTimes = [];
+// Round 94: per-kind error counts for the current run (429, 5xx, 403, 401,
+// network, other). The receipt prints the breakdown; the token never enters.
+let runErrors = {};
+const ERROR_KINDS = ['429', '5xx', '403', '401', 'network'];
 let failed = 0;
 let nextAt = 0;
 let token = 0;
@@ -4313,6 +4407,12 @@ saveCadence();
 paintCadence();
 paintPace();
 paintRate();
+}
+// Round 94: count one error of a kind for the run receipt breakdown. Unknown
+// kinds fold into 'other'.
+function noteError(kind) {
+const key = ERROR_KINDS.includes(kind) ? kind : 'other';
+runErrors[key] = (runErrors[key] || 0) + 1;
 }
 function loadConfig() {
 const preview = options && options.preview;
@@ -5476,6 +5576,7 @@ refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
 refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
 + (receipt.pacing ? ' · ' + receipt.pacing : '')
 + (receipt.channels ? ' · ' + receipt.channels : '')
++ (receipt.errors ? ' · ' + receipt.errors : '')
 + ' · the receipt never includes the token.';
 const retryButton = shell.querySelector('[data-act="retryFailed"]');
 if (retryButton) {
@@ -5627,6 +5728,7 @@ channel: (apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel)
 + (runTargets.length > 1 ? ' + ' + (runTargets.length - 1) + ' more' : ''),
 channels: sentByChannel,
 sendTimes: runSendTimes.slice(),
+errors: { ...runErrors },
 version: VERSION,
 });
 paintReceipt(lastReceipt);
@@ -5846,6 +5948,7 @@ sent = 0;
 sentByChannel = {};
 stormPeak = 0;
 runSendTimes = [];
+runErrors = {};
 failed = 0;
 failedLines = [];
 index = 0;
@@ -6056,8 +6159,11 @@ if (!result || result.ok || result.rateLimited) break;
 if (result.kind === '401' || result.kind === '403') break;
 if (attempt >= 2) break;
 attempt += 1;
-const retryMs = 800 * attempt;
-logEntry('warn', sendLabel + ' · retry ' + attempt + ' in ' + Math.ceil(retryMs / 1000) + 's');
+// Round 94: a 5xx Retry-After header, when present, sets the wait (cap
+// 10 s); otherwise the backoff doubles 0.8 s → 1.6 s.
+const hint = result.serverError ? Math.min(10000, Math.round((Number(result.retryAfter) || 0) * 1000)) : 0;
+const retryMs = hint > 0 ? hint : 800 * attempt;
+logEntry('warn', sendLabel + ' · retry ' + attempt + (result.serverError ? ' (5xx)' : result.network ? ' (network)' : '') + ' in ' + Math.ceil(retryMs / 1000) + 's');
 setNotice('Send failed. Retrying in ' + Math.ceil(retryMs / 1000) + ' second' + (retryMs > 1000 ? 's.' : '.'), 'bad');
 const ready = await wait(retryMs, id);
 if (!ready) return;
@@ -6099,12 +6205,14 @@ continue;
 }
 rateHits = 0;
 failed += 1;
+noteError('429');
 failedLines.push(item.text);
 setLineState(item.text, 'failed', slot);
 index += 1;
 logEntry('err', sendLabel + ' · 429 streak, next line');
 } else if (result && result.rateLimited) {
 const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
+noteError('429');
 logEntry('warn', sendLabel + ' · 429 · wait ' + seconds + 's');
 setNotice('Discord rate limit. Waiting ' + seconds + ' seconds before the next try.', 'bad');
 paint();
@@ -6112,14 +6220,32 @@ const ok = await wait(API.retryDelayMs(result), id);
 if (!ok) return;
 continue;
 } else {
+const kind = (result && result.kind) || 'other';
+// Round 94: an expired token pauses the run instead of burning every
+// remaining line as failed. Update the token in Advanced and Resume.
+if (kind === '401') {
+noteError('401');
+logEntry('err', sendLabel + ' · 401 token expired · run paused until the token is updated');
+setState('paused');
+setNotice('Token expired or invalid. Update the token in Advanced, then press Resume.', 'bad');
+paint();
+if (!(await holdUntilRunning(id))) return;
+setNotice('');
+paint();
+continue;
+}
 failed += 1;
+noteError(kind);
 failedLines.push(item.text);
 setLineState(item.text, 'failed', slot);
-const kind = (result && result.kind) || 'other';
 const label = kind === '401'
 ? '401 token expired'
 : kind === '403'
 ? '403 no permission'
+: kind === '5xx'
+? '5xx server error'
+: kind === 'network'
+? 'network error'
 : 'other';
 const errorText = (result && result.error) || 'Send failed.';
 rememberError(errorText);
@@ -6937,7 +7063,7 @@ if (event.altKey && event.shiftKey && event.code === 'KeyX') {
 event.preventDefault();
 stop('Stopped by keyboard.');
 }
-// 1.37.0: Alt+Shift+P pauses a running run or resumes a paused one, the
+// 1.38.0: Alt+Shift+P pauses a running run or resumes a paused one, the
 // same action as the Pause button. Other states are left alone.
 if (event.altKey && event.shiftKey && event.code === 'KeyP') {
 event.preventDefault();

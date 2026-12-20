@@ -61,9 +61,36 @@
     return Math.min(SLOWMODE_MAX, n);
   }
 
-  function retryAfter(json) {
+  // Round 94: Retry-After can arrive as a header (seconds) as well as in the
+  // JSON body. Headers are optional on mocked responses, so every read is
+  // guarded. A value that is not a finite number >= 0 reads as 0 (no hint).
+  function headerSeconds(headers, name) {
+    if (!headers) return 0;
+    let raw = null;
+    try {
+      if (typeof headers.get === 'function') raw = headers.get(name);
+      else if (typeof headers === 'object') {
+        const want = String(name).toLowerCase();
+        const key = Object.keys(headers).find((k) => k.toLowerCase() === want);
+        raw = key ? headers[key] : null;
+      }
+    } catch (_) {
+      raw = null;
+    }
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  }
+
+  function retryHeader(headers) {
+    return headerSeconds(headers, 'retry-after') || headerSeconds(headers, 'x-ratelimit-reset-after');
+  }
+
+  function retryAfter(json, headers) {
     const raw = json && Number(json.retry_after);
-    return Number.isFinite(raw) && raw >= 0 ? raw : 1;
+    const fromBody = Number.isFinite(raw) && raw >= 0 ? raw : 0;
+    const fromHeader = retryHeader(headers);
+    const best = Math.max(fromBody, fromHeader);
+    return best > 0 ? best : 1;
   }
 
   function retryDelayMs(result) {
@@ -71,7 +98,9 @@
     return seconds * 1000 + 250;
   }
 
-  function classify(status, json) {
+  // Round 94: 5xx and 408 are marked retryable so the run loop retries them a
+  // bounded number of times; 429 keeps `retryAfter` from body or headers.
+  function classify(status, json, headers) {
     const code = Number(status) || 0;
     if (code >= 200 && code < 300) return { ok: true, kind: 'sent', status: code };
     if (code === 429) {
@@ -80,7 +109,7 @@
         kind: '429',
         status: code,
         rateLimited: true,
-        retryAfter: retryAfter(json),
+        retryAfter: retryAfter(json, headers),
         error: 'Discord rate limit.',
       };
     }
@@ -89,6 +118,28 @@
     }
     if (code === 403) {
       return { ok: false, kind: '403', status: code, error: 'No permission in that channel.' };
+    }
+    if (code === 408) {
+      return {
+        ok: false,
+        kind: '5xx',
+        status: code,
+        serverError: true,
+        retryable: true,
+        retryAfter: retryHeader(headers),
+        error: 'Discord timed out the request (408). Retrying.',
+      };
+    }
+    if (code >= 500) {
+      return {
+        ok: false,
+        kind: '5xx',
+        status: code,
+        serverError: true,
+        retryable: true,
+        retryAfter: retryHeader(headers),
+        error: 'Discord server error (' + code + '). Retrying.',
+      };
     }
     return {
       ok: false,
@@ -117,13 +168,37 @@
     }
     const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
     if (!fetchImpl) return { ok: false, kind: 'other', error: 'fetch is not available.' };
+    // Round 94: a hung request must not stall the run forever. Each send gets
+    // an AbortController; on timeout the loop can retry a bounded number of
+    // times and then move to the next line.
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const sendOptions = controller
+      ? { ...request.options, signal: controller.signal }
+      : request.options;
     let response;
     try {
-      response = await fetchImpl(request.url, request.options);
-    } catch (_) {
-      return { ok: false, kind: 'other', error: 'Network error. Check the connection.' };
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(request.url, sendOptions);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return classify(response.status, await readJson(response));
+    return classify(response.status, await readJson(response), response.headers);
   }
 
   async function channelInfo(options) {
@@ -200,6 +275,7 @@
     slowmode,
     buildRequest,
     classify,
+    headerSeconds,
     retryDelayMs,
     send,
     channelInfo,

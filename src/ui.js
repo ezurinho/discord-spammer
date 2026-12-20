@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.37.0';
+  const VERSION = '1.38.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -38,6 +38,10 @@ const DS_UI = (function () {
   // Round 93: every send timestamp of the current run, bounded, so the run
   // receipt can print the real pacing (average, peak, total).
   let runSendTimes = [];
+  // Round 94: per-kind error counts for the current run (429, 5xx, 403, 401,
+  // network, other). The receipt prints the breakdown; the token never enters.
+  let runErrors = {};
+  const ERROR_KINDS = ['429', '5xx', '403', '401', 'network'];
   let failed = 0;
   let nextAt = 0;
   let token = 0;
@@ -527,6 +531,13 @@ const DS_UI = (function () {
     paintCadence();
     paintPace();
     paintRate();
+  }
+
+  // Round 94: count one error of a kind for the run receipt breakdown. Unknown
+  // kinds fold into 'other'.
+  function noteError(kind) {
+    const key = ERROR_KINDS.includes(kind) ? kind : 'other';
+    runErrors[key] = (runErrors[key] || 0) + 1;
   }
 
   function loadConfig() {
@@ -1760,6 +1771,7 @@ const DS_UI = (function () {
     refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
       + (receipt.pacing ? ' · ' + receipt.pacing : '')
       + (receipt.channels ? ' · ' + receipt.channels : '')
+      + (receipt.errors ? ' · ' + receipt.errors : '')
       + ' · the receipt never includes the token.';
     const retryButton = shell.querySelector('[data-act="retryFailed"]');
     if (retryButton) {
@@ -1920,6 +1932,7 @@ const DS_UI = (function () {
         + (runTargets.length > 1 ? ' + ' + (runTargets.length - 1) + ' more' : ''),
       channels: sentByChannel,
       sendTimes: runSendTimes.slice(),
+      errors: { ...runErrors },
       version: VERSION,
     });
     paintReceipt(lastReceipt);
@@ -2148,6 +2161,7 @@ const DS_UI = (function () {
     sentByChannel = {};
     stormPeak = 0;
     runSendTimes = [];
+    runErrors = {};
     failed = 0;
     failedLines = [];
     index = 0;
@@ -2362,8 +2376,11 @@ const DS_UI = (function () {
           if (result.kind === '401' || result.kind === '403') break;
           if (attempt >= 2) break;
           attempt += 1;
-          const retryMs = 800 * attempt;
-          logEntry('warn', sendLabel + ' · retry ' + attempt + ' in ' + Math.ceil(retryMs / 1000) + 's');
+          // Round 94: a 5xx Retry-After header, when present, sets the wait (cap
+          // 10 s); otherwise the backoff doubles 0.8 s → 1.6 s.
+          const hint = result.serverError ? Math.min(10000, Math.round((Number(result.retryAfter) || 0) * 1000)) : 0;
+          const retryMs = hint > 0 ? hint : 800 * attempt;
+          logEntry('warn', sendLabel + ' · retry ' + attempt + (result.serverError ? ' (5xx)' : result.network ? ' (network)' : '') + ' in ' + Math.ceil(retryMs / 1000) + 's');
           setNotice('Send failed. Retrying in ' + Math.ceil(retryMs / 1000) + ' second' + (retryMs > 1000 ? 's.' : '.'), 'bad');
           const ready = await wait(retryMs, id);
           if (!ready) return;
@@ -2405,12 +2422,14 @@ const DS_UI = (function () {
           }
           rateHits = 0;
           failed += 1;
+          noteError('429');
           failedLines.push(item.text);
           setLineState(item.text, 'failed', slot);
           index += 1;
           logEntry('err', sendLabel + ' · 429 streak, next line');
         } else if (result && result.rateLimited) {
           const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
+          noteError('429');
           logEntry('warn', sendLabel + ' · 429 · wait ' + seconds + 's');
           setNotice('Discord rate limit. Waiting ' + seconds + ' seconds before the next try.', 'bad');
           paint();
@@ -2418,15 +2437,33 @@ const DS_UI = (function () {
           if (!ok) return;
           continue;
         } else {
+          const kind = (result && result.kind) || 'other';
+          // Round 94: an expired token pauses the run instead of burning every
+          // remaining line as failed. Update the token in Advanced and Resume.
+          if (kind === '401') {
+            noteError('401');
+            logEntry('err', sendLabel + ' · 401 token expired · run paused until the token is updated');
+            setState('paused');
+            setNotice('Token expired or invalid. Update the token in Advanced, then press Resume.', 'bad');
+            paint();
+            if (!(await holdUntilRunning(id))) return;
+            setNotice('');
+            paint();
+            continue;
+          }
           failed += 1;
+          noteError(kind);
           failedLines.push(item.text);
           setLineState(item.text, 'failed', slot);
-          const kind = (result && result.kind) || 'other';
           const label = kind === '401'
             ? '401 token expired'
             : kind === '403'
               ? '403 no permission'
-              : 'other';
+              : kind === '5xx'
+                ? '5xx server error'
+                : kind === 'network'
+                  ? 'network error'
+                  : 'other';
           const errorText = (result && result.error) || 'Send failed.';
           rememberError(errorText);
           setNotice(errorText, 'bad');
@@ -3279,7 +3316,7 @@ const DS_UI = (function () {
         event.preventDefault();
         stop('Stopped by keyboard.');
       }
-      // 1.37.0: Alt+Shift+P pauses a running run or resumes a paused one, the
+      // 1.38.0: Alt+Shift+P pauses a running run or resumes a paused one, the
       // same action as the Pause button. Other states are left alone.
       if (event.altKey && event.shiftKey && event.code === 'KeyP') {
         event.preventDefault();

@@ -1788,6 +1788,19 @@
     return 'by channel: ' + shown + (rows.length > 4 ? ' · +' + (rows.length - 4) + ' more' : '');
   }
 
+  // Round 94: error breakdown for the run receipt. The map is label -> count
+  // (`429`, `5xx`, `403`, `401`, `network`, `other`); the text is
+  // `errors: 429 ×3 · 5xx ×1`, busiest first, labels sorted on ties.
+  function errorTally(map) {
+    const src = map && typeof map === 'object' ? map : {};
+    const rows = Object.keys(src)
+      .map((key) => ({ label: normalizeText(key) || 'other', count: Math.max(0, Math.round(Number(src[key]) || 0)) }))
+      .filter((row) => row.count > 0)
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+    if (!rows.length) return '';
+    return 'errors: ' + rows.map((row) => row.label + ' ×' + row.count).join(' · ');
+  }
+
   function runReceipt(input) {
     const data = input && typeof input === 'object' ? input : {};
     const sent = Math.max(0, Math.round(Number(data.sent) || 0));
@@ -1807,6 +1820,7 @@
       || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
     const rate = sent && seconds ? Math.round((sent * 60) / seconds) : 0;
     const pacing = pacingSummary(data.sendTimes, endedAt || Date.now());
+    const errors = errorTally(data.errors);
     const hasRun = sent > 0 || failed > 0 || outcome === 'error';
     const when = endedAt ? new Date(endedAt).toISOString() : new Date().toISOString();
     const stats = [
@@ -1829,6 +1843,7 @@
       'Result: ' + reason,
       ...(channelTally(data.channels) ? ['By channel: ' + channelTally(data.channels).replace(/^by channel: /, '')] : []),
       ...(pacing.text ? ['Pacing: ' + pacing.text.replace(/^pacing /, '')] : []),
+      ...(errors ? ['Errors: ' + errors.replace(/^errors: /, '')] : []),
       'Finished: ' + when,
       'Version: ' + String(data.version || ''),
       'Token: not included',
@@ -1848,6 +1863,7 @@
       reason,
       channels: channelTally(data.channels),
       pacing: pacing.text,
+      errors,
       stats,
       text,
     };
@@ -2541,6 +2557,7 @@
     cadenceStats,
     runwayPlan,
     runReceipt,
+    errorTally,
     channelTally,
     retryQueue,
     historyEntry,

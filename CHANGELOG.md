@@ -1,4 +1,15 @@
 # Changelog
+## 1.38.0 - 2026-12-20
+
+- **Error breakdown in the run receipt**: the send loop now counts every error by kind (`429`, `5xx`, `403`, `401`, `network`, `other`) and the receipt prints the breakdown: `Live send · pacing … · errors: 429 ×3 · 403 ×1 · the receipt never includes the token.` New pure helper `core.errorTally(map)` in `src/core.js`; `runReceipt()` adds an `Errors:` line to the copied text and an `errors` field. No errors line when the run had none.
+- **Stability**:
+  - `429` reads `retry_after` from the JSON body OR the `Retry-After` / `X-RateLimit-Reset-After` response header (the larger one wins).
+  - `5xx` and `408` are classified as retryable server errors (`kind: '5xx'`, `serverError`, `retryable`). The run retries them up to 3 tries total: the `Retry-After` header hint when present (capped at 10 s), otherwise a 0.8 s → 1.6 s backoff.
+  - Every live send now runs under an `AbortController` (default 15 s timeout) so a hung request cannot stall the run; timeouts and network failures return `kind: 'network'`, `retryable: true` and go through the same bounded retry.
+  - An expired token (`401`) now pauses the run with `Token expired or invalid. Update the token in Advanced, then press Resume.` instead of failing every remaining line. Resume retries the same line.
+- `tests/round94.test.js` (5 checks) and `tools/round94-check.js`: real send loop in headless Chromium (mocked Discord API) — `alpha` gets 503 with `Retry-After: 1` then 200 on retry, `beta` gets 403, `gamma` gets 200 — receipt reads `2 sent · 1 failed` and `errors: 403 ×1`; renders `docs/renders/panel-round94-{1920x1080,1440x900,390x844}.png`.
+- Version 1.38.0.
+
 ## 1.37.0 - 2026-12-20
 
 - **Run pacing summary in the receipt**: every send timestamp of the current run is kept in a bounded list (`runSendTimes`, max 20000, reset on Start) and the run receipt now carries a real pacing line: `pacing 162.5 msg/s avg · peak 175/s · 600 sent` (average over the time the sends span, busiest 1 s bucket, total sent). New pure helper `core.pacingSummary(times, now)` in `src/core.js`; `runReceipt()` adds a `Pacing:` line to the copied receipt text and a `pacing` field, and the panel receipt note shows it next to the channel tally (`Live send · pacing … · by channel: … · the receipt never includes the token.`). No pacing line when a run has no timestamps.
