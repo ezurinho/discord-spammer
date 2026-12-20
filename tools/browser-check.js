@@ -263,7 +263,7 @@ const assert = require('node:assert/strict');
   assert.equal(await host.locator('#apiToken').getAttribute('type'), 'password');
 
   await host.locator('[data-pace="rage"]').click();
-  assert.equal(await host.locator('#maxSends').getAttribute('max'), '500');
+  assert.equal(await host.locator('#maxSends').getAttribute('max'), '2000');
   assert.match(await text('#modeHint'), /no delay/);
   await host.locator('[data-pace="legit"]').click();
   assert.equal(await host.locator('#maxSends').getAttribute('max'), '200');

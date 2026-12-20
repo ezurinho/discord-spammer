@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.35.0';
+  const VERSION = '1.36.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -34,6 +34,7 @@ const DS_UI = (function () {
   let index = 0;
   let sent = 0;
   let sentByChannel = {};
+  let stormPeak = 0;
   let failed = 0;
   let nextAt = 0;
   let token = 0;
@@ -475,10 +476,49 @@ const DS_UI = (function () {
       + (plan.sends ? ' Plan peak ' + plan.peak + ' per minute.' : ''));
   }
 
+  // Round 92: cadence timestamps are written at most every 400 ms (trailing
+  // save), so a rage storm does not hit localStorage on every send.
+  let cadenceSaveAt = 0;
+  let cadenceTimer = 0;
+  function saveCadence() {
+    const now = Date.now();
+    if (now - cadenceSaveAt >= 400) {
+      cadenceSaveAt = now;
+      saveJson(STORE_CADENCE, sendTimes);
+      return;
+    }
+    if (!cadenceTimer) {
+      cadenceTimer = setTimeout(() => {
+        cadenceTimer = 0;
+        cadenceSaveAt = Date.now();
+        saveJson(STORE_CADENCE, sendTimes);
+      }, 400);
+    }
+  }
+
+  // Round 92: storm meter line, shown while a rage burst is active and for a
+  // few seconds after it. Peak is kept per run.
+  function paintStorm() {
+    if (!refs.storm) return;
+    const now = Date.now();
+    const st = C.stormRate(sendTimes, now);
+    if (st.peak > stormPeak) stormPeak = st.peak;
+    const active = state === 'running' || state === 'waiting' || state === 'window';
+    const show = st.count > 0 && (config.paceMode === 'rage' || active);
+    if (!show) {
+      if (!refs.storm.hidden) refs.storm.hidden = true;
+      return;
+    }
+    const line = 'storm ' + st.perSec.toFixed(1) + ' msg/s · peak ' + stormPeak + '/s · ' + st.count + ' in ' + Math.round(st.windowMs / 1000) + 's';
+    if (refs.storm.textContent !== line) refs.storm.textContent = line;
+    refs.storm.hidden = false;
+    refs.storm.dataset.kind = config.paceMode;
+  }
+
   function recordSend() {
     const now = Date.now();
     sendTimes = C.trimSendTimes([...sendTimes, now], now, 120000);
-    saveJson(STORE_CADENCE, sendTimes);
+    saveCadence();
     paintCadence();
     paintPace();
     paintRate();
@@ -1631,6 +1671,7 @@ const DS_UI = (function () {
   }
 
   function paintRate() {
+    paintStorm();
     if (!refs.rate) return;
     const stats = rateWindow();
     const label = rateText();
@@ -2098,6 +2139,7 @@ const DS_UI = (function () {
     hideReceipt();
     sent = 0;
     sentByChannel = {};
+    stormPeak = 0;
     failed = 0;
     failedLines = [];
     index = 0;
@@ -2230,7 +2272,9 @@ const DS_UI = (function () {
       setState('running');
       runStartedAt = Date.now();
       stopAtMs = C.stopDeadline(nowMs(), cfg.stopAfter);
-      while (id === token && (endless || index < queue.length) && (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)) {
+      // Round 92: rage endless has no safety cap either (limits.unlimited).
+      const sendCap = limits.unlimited && endless ? Number.POSITIVE_INFINITY : (endless ? C.LIMITS.infiniteCap : cfg.maxSends);
+      while (id === token && (endless || index < queue.length) && sent < sendCap) {
         if (stopCap()) return;
         if (!(await holdWindow())) return;
         if (stopCap()) return;
@@ -2333,8 +2377,7 @@ const DS_UI = (function () {
           logEntry('ok', sendLabel + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
           // Auto pause: stop at a round number of sends while more work is
           // left, then hold here until Resume (or Stop, which bumps token).
-          const moreLeft = (endless ? sent < C.LIMITS.infiniteCap : sent < cfg.maxSends)
-            && (endless || index < queue.length);
+          const moreLeft = sent < sendCap && (endless || index < queue.length);
           if (limits.autoPause && cfg.autoPauseEvery > 0 && moreLeft && sent % cfg.autoPauseEvery === 0) {
             setState('paused');
             setNotice('Paused after ' + sent + ' sends. Press Resume.', '');
@@ -2391,7 +2434,7 @@ const DS_UI = (function () {
         paint();
       }
       if (id === token) {
-        if (endless && sent >= C.LIMITS.infiniteCap) stop('Safety cap reached (' + C.LIMITS.infiniteCap + ' sends).');
+        if (endless && !limits.unlimited && sent >= C.LIMITS.infiniteCap) stop('Safety cap reached (' + C.LIMITS.infiniteCap + ' sends).');
         else if (index >= queue.length) stop();
         else if (sent >= cfg.maxSends) stop('Run limit reached.');
         else stop();
@@ -3228,7 +3271,7 @@ const DS_UI = (function () {
         event.preventDefault();
         stop('Stopped by keyboard.');
       }
-      // 1.35.0: Alt+Shift+P pauses a running run or resumes a paused one, the
+      // 1.36.0: Alt+Shift+P pauses a running run or resumes a paused one, the
       // same action as the Pause button. Other states are left alone.
       if (event.altKey && event.shiftKey && event.code === 'KeyP') {
         event.preventDefault();
@@ -3453,7 +3496,8 @@ const DS_UI = (function () {
       gapRange: $('#gapRange'),
       dryRunLine: $('#dryRunLine'),
       runMix: $('#runMix'),
-    nextSend: $('#nextSend'),
+          nextSend: $('#nextSend'),
+      storm: $('#storm'),
       timeline: $('#timeline'),
       startLine: $('#startLine'),
       templatePick: $('#templatePick'),

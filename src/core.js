@@ -1510,6 +1510,31 @@
     return Math.round(sent / minutes);
   }
 
+  // Round 92: storm meter for rage. Sends per second over a short sliding
+  // window (5 s by default) plus the busiest 1 s bucket inside it, so a rage
+  // burst shows its real speed. Pure over the send timestamps, no network.
+  function stormRate(times, now, options) {
+    const opts = options || {};
+    const end = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const windowMs = Math.max(1000, Math.min(30000, Number(opts.windowMs) || 5000));
+    const marks = (Array.isArray(times) ? times : [])
+      .map(Number)
+      .filter((t) => Number.isFinite(t) && t <= end && t > end - windowMs)
+      .sort((a, b) => a - b);
+    if (!marks.length) return { count: 0, perSec: 0, peak: 0, windowMs, text: '' };
+    const spanMs = Math.max(1000, Math.min(windowMs, end - marks[0]));
+    const perSec = Math.round((marks.length / (spanMs / 1000)) * 10) / 10;
+    let peak = 0;
+    for (let i = 0; i < marks.length; i += 1) {
+      let j = i;
+      while (j < marks.length && marks[j] - marks[i] < 1000) j += 1;
+      if (j - i > peak) peak = j - i;
+    }
+    const windowSec = Math.round(windowMs / 1000);
+    const text = 'storm ' + perSec.toFixed(1) + ' msg/s · peak ' + peak + '/s · ' + marks.length + ' in ' + windowSec + 's';
+    return { count: marks.length, perSec, peak, windowMs, text };
+  }
+
   // Keep only the recent sends. Two windows of history let the 60 second
   // meter stay correct after a reload without growing local storage.
   function trimSendTimes(times, now, keepMs) {
@@ -2483,6 +2508,7 @@
     formatDuration,
     formatLog,
     liveRate,
+    stormRate,
     trimSendTimes,
     windowRate,
     cadenceStats,

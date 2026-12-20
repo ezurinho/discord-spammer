@@ -912,6 +912,7 @@ const DS_UI_SHELL = (function () {
             <p class="dry-run" id="dryRunLine">dry-run 1h</p>
             <p class="run-mix" id="runMix">mix</p>
           <p class="run-mix" id="nextSend" hidden></p>
+          <p class="run-mix storm" id="storm" hidden></p>
             <p class="timeline" id="timeline">timeline</p>
             <p class="start-line" id="startLine" hidden></p>
           </section>

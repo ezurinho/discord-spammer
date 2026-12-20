@@ -81,15 +81,15 @@ test('queue board wires the filter, the long-line button and reduced motion', ()
   assert.equal(/fetch\(|localStorage|API\./.test(bodyText), false);
 });
 
-test('docs, package and built bundle agree on 1.35.0', () => {
-  assert.equal(pkg.version, '1.35.0');
-  assert.match(built, /\/\/ @version\s+1.35.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.35.0';"));
+test('docs, package and built bundle agree on 1.36.0', () => {
+  assert.equal(pkg.version, '1.36.0');
+  assert.match(built, /\/\/ @version\s+1.36.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.36.0';"));
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(readme.includes('Queue filter'));
   assert.ok(readme.includes('drop over 1800'));
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
-  assert.match(changelog, /^## 1.35.0\b/m);
+  assert.match(changelog, /^## 1.36.0\b/m);
   const verify = fs.readFileSync(path.join(root, 'docs', 'VERIFY.md'), 'utf8');
   assert.ok(verify.includes('## 28. Queue filter and long-line cleanup (1.17.0)'));
 });
