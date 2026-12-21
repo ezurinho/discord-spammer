@@ -1,6 +1,6 @@
 {
   "name": "discord-spammer",
-  "version": "1.40.0",
+  "version": "1.41.0",
   "private": true,
   "description": "A Tampermonkey panel that sends queued messages by Discord channel ID and token.",
   "license": "MIT",
@@ -32,6 +32,7 @@
     "test:round77": "node tools/round77-check.js",
     "test:round78": "node tools/round78-check.js",
     "test:round94": "node tools/round94-check.js",
-    "test:round96": "node tools/round96-check.js"
+    "test:round96": "node tools/round96-check.js",
+    "test:round97": "node tools/round97-check.js"
   }
 }

@@ -1,4 +1,11 @@
 # Changelog
+## 1.41.0 - 2026-12-21
+
+- **Verified update install**: the update bar now checks GitHub on open and every 30 minutes while the tab is visible (and again when a stale tab comes back), and stays completely hidden when the running version is the latest. When a newer release exists, the new **Install** button downloads the script in 64 KiB Range chunks with retries, checks its SHA-256 against the release asset digest (or `SHA256SUMS.txt`), retries once on a mismatch and only then hands the verified text to Tampermonkey. A missing hash or a failed download applies nothing and names the reason. Settings, queue, templates, drafts and history keep their keys.
+- `doctor.js`: `digestHex`, `downloadRange`, `downloadUpdate`; `latestFromJson` and `readUpdate` now carry `sumsUrl` (the `SHA256SUMS.txt` asset). `ui.js`: `installUpdate`, `startUpdateWatch`, `UPDATE_WATCH_MS`; `ui-shell.js`: `#updateInstall` in the update bar.
+- `tests/round97.test.js` and `tools/round97-check.js` (real Chromium: newer release, chunked download, SHA-256 verified, no bar when up to date, renders 1920/1440/390).
+- Version 1.41.0.
+
 ## 1.40.0 - 2026-12-20
 
 - **Export recent runs as JSON**: next to `export csv` the recent-runs card has an `export json` button that downloads `discord-spammer-runs.json`, a pretty array of the saved runs newest first (`finished_at` ISO, `outcome`, `sent`, `failed`, `mode`), for scripts and bug reports. New pure helper `core.historyJson(history)` in `src/core.js` applies the same trim and drop rules as the CSV; the token never exists in a history row. The history head now wraps at narrow widths so four controls fit at 390 px.

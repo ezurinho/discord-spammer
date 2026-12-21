@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.40.0';
+  const VERSION = '1.41.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -72,6 +72,13 @@ const DS_UI = (function () {
   let lastReceipt = null;
   let runHistory = [];
   let updateUrl = '';
+  // Round 97: the update bar checks on open and every UPDATE_WATCH_MS, and
+  // only the Install button downloads the new script after its SHA-256 checks.
+  const UPDATE_WATCH_MS = 30 * 60 * 1000;
+  let updateInfo = null;
+  let updateBusy = false;
+  let updateTimer = 0;
+  let updateCheckedAt = 0;
   let runwayKey = '';
   let lastMinute = -1;
   let mountMode = 'light';
@@ -2998,14 +3005,19 @@ const DS_UI = (function () {
       updateURL: hint || UPDATE_URL,
       GM: globalThis.GM || null,
     });
+    updateCheckedAt = Date.now();
     if (!result.ok) {
       if (manual) setNotice('Update check failed: ' + (result.error || 'network error.'), 'bad');
       return result;
     }
     if (!result.newer) {
+      // Silence when there is no newer version: the bar closes again.
+      updateInfo = null;
+      if (refs.updateBar) refs.updateBar.hidden = true;
       if (manual) setNotice('You are on the latest version (v' + VERSION + ').');
       return result;
     }
+    updateInfo = result;
     updateUrl = result.downloadURL || result.url;
     refs.updateVersion.textContent = 'v' + result.latest;
     refs.updateLink.href = updateUrl;
@@ -3031,8 +3043,77 @@ const DS_UI = (function () {
           });
       }
     }
-    if (manual) setNotice('Update available: v' + result.latest + '. Read the notes in the update bar.');
+    if (refs.updateInstall) refs.updateInstall.disabled = false;
+    if (manual) setNotice('Update available: v' + result.latest + '. Press Install to verify its SHA-256 and update.');
     return result;
+  }
+
+  // Round 97: Install downloads the new script in Range chunks, checks its
+  // SHA-256 against the published digest and then hands the verified text to
+  // Tampermonkey. Nothing is cleared: settings and queue keep their keys.
+  async function installUpdate() {
+    if (!DOCTOR || !updateInfo || updateBusy) return null;
+    if (typeof DOCTOR.downloadUpdate !== 'function') return null;
+    updateBusy = true;
+    if (refs.updateInstall) {
+      refs.updateInstall.disabled = true;
+      refs.updateInstall.textContent = 'Checking…';
+    }
+    try {
+      if (refs.updateNote) refs.updateNote.textContent = 'Downloading the new script and checking its SHA-256…';
+      const result = await DOCTOR.downloadUpdate(updateInfo, { GM: globalThis.GM || null, retries: 2, retryMs: 350 });
+      if (!result.ok) {
+        const reason = result.error || 'download failed';
+        if (refs.updateNote) refs.updateNote.textContent = 'Update not applied: ' + reason + '. The Download link still works.';
+        setNotice('Update not applied: ' + reason + '.', 'bad');
+        logEntry('warn', 'Update not applied: ' + reason + '.');
+        return result;
+      }
+      const short = result.sha256.slice(0, 12);
+      if (refs.updateNote) refs.updateNote.textContent = 'SHA-256 ' + short + ' verified. Install in Tampermonkey: your settings and queue stay in this browser.';
+      let opened = false;
+      try {
+        const blob = new Blob([result.text], { type: 'text/javascript' });
+        const href = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = href;
+        link.download = DOCTOR.UPDATE_FILE || 'discord-spammer.user.js';
+        link.style.display = 'none';
+        shell.appendChild(link);
+        link.click();
+        shell.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(href), 60000);
+        opened = true;
+      } catch (_) {
+        opened = false;
+      }
+      logEntry('info', 'Update ' + (updateInfo.latest || '') + ' verified (SHA-256 ' + short + ') and handed to Tampermonkey.');
+      setNotice(opened
+        ? 'Update ' + updateInfo.latest + ' verified (SHA-256 ' + short + '). Confirm the install in Tampermonkey; your settings and queue stay.'
+        : 'Update ' + updateInfo.latest + ' verified (SHA-256 ' + short + '). Open the Download link to install it.');
+      return result;
+    } finally {
+      updateBusy = false;
+      if (refs.updateInstall) {
+        refs.updateInstall.disabled = false;
+        refs.updateInstall.textContent = 'Install';
+      }
+    }
+  }
+
+  // Round 97: check on open (already scheduled below) and every 30 minutes
+  // while the tab is visible; coming back to a stale tab checks again.
+  function startUpdateWatch() {
+    if (options.preview) return;
+    if (updateTimer) clearInterval(updateTimer);
+    updateTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      checkUpdate(false);
+    }, UPDATE_WATCH_MS);
+    window.addEventListener('visibilitychange', () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (Date.now() - updateCheckedAt >= UPDATE_WATCH_MS) checkUpdate(false);
+    });
   }
 
   // Discord listens for keys on document. The panel sits in a shadow root, so
@@ -3304,6 +3385,7 @@ const DS_UI = (function () {
     refs.doctorButton.addEventListener('click', () => runDoctor(true));
     const checkUpdateButton = shell.querySelector('[data-act="checkUpdate"]');
     if (checkUpdateButton) checkUpdateButton.addEventListener('click', () => checkUpdate(true));
+    if (refs.updateInstall) refs.updateInstall.addEventListener('click', () => installUpdate());
     refs.mountButton.addEventListener('click', switchMount);
     for (const step of shell.querySelectorAll('[data-goto]')) {
       step.addEventListener('click', () => {
@@ -3616,6 +3698,7 @@ const DS_UI = (function () {
       updateVersion: $('#updateVersion'),
       updateNote: $('#updateNote'),
       updateLink: $('#updateLink'),
+      updateInstall: $('#updateInstall'),
       windowNote: $('#windowNote'),
     };
     try {
@@ -3666,10 +3749,13 @@ const DS_UI = (function () {
       window.addEventListener('pagehide', () => {
         if (uiTimer) clearInterval(uiTimer);
         uiTimer = 0;
+        if (updateTimer) clearInterval(updateTimer);
+        updateTimer = 0;
         stopClock();
         releaseAudio();
       });
     }
+    startUpdateWatch();
     if (!options.preview) setTimeout(checkUpdate, 1500);
     clampHost();
   }

@@ -127,6 +127,7 @@
           newer,
           notes: release.notes || '',
           digest: release.digest || '',
+          sumsUrl: release.sumsUrl || '',
           tag: release.tag || '',
           releaseUrl: release.url || '',
         };
@@ -182,11 +183,14 @@
     const assets = Array.isArray(data.assets) ? data.assets : [];
     const script = assets.find((asset) => asset && asset.name === 'discord-spammer.user.js') || null;
     const assetUrl = script && script.browser_download_url ? String(script.browser_download_url) : '';
+    const sums = assets.find((asset) => asset && asset.name === 'SHA256SUMS.txt') || null;
+    const sumsUrl = sums && sums.browser_download_url ? String(sums.browser_download_url) : '';
     return {
       tag: data.tag_name,
       version,
       url: data.html_url || '',
       assetUrl,
+      sumsUrl,
       digest: script && script.digest ? String(script.digest) : '',
       body: String(data.body || ''),
       notes: firstNote(data.body),
@@ -274,6 +278,145 @@
     }).catch((error) => {
       throw new Error(error && error.message ? error.message : 'release check failed');
     }).finally(() => clearTimeout(timer));
+  }
+
+  // Round 97: verified install. The bar fetches the new script itself in
+  // Range chunks with retries and compares the SHA-256 with the digest GitHub
+  // publishes for the release asset (or SHA256SUMS.txt) before Tampermonkey
+  // ever sees it. No hash, no install.
+  const UPDATE_FILE = 'discord-spammer.user.js';
+  const UPDATE_CHUNK = 64 * 1024;
+
+  function digestHex(value) {
+    const raw = String(value == null ? '' : value).trim();
+    const match = /^sha256:([0-9a-f]{64})$/i.exec(raw) || /^([0-9a-f]{64})$/i.exec(raw);
+    return match ? match[1].toLowerCase() : '';
+  }
+
+  function headerValue(headers, name) {
+    const match = new RegExp('^' + name + ':\\s*(.+)$', 'mi').exec(String(headers || ''));
+    return match ? match[1].trim() : '';
+  }
+
+  function totalFromContentRange(value) {
+    const match = /\/(\d+)\s*$/.exec(String(value || ''));
+    return match ? Number(match[1]) : 0;
+  }
+
+  function defaultGet(url, headers, timeoutMs) {
+    const GM = typeof globalThis !== 'undefined' ? globalThis.GM : null;
+    if (GM && typeof GM.xmlHttpRequest === 'function') {
+      return new Promise((resolve, reject) => {
+        GM.xmlHttpRequest({
+          method: 'GET',
+          url,
+          headers: headers || {},
+          timeout: timeoutMs || 15000,
+          onload(response) {
+            resolve({
+              status: Number(response.status) || 0,
+              text: String(response.responseText == null ? '' : response.responseText),
+              headers: response.responseHeaders || '',
+            });
+          },
+          onerror() { reject(new Error('Download failed.')); },
+          ontimeout() { reject(new Error('Download timed out.')); },
+        });
+      });
+    }
+    if (typeof fetch !== 'function') return Promise.reject(new Error('fetch is not available.'));
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => { if (controller) controller.abort(); }, timeoutMs || 15000);
+    return fetch(url, {
+      headers: headers || {},
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined,
+    }).then(async (response) => {
+      const lines = [];
+      if (response.headers && typeof response.headers.forEach === 'function') {
+        response.headers.forEach((value, key) => lines.push(key + ': ' + value));
+      }
+      return { status: response.status, text: await response.text(), headers: lines.join('\r\n') };
+    }).finally(() => clearTimeout(timer));
+  }
+
+  // Downloads a text in Range chunks. A failed chunk is retried with a short
+  // wait. A server that ignores Range (200) returns the whole body at once.
+  async function downloadRange(url, opts) {
+    const options = opts || {};
+    const get = typeof options.get === 'function' ? options.get : defaultGet;
+    const chunkSize = Math.max(1, Number(options.chunkSize) || UPDATE_CHUNK);
+    const retries = Math.max(0, Math.min(5, Number(options.retries) || 0));
+    const retryMs = Number(options.retryMs) == null ? 60 : Math.max(0, Number(options.retryMs));
+    const timeoutMs = Number(options.timeoutMs) || 15000;
+    const wait = () => new Promise((resolve) => setTimeout(resolve, retryMs));
+    let text = '';
+    for (let guard = 0; guard < 4096; guard += 1) {
+      const start = text.length;
+      const end = start + chunkSize - 1;
+      let response = null;
+      let left = retries;
+      for (;;) {
+        try {
+          response = await get(url, { Range: 'bytes=' + start + '-' + end }, timeoutMs);
+          if (response.status === 416) return text;
+          if (response.status < 200 || response.status >= 300) throw new Error('Download returned ' + response.status + '.');
+          break;
+        } catch (error) {
+          if (left <= 0) throw error;
+          left -= 1;
+          await wait();
+        }
+      }
+      const body = String(response.text == null ? '' : response.text);
+      if (response.status !== 206) return body;
+      const total = totalFromContentRange(headerValue(response.headers, 'Content-Range'));
+      text += body;
+      if (!body || (total && text.length >= total) || body.length < chunkSize) return text;
+    }
+    return text;
+  }
+
+  // Fetches the new script text, checks its SHA-256 against the expected
+  // digest and retries the whole download once when the hash does not match.
+  // An absent or wrong hash returns ok:false and nothing is handed over.
+  async function downloadUpdate(info, opts) {
+    const options = opts || {};
+    const url = info && (info.downloadURL || info.url) || '';
+    if (!url) return { ok: false, text: '', sha256: '', expected: '', error: 'no download URL', attempts: 0 };
+    const get = typeof options.get === 'function' ? options.get : defaultGet;
+    let expected = digestHex(info && info.digest);
+    if (!expected && info && info.sumsUrl) {
+      try {
+        const sums = await downloadRange(info.sumsUrl, { ...options, get });
+        expected = digestHex(checksumFor(sums, UPDATE_FILE));
+      } catch (error) {
+        expected = '';
+      }
+    }
+    if (!expected) {
+      return { ok: false, text: '', sha256: '', expected: '', error: 'no published SHA-256 for this release', attempts: 0 };
+    }
+    const maxAttempts = Math.max(1, Math.min(4, Number(options.attempts) || 2));
+    const retryMs = Number(options.retryMs) == null ? 60 : Math.max(0, Number(options.retryMs));
+    let actual = '';
+    let lastError = '';
+    let attempts = 0;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      attempts = attempt;
+      try {
+        const text = await downloadRange(url, options);
+        actual = await sha256Hex(text, options);
+        if (actual === expected) {
+          return { ok: true, text, sha256: actual, expected, error: '', attempts };
+        }
+        lastError = 'checksum mismatch';
+      } catch (error) {
+        lastError = error && error.message ? error.message : 'download failed';
+      }
+      if (attempt < maxAttempts) await new Promise((resolve) => setTimeout(resolve, retryMs));
+    }
+    return { ok: false, text: '', sha256: actual, expected, error: lastError, attempts };
   }
 
   function explainError(message) {
@@ -554,5 +697,10 @@
     sha256Hex,
     checksumFor,
     verifyChecksum,
+    UPDATE_FILE,
+    UPDATE_CHUNK,
+    digestHex,
+    downloadRange,
+    downloadUpdate,
   };
 });

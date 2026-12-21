@@ -386,7 +386,7 @@ const DS_UI_SHELL = (function () {
         }
         .token-state button:hover { background: var(--soft); }
         .update-bar {
-          display: flex; align-items: center; gap: 7px; border: 1px solid var(--accent);
+          display: flex; align-items: center; flex-wrap: wrap; gap: 7px; border: 1px solid var(--accent);
           border-left-width: 3px; background: var(--card); border-radius: 6px; padding: 7px 8px; margin-bottom: 9px;
           font-size: 10px;
         }
@@ -398,6 +398,14 @@ const DS_UI_SHELL = (function () {
           margin-left: auto; flex: 0 0 auto; color: var(--on-accent); background: var(--accent);
           border-radius: 4px; padding: 4px 6px; min-height: 24px; display: inline-flex; align-items: center; font-weight: 700; text-decoration: none;
         }
+        .update-bar .update-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+        .update-bar .update-acts a { margin-left: 0; }
+        .update-bar button {
+          flex: 0 0 auto; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink);
+          border-radius: 4px; padding: 4px 6px; min-height: 24px; font: 700 10px "Segoe UI", system-ui, sans-serif; cursor: pointer;
+        }
+        .update-bar button:hover:not(:disabled) { background: var(--soft); }
+        .update-bar button:disabled { opacity: .5; cursor: default; }
         .preset-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 7px; }
         .preset-head b { display: block; font-size: 12px; }
         .preset-head small { display: block; color: var(--muted); font-size: 9px; margin-top: 1px; }
@@ -984,7 +992,7 @@ const DS_UI_SHELL = (function () {
           <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
           <div class="update-bar" id="updateBar" hidden>
             <span><b>Update available <span id="updateVersion"></span></b><small id="updateNote">Open the raw script and install it again.</small></span>
-            <a id="updateLink" href="#" target="_blank" rel="noopener noreferrer">Download</a>
+            <span class="update-acts"><button id="updateInstall" type="button">Install</button><a id="updateLink" href="#" target="_blank" rel="noopener noreferrer">Download</a></span>
           </div>
           <nav class="tabs" role="tablist" aria-label="Panel sections">
             <button class="tab" data-tab="compose" role="tab" aria-selected="true" tabindex="0" aria-controls="pane-compose" id="tab-compose">COMPOSE</button>

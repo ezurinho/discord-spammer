@@ -156,16 +156,16 @@ test('the build check normalises CRLF so a Windows checkout is not stale', () =>
   assert.ok(build.includes('const current = normalEnds(fs.readFileSync(target, \'utf8\'));'));
 });
 
-test('docs, package and built bundle agree on 1.40.0', () => {
-  assert.equal(pkg.version, '1.40.0');
-  assert.match(built, /\/\/ @version\s+1.40.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.40.0';"));
+test('docs, package and built bundle agree on 1.41.0', () => {
+  assert.equal(pkg.version, '1.41.0');
+  assert.match(built, /\/\/ @version\s+1.41.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.41.0';"));
   assert.ok(pkg.scripts['test:round69'] === 'node tools/round69-check.js');
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
   assert.ok(readme.includes('Send window'));
   assert.ok(readme.includes('Spintax'));
   const changelog = fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8');
-  assert.match(changelog, /^## 1.40.0\b/m);
+  assert.match(changelog, /^## 1.41.0\b/m);
   const round = fs.readFileSync(path.join(__dirname, '..', 'docs', 'ROUND69.md'), 'utf8');
   assert.ok(round.includes('Send window'));
   const verify = fs.readFileSync(path.join(__dirname, '..', 'docs', 'VERIFY.md'), 'utf8');
