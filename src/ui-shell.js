@@ -497,11 +497,12 @@ const DS_UI_SHELL = (function () {
         .tpl-row { margin: 0 0 8px; }
         .tpl-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; align-items: center; margin-top: 3px; }
         .tpl-tools select { min-width: 0; height: 26px; padding: 0 6px; font: inherit; font-size: 10px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; }
-        .tpl-tools button { height: 26px; padding: 0 8px; font: inherit; font-size: 10px; cursor: pointer; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; transition: transform 160ms ease, opacity 160ms ease; }
-        .tpl-tools button:hover { color: inherit; transform: translateY(-1px); }
-        .tpl-tools button:active { transform: translateY(0) scale(.98); }
+        .tpl-tools button, .tpl-io button { height: 26px; padding: 0 8px; font: inherit; font-size: 10px; cursor: pointer; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; transition: transform 160ms ease, opacity 160ms ease; }
+        .tpl-tools button:hover, .tpl-io button:hover { color: inherit; transform: translateY(-1px); }
+        .tpl-tools button:active, .tpl-io button:active { transform: translateY(0) scale(.98); }
+        .tpl-io { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; margin-top: 4px; }
         .tpl-line { margin: 4px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
-        @media (prefers-reduced-motion: reduce) { .tpl-tools button { transition: none; } }
+        @media (prefers-reduced-motion: reduce) { .tpl-tools button, .tpl-io button { transition: none; } }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .queue-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 5px; border-bottom: 1px solid var(--line); }
         .queue-head span { color: var(--muted); font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
@@ -1032,6 +1033,11 @@ const DS_UI_SHELL = (function () {
                   <select id="templatePick" aria-label="Message template"><option value="">no template</option></select>
                   <button data-act="saveTemplate" type="button">save template</button>
                   <button data-act="deleteTemplate" type="button">delete</button>
+                </div>
+                <div class="tpl-io">
+                  <button data-act="exportTemplates" type="button">export templates</button>
+                  <button data-act="importTemplates" type="button">import templates</button>
+                  <input id="templateImportFile" type="file" accept="application/json,.json" hidden>
                 </div>
                 <p class="tpl-line" id="templateLine">template none \u00b7 free text</p>
               </div>

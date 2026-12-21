@@ -117,7 +117,7 @@ test('errorTally formats the breakdown busiest first and runReceipt prints it', 
   assert.equal(core.errorTally({ network: 1, '5xx': 2, '429': 2 }), 'errors: 429 ×2 · 5xx ×2 · network ×1');
   const receipt = core.runReceipt({
     sent: 4, failed: 2, startedAt: 1000, endedAt: 5000, dryRun: false, paceMode: 'legit',
-    channel: '#general', channels: { '#general': 4 }, errors: { '429': 3, '403': 1 }, version: '1.41.0',
+    channel: '#general', channels: { '#general': 4 }, errors: { '429': 3, '403': 1 }, version: '1.42.0',
   });
   assert.equal(receipt.errors, 'errors: 429 ×3 · 403 ×1');
   assert.match(receipt.text, /^Errors: 429 ×3 · 403 ×1$/m);

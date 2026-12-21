@@ -1,4 +1,11 @@
 # Changelog
+## 1.42.0 - 2026-12-21
+
+- **Template export and import**: the composer template row now has `export templates` and `import templates` buttons under the picker. Export downloads `discord-spammer-templates.json`, a pretty versioned envelope (`{ "version": 1, "templates": [{ "name", "lines" }] }`) of the cleaned saved templates. Import reads a picked JSON file, cleans every entry with the same rules as the saved list (junk dropped, names deduplicated case-insensitively, 30 max) and merges each template under its name; the queue in the box is untouched until you pick a template.
+- `core.js`: `templatesJson(templates)` and `parseTemplatesJson(text)`; `ui.js`: `exportTemplates`, `importTemplatesFromFile` and the hidden `#templateImportFile` input; `ui-shell.js`: the `.tpl-io` row next to the existing `.tpl-tools` button style.
+- `tests/round98.test.js` and `tools/round98-check.js` (real Chromium: export download, file import merge, junk file, renders 1920/1440/390).
+- Version 1.42.0.
+
 ## 1.41.0 - 2026-12-21
 
 - **Verified update install**: the update bar now checks GitHub on open and every 30 minutes while the tab is visible (and again when a stale tab comes back), and stays completely hidden when the running version is the latest. When a newer release exists, the new **Install** button downloads the script in 64 KiB Range chunks with retries, checks its SHA-256 against the release asset digest (or `SHA256SUMS.txt`), retries once on a mismatch and only then hands the verified text to Tampermonkey. A missing hash or a failed download applies nothing and names the reason. Settings, queue, templates, drafts and history keep their keys.

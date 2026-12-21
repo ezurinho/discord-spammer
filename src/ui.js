@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.41.0';
+  const VERSION = '1.42.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -2962,6 +2962,55 @@ const DS_UI = (function () {
     setNotice('Template "' + name + '" deleted. The queue keeps its lines.');
   }
 
+  // Round 98: templates as a JSON file. Export downloads the cleaned list as
+  // discord-spammer-templates.json (envelope with version, names and lines,
+  // never a token). Import reads a picked file, cleans it with
+  // core.parseTemplatesJson and merges every template under its name, so a
+  // same-name template is replaced and the queue in the box stays untouched.
+  function exportTemplates() {
+    const list = C.normalizeTemplates(config.templates);
+    if (!list.length) {
+      setNotice('No templates to export yet.', 'bad');
+      return;
+    }
+    const text = C.templatesJson(list);
+    const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'discord-spammer-templates.json';
+    link.style.display = 'none';
+    shell.appendChild(link);
+    link.click();
+    setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 1000);
+    logEntry('info', 'Templates exported as ' + link.download + ' \u00b7 ' + list.length + (list.length === 1 ? ' template.' : ' templates.'));
+    setNotice('Templates exported as ' + link.download + '.');
+  }
+
+  function importTemplatesFromFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const list = C.parseTemplatesJson(String(reader.result || ''));
+      if (!list.length) {
+        setNotice('No templates found in ' + file.name + '.', 'bad');
+        return;
+      }
+      let merged = config.templates;
+      for (const tpl of list) merged = C.saveTemplate(merged, tpl.name, tpl.lines);
+      config.templates = merged;
+      saveConfig();
+      paintTemplates();
+      summary();
+      paint();
+      const n = list.length;
+      logEntry('info', 'Templates imported from ' + file.name + ' \u00b7 ' + n + (n === 1 ? ' template.' : ' templates.'));
+      setNotice(n + (n === 1 ? ' template' : ' templates') + ' imported from ' + file.name + '.');
+    };
+    reader.onerror = () => setNotice('Could not read ' + file.name + '.', 'bad');
+    reader.readAsText(file);
+  }
+
   function insertPreset(id) {
     const item = PRESETS && PRESETS.byId(id);
     if (!item) return;
@@ -3448,6 +3497,16 @@ const DS_UI = (function () {
     if (saveTemplateButton) saveTemplateButton.addEventListener('click', saveTemplateFromQueue);
     const deleteTemplateButton = shell.querySelector('[data-act="deleteTemplate"]');
     if (deleteTemplateButton) deleteTemplateButton.addEventListener('click', deleteTemplateFromQueue);
+    const exportTemplatesButton = shell.querySelector('[data-act="exportTemplates"]');
+    if (exportTemplatesButton) exportTemplatesButton.addEventListener('click', exportTemplates);
+    const templateImportFile = field('templateImportFile');
+    const importTemplatesButton = shell.querySelector('[data-act="importTemplates"]');
+    if (importTemplatesButton && templateImportFile) importTemplatesButton.addEventListener('click', () => templateImportFile.click());
+    if (templateImportFile) templateImportFile.addEventListener('change', () => {
+      const picked = templateImportFile.files && templateImportFile.files[0];
+      importTemplatesFromFile(picked);
+      templateImportFile.value = '';
+    });
     shell.querySelector('[data-drag]').addEventListener('pointerdown', startDrag);
     window.addEventListener('pointermove', onDrag);
     window.addEventListener('pointerup', endDrag);

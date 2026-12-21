@@ -2416,6 +2416,26 @@
     };
   }
 
+  // Round 98: templates as a portable JSON file. The envelope carries a
+  // version and the cleaned templates only (name + lines, same rules as the
+  // saved list: no token, no network). parseTemplatesJson accepts the envelope
+  // or a bare array and drops anything that is not a valid template.
+  function templatesJson(templates) {
+    const list = normalizeTemplates(templates).map((tpl) => ({ name: tpl.name, lines: tpl.lines.slice() }));
+    return JSON.stringify({ version: 1, templates: list }, null, 2) + '\n';
+  }
+
+  function parseTemplatesJson(text) {
+    let data;
+    try {
+      data = JSON.parse(String(text == null ? '' : text));
+    } catch (_) {
+      return [];
+    }
+    const raw = Array.isArray(data) ? data : (data && Array.isArray(data.templates) ? data.templates : []);
+    return normalizeTemplates(raw);
+  }
+
   // Pre-flight for the composer: what the saved form would do before Start.
   // It reads the worst cases into a short list of notes and never invents a
   // stat: planned sends come from buildQueue (already capped by maxSends).
@@ -2515,6 +2535,8 @@
     normalizeTemplate,
     normalizeTemplates,
     templateFind,
+    templatesJson,
+    parseTemplatesJson,
     saveTemplate,
     removeTemplate,
     templateLine,
