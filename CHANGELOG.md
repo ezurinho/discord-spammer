@@ -1,4 +1,11 @@
 # Changelog
+
+## 1.44.0 - 2026-12-21
+
+- **Finish clock**: the run monitor ETA now also names the local wall-clock time the run should end (`~2m 10s left · ends 21:04`; while paused `paused · 3 left · ~12s to finish · ends 21:05`). Past midnight it reads `ends tomorrow 00:12`. `finishClock(seconds, nowMs)` in `src/core.js` builds the line from the same `estimateSeconds` value the ETA already shows; zero, negative or junk seconds print no clock and a bad `now` falls back to the real clock.
+- `core.js`: `finishClock`; `ui.js`: `etaText` (running and paused).
+- `tests/round100.test.js` (5 checks); version 1.44.0.
+
 ## 1.43.0 - 2026-12-21
 
 - **Captcha guard**: Discord answers a flagged send with a captcha challenge (`captcha_key` plus `captcha_service`, HTTP 400). `api.classify()` now returns a `captcha` kind for it (`captchaChallenge(json)`), so it is never retried or counted as a failed line. The run pauses at once with the notice `Discord asked for a captcha. Solve it in Discord, then press Resume.`, logs `captcha required · run paused until you solve it in Discord`, and retries the same line on Resume. The receipt error breakdown gains the `captcha` label. Gap taken from open-source senders that auto-pause on verification (e.g. Ar7340/Discord-Auto-Messages-Vencord).

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.43.0';
+  const VERSION = '1.44.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1643,7 +1643,8 @@ const DS_UI = (function () {
       const left = Math.max(0, queue.length - sent);
       if (!left) return 'paused';
       const seconds = C.estimateSeconds(config, left, nowMs(), { start: false, delayMs: 0 });
-      return 'paused · ' + left + ' left' + (seconds ? ' · ~' + C.formatDuration(seconds) + ' to finish' : '');
+      const clock = seconds ? C.finishClock(seconds, nowMs()) : '';
+      return 'paused · ' + left + ' left' + (seconds ? ' · ~' + C.formatDuration(seconds) + ' to finish' + (clock ? ' · ' + clock : '') : '');
     }
     if (state === 'scheduled' && scheduledAt) return 'starts in ' + C.formatCountdown(scheduledAt - nowMs());
     if (config.repeat === 0 && (state === 'running' || state === 'waiting' || state === 'window')) return 'until Stop';
@@ -1655,7 +1656,8 @@ const DS_UI = (function () {
       // gap already ticking toward the next send is added on top.
       const waitMs = nextAt ? Math.max(0, nextAt - nowMs()) : 0;
       const seconds = C.estimateSeconds(config, left, nowMs(), { start: false, delayMs: waitMs });
-      return '~' + C.formatDuration(seconds) + ' left';
+      const clock = C.finishClock(seconds, nowMs());
+      return '~' + C.formatDuration(seconds) + ' left' + (clock ? ' · ' + clock : '');
     }
     const planned = C.estimateSeconds(config, countQueue(), nowMs());
     return planned ? '~' + C.formatDuration(planned) + ' planned' : 'ready when you are';

@@ -85,7 +85,7 @@ test('the panel ships the template picker, the start line and the wiring', () =>
   assert.ok(ui.includes('C.removeTemplate(config.templates'));
   assert.ok(ui.includes('C.startDelay(config, nowMs())'));
   assert.ok(ui.includes('C.templateLine(config)'));
-  assert.match(built, /@version\s+1.43.0/);
+  assert.match(built, /@version\s+1.44.0/);
   assert.ok(built.includes('id="templatePick"'));
   assert.ok(built.includes('id="startLine"'));
 });
@@ -126,8 +126,8 @@ test('the update check reads the release API first and names the script asset', 
   assert.equal(result.downloadURL, 'https://github.com/ezurinho/discord-spammer/releases/download/v1.44.0/discord-spammer.user.js');
   assert.equal(result.notes, 'Message templates and a start line');
   assert.equal(result.digest, 'sha256:abc');
-  const same = await doctor.readUpdate(local, '1.43.0', {
-    fetchImpl: async () => ({ ok: true, json: async () => ({ tag_name: 'v1.43.0', assets: [] }) }),
+  const same = await doctor.readUpdate(local, '1.44.0', {
+    fetchImpl: async () => ({ ok: true, json: async () => ({ tag_name: 'v1.44.0', assets: [] }) }),
   });
   assert.equal(same.newer, false, 'the bar stays hidden when the installed copy is the latest');
 });

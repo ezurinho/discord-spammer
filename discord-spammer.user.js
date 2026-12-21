@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.43.0
+// @version      1.44.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.43.0
+* Discord Spammer 1.44.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -1530,6 +1530,20 @@ spanMs: span,
 windowMs,
 };
 }
+// Round 100: wall-clock finish estimate for the run monitor. Given the
+// remaining seconds and "now", it returns `ends 21:04` in local time (or
+// `ends tomorrow 00:12` when the run crosses midnight). Zero, negative or
+// junk seconds return '' so the monitor never prints a fake clock.
+function finishClock(seconds, nowMs) {
+const s = Number(seconds);
+if (!Number.isFinite(s) || s <= 0) return '';
+const base = Number.isFinite(Number(nowMs)) && Number(nowMs) > 0 ? Number(nowMs) : Date.now();
+const end = new Date(base + Math.round(s) * 1000);
+const hh = String(end.getHours()).padStart(2, '0');
+const mm = String(end.getMinutes()).padStart(2, '0');
+const sameDay = end.toDateString() === new Date(base).toDateString();
+return 'ends ' + (sameDay ? '' : 'tomorrow ') + hh + ':' + mm;
+}
 function formatDuration(totalSeconds) {
 const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
 const hours = Math.floor(seconds / 3600);
@@ -2481,6 +2495,7 @@ jitterDelay,
 sendSchedule,
 clockText,
 estimateSeconds,
+finishClock,
 formatDuration,
 formatLog,
 liveRate,
@@ -4155,7 +4170,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.43.0';
+const VERSION = '1.44.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -5701,7 +5716,8 @@ if (state === 'paused') {
 const left = Math.max(0, queue.length - sent);
 if (!left) return 'paused';
 const seconds = C.estimateSeconds(config, left, nowMs(), { start: false, delayMs: 0 });
-return 'paused · ' + left + ' left' + (seconds ? ' · ~' + C.formatDuration(seconds) + ' to finish' : '');
+const clock = seconds ? C.finishClock(seconds, nowMs()) : '';
+return 'paused · ' + left + ' left' + (seconds ? ' · ~' + C.formatDuration(seconds) + ' to finish' + (clock ? ' · ' + clock : '') : '');
 }
 if (state === 'scheduled' && scheduledAt) return 'starts in ' + C.formatCountdown(scheduledAt - nowMs());
 if (config.repeat === 0 && (state === 'running' || state === 'waiting' || state === 'window')) return 'until Stop';
@@ -5713,7 +5729,8 @@ if (!left) return 'finishing';
 // gap already ticking toward the next send is added on top.
 const waitMs = nextAt ? Math.max(0, nextAt - nowMs()) : 0;
 const seconds = C.estimateSeconds(config, left, nowMs(), { start: false, delayMs: waitMs });
-return '~' + C.formatDuration(seconds) + ' left';
+const clock = C.finishClock(seconds, nowMs());
+return '~' + C.formatDuration(seconds) + ' left' + (clock ? ' · ' + clock : '');
 }
 const planned = C.estimateSeconds(config, countQueue(), nowMs());
 return planned ? '~' + C.formatDuration(planned) + ' planned' : 'ready when you are';

@@ -92,7 +92,7 @@ function rangeHandler(body) {
     const host = page.locator('#discord-spammer-host');
 
     // 1) Up to date: no bar, nothing downloaded.
-    releaseTag = 'v1.43.0';
+    releaseTag = 'v1.44.0';
     await page.evaluate(() => document.querySelector('#discord-spammer-host [data-act="checkUpdate"]').click());
     await page.waitForFunction(() => (document.querySelector('#discord-spammer-host #notice')?.textContent || '').includes('latest version'));
     assert.equal(await page.evaluate(() => document.querySelector('#discord-spammer-host #updateBar').hidden), true, 'silent when up to date');

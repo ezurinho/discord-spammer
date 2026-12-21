@@ -1594,6 +1594,21 @@
     };
   }
 
+  // Round 100: wall-clock finish estimate for the run monitor. Given the
+  // remaining seconds and "now", it returns `ends 21:04` in local time (or
+  // `ends tomorrow 00:12` when the run crosses midnight). Zero, negative or
+  // junk seconds return '' so the monitor never prints a fake clock.
+  function finishClock(seconds, nowMs) {
+    const s = Number(seconds);
+    if (!Number.isFinite(s) || s <= 0) return '';
+    const base = Number.isFinite(Number(nowMs)) && Number(nowMs) > 0 ? Number(nowMs) : Date.now();
+    const end = new Date(base + Math.round(s) * 1000);
+    const hh = String(end.getHours()).padStart(2, '0');
+    const mm = String(end.getMinutes()).padStart(2, '0');
+    const sameDay = end.toDateString() === new Date(base).toDateString();
+    return 'ends ' + (sameDay ? '' : 'tomorrow ') + hh + ':' + mm;
+  }
+
   function formatDuration(totalSeconds) {
     const seconds = Math.max(0, Math.round(Number(totalSeconds) || 0));
     const hours = Math.floor(seconds / 3600);
@@ -2603,6 +2618,7 @@
     sendSchedule,
     clockText,
     estimateSeconds,
+    finishClock,
     formatDuration,
     formatLog,
     liveRate,
