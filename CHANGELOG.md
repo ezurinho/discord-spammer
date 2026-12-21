@@ -1,4 +1,10 @@
 # Changelog
+## 1.40.0 - 2026-12-20
+
+- **Export recent runs as JSON**: next to `export csv` the recent-runs card has an `export json` button that downloads `discord-spammer-runs.json`, a pretty array of the saved runs newest first (`finished_at` ISO, `outcome`, `sent`, `failed`, `mode`), for scripts and bug reports. New pure helper `core.historyJson(history)` in `src/core.js` applies the same trim and drop rules as the CSV; the token never exists in a history row. The history head now wraps at narrow widths so four controls fit at 390 px.
+- `tests/round96.test.js` (2 checks) and `tools/round96-check.js` (real Chromium: seeded history, download of the JSON file, renders 1920/1440/390).
+- Version 1.40.0.
+
 ## 1.39.0 - 2026-12-20
 
 - **Rate-limit bucket meter**: every 2xx reply now carries the channel bucket read from Discord's headers (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset-After`; `api.rateInfo`). A line under the run monitor shows it: `bucket 4/5 · resets 0.4s`, `bucket empty · resets 5.0s` (red) or `bucket 5/5 · ready` once the window passes; a 429 marks the bucket empty until the reset. It counts down every 500 ms and hides when there is no data. Pure helper `core.rateLine(info, now)`; `classify()` attaches `rate` on 2xx only.

@@ -163,7 +163,7 @@ async function openPage(browser, mode) {
       const sub = root.querySelector('.sub') || node.querySelector('header') || node;
       return sub.textContent || '';
     });
-    assert.match(headText, /v?1\.39\.0/, 'the panel header names 1.39.0: ' + headText.slice(0, 80));
+    assert.match(headText, /v?1\.40\.0/, 'the panel header names 1.40.0: ' + headText.slice(0, 80));
     assert.deepEqual(t.errors, [], 'no page errors (renders): ' + t.errors.join(' | '));
     await t.context.close();
   }

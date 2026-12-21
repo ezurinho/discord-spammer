@@ -207,7 +207,7 @@ const DS_UI_SHELL = (function () {
           border-left: 2px solid var(--accent); border-radius: 8px; background: var(--card);
         }
         .history[hidden] { display: none; }
-        .history-head { display: flex; align-items: baseline; gap: 7px; }
+        .history-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 7px; }
         .history-head span { font: 800 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .12em; color: var(--muted); text-transform: lowercase; }
         .history-head b { font: 700 9px ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--accent); }
         .history-head button {
@@ -941,6 +941,7 @@ const DS_UI_SHELL = (function () {
               <span id="historyTitle">RECENT RUNS</span>
               <b id="historyCount">none yet</b>
               <button data-act="exportHistory" type="button">export csv</button>
+              <button data-act="exportHistoryJson" type="button">export json</button>
               <button data-act="clearHistory" type="button">clear</button>
             </div>
             <p class="history-summary" id="historySummary" hidden></p>

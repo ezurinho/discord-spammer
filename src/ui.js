@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.39.0';
+  const VERSION = '1.40.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1934,6 +1934,29 @@ const DS_UI = (function () {
     setNotice('Run history exported as ' + link.download + '.');
   }
 
+  // Round 96: the same saved runs as a JSON file for scripts and bug reports.
+  // The rows go through core.historyJson, which trims and drops bad rows the
+  // same way as the CSV, and never carries the token.
+  function exportHistoryJson() {
+    const rows = Array.isArray(runHistory) ? runHistory : [];
+    if (!rows.length) {
+      setNotice('No runs to export yet.', 'bad');
+      return;
+    }
+    const text = C.historyJson(rows);
+    const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'discord-spammer-runs.json';
+    link.style.display = 'none';
+    shell.appendChild(link);
+    link.click();
+    setTimeout(() => { URL.revokeObjectURL(url); link.remove(); }, 1000);
+    logEntry('info', 'Run history exported as ' + link.download + ' · ' + rows.length + (rows.length === 1 ? ' run.' : ' runs.'));
+    setNotice('Run history exported as ' + link.download + '.');
+  }
+
   function showReceipt(outcome, reason) {
     if (!C || typeof C.runReceipt !== 'function') return;
     lastFailed = C && typeof C.retryQueue === 'function'
@@ -3236,6 +3259,8 @@ const DS_UI = (function () {
     if (clearHistoryButton) clearHistoryButton.addEventListener('click', clearHistory);
     const exportHistoryButton = shell.querySelector('[data-act="exportHistory"]');
     if (exportHistoryButton) exportHistoryButton.addEventListener('click', exportHistory);
+    const exportHistoryJsonButton = shell.querySelector('[data-act="exportHistoryJson"]');
+    if (exportHistoryJsonButton) exportHistoryJsonButton.addEventListener('click', exportHistoryJson);
     for (const button of shell.querySelectorAll('[data-mode]')) {
       button.addEventListener('click', () => mode(button.dataset.mode));
     }

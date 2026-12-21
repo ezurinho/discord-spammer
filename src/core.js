@@ -2223,6 +2223,23 @@
     return head + '\n' + lines.join('\n') + '\n';
   }
 
+  // Round 96: the same saved runs as JSON for scripts and bug reports: a
+  // pretty array, newest first, same trim and drop rules as the CSV. The token
+  // never exists in a history row, so it can never appear here either.
+  function historyJson(history) {
+    const rows = (Array.isArray(history) ? history : [])
+      .map((row) => historyEntry(row))
+      .filter((row) => row.at > 0)
+      .map((row) => ({
+        finished_at: new Date(row.at).toISOString(),
+        outcome: row.outcome,
+        sent: row.sent,
+        failed: row.failed,
+        mode: row.dryRun ? 'dry run' : 'live',
+      }));
+    return JSON.stringify(rows, null, 2) + '\n';
+  }
+
   // Counts over the saved run list. It only reads stored receipt rows, so the
   // token can never appear here.
   function historyStats(history) {
@@ -2583,6 +2600,7 @@
     historyLine,
     HISTORY_MAX,
     historyCsv,
+    historyJson,
     historyStats,
     cleanDraftName,
     normalizeDrafts,
