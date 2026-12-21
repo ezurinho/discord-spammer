@@ -64,8 +64,8 @@
   // Round 94: Retry-After can arrive as a header (seconds) as well as in the
   // JSON body. Headers are optional on mocked responses, so every read is
   // guarded. A value that is not a finite number >= 0 reads as 0 (no hint).
-  function headerSeconds(headers, name) {
-    if (!headers) return 0;
+  function headerRaw(headers, name) {
+    if (!headers) return null;
     let raw = null;
     try {
       if (typeof headers.get === 'function') raw = headers.get(name);
@@ -77,8 +77,27 @@
     } catch (_) {
       raw = null;
     }
-    const n = Number(raw);
+    return raw == null ? null : raw;
+  }
+
+  function headerSeconds(headers, name) {
+    const n = Number(headerRaw(headers, name));
     return Number.isFinite(n) && n >= 0 ? n : 0;
+  }
+
+  // Round 95: Discord reports the channel rate-limit bucket on every reply
+  // (X-RateLimit-Limit / -Remaining / -Reset-After). Reads are guarded: a
+  // response without those headers gives null and changes nothing.
+  function rateInfo(headers) {
+    const limit = Math.round(headerSeconds(headers, 'x-ratelimit-limit'));
+    const rawRemaining = headerRaw(headers, 'x-ratelimit-remaining');
+    const remaining = rawRemaining === null || rawRemaining === '' ? NaN : Number(rawRemaining);
+    const hasRemaining = Number.isFinite(remaining) && remaining >= 0;
+    if (!(limit > 0) && !hasRemaining) return null;
+    const max = limit > 0 ? limit : Math.max(1, Math.round(remaining));
+    const left = hasRemaining ? Math.min(max, Math.round(remaining)) : max;
+    const resetAfter = headerSeconds(headers, 'x-ratelimit-reset-after');
+    return { limit: max, remaining: left, resetAfter };
   }
 
   function retryHeader(headers) {
@@ -102,7 +121,12 @@
   // bounded number of times; 429 keeps `retryAfter` from body or headers.
   function classify(status, json, headers) {
     const code = Number(status) || 0;
-    if (code >= 200 && code < 300) return { ok: true, kind: 'sent', status: code };
+    if (code >= 200 && code < 300) {
+      const rate = rateInfo(headers);
+      return rate
+        ? { ok: true, kind: 'sent', status: code, rate }
+        : { ok: true, kind: 'sent', status: code };
+    }
     if (code === 429) {
       return {
         ok: false,
@@ -276,6 +300,7 @@
     buildRequest,
     classify,
     headerSeconds,
+    rateInfo,
     retryDelayMs,
     send,
     channelInfo,

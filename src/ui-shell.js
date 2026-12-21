@@ -279,6 +279,8 @@ const DS_UI_SHELL = (function () {
         .gap-range { margin: 6px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
         .dry-run { margin: 2px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
         .run-mix { margin: 2px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
+        .run-mix.bucket[data-state="ok"] { color: var(--accent); }
+        .run-mix.bucket[data-state="empty"] { color: var(--bad); }
         .timeline { margin: 2px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
         .start-line { margin: 2px 0 0; color: var(--accent); font: 600 9px/1.4 ui-monospace, monospace; }
         .start-line[hidden] { display: none; }
@@ -913,6 +915,7 @@ const DS_UI_SHELL = (function () {
             <p class="run-mix" id="runMix">mix</p>
           <p class="run-mix" id="nextSend" hidden></p>
           <p class="run-mix storm" id="storm" hidden></p>
+            <p class="run-mix bucket" id="bucket" hidden></p>
             <p class="timeline" id="timeline">timeline</p>
             <p class="start-line" id="startLine" hidden></p>
           </section>

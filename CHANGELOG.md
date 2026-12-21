@@ -1,4 +1,10 @@
 # Changelog
+## 1.39.0 - 2026-12-20
+
+- **Rate-limit bucket meter**: every 2xx reply now carries the channel bucket read from Discord's headers (`X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset-After`; `api.rateInfo`). A line under the run monitor shows it: `bucket 4/5 · resets 0.4s`, `bucket empty · resets 5.0s` (red) or `bucket 5/5 · ready` once the window passes; a 429 marks the bucket empty until the reset. It counts down every 500 ms and hides when there is no data. Pure helper `core.rateLine(info, now)`; `classify()` attaches `rate` on 2xx only.
+- `tests/round95.test.js` (3 checks) and the new `#bucket` line in the panel shell.
+- Version 1.39.0.
+
 ## 1.38.0 - 2026-12-20
 
 - **Error breakdown in the run receipt**: the send loop now counts every error by kind (`429`, `5xx`, `403`, `401`, `network`, `other`) and the receipt prints the breakdown: `Live send · pacing … · errors: 429 ×3 · 403 ×1 · the receipt never includes the token.` New pure helper `core.errorTally(map)` in `src/core.js`; `runReceipt()` adds an `Errors:` line to the copied text and an `errors` field. No errors line when the run had none.

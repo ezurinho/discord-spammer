@@ -1801,6 +1801,23 @@
     return 'errors: ' + rows.map((row) => row.label + ' ×' + row.count).join(' · ');
   }
 
+  // Round 95: one line for the Discord rate-limit bucket, read from the
+  // response headers (limit / remaining / reset-after) with the time the reply
+  // arrived. `bucket 4/5 · resets 0.4s`, `bucket empty · resets 5.0s`, or
+  // `bucket 5/5 · ready` once the window has passed. No info gives ''.
+  function rateLine(info, now) {
+    if (!info || typeof info !== 'object') return '';
+    const limit = Math.max(1, Math.round(Number(info.limit) || 1));
+    const remaining = Math.max(0, Math.min(limit, Math.round(Number(info.remaining) || 0)));
+    const resetAfter = Math.max(0, Number(info.resetAfter) || 0);
+    const at = Number(info.at) || 0;
+    const left = at > 0 ? Math.max(0, resetAfter - Math.max(0, (Number(now) || at) - at) / 1000) : resetAfter;
+    if (left <= 0) return 'bucket ' + remaining + '/' + limit + ' · ready';
+    const secs = (left >= 10 ? Math.ceil(left) : Math.round(left * 10) / 10).toFixed(1);
+    if (remaining <= 0) return 'bucket empty · resets ' + secs + 's';
+    return 'bucket ' + remaining + '/' + limit + ' · resets ' + secs + 's';
+  }
+
   function runReceipt(input) {
     const data = input && typeof input === 'object' ? input : {};
     const sent = Math.max(0, Math.round(Number(data.sent) || 0));
@@ -2558,6 +2575,7 @@
     runwayPlan,
     runReceipt,
     errorTally,
+    rateLine,
     channelTally,
     retryQueue,
     historyEntry,

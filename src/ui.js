@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.38.0';
+  const VERSION = '1.39.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -35,6 +35,9 @@ const DS_UI = (function () {
   let sent = 0;
   let sentByChannel = {};
   let stormPeak = 0;
+  // Round 95: last rate-limit bucket Discord reported for this channel
+  // (limit, remaining, resetAfter, at). Null until the first reply.
+  let rateBucket = null;
   // Round 93: every send timestamp of the current run, bounded, so the run
   // receipt can print the real pacing (average, peak, total).
   let runSendTimes = [];
@@ -520,6 +523,21 @@ const DS_UI = (function () {
     if (refs.storm.textContent !== line) refs.storm.textContent = line;
     refs.storm.hidden = false;
     refs.storm.dataset.kind = config.paceMode;
+  }
+
+  // Round 95: rate-limit bucket meter, read from Discord's response headers
+  // (X-RateLimit-Limit / -Remaining / -Reset-After). Hidden until the first
+  // reply; turns red when the bucket is empty and counts the reset down.
+  function paintBucket() {
+    if (!refs.bucket) return;
+    const line = typeof C.rateLine === 'function' ? C.rateLine(rateBucket, Date.now()) : '';
+    if (!line) {
+      if (!refs.bucket.hidden) refs.bucket.hidden = true;
+      return;
+    }
+    if (refs.bucket.textContent !== line) refs.bucket.textContent = line;
+    refs.bucket.hidden = false;
+    refs.bucket.dataset.state = rateBucket && rateBucket.remaining <= 0 ? 'empty' : 'ok';
   }
 
   function recordSend() {
@@ -1659,6 +1677,7 @@ const DS_UI = (function () {
       paintRate();
       paintPace();
     }
+    paintBucket();
     // The runway, the ETA and the preflight read the wall clock and the send
     // window, so they are re-planned once a minute even while idle.
     const minute = Math.floor(nowMs() / 60000);
@@ -1688,6 +1707,7 @@ const DS_UI = (function () {
 
   function paintRate() {
     paintStorm();
+    paintBucket();
     if (!refs.rate) return;
     const stats = rateWindow();
     const label = rateText();
@@ -2161,6 +2181,7 @@ const DS_UI = (function () {
     sentByChannel = {};
     stormPeak = 0;
     runSendTimes = [];
+    rateBucket = null;
     runErrors = {};
     failed = 0;
     failedLines = [];
@@ -2392,6 +2413,16 @@ const DS_UI = (function () {
           sent += 1;
           if (!result.dry) sentByChannel[sendLabel] = (sentByChannel[sendLabel] || 0) + 1;
           rateHits = 0;
+          // Round 95: the reply headers carry the channel bucket; show it.
+          if (!result.dry && result.rate) {
+            rateBucket = {
+              limit: result.rate.limit,
+              remaining: result.rate.remaining,
+              resetAfter: result.rate.resetAfter,
+              at: Date.now(),
+            };
+            paintBucket();
+          }
           if (!result.dry) {
             repeatLog = C.rememberRepeat(repeatLog, guardKey, nowMs(), C.REPEAT_WINDOW_MS);
             saveJson(STORE_REPEATS, repeatLog);
@@ -2431,6 +2462,14 @@ const DS_UI = (function () {
           const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
           noteError('429');
           logEntry('warn', sendLabel + ' · 429 · wait ' + seconds + 's');
+          // Round 95: a 429 means the bucket is empty until the reset.
+          rateBucket = {
+            limit: rateBucket ? rateBucket.limit : 5,
+            remaining: 0,
+            resetAfter: seconds,
+            at: Date.now(),
+          };
+          paintRate();
           setNotice('Discord rate limit. Waiting ' + seconds + ' seconds before the next try.', 'bad');
           paint();
           const ok = await wait(API.retryDelayMs(result), id);
@@ -3543,6 +3582,7 @@ const DS_UI = (function () {
       runMix: $('#runMix'),
           nextSend: $('#nextSend'),
       storm: $('#storm'),
+      bucket: $('#bucket'),
       timeline: $('#timeline'),
       startLine: $('#startLine'),
       templatePick: $('#templatePick'),
