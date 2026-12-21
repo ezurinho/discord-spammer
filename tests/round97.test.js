@@ -185,8 +185,8 @@ test('the bar has an Install button, closes when up to date and rechecks every 3
   assert.ok(install.includes('result.sha256.slice(0, 12)'));
   assert.match(install, /Update not applied: /);
   assert.equal(/apiToken|apiState\.token/.test(install), false, 'the installer never reads the token');
-  assert.equal(pkg.version, '1.42.0');
-  assert.match(built, /@version\s+1.42.0\b/);
+  assert.equal(pkg.version, '1.43.0');
+  assert.match(built, /@version\s+1.43.0\b/);
   assert.ok(built.includes('id="updateInstall"'));
   assert.ok(built.includes('function downloadUpdate'));
 });

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.42.0';
+  const VERSION = '1.43.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -44,7 +44,7 @@ const DS_UI = (function () {
   // Round 94: per-kind error counts for the current run (429, 5xx, 403, 401,
   // network, other). The receipt prints the breakdown; the token never enters.
   let runErrors = {};
-  const ERROR_KINDS = ['429', '5xx', '403', '401', 'network'];
+  const ERROR_KINDS = ['429', '5xx', '403', '401', 'captcha', 'network'];
   let failed = 0;
   let nextAt = 0;
   let token = 0;
@@ -2424,7 +2424,8 @@ const DS_UI = (function () {
             result = { ok: false, kind: 'other', error: error.message || 'Send failed.' };
           }
           if (!result || result.ok || result.rateLimited) break;
-          if (result.kind === '401' || result.kind === '403') break;
+          // Round 99: a captcha is not retried here; the loop pauses instead.
+          if (result.kind === '401' || result.kind === '403' || result.kind === 'captcha') break;
           if (attempt >= 2) break;
           attempt += 1;
           // Round 94: a 5xx Retry-After header, when present, sets the wait (cap
@@ -2509,6 +2510,19 @@ const DS_UI = (function () {
           const kind = (result && result.kind) || 'other';
           // Round 94: an expired token pauses the run instead of burning every
           // remaining line as failed. Update the token in Advanced and Resume.
+          // Round 99: a captcha challenge pauses the run before the line is
+          // counted as failed; solve it in Discord and Resume to retry it.
+          if (kind === 'captcha') {
+            noteError('captcha');
+            logEntry('err', sendLabel + ' · captcha required · run paused until you solve it in Discord');
+            setState('paused');
+            setNotice('Discord asked for a captcha. Solve it in Discord, then press Resume.', 'bad');
+            paint();
+            if (!(await holdUntilRunning(id))) return;
+            setNotice('');
+            paint();
+            continue;
+          }
           if (kind === '401') {
             noteError('401');
             logEntry('err', sendLabel + ' · 401 token expired · run paused until the token is updated');

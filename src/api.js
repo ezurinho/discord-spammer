@@ -165,12 +165,31 @@
         error: 'Discord server error (' + code + '). Retrying.',
       };
     }
+    if (captchaChallenge(json)) {
+      return {
+        ok: false,
+        kind: 'captcha',
+        status: code,
+        captcha: true,
+        error: 'Discord asked for a captcha.',
+      };
+    }
     return {
       ok: false,
       kind: 'other',
       status: code,
       error: 'Discord answered ' + (code || 'no status') + '.',
     };
+  }
+
+  // Round 99: Discord answers a flagged send with a captcha challenge
+  // (`captcha_key` plus `captcha_service`, HTTP 400). It is not retryable:
+  // the run pauses until the person solves it in Discord.
+  function captchaChallenge(json) {
+    if (!json || typeof json !== 'object') return false;
+    if (Array.isArray(json.captcha_key) && json.captcha_key.length) return true;
+    if (typeof json.captcha_key === 'string' && json.captcha_key) return true;
+    return /captcha/i.test(String(json.captcha_service || ''));
   }
 
   async function readJson(response) {
@@ -299,6 +318,7 @@
     slowmode,
     buildRequest,
     classify,
+    captchaChallenge,
     headerSeconds,
     rateInfo,
     retryDelayMs,

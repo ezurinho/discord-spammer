@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.42.0
+// @version      1.43.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -19,7 +19,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.42.0
+* Discord Spammer 1.43.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -3634,12 +3634,30 @@ retryAfter: retryHeader(headers),
 error: 'Discord server error (' + code + '). Retrying.',
 };
 }
+if (captchaChallenge(json)) {
+return {
+ok: false,
+kind: 'captcha',
+status: code,
+captcha: true,
+error: 'Discord asked for a captcha.',
+};
+}
 return {
 ok: false,
 kind: 'other',
 status: code,
 error: 'Discord answered ' + (code || 'no status') + '.',
 };
+}
+// Round 99: Discord answers a flagged send with a captcha challenge
+// (`captcha_key` plus `captcha_service`, HTTP 400). It is not retryable:
+// the run pauses until the person solves it in Discord.
+function captchaChallenge(json) {
+if (!json || typeof json !== 'object') return false;
+if (Array.isArray(json.captcha_key) && json.captcha_key.length) return true;
+if (typeof json.captcha_key === 'string' && json.captcha_key) return true;
+return /captcha/i.test(String(json.captcha_service || ''));
 }
 async function readJson(response) {
 try {
@@ -3761,6 +3779,7 @@ channelUrl,
 slowmode,
 buildRequest,
 classify,
+captchaChallenge,
 headerSeconds,
 rateInfo,
 retryDelayMs,
@@ -4136,7 +4155,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.42.0';
+const VERSION = '1.43.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -4173,7 +4192,7 @@ let runSendTimes = [];
 // Round 94: per-kind error counts for the current run (429, 5xx, 403, 401,
 // network, other). The receipt prints the breakdown; the token never enters.
 let runErrors = {};
-const ERROR_KINDS = ['429', '5xx', '403', '401', 'network'];
+const ERROR_KINDS = ['429', '5xx', '403', '401', 'captcha', 'network'];
 let failed = 0;
 let nextAt = 0;
 let token = 0;
@@ -6430,7 +6449,8 @@ token: apiState.token,
 result = { ok: false, kind: 'other', error: error.message || 'Send failed.' };
 }
 if (!result || result.ok || result.rateLimited) break;
-if (result.kind === '401' || result.kind === '403') break;
+// Round 99: a captcha is not retried here; the loop pauses instead.
+if (result.kind === '401' || result.kind === '403' || result.kind === 'captcha') break;
 if (attempt >= 2) break;
 attempt += 1;
 // Round 94: a 5xx Retry-After header, when present, sets the wait (cap
@@ -6515,6 +6535,19 @@ continue;
 const kind = (result && result.kind) || 'other';
 // Round 94: an expired token pauses the run instead of burning every
 // remaining line as failed. Update the token in Advanced and Resume.
+// Round 99: a captcha challenge pauses the run before the line is
+// counted as failed; solve it in Discord and Resume to retry it.
+if (kind === 'captcha') {
+noteError('captcha');
+logEntry('err', sendLabel + ' · captcha required · run paused until you solve it in Discord');
+setState('paused');
+setNotice('Discord asked for a captcha. Solve it in Discord, then press Resume.', 'bad');
+paint();
+if (!(await holdUntilRunning(id))) return;
+setNotice('');
+paint();
+continue;
+}
 if (kind === '401') {
 noteError('401');
 logEntry('err', sendLabel + ' · 401 token expired · run paused until the token is updated');

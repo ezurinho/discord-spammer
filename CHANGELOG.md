@@ -1,4 +1,11 @@
 # Changelog
+## 1.43.0 - 2026-12-21
+
+- **Captcha guard**: Discord answers a flagged send with a captcha challenge (`captcha_key` plus `captcha_service`, HTTP 400). `api.classify()` now returns a `captcha` kind for it (`captchaChallenge(json)`), so it is never retried or counted as a failed line. The run pauses at once with the notice `Discord asked for a captcha. Solve it in Discord, then press Resume.`, logs `captcha required · run paused until you solve it in Discord`, and retries the same line on Resume. The receipt error breakdown gains the `captcha` label. Gap taken from open-source senders that auto-pause on verification (e.g. Ar7340/Discord-Auto-Messages-Vencord).
+- `api.js`: `captchaChallenge`, `classify` captcha branch, export; `ui.js`: `captcha` in `ERROR_KINDS`, pause branch in the send loop.
+- `tests/round99.test.js` and `tools/round99-check.js` (real Chromium: a mocked captcha reply pauses the run and shows the notice, renders 1920/1440/390).
+- Version 1.43.0.
+
 ## 1.42.0 - 2026-12-21
 
 - **Template export and import**: the composer template row now has `export templates` and `import templates` buttons under the picker. Export downloads `discord-spammer-templates.json`, a pretty versioned envelope (`{ "version": 1, "templates": [{ "name", "lines" }] }`) of the cleaned saved templates. Import reads a picked JSON file, cleans every entry with the same rules as the saved list (junk dropped, names deduplicated case-insensitively, 30 max) and merges each template under its name; the queue in the box is untouched until you pick a template.
