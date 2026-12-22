@@ -26,4 +26,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      - name: Verify the checked-in checksum
+        # The in-panel updater compares the release against this file.
+        run: sha256sum -c SHA256SUMS.txt
       - run: npm run check
