@@ -567,3 +567,122 @@ Pass: the timeline line follows the gap and the cap, the Simple / Advanced toggl
 
 Pass: the template helpers, the panel wiring, the live browser check (save, pick, delete, start line, update bar from the release API with the asset URL, layout at 1920, 1440 and 390) and the no-token check pass.
 
+
+## 41. Repeated lines named (1.30.0)
+
+1. Put `hello world`, `gg`, `hello world`, `gg`, `hello world` in MESSAGES.
+2. Read the line under the queue stats.
+
+Pass: it reads `repeats: 3x "hello world" - 2x "gg"` (top four, then `+N more` for the rest). With every line different the line is hidden. Run `node --test tests/round87.test.js`.
+
+## 42. Next send clock (1.31.0)
+
+1. Open the panel with an empty `start at`: under the run monitor a line reads `next send HH:MM` (now plus the start delay, rounded up).
+2. Set `start at` to a time later today: the line names that clock. Set it to a time already passed: it rolls to tomorrow.
+3. Set a send window that is closed now: the line reads `next send 20:00 (window opens 20:00)` with the window opening time.
+
+Pass: the clock matches the saved start time, the delay and the window. Run `node --test tests/round88.test.js`.
+
+## 43. Queue reading load (1.32.0)
+
+1. Open the panel fresh: under the queue stats the line reads `read ~1.6s - 3 words avg - longest 14 chars`.
+2. Clear MESSAGES: the line hides.
+
+Pass: the numbers follow the rendered queue text and the line uses no token and no network. Run `node --test tests/round89.test.js`.
+
+## 44. Rage unlimited (1.33.0)
+
+1. Switch PACE to Rage: the hint reads `no delay - no limits` / `rage - no cap`.
+2. Run Rage against a mocked 429: it retries at once (`429 - rage retries at once`) and after a 20-deep streak moves to the next line.
+3. Repeat 0 in Rage: no safety cap, no repeat guard, no auto pause, no failed-send stop.
+
+Pass: only Legit keeps the 429 wait, repeat guard, auto pause, failed-send stop and per-run cap. Run `node --test tests/round90.test.js`.
+
+## 45. Pause shortcut (1.34.0)
+
+1. Start a run and press `Alt+Shift+P`: the run pauses, the same as the Pause button.
+2. Press `Alt+Shift+P` again: the run resumes.
+
+Pass: the Pause button tooltip and the footer shortcut badge name the chord. Run `node --test tests/round89.test.js`.
+
+## 46. By-channel tally (1.35.0)
+
+1. Run a dry or live pass over two channels so both appear in the receipt.
+2. Read the receipt note.
+
+Pass: it carries `by channel: #general N - #other M`, busiest first, and the copied receipt adds a `By channel:` line. Run `node --test tests/round91.test.js`.
+
+## 47. Rage endless and storm meter (1.36.0)
+
+1. Start a Rage run with repeat 0 and one identical line against a mocked API.
+2. Watch the run monitor and the log.
+
+Pass: the run stays `RUNNING` past 2,000 sends with no `STOPPED`, no rate-limit notice and no `skipped repeat`; the line reads `storm N msg/s - peak M/s - K in 5s` while the burst is active and for five seconds after; Legit still stops with `Skipped repeats inside 60 s`. Run `node --test tests/round92.test.js`.
+
+## 48. Run pacing summary (1.37.0)
+
+1. Finish a run, then read the receipt note and the copied receipt.
+2. Run a Rage burst and compare the total.
+
+Pass: the receipt prints `pacing N msg/s avg - peak M/s - K sent`, the copied receipt adds a `Pacing:` line, the total matches the real POST count and no pacing line appears when the run has no timestamps. Run `node --test tests/round93.test.js`.
+
+## 49. Error breakdown and send stability (1.38.0)
+
+1. Run against a mocked API: one line gets 503 with `Retry-After: 1` then 200, one gets 403, one gets 200.
+2. Read the receipt.
+
+Pass: the receipt reads `2 sent - 1 failed` with `errors: 403 x1`; the 503 is retried up to 3 tries; a hung send times out at 15 s and retries; a 401 pauses the run with `Token expired or invalid. Update the token in Advanced, then press Resume.` and Resume retries the same line. Run `node --test tests/round94.test.js`.
+
+## 50. Rate-limit bucket meter (1.39.0)
+
+1. Send a real or mocked 2xx reply with `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset-After`.
+2. Read the line under the run monitor: `bucket 4/5 - resets 0.4s`, then `bucket 5/5 - ready`.
+3. Trigger a 429: the line reads `bucket empty - resets 5.0s` in red until the reset.
+
+Pass: the meter counts down and hides when there is no data. Run `node --test tests/round95.test.js`.
+
+## 51. Export recent runs as JSON (1.40.0)
+
+1. Keep at least one saved run in RECENT RUNS.
+2. Click `export json`: `discord-spammer-runs.json` downloads as a pretty array newest first (`finished_at`, `outcome`, `sent`, `failed`, `mode`).
+
+Pass: the file never holds a token and the card head wraps at 390 px. Run `node --test tests/round96.test.js`.
+
+## 52. Verified update install (1.41.0)
+
+1. With the latest version installed, reload: no update bar appears.
+2. With a newer release whose asset carries a digest (or `SHA256SUMS.txt`), click **Install**: the bar shows the short hash and hands the verified script to Tampermonkey.
+3. Break the digest on purpose: the install stops, applies nothing and names the reason.
+
+Pass: settings, queue, templates, drafts and history keep their keys after the install; the bar re-checks every 30 minutes and when a stale tab returns. Run `node --test tests/round97.test.js`.
+
+## 53. Template export and import (1.42.0)
+
+1. Save two templates, then click `export templates`: `discord-spammer-templates.json` downloads as `{ "version": 1, "templates": [{ "name", "lines" }] }`.
+2. Delete one, click `import templates` and pick the file: the template merges back by name.
+3. Import a junk JSON file: nothing breaks and the queue in the box is untouched.
+
+Pass: names deduplicate case-insensitively, junk entries drop, at most 30 templates stay. Run `node --test tests/round98.test.js`.
+
+## 54. Captcha guard (1.43.0)
+
+1. Send against a mocked 400 with `captcha_key` and `captcha_service`.
+2. Read the notice, the log and the receipt.
+
+Pass: the run pauses with `Discord asked for a captcha. Solve it in Discord, then press Resume.`, logs `captcha required - run paused until you solve it in Discord`, does not count the line as failed or retry it, and retries the same line on Resume; the receipt breakdown can show `captcha`. Run `node --test tests/round99.test.js`.
+
+## 55. Finish clock (1.44.0)
+
+1. Start a dry run with a few lines and read the ETA: `~2m 10s left - ends 21:04`.
+2. Pause it: `paused - 3 left - ~12s to finish - ends 21:05`.
+3. Push the ETA across midnight: it reads `ends tomorrow 00:12`.
+
+Pass: zero or junk remaining time prints no clock. Run `node --test tests/round100.test.js`.
+
+## 56. Queue reorder (1.45.0)
+
+1. Put three lines in MESSAGES, one of them a multi-line fenced code block.
+2. Click the up arrow on the second row: the notice reads `Line 2 moved up.`, the rows swap in the board, next up, preview and budget, and focus stays on the moved row's arrow.
+3. Press the arrow with the keyboard several times: the row keeps moving.
+
+Pass: the first row has no up arrow and the last row has no down arrow, a fenced block moves as one row, and the composer holds the new order after a reload. Run `node --test tests/round101.test.js`.
