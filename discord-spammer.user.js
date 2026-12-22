@@ -1195,14 +1195,17 @@ const queue = [];
 const cycles = cfg.repeat === 0
 ? Math.max(1, Math.ceil(cfg.maxSends / Math.max(1, cfg.messages.length)))
 : cfg.repeat;
+// `line` is the composer row (0-based) the item came from. Shuffle and
+// random reorder the queue, so the queue slot cannot key the row badge.
+const lines = cfg.messages.map((_, at) => at);
 for (let cycle = 0; cycle < cycles; cycle += 1) {
 let order;
-if (cfg.mode === 'shuffle') order = shuffled(cfg.messages, rnd);
+if (cfg.mode === 'shuffle') order = shuffled(lines, rnd);
 else if (cfg.mode === 'random') {
-order = Array.from({ length: cfg.messages.length }, () => pick(cfg.messages, rnd));
-} else order = cfg.messages.slice();
-for (const text of order) {
-queue.push({ text: stripMassMentions(text), cycle, slot: queue.length });
+order = Array.from({ length: cfg.messages.length }, () => pick(lines, rnd));
+} else order = lines.slice();
+for (const line of order) {
+queue.push({ text: stripMassMentions(cfg.messages[line]), cycle, slot: queue.length, line });
 if (queue.length >= cfg.maxSends) return queue;
 }
 }
@@ -3785,6 +3788,22 @@ const opts = options || {};
 if (opts.channel && opts.channel.ok === true) return opts.channel;
 return channelInfo(opts);
 }
+// The run key pins a live run to the channel IDs frozen at Start. A send
+// must target one of them; a page-path key pins a DOM run to the open channel.
+function runKeyFor(targets) {
+const list = (Array.isArray(targets) ? targets : [])
+.map((id) => channelId(id))
+.filter(Boolean);
+return 'api:' + list.join(',');
+}
+function runKeyAllows(key, channelIdValue) {
+const raw = String(key == null ? '' : key);
+if (!raw) return true;
+if (raw.indexOf('api:') !== 0) return false;
+const target = channelId(channelIdValue);
+if (!target) return false;
+return raw.slice(4).split(',').includes(target);
+}
 function startCheck(options) {
 const opts = options || {};
 if (!channelId(opts.channelId)) {
@@ -3822,6 +3841,8 @@ retryDelayMs,
 send,
 channelInfo,
 verifyChannel,
+runKeyFor,
+runKeyAllows,
 startCheck,
 target,
 };
@@ -5184,9 +5205,10 @@ localStorage.setItem(STORE_LOG_FILTER, name);
 }
 paintLog();
 }
-// One state per queue slot, so two equal lines can show different badges
-// (the first sent, the second skipped repeat). The key falls back to the
-// text for callers that do not pass a slot.
+// One state per composer line, keyed by the line id (item.line) so shuffle,
+// random and repeat cycles paint the badge on the right row, and two equal
+// lines still show different badges. The key falls back to the text for
+// callers that do not pass a line.
 function setLineState(text, value, slot) {
 const key = Number.isFinite(slot) ? slot : text;
 if (value) lineStates.set(key, value);
@@ -6198,9 +6220,10 @@ starting = false;
 }
 }
 async function startRun() {
+const board = parsed().board;
 const candidate = readForm();
 if (!candidate.messages.length) {
-setNotice('Add at least one message.', 'bad');
+setNotice(board.error || 'Add at least one message.', 'bad');
 return;
 }
 config = candidate;
@@ -6287,7 +6310,7 @@ if (extraWarn) logEntry('warn', API.target({ channelId: id, name: extra.name }) 
 }
 }
 runViaApi = true;
-runKey = 'api:' + API.channelId(apiState.channelId);
+runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId(apiState.channelId);
 try {
 queue = C.buildQueue(config);
 } catch (error) {
@@ -6375,6 +6398,9 @@ try {
 const endless = cfg.repeat === 0;
 let skippedRun = 0;
 let rateHits = 0;
+// A 429 wait already covers the retry_after; the next iteration must not
+// add a full nextGap on top before retrying the same line.
+let skipGap = false;
 // Runtime cap in minutes, measured from the moment the run really
 // starts, so a scheduled start or a start delay does not eat the cap.
 let stopAtMs = 0;
@@ -6443,7 +6469,7 @@ if (index >= queue.length) {
 if (!endless || !appendBatch(cfg)) break;
 paint();
 }
-if (index > 0) {
+if (index > 0 && !skipGap) {
 const gap = C.nextGap(cfg, index);
 // A long gap must not carry the run past the cap: wait only until
 // the deadline, then stop before the next send.
@@ -6458,9 +6484,10 @@ if (stopCap()) return;
 // loop: no message goes out outside the window.
 if (!(await holdWindow())) return;
 }
+skipGap = false;
 if (!(await holdUntilRunning(id))) return;
 const item = queue[index];
-const slot = index;
+const slot = Number.isFinite(item.line) ? item.line : index;
 // The rotation picks the channel before the template is filled, so
 // {channel} and {channelid} name the channel this send really lands on.
 const sendChannel = C.targetAt ? C.targetAt(rotation, turn) : API.channelId(apiState.channelId);
@@ -6481,7 +6508,6 @@ index += 1;
 paint();
 continue;
 }
-turn += 1;
 const guardKey = C.repeatKey(sendChannel, C.normalizeText(text));
 // The repeat guard is a live-run rule: a dry run neither reads nor
 // writes the recent send map, and turning the switch off restores
@@ -6530,6 +6556,7 @@ if (id !== token) return;
 if (result && result.ok) {
 index += 1;
 sent += 1;
+turn += 1;
 if (!result.dry) sentByChannel[sendLabel] = (sentByChannel[sendLabel] || 0) + 1;
 rateHits = 0;
 // Round 95: the reply headers carry the channel bucket; show it.
@@ -6576,6 +6603,7 @@ noteError('429');
 failedLines.push(item.text);
 setLineState(item.text, 'failed', slot);
 index += 1;
+turn += 1;
 logEntry('err', sendLabel + ' · 429 streak, next line');
 } else if (result && result.rateLimited) {
 const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
@@ -6593,6 +6621,7 @@ setNotice('Discord rate limit. Waiting ' + seconds + ' seconds before the next t
 paint();
 const ok = await wait(API.retryDelayMs(result), id);
 if (!ok) return;
+skipGap = true;
 continue;
 } else {
 const kind = (result && result.kind) || 'other';
@@ -6642,6 +6671,7 @@ logEntry('err', sendLabel + ' · ' + label + ' · ' + errorText);
 // A failed line is spent: the run moves to the next one instead of
 // hammering the same message until the fail-limit stop.
 index += 1;
+turn += 1;
 if (limits.failStop && failed >= cfg.failLimit) {
 stop('Stopped after ' + cfg.failLimit + ' failed sends.');
 return;
@@ -7951,6 +7981,14 @@ function send(text, config, expectedKey, api) {
 try {
 if (!api || !api.channelId || !api.token) {
 return { ok: false, kind: 'other', error: 'Add a channel ID and a token before you send.' };
+}
+if (expectedKey) {
+const pinned = expectedKey.indexOf('api:') === 0
+? API.runKeyAllows(expectedKey, api.channelId)
+: channel().key === expectedKey;
+if (!pinned) {
+return { ok: false, kind: 'other', error: 'Channel changed before send. Run stopped.' };
+}
 }
 if (config.dryRun) return API.send({ dryRun: true });
 return API.send({

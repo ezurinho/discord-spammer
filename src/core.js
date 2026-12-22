@@ -1243,14 +1243,17 @@
     const cycles = cfg.repeat === 0
       ? Math.max(1, Math.ceil(cfg.maxSends / Math.max(1, cfg.messages.length)))
       : cfg.repeat;
+    // `line` is the composer row (0-based) the item came from. Shuffle and
+    // random reorder the queue, so the queue slot cannot key the row badge.
+    const lines = cfg.messages.map((_, at) => at);
     for (let cycle = 0; cycle < cycles; cycle += 1) {
       let order;
-      if (cfg.mode === 'shuffle') order = shuffled(cfg.messages, rnd);
+      if (cfg.mode === 'shuffle') order = shuffled(lines, rnd);
       else if (cfg.mode === 'random') {
-        order = Array.from({ length: cfg.messages.length }, () => pick(cfg.messages, rnd));
-      } else order = cfg.messages.slice();
-      for (const text of order) {
-        queue.push({ text: stripMassMentions(text), cycle, slot: queue.length });
+        order = Array.from({ length: cfg.messages.length }, () => pick(lines, rnd));
+      } else order = lines.slice();
+      for (const line of order) {
+        queue.push({ text: stripMassMentions(cfg.messages[line]), cycle, slot: queue.length, line });
         if (queue.length >= cfg.maxSends) return queue;
       }
     }

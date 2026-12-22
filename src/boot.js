@@ -56,6 +56,14 @@
       if (!api || !api.channelId || !api.token) {
         return { ok: false, kind: 'other', error: 'Add a channel ID and a token before you send.' };
       }
+      if (expectedKey) {
+        const pinned = expectedKey.indexOf('api:') === 0
+          ? API.runKeyAllows(expectedKey, api.channelId)
+          : channel().key === expectedKey;
+        if (!pinned) {
+          return { ok: false, kind: 'other', error: 'Channel changed before send. Run stopped.' };
+        }
+      }
       if (config.dryRun) return API.send({ dryRun: true });
       return API.send({
         channelId: api.channelId,
