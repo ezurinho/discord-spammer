@@ -4,7 +4,8 @@
 // 1) Bar stays hidden when no newer release exists (silence).
 // 2) A newer release opens the bar with Install + Download and the note.
 // 3) Install downloads the script in Range chunks, verifies its SHA-256
-//    against the release digest and hands the verified .user.js over.
+//    against the release digest and opens the release .user.js URL so
+//    Tampermonkey shows its update page.
 // 4) A wrong hash applies nothing and names the checksum mismatch.
 // 5) Renders 1920x1080, 1440x900 and 390x844 in docs/renders/panel-round97-*.
 
@@ -90,6 +91,13 @@ function rangeHandler(body) {
     await page.goto(url, { waitUntil: 'load' });
     await page.waitForSelector('#discord-spammer-host .shell');
     const host = page.locator('#discord-spammer-host');
+    await page.evaluate(() => {
+      window.__opened = [];
+      window.open = (target) => {
+        window.__opened.push(String(target));
+        return { opener: window };
+      };
+    });
 
     // 1) Up to date: no bar, nothing downloaded.
     releaseTag = 'v1.44.0';
@@ -108,21 +116,17 @@ function rangeHandler(body) {
     assert.equal(await host.locator('#updateInstall').innerText(), 'Install');
     assert.equal(await host.locator('#updateLink').getAttribute('href'), ASSET);
 
-    // 3) Install: Range chunks, SHA-256 verified, .user.js handed over.
-    const [download] = await Promise.all([
-      page.waitForEvent('download', { timeout: 8000 }),
-      host.locator('#updateInstall').click(),
-    ]);
-    assert.equal(download.suggestedFilename(), 'discord-spammer.user.js');
-    const saved = fs.readFileSync(await download.path(), 'utf8');
-    assert.equal(saved, GOOD, 'the verified script text is what gets handed over');
+    // 3) Install: Range chunks, SHA-256 verified, release page opened.
+    await host.locator('#updateInstall').click();
     await page.waitForFunction(() => {
       const note = document.querySelector('#discord-spammer-host #updateNote');
       return note && /SHA-256 .{12} verified/.test(note.textContent || '');
     });
     const note = await host.locator('#updateNote').innerText();
     assert.ok(note.includes('SHA-256 ' + hash.slice(0, 12) + ' verified'), 'note shows the short hash: ' + note);
+    assert.ok(note.includes('Tampermonkey opened the update page'), 'note names the update page');
     assert.ok(note.includes('settings and queue stay'), 'note names the data kept');
+    assert.deepEqual(await page.evaluate(() => window.__opened), [ASSET], 'the release .user.js URL was opened');
     assert.ok(rangeHits >= 1, 'the script was downloaded, not linked');
     assert.equal(await host.locator('#updateInstall').innerText(), 'Install', 'button returns to Install');
 
@@ -173,6 +177,7 @@ function rangeHandler(body) {
     }, null, { timeout: 8000 });
     assert.ok(rangeHits > before, 'the wrong script was downloaded and checked');
     assert.match(await host.locator('#notice').innerText(), /Update not applied: checksum mismatch/);
+    assert.deepEqual(await page.evaluate(() => window.__opened), [ASSET], 'no new tab on a bad hash');
     assert.equal(await host.locator('#updateInstall').innerText(), 'Install');
 
     if (errors.length) throw new Error('page errors: ' + errors.join(' | '));

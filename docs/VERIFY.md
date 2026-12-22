@@ -698,3 +698,15 @@ Pass: the first row has no up arrow and the last row has no down arrow, a fenced
 7. Open CHECK and run the check: the CHECK tab shows a count badge for the warnings.
 
 Pass: no sideways scroll at 1920, 1440 and 390 px, queue rows stay one line tall, and no page errors. Run `node --test tests/round103.test.js` and `node tools/round103-check.js` (needs Playwright).
+
+## 58. Auto-update from releases (1.46.0)
+
+1. Open the script header: `@updateURL` ends with `releases/latest/download/discord-spammer.meta.js` and `@downloadURL` ends with `releases/latest/download/discord-spammer.user.js`.
+2. Open the latest release page: it has `discord-spammer.user.js`, `discord-spammer.meta.js` and `SHA256SUMS.txt`. `sha256sum -c SHA256SUMS.txt` passes.
+3. With the latest version installed, reload: no update bar appears.
+4. With a newer release, press **Check update**: the bar shows the version, the note, **Install** and **Download**.
+5. Press **Install**: the note shows `SHA-256 <12 chars> verified. Tampermonkey opened the update page. Press Update to finish.` and a new tab opens the release `.user.js` URL. Tampermonkey shows its update page. Settings, queue, templates, drafts and history stay.
+6. Break the hash or the `@version` on purpose: the install stops, applies nothing and names the reason. No tab opens.
+7. Reload within 5 minutes: the bar paints from the cache without a new GitHub request.
+
+Pass: the chunk download handles the non-ASCII text in the script, a missing hash or a digest/sums mismatch stops the install, and the panel never offers a downgrade. Run `node --test tests/round104.test.js` and `node tools/round104-check.js` (needs Playwright).

@@ -85,7 +85,7 @@ test('the panel ships the template picker, the start line and the wiring', () =>
   assert.ok(ui.includes('C.removeTemplate(config.templates'));
   assert.ok(ui.includes('C.startDelay(config, nowMs())'));
   assert.ok(ui.includes('C.templateLine(config)'));
-  assert.match(built, /@version\s+1.45.0/);
+  assert.match(built, /@version\s+1.46.0/);
   assert.ok(built.includes('id="templatePick"'));
   assert.ok(built.includes('id="startLine"'));
 });

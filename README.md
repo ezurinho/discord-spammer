@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.46.0 adds **auto-update** from GitHub releases. The script header now points at the release `.meta.js` and `.user.js` files, so Tampermonkey updates by itself when a new release is out. The panel checks the release API first and the release `.meta.js` as fallback, downloads the script in byte Range chunks, checks its SHA-256 against the release digest (or `SHA256SUMS.txt`), checks the `@version` and full userscript shape, and only then opens the release page in Tampermonkey. A missing hash, a wrong hash, a digest that disagrees with `SHA256SUMS.txt`, a wrong version or a file over 4 MiB stops the install and leaves the script and data alone. The last good check is cached for 5 minutes, and a failed check keeps a newer version on screen. The old chunk download used string length as a byte offset and broke on the 649 non-ASCII characters in the script; it now reads raw bytes.
+
 Release 1.45.0 adds **queue reorder** to the queue board: every row has ↑ / ↓ buttons, so the send order can be fixed without cutting and pasting the composer. A move keeps fenced code blocks whole, repaints the board, next up, preview and budget at once, says `Line 2 moved up.` and keeps focus on the moved row's arrow so several presses work from the keyboard. The Rage copy is truthful again: the TIMING fineprint and the README no longer say Rage waits on a 429 or stops after 3 failures (since 1.32.0 Rage has no gap, no repeat guard, no rate-limit wait, no failed-send stop and no run cap).
 
 The panel got a layout pass. The header shows run progress as a thin line. The status card changes its border with the run state and puts the plan lines in a `plan details` fold (open in Advanced). In Simple mode a small `setup: add a token and a channel ID in Compose` hint shows while setup is missing, and a click jumps to the field. The notice now stays at the bottom of the panel, so you see it while you scroll. The TIMING tab groups its fields under `pace`, `typing & breaks`, `limits`, `schedule` and `switches`, and the time fields get a dark box on Windows. The COMPOSE tab starts with MESSAGES and keeps SEND BY API below the queue. The LOG and CHECK tabs show a small count badge for failed entries and check warnings. `clear queue` empties the composer in one click.
@@ -110,13 +112,16 @@ The script runs on `discord.com`, all `*.discord.com` channel pages, `ptb.discor
 
 ## Updates
 
-The script checks the latest release at boot, every 30 minutes while the tab is visible, and when a stale tab comes back to the front. The check reads the GitHub release API first (raw `@updateURL` as fallback), compares the tag with the running version and never sends a message. With the current version there is no bar, no notice and no sound.
+The script updates from GitHub releases. The header points `@updateURL` at `releases/latest/download/discord-spammer.meta.js` and `@downloadURL` at `releases/latest/download/discord-spammer.user.js`. Tampermonkey reads the small meta file, compares `@version`, and installs the new release by itself when its update check runs. The first update after 1.46.0 may ask once because the update URL and the `@connect` list change; after that, simple updates install without a prompt when "Don't ask me for simple script updates" is on in Tampermonkey.
+
+The panel also checks the latest release at boot, every 30 minutes while the tab is visible, and when a stale tab comes back to the front. The check reads the GitHub release API first and the release `.meta.js` as fallback, compares the tag with the running version and never sends a message. With the current version there is no bar, no notice and no sound.
 
 - When a newer version exists, an **Update available vX.Y.Z** bar appears above the composer with a short changelog line from the release notes, an **Install** button and a **Download** link.
-- **Install** downloads the new script in 64 KiB Range chunks with retries, checks its SHA-256 against the digest GitHub publishes for the release asset (or against `SHA256SUMS.txt`), retries once on a mismatch, and only then hands the verified text to Tampermonkey (`.user.js` blob URL). The bar shows the short hash. A missing hash or a failed download applies nothing and says why; the Download link stays.
+- **Install** downloads the new script in 64 KiB byte Range chunks with retries, checks its SHA-256 against the digest GitHub publishes for the release asset (or against `SHA256SUMS.txt`), checks that the file is a full userscript with the release `@version`, and only then opens the release `.user.js` URL in a new tab so Tampermonkey shows its update page. The bar shows the short hash. A missing hash, a wrong hash, a digest that disagrees with `SHA256SUMS.txt`, a wrong version, a non-HTTPS URL or a file over 4 MiB applies nothing and says why; the Download link stays.
+- The last good check is saved for 5 minutes, so a reload paints the bar at once and does not call GitHub again. A failed check keeps a newer version on screen.
 - The update keeps your data: settings, queue, templates, drafts and history stay under the same keys in this browser.
 - **CHECK → Run check** asks GitHub immediately and shows the local and latest version, the tag source and the error state when the network or the URL fails.
-- Tampermonkey's own **Check for userscript updates** also reads `@updateURL`; the in-panel bar is the visible copy of the same fact.
+- **Rollback**: never move or delete a release tag. If a release is bad, publish a new higher version. The panel only offers a version newer than the running one, so it never downgrades by itself.
 - A failed check stays quiet and retries on the next boot, the next 30-minute tick or a manual check.
 
 ## Find the channel ID
@@ -186,7 +191,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 361 tests, no dependencies
+npm test        # 369 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -198,6 +203,7 @@ npm run test:round73  # channel rotation over extra channels in Chromium
 npm run test:round76  # channel tokens and split long lines in Chromium
 npm run test:round77  # custom template variables in Chromium
 npm run test:round103 # panel layout pass in Chromium
+npm run test:round104 # auto-update from releases in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -212,7 +218,7 @@ Files:
 - `src/doctor.js`: read-only setup report, update header parse and version comparison. It shows if a token is saved, never the token.
 - `src/ui.js`: light DOM panel, API fields, modes, presets, run loop, charts, update bar, doctor UI.
 - `src/boot.js`: channel wait, navigation hook, boot error panel, panel mount and API send path.
-- `tools/build.js`: joins the files and writes the userscript.
+- `tools/build.js`: joins the files and writes `discord-spammer.user.js`, `discord-spammer.meta.js` and `SHA256SUMS.txt`.
 - `tests/core.test.js`: limits, repeat 0, modes, rate, fenced messages, order, runway, hold and metadata tests.
 - `tests/api.test.js`: header request, 429 wait, dry-run no call, start gate, live channel check, 401/403 and channel name.
 - `tests/doctor.test.js`: saved-data doctor, release comparison, update header, error cause and cadence.
@@ -227,6 +233,7 @@ Files:
 - `tests/round76.test.js`: channel tokens, split long messages, the split button contract and the docs agreement.
 - `tests/round77.test.js`: custom variable parsing/caps, nested expansion, cycles, mass-mention strip, config shape and the panel contract.
 - `tests/round103.test.js`: panel layout pass: progress line, plan details fold, setup hint, sticky notice, grouped timing, dark time inputs, clear queue, tab badges and state borders.
+- `tests/round104.test.js`: auto-update: release meta and script assets, API and meta fallback, byte Range chunks with non-ASCII text, SHA-256/digest/sums/version/shape checks, cache rules and the panel wiring.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -240,6 +247,8 @@ Files:
 - `docs/ROUND76.md`: sources and decisions for channel tokens and split long lines.
 - `docs/ROUND77.md`: sources and decisions for custom template variables.
 - `docs/ROUND103.md`: sources and decisions for the panel layout pass.
+- `docs/ROUND104.md`: sources and decisions for auto-update from GitHub releases.
+- `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

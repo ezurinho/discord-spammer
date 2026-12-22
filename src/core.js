@@ -2126,9 +2126,11 @@
     return Object.freeze({ ...cfg, maxSends, messages: Object.freeze(cfg.messages.slice()) });
   }
 
-  const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
+  const UPDATE_URL = 'https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.meta.js';
   const CHANGELOG_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/CHANGELOG.md';
-  const UPDATE_TTL = 6 * 60 * 60 * 1000;
+  // A reload inside five minutes reuses the last answer. The 30-minute watch
+  // still asks GitHub, so a new release shows up without a reload.
+  const UPDATE_TTL = 5 * 60 * 1000;
 
   function parseVersion(text) {
     const raw = String(text == null ? '' : text).trim().replace(/^v/i, '');
@@ -2212,6 +2214,55 @@
     if (!Number.isFinite(record.checkedAt)) return false;
     const age = Number(now) - record.checkedAt;
     return age >= 0 && age < (ttl == null ? UPDATE_TTL : ttl);
+  }
+
+  // The last good update answer lives in localStorage so a reload paints the
+  // bar at once and a short burst of reloads does not call GitHub again. Only
+  // the fields the bar needs are kept; junk or a bad version is no cache.
+  function parseUpdateCache(text) {
+    let data = null;
+    try {
+      data = typeof text === 'string' ? JSON.parse(text) : text;
+    } catch (_) {
+      return null;
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    if (!parseVersion(data.latest)) return null;
+    const checkedAt = Number(data.checkedAt);
+    if (!Number.isFinite(checkedAt) || checkedAt <= 0) return null;
+    const clean = (value, max) => String(value == null ? '' : value).slice(0, max);
+    return {
+      checkedAt,
+      via: clean(data.via, 12),
+      latest: clean(data.latest, 24),
+      newer: Boolean(data.newer),
+      notes: clean(data.notes, 200),
+      digest: clean(data.digest, 80),
+      sumsUrl: clean(data.sumsUrl, 300),
+      downloadURL: clean(data.downloadURL, 300),
+      url: clean(data.url, 300),
+      tag: clean(data.tag, 40),
+      releaseUrl: clean(data.releaseUrl, 300),
+    };
+  }
+
+  function updateCacheRecord(result, now) {
+    if (!result || typeof result !== 'object' || !result.ok) return null;
+    if (!parseVersion(result.latest)) return null;
+    const clean = (value, max) => String(value == null ? '' : value).slice(0, max);
+    return {
+      checkedAt: Number.isFinite(Number(now)) ? Number(now) : Date.now(),
+      via: clean(result.via, 12),
+      latest: clean(result.latest, 24),
+      newer: Boolean(result.newer),
+      notes: clean(result.notes, 200),
+      digest: clean(result.digest, 80),
+      sumsUrl: clean(result.sumsUrl, 300),
+      downloadURL: clean(result.downloadURL, 300),
+      url: clean(result.url, 300),
+      tag: clean(result.tag, 40),
+      releaseUrl: clean(result.releaseUrl, 300),
+    };
   }
 
   function channelFromPath(pathname) {
@@ -2700,6 +2751,8 @@
     changelogFromText,
     changelogForVersion,
     freshUpdate,
+    parseUpdateCache,
+    updateCacheRecord,
     channelFromPath,
     isDiscordHost,
     shuffled,

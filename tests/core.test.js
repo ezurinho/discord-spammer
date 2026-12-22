@@ -232,7 +232,10 @@ test('userscript metadata is installable and points at this repo', () => {
   assert.match(source, new RegExp('// @version\\s+' + pkg.version.replace(/\./g, '\\.')));
   assert.match(source, /\/\/ @run-at\s+document-start/);
   assert.match(source, /@connect\s+api\.github\.com/);
-  assert.match(source, /@updateURL\s+https:\/\/raw\.githubusercontent\.com\/ezurinho\/discord-spammer\/main\//);
+  assert.match(source, /@connect\s+github\.com/);
+  assert.match(source, /@connect\s+release-assets\.githubusercontent\.com/);
+  assert.match(source, /@updateURL\s+https:\/\/github\.com\/ezurinho\/discord-spammer\/releases\/latest\/download\/discord-spammer\.meta\.js/);
+  assert.match(source, /@downloadURL\s+https:\/\/github\.com\/ezurinho\/discord-spammer\/releases\/latest\/download\/discord-spammer\.user\.js/);
   assert.ok(source.includes('made by ezur'));
 });
 

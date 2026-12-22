@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.45.0';
+  const VERSION = '1.46.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -19,7 +19,8 @@ const DS_UI = (function () {
   const STORE_REPEATS = 'ds.repeats.v1';
   const STORE_CHANNELS = 'ds.channels.v1';
   const STORE_DRAFTS = 'ds.drafts.v1';
-  const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
+  const UPDATE_URL = 'https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.meta.js';
+  const STORE_UPDATE = 'ds.update.v1';
   const LATEST_TTL = 6 * 60 * 60 * 1000;
 
   let options = null;
@@ -3146,8 +3147,55 @@ const DS_UI = (function () {
     start();
   }
 
+  // The last good answer keeps the bar on screen and stops a burst of reloads
+  // from asking GitHub again. A stale answer still gets one fresh check.
+  function readUpdateCache() {
+    try {
+      return C.parseUpdateCache(localStorage.getItem(STORE_UPDATE));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeUpdateCache(result) {
+    try {
+      const record = C.updateCacheRecord(result, Date.now());
+      if (record) localStorage.setItem(STORE_UPDATE, JSON.stringify(record));
+    } catch (_) {
+      /* Private mode: the in-memory result still works. */
+    }
+  }
+
+  function clearUpdateCache() {
+    try {
+      localStorage.removeItem(STORE_UPDATE);
+    } catch (_) {
+      /* Nothing saved. */
+    }
+  }
+
+  function restoreUpdateCache() {
+    const cached = readUpdateCache();
+    if (!cached || !cached.newer || !C.isNewer(cached.latest, VERSION)) return null;
+    if (!refs.updateBar) return null;
+    updateInfo = cached;
+    updateUrl = cached.downloadURL || cached.url || '';
+    if (refs.updateVersion) refs.updateVersion.textContent = 'v' + cached.latest;
+    if (refs.updateLink) refs.updateLink.href = updateUrl;
+    if (refs.updateNote) refs.updateNote.textContent = cached.notes || 'Press Install to verify the SHA-256 and update.';
+    if (refs.updateInstall) refs.updateInstall.disabled = false;
+    refs.updateBar.hidden = false;
+    return cached;
+  }
+
   async function checkUpdate(manual) {
     if (!DOCTOR || !refs.updateBar) return null;
+    const cached = readUpdateCache();
+    if (!manual && cached && C.freshUpdate(cached, Date.now())) {
+      updateCheckedAt = Date.now();
+      if (cached.newer) restoreUpdateCache();
+      return cached;
+    }
     let meta = '';
     let hint = '';
     try {
@@ -3169,11 +3217,13 @@ const DS_UI = (function () {
     }
     if (!result.newer) {
       // Silence when there is no newer version: the bar closes again.
+      clearUpdateCache();
       updateInfo = null;
       if (refs.updateBar) refs.updateBar.hidden = true;
       if (manual) setNotice('You are on the latest version (v' + VERSION + ').');
       return result;
     }
+    writeUpdateCache(result);
     updateInfo = result;
     updateUrl = result.downloadURL || result.url;
     refs.updateVersion.textContent = 'v' + result.latest;
@@ -3183,11 +3233,9 @@ const DS_UI = (function () {
     // Tampermonkey: the note only reads the published file.
     if (refs.updateNote) {
       if (result.notes) {
-        // Round 86: the release API body already names the change; no second
-        // request and no empty line while the changelog loads.
         refs.updateNote.textContent = result.notes;
       } else {
-        refs.updateNote.textContent = 'Open the raw script and install it again.';
+        refs.updateNote.textContent = 'Press Install to verify the SHA-256 and update.';
         DOCTOR.updateText(C.CHANGELOG_URL, { GM: globalThis.GM || null, timeoutMs: 5000 })
           .then((text) => {
             // The offered version, not the newest heading: an older release with
@@ -3205,9 +3253,10 @@ const DS_UI = (function () {
     return result;
   }
 
-  // Round 97: Install downloads the new script in Range chunks, checks its
-  // SHA-256 against the published digest and then hands the verified text to
-  // Tampermonkey. Nothing is cleared: settings and queue keep their keys.
+  // Install downloads the new script in Range chunks, checks its SHA-256 and
+  // its version against the release, and only then opens the release asset in
+  // a new tab. Tampermonkey catches the .user.js URL and shows its update
+  // page. Nothing is cleared: settings and queue keep their keys.
   async function installUpdate() {
     if (!DOCTOR || !updateInfo || updateBusy) return null;
     if (typeof DOCTOR.downloadUpdate !== 'function') return null;
@@ -3227,26 +3276,27 @@ const DS_UI = (function () {
         return result;
       }
       const short = result.sha256.slice(0, 12);
-      if (refs.updateNote) refs.updateNote.textContent = 'SHA-256 ' + short + ' verified. Install in Tampermonkey: your settings and queue stay in this browser.';
+      const target = updateUrl || (updateInfo && (updateInfo.downloadURL || updateInfo.url)) || '';
       let opened = false;
       try {
-        const blob = new Blob([result.text], { type: 'text/javascript' });
-        const href = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = href;
-        link.download = DOCTOR.UPDATE_FILE || 'discord-spammer.user.js';
-        link.style.display = 'none';
-        shell.appendChild(link);
-        link.click();
-        shell.removeChild(link);
-        setTimeout(() => URL.revokeObjectURL(href), 60000);
-        opened = true;
+        if (target) {
+          const win = window.open(target, '_blank');
+          if (win) {
+            try { win.opener = null; } catch (_) { /* Cross-origin window. */ }
+            opened = true;
+          }
+        }
       } catch (_) {
         opened = false;
       }
-      logEntry('info', 'Update ' + (updateInfo.latest || '') + ' verified (SHA-256 ' + short + ') and handed to Tampermonkey.');
+      if (refs.updateNote) {
+        refs.updateNote.textContent = 'SHA-256 ' + short + ' verified. ' + (opened
+          ? 'Tampermonkey opened the update page. Press Update to finish.'
+          : 'Open the Download link to install it.') + ' Your settings and queue stay.';
+      }
+      logEntry('info', 'Update ' + (updateInfo.latest || '') + ' verified (SHA-256 ' + short + ') and opened in Tampermonkey.');
       setNotice(opened
-        ? 'Update ' + updateInfo.latest + ' verified (SHA-256 ' + short + '). Confirm the install in Tampermonkey; your settings and queue stay.'
+        ? 'Update ' + updateInfo.latest + ' verified (SHA-256 ' + short + '). Press Update in Tampermonkey; your settings and queue stay.'
         : 'Update ' + updateInfo.latest + ' verified (SHA-256 ' + short + '). Open the Download link to install it.');
       return result;
     } finally {
@@ -3946,6 +3996,7 @@ const DS_UI = (function () {
         releaseAudio();
       });
     }
+    restoreUpdateCache();
     startUpdateWatch();
     if (!options.preview) setTimeout(checkUpdate, 1500);
     clampHost();

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.46.0 - 2026-12-22
+
+- **Auto-update from GitHub releases**: the header now points `@updateURL` at `releases/latest/download/discord-spammer.meta.js` and `@downloadURL` at `releases/latest/download/discord-spammer.user.js`, so Tampermonkey updates by itself from the published release, not from raw `main`. `@connect` adds `github.com`, `release-assets.githubusercontent.com` and `objects.githubusercontent.com` for the release asset redirect. The build writes `discord-spammer.meta.js` (header only) and `SHA256SUMS.txt` (both files); `npm run check` verifies all three outputs.
+- **Chunk download fixed**: `downloadRange` used the string length as the next `Range` start. The built script has 649 non-ASCII characters (385,746 bytes but 384,645 UTF-16 units), so every chunk after the first started too early and the SHA-256 never matched. It now reads raw bytes (`responseType: 'arraybuffer'` in GM, `arrayBuffer()` in fetch), decodes once at the end and caps the body at 4 MiB.
+- **Install now really updates**: after the hash and version pass, **Install** opens the release `.user.js` URL in a new tab so Tampermonkey catches it and shows its update page. The old blob download only saved a file to Downloads and never opened the install page.
+- **Fail closed**: `downloadUpdate` requires HTTPS, checks the API digest against `SHA256SUMS.txt` when both exist, and requires a full userscript with the release `@version`. A missing hash, a wrong hash, a digest/sums mismatch, a wrong version, a metadata-only file, a non-HTTPS URL or a file over 4 MiB stops the install and leaves the script and data alone.
+- **Fallback fixed**: when the release API fails, `readUpdate` reads the release `.meta.js` (or old raw main) and derives `SHA256SUMS.txt` next to the download URL, so the fallback can verify and install too. When the API asset list is missing, the asset URL is derived from the tag.
+- **Cache and rollback**: the last good check is saved in `ds.update.v1` for 5 minutes (only clean fields, never the token or script text), a failed check keeps a newer version on screen, and the panel never offers a downgrade. Rollback rule: publish a new higher version; never move a release tag.
+- `core.js`: `parseUpdateCache`, `updateCacheRecord`, `UPDATE_URL` -> release meta, `UPDATE_TTL` 5 minutes; `doctor.js`: `httpsUrl`, `releaseAssetUrlFor`, `sumsUrlFor`, `scriptVersion`, `isFullUserscript`, `UPDATE_MAX_BYTES`, byte-safe `downloadRange`, stricter `downloadUpdate`; `ui.js`: update cache, `restoreUpdateCache`, `installUpdate` opens the release page; `ui-shell.js`: new default bar note.
+- `tests/round104.test.js` and `tools/round104-check.js` (offline mocks: API, meta fallback, non-ASCII byte chunks, digest/sums/version/shape checks, cache, real Chromium install flow); research in `docs/research/round-1.46.0.md`.
+- Version 1.46.0.
+
 ## 1.45.0 - 2026-12-22
 
 - **Queue reorder**: each row of the queue board now has ↑ and ↓ buttons (`Move line N up` / `Move line N down`, first row has no ↑, last row has no ↓). One click swaps two adjacent rows and keeps fenced code blocks whole; the composer is rebuilt through `moveMessage(text, index, delta)` in `core.js`, the board, next up, preview and budget repaint through the same input event a paste uses, the notice reads `Line N moved up.` / `Line N moved down.`, and focus follows the moved line to its arrow (or to its × at the end) so repeated presses work from the keyboard.

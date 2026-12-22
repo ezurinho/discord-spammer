@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -40,11 +41,14 @@ const meta = `// ==UserScript==
 // @run-at       document-start
 // @grant        GM.xmlHttpRequest
 // @connect      api.github.com
+// @connect      github.com
+// @connect      release-assets.githubusercontent.com
+// @connect      objects.githubusercontent.com
 // @connect      raw.githubusercontent.com
 // @homepageURL  https://github.com/ezurinho/discord-spammer
 // @supportURL   https://github.com/ezurinho/discord-spammer/issues
-// @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js
-// @downloadURL  https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js
+// @updateURL    https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.meta.js
+// @downloadURL  https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js
 // @license      MIT
 // ==/UserScript==`;
 
@@ -81,6 +85,15 @@ ${read('boot.js')}
 `);
 
 const target = path.join(root, 'discord-spammer.user.js');
+const metaTarget = path.join(root, 'discord-spammer.meta.js');
+const sumsTarget = path.join(root, 'SHA256SUMS.txt');
+
+// The metadata-only file is what Tampermonkey reads to check for a new
+// version. The full script is only downloaded when the version is newer.
+const metaOutput = meta + '\n';
+const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+const sumsOutput = sha256(output) + '  discord-spammer.user.js\n'
+  + sha256(metaOutput) + '  discord-spammer.meta.js\n';
 
 if (process.argv.includes('--check')) {
   if (!fs.existsSync(target)) {
@@ -92,9 +105,19 @@ if (process.argv.includes('--check')) {
     console.error('build: discord-spammer.user.js is stale. Run npm run build.');
     process.exit(1);
   }
+  if (!fs.existsSync(metaTarget) || normalEnds(fs.readFileSync(metaTarget, 'utf8')) !== metaOutput) {
+    console.error('build: discord-spammer.meta.js is stale. Run npm run build.');
+    process.exit(1);
+  }
+  if (!fs.existsSync(sumsTarget) || normalEnds(fs.readFileSync(sumsTarget, 'utf8')) !== sumsOutput) {
+    console.error('build: SHA256SUMS.txt is stale. Run npm run build.');
+    process.exit(1);
+  }
   console.log('build: discord-spammer.user.js is current at ' + pkg.version + '.');
   process.exit(0);
 }
 
 fs.writeFileSync(target, output);
-console.log('built discord-spammer.user.js ' + pkg.version);
+fs.writeFileSync(metaTarget, metaOutput);
+fs.writeFileSync(sumsTarget, sumsOutput);
+console.log('built discord-spammer.user.js ' + pkg.version + ' + meta + SHA256SUMS.txt');

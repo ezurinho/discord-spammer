@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.45.0
+// @version      1.46.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -11,15 +11,18 @@
 // @run-at       document-start
 // @grant        GM.xmlHttpRequest
 // @connect      api.github.com
+// @connect      github.com
+// @connect      release-assets.githubusercontent.com
+// @connect      objects.githubusercontent.com
 // @connect      raw.githubusercontent.com
 // @homepageURL  https://github.com/ezurinho/discord-spammer
 // @supportURL   https://github.com/ezurinho/discord-spammer/issues
-// @updateURL    https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js
-// @downloadURL  https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js
+// @updateURL    https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.meta.js
+// @downloadURL  https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.45.0
+* Discord Spammer 1.46.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -2035,9 +2038,11 @@ const cfg = normalizeConfig(raw);
 const maxSends = limitsFor(cfg.paceMode).unlimited ? Number.POSITIVE_INFINITY : cfg.maxSends;
 return Object.freeze({ ...cfg, maxSends, messages: Object.freeze(cfg.messages.slice()) });
 }
-const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
+const UPDATE_URL = 'https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.meta.js';
 const CHANGELOG_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/CHANGELOG.md';
-const UPDATE_TTL = 6 * 60 * 60 * 1000;
+// A reload inside five minutes reuses the last answer. The 30-minute watch
+// still asks GitHub, so a new release shows up without a reload.
+const UPDATE_TTL = 5 * 60 * 1000;
 function parseVersion(text) {
 const raw = String(text == null ? '' : text).trim().replace(/^v/i, '');
 if (!/^\d+(\.\d+){0,3}$/.test(raw)) return null;
@@ -2115,6 +2120,53 @@ if (!record || typeof record !== 'object') return false;
 if (!Number.isFinite(record.checkedAt)) return false;
 const age = Number(now) - record.checkedAt;
 return age >= 0 && age < (ttl == null ? UPDATE_TTL : ttl);
+}
+// The last good update answer lives in localStorage so a reload paints the
+// bar at once and a short burst of reloads does not call GitHub again. Only
+// the fields the bar needs are kept; junk or a bad version is no cache.
+function parseUpdateCache(text) {
+let data = null;
+try {
+data = typeof text === 'string' ? JSON.parse(text) : text;
+} catch (_) {
+return null;
+}
+if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+if (!parseVersion(data.latest)) return null;
+const checkedAt = Number(data.checkedAt);
+if (!Number.isFinite(checkedAt) || checkedAt <= 0) return null;
+const clean = (value, max) => String(value == null ? '' : value).slice(0, max);
+return {
+checkedAt,
+via: clean(data.via, 12),
+latest: clean(data.latest, 24),
+newer: Boolean(data.newer),
+notes: clean(data.notes, 200),
+digest: clean(data.digest, 80),
+sumsUrl: clean(data.sumsUrl, 300),
+downloadURL: clean(data.downloadURL, 300),
+url: clean(data.url, 300),
+tag: clean(data.tag, 40),
+releaseUrl: clean(data.releaseUrl, 300),
+};
+}
+function updateCacheRecord(result, now) {
+if (!result || typeof result !== 'object' || !result.ok) return null;
+if (!parseVersion(result.latest)) return null;
+const clean = (value, max) => String(value == null ? '' : value).slice(0, max);
+return {
+checkedAt: Number.isFinite(Number(now)) ? Number(now) : Date.now(),
+via: clean(result.via, 12),
+latest: clean(result.latest, 24),
+newer: Boolean(result.newer),
+notes: clean(result.notes, 200),
+digest: clean(result.digest, 80),
+sumsUrl: clean(result.sumsUrl, 300),
+downloadURL: clean(result.downloadURL, 300),
+url: clean(result.url, 300),
+tag: clean(result.tag, 40),
+releaseUrl: clean(result.releaseUrl, 300),
+};
 }
 function channelFromPath(pathname) {
 const parts = String(pathname || '').split('/').filter(Boolean);
@@ -2576,6 +2628,8 @@ versionFromScript,
 changelogFromText,
 changelogForVersion,
 freshUpdate,
+parseUpdateCache,
+updateCacheRecord,
 channelFromPath,
 isDiscordHost,
 shuffled,
@@ -2954,32 +3008,53 @@ return new Promise((resolve) => setTimeout(resolve, retryMs)).then(() => attempt
 });
 return attempt(retries);
 }
+function httpsUrl(value) {
+const text = String(value == null ? '' : value).trim();
+return /^https:\/\//i.test(text) ? text : '';
+}
+// The release asset URL follows one fixed shape. When the API response has
+// no asset list, the tag still names the file the release should carry.
+function releaseAssetUrlFor(tag, file) {
+const clean = String(tag == null ? '' : tag).trim();
+if (!/^v?\d+(\.\d+){0,3}$/.test(clean)) return '';
+const name = String(file || UPDATE_FILE);
+return 'https://github.com/ezurinho/discord-spammer/releases/download/' + clean + '/' + name;
+}
+// SHA256SUMS.txt sits next to the script in the same release or branch.
+function sumsUrlFor(url) {
+const text = httpsUrl(url);
+if (!text) return '';
+const match = /^(https:\/\/[^?#]+)\/[^/?#]+(?:[?#].*)?$/i.exec(text);
+return match ? match[1] + '/SHA256SUMS.txt' : '';
+}
 async function readUpdate(source, current, options) {
 const opts = options || {};
 const local = parseUpdateMeta(source, current);
 const url = opts.updateURL || local.updateURL;
-// Round 86: the release API is the primary source. Release asset links
+// The release API is the primary source. Release asset links
 // (github.com/.../releases/latest/download/...) carry no CORS header, so a
 // plain browser fetch fails there; api.github.com sends `*`. The @updateURL
-// (raw main script) stays as the fallback and works from a browser too.
+// (the release .meta.js file) stays as the fallback and works through GM.
 let apiError = '';
 if (opts.api !== false) {
 const readLatest = typeof opts.fetchLatest === 'function' ? opts.fetchLatest : fetchLatest;
 try {
 const release = await readLatest({ ...opts, timeoutMs: Number(opts.timeoutMs) || 6000 });
-const latest = release.version || String(release.tag || '').replace(/^v/i, '');
+const latest = String(release.version || String(release.tag || '').replace(/^v/i, '')).trim();
 const newer = Boolean(latest) && compareVersions(current, latest) < 0;
+const assetUrl = httpsUrl(release.assetUrl) || releaseAssetUrlFor(release.tag, UPDATE_FILE);
+const sumsUrl = httpsUrl(release.sumsUrl) || sumsUrlFor(assetUrl);
 return {
 ok: true,
 via: 'api',
-url: release.assetUrl || url,
-downloadURL: release.assetUrl || url,
+url: assetUrl || url,
+downloadURL: assetUrl || url,
 local,
 latest,
 newer,
 notes: release.notes || '',
 digest: release.digest || '',
-sumsUrl: release.sumsUrl || '',
+sumsUrl,
 tag: release.tag || '',
 releaseUrl: release.url || '',
 };
@@ -2991,6 +3066,7 @@ if (!url) return { ok: false, error: apiError || 'The script has no @updateURL.'
 try {
 const text = await updateText(url, opts);
 const remote = parseUpdateMeta(text, current);
+const downloadURL = remote.downloadURL || url;
 return {
 ok: true,
 via: 'raw',
@@ -2998,9 +3074,10 @@ url,
 local,
 latest: remote.version,
 newer: remote.newer,
-downloadURL: remote.downloadURL || url,
+downloadURL,
 notes: '',
 digest: '',
+sumsUrl: sumsUrlFor(downloadURL),
 text,
 };
 } catch (error) {
@@ -3029,18 +3106,17 @@ return '';
 }
 function latestFromJson(data) {
 if (!data || !data.tag_name) throw new Error('GitHub returned no tag');
-const version = String(data.tag_name).replace(/^v/i, '');
+const tag = String(data.tag_name).trim();
+const version = tag.replace(/^v/i, '');
 const assets = Array.isArray(data.assets) ? data.assets : [];
-const script = assets.find((asset) => asset && asset.name === 'discord-spammer.user.js') || null;
-const assetUrl = script && script.browser_download_url ? String(script.browser_download_url) : '';
+const script = assets.find((asset) => asset && asset.name === UPDATE_FILE) || null;
 const sums = assets.find((asset) => asset && asset.name === 'SHA256SUMS.txt') || null;
-const sumsUrl = sums && sums.browser_download_url ? String(sums.browser_download_url) : '';
 return {
-tag: data.tag_name,
+tag,
 version,
-url: data.html_url || '',
-assetUrl,
-sumsUrl,
+url: httpsUrl(data.html_url),
+assetUrl: script ? httpsUrl(script.browser_download_url) : '',
+sumsUrl: sums ? httpsUrl(sums.browser_download_url) : '',
 digest: script && script.digest ? String(script.digest) : '',
 body: String(data.body || ''),
 notes: firstNote(data.body),
@@ -3124,12 +3200,14 @@ return latestFromJson(await response.json());
 throw new Error(error && error.message ? error.message : 'release check failed');
 }).finally(() => clearTimeout(timer));
 }
-// Round 97: verified install. The bar fetches the new script itself in
-// Range chunks with retries and compares the SHA-256 with the digest GitHub
-// publishes for the release asset (or SHA256SUMS.txt) before Tampermonkey
-// ever sees it. No hash, no install.
+// Verified install. The bar fetches the new script itself in Range chunks
+// with retries and compares the SHA-256 with the digest GitHub publishes for
+// the release asset (or SHA256SUMS.txt) before Tampermonkey sees it. No
+// hash, no install. The bytes are kept as bytes until the end: the script
+// has non-ASCII text, so a string length is not a byte offset.
 const UPDATE_FILE = 'discord-spammer.user.js';
 const UPDATE_CHUNK = 64 * 1024;
+const UPDATE_MAX_BYTES = 4 * 1024 * 1024;
 function digestHex(value) {
 const raw = String(value == null ? '' : value).trim();
 const match = /^sha256:([0-9a-f]{64})$/i.exec(raw) || /^([0-9a-f]{64})$/i.exec(raw);
@@ -3143,6 +3221,29 @@ function totalFromContentRange(value) {
 const match = /\/(\d+)\s*$/.exec(String(value || ''));
 return match ? Number(match[1]) : 0;
 }
+function responseBytes(response) {
+const value = response && response.response;
+if (value instanceof Uint8Array) return value;
+if (typeof ArrayBuffer !== 'undefined' && value instanceof ArrayBuffer) return new Uint8Array(value);
+if (typeof ArrayBuffer !== 'undefined' && value && value.buffer instanceof ArrayBuffer && typeof value.byteLength === 'number') {
+return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength);
+}
+return null;
+}
+function decodeBytes(chunks, decoder) {
+let total = 0;
+for (const chunk of chunks) total += chunk.length;
+const all = new Uint8Array(total);
+let at = 0;
+for (const chunk of chunks) {
+all.set(chunk, at);
+at += chunk.length;
+}
+if (decoder) return decoder.decode(all);
+let out = '';
+for (let i = 0; i < all.length; i += 1) out += String.fromCharCode(all[i]);
+return out;
+}
 function defaultGet(url, headers, timeoutMs) {
 const GM = typeof globalThis !== 'undefined' ? globalThis.GM : null;
 if (GM && typeof GM.xmlHttpRequest === 'function') {
@@ -3152,10 +3253,13 @@ method: 'GET',
 url,
 headers: headers || {},
 timeout: timeoutMs || 15000,
+responseType: 'arraybuffer',
 onload(response) {
+const bytes = responseBytes(response);
 resolve({
 status: Number(response.status) || 0,
-text: String(response.responseText == null ? '' : response.responseText),
+bytes: bytes || undefined,
+text: bytes ? '' : String(response.responseText == null ? '' : response.responseText),
 headers: response.responseHeaders || '',
 });
 },
@@ -3176,11 +3280,13 @@ const lines = [];
 if (response.headers && typeof response.headers.forEach === 'function') {
 response.headers.forEach((value, key) => lines.push(key + ': ' + value));
 }
-return { status: response.status, text: await response.text(), headers: lines.join('\r\n') };
+const buffer = await response.arrayBuffer();
+return { status: response.status, bytes: new Uint8Array(buffer), headers: lines.join('\r\n') };
 }).finally(() => clearTimeout(timer));
 }
-// Downloads a text in Range chunks. A failed chunk is retried with a short
-// wait. A server that ignores Range (200) returns the whole body at once.
+// Downloads the file in byte Range chunks. A failed chunk is retried with a
+// short wait. A server that ignores Range (200) returns the whole body at
+// once. The body is capped so a bad server cannot fill memory.
 async function downloadRange(url, opts) {
 const options = opts || {};
 const get = typeof options.get === 'function' ? options.get : defaultGet;
@@ -3188,17 +3294,21 @@ const chunkSize = Math.max(1, Number(options.chunkSize) || UPDATE_CHUNK);
 const retries = Math.max(0, Math.min(5, Number(options.retries) || 0));
 const retryMs = Number(options.retryMs) == null ? 60 : Math.max(0, Number(options.retryMs));
 const timeoutMs = Number(options.timeoutMs) || 15000;
+const maxBytes = Math.max(1, Number(options.maxBytes) || UPDATE_MAX_BYTES);
 const wait = () => new Promise((resolve) => setTimeout(resolve, retryMs));
-let text = '';
+const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+const decoder = typeof TextDecoder === 'function' ? new TextDecoder('utf-8') : null;
+const chunks = [];
+let byteLength = 0;
 for (let guard = 0; guard < 4096; guard += 1) {
-const start = text.length;
+const start = byteLength;
 const end = start + chunkSize - 1;
 let response = null;
 let left = retries;
 for (;;) {
 try {
 response = await get(url, { Range: 'bytes=' + start + '-' + end }, timeoutMs);
-if (response.status === 416) return text;
+if (response.status === 416) return decodeBytes(chunks, decoder);
 if (response.status < 200 || response.status >= 300) throw new Error('Download returned ' + response.status + '.');
 break;
 } catch (error) {
@@ -3207,34 +3317,82 @@ left -= 1;
 await wait();
 }
 }
-const body = String(response.text == null ? '' : response.text);
-if (response.status !== 206) return body;
-const total = totalFromContentRange(headerValue(response.headers, 'Content-Range'));
-text += body;
-if (!body || (total && text.length >= total) || body.length < chunkSize) return text;
+const raw = response.bytes instanceof Uint8Array
+? response.bytes
+: (response.bytes instanceof ArrayBuffer ? new Uint8Array(response.bytes) : null);
+const bodyText = String(response.text == null ? '' : response.text);
+const body = raw || (encoder ? encoder.encode(bodyText) : null);
+const size = body ? body.length : bodyText.length;
+if (size > maxBytes || byteLength + size > maxBytes) throw new Error('Download is too large.');
+if (response.status !== 206) {
+return raw ? decodeBytes([raw], decoder) : bodyText;
 }
-return text;
+if (body) {
+chunks.push(body);
+byteLength += body.length;
+} else {
+byteLength += bodyText.length;
+}
+const total = totalFromContentRange(headerValue(response.headers, 'Content-Range'));
+if (!size || (total && byteLength >= total) || size < chunkSize) {
+return decodeBytes(chunks, decoder);
+}
+}
+return decodeBytes(chunks, decoder);
+}
+function scriptVersion(text) {
+const match = /^\/\/\s*@version\s+(\S+)\s*$/m.exec(String(text == null ? '' : text));
+return match ? match[1].replace(/^v/i, '') : '';
+}
+// A release asset must be a full userscript, not a metadata-only .meta.js
+// file or an HTML error page that happens to carry a version line.
+function isFullUserscript(text) {
+const raw = String(text == null ? '' : text).replace(/^\uFEFF/, '');
+if (!/^\/\/ ==UserScript==/.test(raw)) return false;
+const end = raw.indexOf('// ==/UserScript==');
+if (end < 0) return false;
+return raw.slice(end + '// ==/UserScript=='.length).trim().length > 0;
 }
 // Fetches the new script text, checks its SHA-256 against the expected
 // digest and retries the whole download once when the hash does not match.
-// An absent or wrong hash returns ok:false and nothing is handed over.
+// When the release names a version, the file must carry that version and be
+// a full userscript. An absent or wrong hash returns ok:false and nothing is
+// handed over.
 async function downloadUpdate(info, opts) {
 const options = opts || {};
-const url = info && (info.downloadURL || info.url) || '';
-if (!url) return { ok: false, text: '', sha256: '', expected: '', error: 'no download URL', attempts: 0 };
+const url = httpsUrl(info && (info.downloadURL || info.url));
+if (!url) {
+const raw = info && (info.downloadURL || info.url);
+return { ok: false, text: '', sha256: '', expected: '', error: raw ? 'download URL is not HTTPS' : 'no download URL', attempts: 0 };
+}
 const get = typeof options.get === 'function' ? options.get : defaultGet;
 let expected = digestHex(info && info.digest);
-if (!expected && info && info.sumsUrl) {
+const sumsUrl = httpsUrl(info && info.sumsUrl);
+if (info && info.sumsUrl && !sumsUrl) {
+return { ok: false, text: '', sha256: '', expected, error: 'checksum URL is not HTTPS', attempts: 0 };
+}
+if (sumsUrl) {
 try {
-const sums = await downloadRange(info.sumsUrl, { ...options, get });
-expected = digestHex(checksumFor(sums, UPDATE_FILE));
+const sums = await downloadRange(sumsUrl, { ...options, get });
+const fromSums = digestHex(checksumFor(sums, UPDATE_FILE));
+if (fromSums && expected && fromSums !== expected) {
+return { ok: false, text: '', sha256: '', expected, error: 'release digest and SHA256SUMS.txt do not match', attempts: 0 };
+}
+if (!expected) expected = fromSums;
 } catch (error) {
-expected = '';
+if (!expected) {
+return {
+ok: false, text: '', sha256: '', expected: '',
+error: error && error.message ? error.message : 'checksum download failed',
+attempts: 0,
+};
+}
 }
 }
 if (!expected) {
 return { ok: false, text: '', sha256: '', expected: '', error: 'no published SHA-256 for this release', attempts: 0 };
 }
+const wanted = String(info && info.latest || '').trim().replace(/^v/i, '');
 const maxAttempts = Math.max(1, Math.min(4, Number(options.attempts) || 2));
 const retryMs = Number(options.retryMs) == null ? 60 : Math.max(0, Number(options.retryMs));
 let actual = '';
@@ -3245,10 +3403,22 @@ attempts = attempt;
 try {
 const text = await downloadRange(url, options);
 actual = await sha256Hex(text, options);
-if (actual === expected) {
-return { ok: true, text, sha256: actual, expected, error: '', attempts };
-}
+if (actual !== expected) {
 lastError = 'checksum mismatch';
+} else {
+const fileVersion = scriptVersion(text);
+if (wanted && !isFullUserscript(text)) {
+return { ok: false, text: '', sha256: actual, expected, error: 'downloaded file is not a full userscript', attempts };
+}
+if (wanted && fileVersion !== wanted) {
+return {
+ok: false, text: '', sha256: actual, expected,
+error: 'version mismatch: release says ' + wanted + ', file says ' + (fileVersion || 'none'),
+attempts,
+};
+}
+return { ok: true, text, sha256: actual, expected, version: fileVersion, error: '', attempts };
+}
 } catch (error) {
 lastError = error && error.message ? error.message : 'download failed';
 }
@@ -3516,7 +3686,13 @@ checksumFor,
 verifyChecksum,
 UPDATE_FILE,
 UPDATE_CHUNK,
+UPDATE_MAX_BYTES,
 digestHex,
+httpsUrl,
+releaseAssetUrlFor,
+sumsUrlFor,
+scriptVersion,
+isFullUserscript,
 downloadRange,
 downloadUpdate,
 };
@@ -3989,7 +4165,7 @@ return `
 <p class="runway-detail" id="runwayDetail">The runway uses the current queue and timing.</p>
 </section>
 <div class="update-bar" id="updateBar" hidden>
-<span><b>Update available <span id="updateVersion"></span></b><small id="updateNote">Open the raw script and install it again.</small></span>
+<span><b>Update available <span id="updateVersion"></span></b><small id="updateNote">Press Install to verify the SHA-256 and update.</small></span>
 <span class="update-acts"><button id="updateInstall" type="button">Install</button><a id="updateLink" href="#" target="_blank" rel="noopener noreferrer">Download</a></span>
 </div>
 <nav class="tabs" role="tablist" aria-label="Panel sections">
@@ -4235,7 +4411,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.45.0';
+const VERSION = '1.46.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -4248,7 +4424,8 @@ const STORE_LOG_FILTER = 'ds.logFilter.v1';
 const STORE_REPEATS = 'ds.repeats.v1';
 const STORE_CHANNELS = 'ds.channels.v1';
 const STORE_DRAFTS = 'ds.drafts.v1';
-const UPDATE_URL = 'https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js';
+const UPDATE_URL = 'https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.meta.js';
+const STORE_UPDATE = 'ds.update.v1';
 const LATEST_TTL = 6 * 60 * 60 * 1000;
 let options = null;
 let host = null;
@@ -7222,8 +7399,51 @@ commitForm();
 setNotice('All presets are queued in random order.');
 start();
 }
+// The last good answer keeps the bar on screen and stops a burst of reloads
+// from asking GitHub again. A stale answer still gets one fresh check.
+function readUpdateCache() {
+try {
+return C.parseUpdateCache(localStorage.getItem(STORE_UPDATE));
+} catch (_) {
+return null;
+}
+}
+function writeUpdateCache(result) {
+try {
+const record = C.updateCacheRecord(result, Date.now());
+if (record) localStorage.setItem(STORE_UPDATE, JSON.stringify(record));
+} catch (_) {
+/* Private mode: the in-memory result still works. */
+}
+}
+function clearUpdateCache() {
+try {
+localStorage.removeItem(STORE_UPDATE);
+} catch (_) {
+/* Nothing saved. */
+}
+}
+function restoreUpdateCache() {
+const cached = readUpdateCache();
+if (!cached || !cached.newer || !C.isNewer(cached.latest, VERSION)) return null;
+if (!refs.updateBar) return null;
+updateInfo = cached;
+updateUrl = cached.downloadURL || cached.url || '';
+if (refs.updateVersion) refs.updateVersion.textContent = 'v' + cached.latest;
+if (refs.updateLink) refs.updateLink.href = updateUrl;
+if (refs.updateNote) refs.updateNote.textContent = cached.notes || 'Press Install to verify the SHA-256 and update.';
+if (refs.updateInstall) refs.updateInstall.disabled = false;
+refs.updateBar.hidden = false;
+return cached;
+}
 async function checkUpdate(manual) {
 if (!DOCTOR || !refs.updateBar) return null;
+const cached = readUpdateCache();
+if (!manual && cached && C.freshUpdate(cached, Date.now())) {
+updateCheckedAt = Date.now();
+if (cached.newer) restoreUpdateCache();
+return cached;
+}
 let meta = '';
 let hint = '';
 try {
@@ -7245,11 +7465,13 @@ return result;
 }
 if (!result.newer) {
 // Silence when there is no newer version: the bar closes again.
+clearUpdateCache();
 updateInfo = null;
 if (refs.updateBar) refs.updateBar.hidden = true;
 if (manual) setNotice('You are on the latest version (v' + VERSION + ').');
 return result;
 }
+writeUpdateCache(result);
 updateInfo = result;
 updateUrl = result.downloadURL || result.url;
 refs.updateVersion.textContent = 'v' + result.latest;
@@ -7259,11 +7481,9 @@ refs.updateBar.hidden = false;
 // Tampermonkey: the note only reads the published file.
 if (refs.updateNote) {
 if (result.notes) {
-// Round 86: the release API body already names the change; no second
-// request and no empty line while the changelog loads.
 refs.updateNote.textContent = result.notes;
 } else {
-refs.updateNote.textContent = 'Open the raw script and install it again.';
+refs.updateNote.textContent = 'Press Install to verify the SHA-256 and update.';
 DOCTOR.updateText(C.CHANGELOG_URL, { GM: globalThis.GM || null, timeoutMs: 5000 })
 .then((text) => {
 // The offered version, not the newest heading: an older release with
@@ -7280,9 +7500,10 @@ if (refs.updateInstall) refs.updateInstall.disabled = false;
 if (manual) setNotice('Update available: v' + result.latest + '. Press Install to verify its SHA-256 and update.');
 return result;
 }
-// Round 97: Install downloads the new script in Range chunks, checks its
-// SHA-256 against the published digest and then hands the verified text to
-// Tampermonkey. Nothing is cleared: settings and queue keep their keys.
+// Install downloads the new script in Range chunks, checks its SHA-256 and
+// its version against the release, and only then opens the release asset in
+// a new tab. Tampermonkey catches the .user.js URL and shows its update
+// page. Nothing is cleared: settings and queue keep their keys.
 async function installUpdate() {
 if (!DOCTOR || !updateInfo || updateBusy) return null;
 if (typeof DOCTOR.downloadUpdate !== 'function') return null;
@@ -7302,26 +7523,27 @@ logEntry('warn', 'Update not applied: ' + reason + '.');
 return result;
 }
 const short = result.sha256.slice(0, 12);
-if (refs.updateNote) refs.updateNote.textContent = 'SHA-256 ' + short + ' verified. Install in Tampermonkey: your settings and queue stay in this browser.';
+const target = updateUrl || (updateInfo && (updateInfo.downloadURL || updateInfo.url)) || '';
 let opened = false;
 try {
-const blob = new Blob([result.text], { type: 'text/javascript' });
-const href = URL.createObjectURL(blob);
-const link = document.createElement('a');
-link.href = href;
-link.download = DOCTOR.UPDATE_FILE || 'discord-spammer.user.js';
-link.style.display = 'none';
-shell.appendChild(link);
-link.click();
-shell.removeChild(link);
-setTimeout(() => URL.revokeObjectURL(href), 60000);
+if (target) {
+const win = window.open(target, '_blank');
+if (win) {
+try { win.opener = null; } catch (_) { /* Cross-origin window. */ }
 opened = true;
+}
+}
 } catch (_) {
 opened = false;
 }
-logEntry('info', 'Update ' + (updateInfo.latest || '') + ' verified (SHA-256 ' + short + ') and handed to Tampermonkey.');
+if (refs.updateNote) {
+refs.updateNote.textContent = 'SHA-256 ' + short + ' verified. ' + (opened
+? 'Tampermonkey opened the update page. Press Update to finish.'
+: 'Open the Download link to install it.') + ' Your settings and queue stay.';
+}
+logEntry('info', 'Update ' + (updateInfo.latest || '') + ' verified (SHA-256 ' + short + ') and opened in Tampermonkey.');
 setNotice(opened
-? 'Update ' + updateInfo.latest + ' verified (SHA-256 ' + short + '). Confirm the install in Tampermonkey; your settings and queue stay.'
+? 'Update ' + updateInfo.latest + ' verified (SHA-256 ' + short + '). Press Update in Tampermonkey; your settings and queue stay.'
 : 'Update ' + updateInfo.latest + ' verified (SHA-256 ' + short + '). Open the Download link to install it.');
 return result;
 } finally {
@@ -7999,6 +8221,7 @@ stopClock();
 releaseAudio();
 });
 }
+restoreUpdateCache();
 startUpdateWatch();
 if (!options.preview) setTimeout(checkUpdate, 1500);
 clampHost();

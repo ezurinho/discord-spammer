@@ -1385,7 +1385,7 @@ const DS_UI_SHELL = (function () {
             <p class="runway-detail" id="runwayDetail">The runway uses the current queue and timing.</p>
           </section>
           <div class="update-bar" id="updateBar" hidden>
-            <span><b>Update available <span id="updateVersion"></span></b><small id="updateNote">Open the raw script and install it again.</small></span>
+            <span><b>Update available <span id="updateVersion"></span></b><small id="updateNote">Press Install to verify the SHA-256 and update.</small></span>
             <span class="update-acts"><button id="updateInstall" type="button">Install</button><a id="updateLink" href="#" target="_blank" rel="noopener noreferrer">Download</a></span>
           </div>
           <nav class="tabs" role="tablist" aria-label="Panel sections">
