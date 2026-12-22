@@ -286,6 +286,24 @@
     return channelInfo(opts);
   }
 
+  // The run key pins a live run to the channel IDs frozen at Start. A send
+  // must target one of them; a page-path key pins a DOM run to the open channel.
+  function runKeyFor(targets) {
+    const list = (Array.isArray(targets) ? targets : [])
+      .map((id) => channelId(id))
+      .filter(Boolean);
+    return 'api:' + list.join(',');
+  }
+
+  function runKeyAllows(key, channelIdValue) {
+    const raw = String(key == null ? '' : key);
+    if (!raw) return true;
+    if (raw.indexOf('api:') !== 0) return false;
+    const target = channelId(channelIdValue);
+    if (!target) return false;
+    return raw.slice(4).split(',').includes(target);
+  }
+
   function startCheck(options) {
     const opts = options || {};
     if (!channelId(opts.channelId)) {
@@ -325,6 +343,8 @@
     send,
     channelInfo,
     verifyChannel,
+    runKeyFor,
+    runKeyAllows,
     startCheck,
     target,
   };

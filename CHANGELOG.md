@@ -6,6 +6,8 @@
 - **Rage copy fixed**: the TIMING fineprint said Rage "still stops on a 429 or after 3 failures" and the README said Rage waits on a 429 and raises the cap to 500; since 1.32.0 `limitsFor('rage')` gives Rage no gap, no repeat guard, no rate-limit wait, no failed-send stop and no run cap. Both now say that.
 - `core.js`: `moveMessage`; `ui.js`: row arrows, `moveQueueRow`, `data-move` click branch in the queue board; `ui-shell.js`: `.queue-actions`, `.queue-move` (hover/active/focus-visible, no transition under `prefers-reduced-motion`), fixed fineprint.
 - `tests/round101.test.js` and `tools/round101-check.js` (real Chromium: arrow order, keyboard move, fenced block stays whole, focus follow, renders 1920/1440/390); research in `docs/research/round-1.45.0.md`.
+- **Audit fixes**: queue row badges key on the composer line id (`item.line` from `buildQueue`) so shuffle, random and repeat cycles paint the right row; channel rotation only advances when a line is sent or spent (a skipped repeat no longer drifts to the next channel, and 429/401/captcha retries stay on the same channel); a 429 retry waits only `retry_after` instead of adding a full `nextGap`; an invalid composer shows the real parse error on Start; `boot.send` honors `expectedKey` via `api.runKeyFor`/`api.runKeyAllows`.
+- `tests/round102.test.js` and `tools/round102-check.js` (real Chromium: shuffle badge, repeat-guard rotation, 429 timing and retry channel, parse error notice).
 - Version 1.45.0.
 
 ## 1.44.0 - 2026-12-21
