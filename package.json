@@ -37,6 +37,7 @@
     "test:round98": "node tools/round98-check.js",
     "test:round99": "node tools/round99-check.js",
     "test:round101": "node tools/round101-check.js",
-    "test:round102": "node tools/round102-check.js"
+    "test:round102": "node tools/round102-check.js",
+    "test:round103": "node tools/round103-check.js"
   }
 }

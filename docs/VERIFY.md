@@ -686,3 +686,15 @@ Pass: zero or junk remaining time prints no clock. Run `node --test tests/round1
 3. Press the arrow with the keyboard several times: the row keeps moving.
 
 Pass: the first row has no up arrow and the last row has no down arrow, a fenced block moves as one row, and the composer holds the new order after a reload. Run `node --test tests/round101.test.js`.
+
+## 57. Panel layout pass (1.45.0)
+
+1. Open the panel in Simple mode with no token or channel saved. The status card shows `setup: add a token and a channel ID in Compose`; click it and the token field gets focus.
+2. Add a token and a channel ID: the hint hides. Switch to Advanced: the `plan details` fold opens and the readiness strip shows.
+3. Scroll down to QUEUE BOARD and click a row arrow: the notice reads `Line 2 moved down.` and stays at the bottom of the panel.
+4. Open TIMING: fields sit under `pace`, `typing & breaks`, `limits`, `schedule` and `switches`; the time fields are dark boxes, not white native controls.
+5. Click `clear queue`: the composer empties and the notice reads `Queue cleared.`
+6. Run a dry run: the thin line under the header fills with progress and the status card border turns green. Stop a run: the LOG tab shows a count badge.
+7. Open CHECK and run the check: the CHECK tab shows a count badge for the warnings.
+
+Pass: no sideways scroll at 1920, 1440 and 390 px, queue rows stay one line tall, and no page errors. Run `node --test tests/round103.test.js` and `node tools/round103-check.js` (needs Playwright).
