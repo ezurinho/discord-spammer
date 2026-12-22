@@ -304,6 +304,12 @@ const DS_UI = (function () {
   function renderDoctor(report) {
     refs.doctorSummary.textContent = report.summary + ' · checked ' + new Date(report.checkedAt).toTimeString().slice(0, 5);
     refs.doctorNext.textContent = report.nextStep || '';
+    if (refs.checkBadge) {
+      const issues = Number(report.warnings) || 0;
+      refs.checkBadge.hidden = !issues;
+      refs.checkBadge.textContent = issues > 99 ? '99+' : String(issues);
+      refs.checkBadge.title = issues + (issues === 1 ? ' check needs a look' : ' checks need a look');
+    }
     refs.doctorList.textContent = '';
     const frag = document.createDocumentFragment();
     for (const row of report.rows) {
@@ -1019,6 +1025,12 @@ const DS_UI = (function () {
     const node = refs.log;
     const rows = C.filterLog(log, logFilter);
     if (refs.logShown) refs.logShown.textContent = rows.length + ' of ' + log.length;
+    if (refs.logBadge) {
+      const issues = log.filter((item) => item.kind === 'err' || item.kind === 'warn').length;
+      refs.logBadge.hidden = !issues;
+      refs.logBadge.textContent = issues > 99 ? '99+' : String(issues);
+      refs.logBadge.title = issues + (issues === 1 ? ' failed entry in the log' : ' failed entries in the log');
+    }
     for (const button of shell.querySelectorAll('[data-log]')) {
       button.setAttribute('aria-pressed', String(button.dataset.log === logFilter));
     }
@@ -1129,6 +1141,7 @@ const DS_UI = (function () {
     const value = mode === 'advanced' ? 'advanced' : 'simple';
     config.uiMode = value;
     shell.dataset.uiMode = value;
+    if (refs.planMore) refs.planMore.open = value === 'advanced';
     const toggle = shell.querySelector('#uiModeToggle');
     if (toggle) {
       toggle.textContent = value;
@@ -1372,6 +1385,14 @@ const DS_UI = (function () {
       channelOk ? 'The channel ID has digits.' : 'Add a channel ID in Compose.');
     set(refs.readyQueue, board.count > 0, board.count ? board.count + (board.count === 1 ? ' line' : ' lines') : 'empty',
       board.count ? board.label : 'Add one message per line.');
+    shell.dataset.ready = tokenOk && channelOk && board.count > 0 ? 'all' : 'partial';
+    if (refs.setupHint) {
+      const need = [];
+      if (!tokenOk) need.push('token');
+      if (!channelOk) need.push('channel ID');
+      refs.setupHint.hidden = !need.length;
+      if (need.length) refs.setupHint.textContent = 'setup: add a ' + need.join(' and a ') + ' in Compose';
+    }
     field('apiChannel').setAttribute('aria-invalid', String(Boolean(apiState.channelId) && !channelOk));
     field('apiToken').setAttribute('aria-invalid', String(Boolean(apiState.token) && !tokenOk));
   }
@@ -1603,6 +1624,7 @@ const DS_UI = (function () {
 
   function paint() {
     shell.dataset.minimized = String(config.minimized);
+    shell.dataset.state = state;
     refs.dot.className = 'dot' + (state === 'running' || state === 'waiting' || state === 'window' || state === 'scheduled' ? ' running' : state === 'paused' ? ' paused' : state === 'done' ? ' done' : state === 'error' ? ' error' : '');
     refs.state.textContent = LABELS[state] || state.toUpperCase();
     refs.dry.textContent = config.dryRun ? 'DRY RUN' : 'LIVE';
@@ -1616,6 +1638,7 @@ const DS_UI = (function () {
     paintRate();
     // Transform only: a weak PC moves the bar without a layout pass.
     refs.progress.style.transform = 'scaleX(' + (percent / 100) + ')';
+    if (refs.barProgress) refs.barProgress.style.transform = 'scaleX(' + (percent / 100) + ')';
     refs.progressTrack.setAttribute('aria-valuenow', String(percent));
     refs.channel.textContent = apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel;
     refs.channel.title = channelLabel;
@@ -2711,6 +2734,20 @@ const DS_UI = (function () {
     else area.focus();
   }
 
+  // Clear queue: empty the composer in one click. The board, next up, preview
+  // and budget repaint through the same input event a paste uses.
+  function clearQueue() {
+    const area = field('messages');
+    if (!area.value.trim()) {
+      setNotice('Queue is already empty.');
+      return;
+    }
+    area.value = '';
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    setNotice('Queue cleared.');
+    area.focus();
+  }
+
   // Dedupe queue: drop repeated lines from the composer, keeping the first
   // copy and fenced blocks whole. The board, next up and budget repaint
   // through the same input event a paste uses.
@@ -3400,6 +3437,8 @@ const DS_UI = (function () {
     if (exportQueueButton) exportQueueButton.addEventListener('click', exportQueue);
     const dedupeQueueButton = shell.querySelector('[data-act="dedupeQueue"]');
     if (dedupeQueueButton) dedupeQueueButton.addEventListener('click', dedupeQueue);
+    const clearQueueButton = shell.querySelector('[data-act="clearQueue"]');
+    if (clearQueueButton) clearQueueButton.addEventListener('click', clearQueue);
     const dropLongButton = shell.querySelector('[data-act="dropLong"]');
     if (dropLongButton) dropLongButton.addEventListener('click', dropLongQueue);
     const splitLongButton = shell.querySelector('[data-act="splitLong"]');
@@ -3516,6 +3555,18 @@ const DS_UI = (function () {
       step.addEventListener('click', () => {
         openTab('compose', false);
         const input = field(step.dataset.goto);
+        if (!input) return;
+        input.focus();
+        if (typeof input.setSelectionRange === 'function') {
+          input.setSelectionRange(input.value.length, input.value.length);
+        }
+      });
+    }
+    if (refs.setupHint) {
+      refs.setupHint.addEventListener('click', () => {
+        openTab('compose', false);
+        const tokenOk = Boolean(apiState.token && TOKEN && TOKEN.isToken(apiState.token));
+        const input = field(tokenOk ? 'apiChannel' : 'apiToken');
         if (!input) return;
         input.focus();
         if (typeof input.setSelectionRange === 'function') {
@@ -3766,6 +3817,11 @@ const DS_UI = (function () {
       pause: $('[data-act="pause"]'),
       stop: $('[data-act="stop"]'),
       notice: $('#notice'),
+      setupHint: $('#setupHint'),
+      planMore: $('#planMore'),
+      barProgress: $('#barProgress'),
+      logBadge: $('#logBadge'),
+      checkBadge: $('#checkBadge'),
       dot: $('#dot'),
       state: $('#state'),
       dry: $('#dry'),

@@ -868,6 +868,387 @@ const DS_UI_SHELL = (function () {
           .receipt-actions button:hover, .history-head button:hover, .token-state button:hover,
           .btn:hover:not(:disabled), .btn:active:not(:disabled) { transform: none; }
         }
+
+        /* ---------- round 103: panel pass ---------------------------------
+         * The header shows run progress as a thin line. The status card
+         * changes its border with the run state. The plan lines sit in a
+         * "plan details" fold. The setup hint shows in Simple mode while
+         * the token or channel is missing. The notice stays at the bottom
+         * of the panel so you can see it while you scroll. Time fields get
+         * a dark box on Windows. */
+        .shell, .shell[data-theme="night"] {
+          --paper: #151816;
+          --card: #1c211e;
+          --soft: #242a26;
+          --ink: #eef3ee;
+          --muted: #a3aea5;
+          --line: #303833;
+          --line-strong: #47544b;
+          --track: #2a312c;
+        }
+        .shell[data-theme="paper"] {
+          --paper: #f2efe6;
+          --card: #fffdf7;
+          --soft: #e9e4d8;
+          --ink: #1b201c;
+          --muted: #5d635a;
+          --line: #d9d3c5;
+          --line-strong: #bdb6a6;
+          --track: #ded9cc;
+        }
+        .shell[data-theme="rgb"] {
+          --paper: #151816;
+          --card: #1c211e;
+          --soft: #242a26;
+          --ink: #eef3ee;
+          --muted: #a3aea5;
+          --track: #2a312c;
+        }
+        .shell { scroll-padding-bottom: 72px; overscroll-behavior: contain; }
+        .shell[data-minimized="true"] .notice { display: none; }
+        .bar { padding: 12px 12px 12px 14px; gap: 10px; }
+        .bar-progress {
+          position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+          background: var(--accent); transform: scaleX(0); transform-origin: left center;
+          transition: transform .25s ease; pointer-events: none;
+        }
+        .shell[data-state="paused"] .bar-progress { background: var(--warn); }
+        .shell[data-state="error"] .bar-progress { background: var(--bad); }
+        .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; letter-spacing: .02em; }
+        .brand > div { min-width: 0; }
+        .name { letter-spacing: .01em; overflow: hidden; text-overflow: ellipsis; }
+        .top-actions { flex: 0 0 auto; }
+        .bar-button {
+          min-height: 30px; padding: 0 9px; border-radius: 8px; border-color: var(--line);
+          background: transparent; color: var(--muted); font-weight: 600; font-size: 10px; letter-spacing: .02em;
+          transition: color .14s ease, background .14s ease, border-color .14s ease, transform .14s ease;
+        }
+        .bar-button:hover { background: var(--soft); color: var(--ink); border-color: var(--line-strong); }
+        .bar-button:active { transform: translateY(1px); }
+        .bar-button[aria-pressed="true"] {
+          color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+          background: color-mix(in srgb, var(--accent) 10%, transparent);
+        }
+        .status-card {
+          position: relative; padding: 14px 14px 12px;
+          transition: border-color .2s ease, box-shadow .2s ease;
+        }
+        .shell[data-state="running"] .status-card,
+        .shell[data-state="waiting"] .status-card,
+        .shell[data-state="window"] .status-card {
+          border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+          box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent), 0 16px 36px -24px var(--accent);
+        }
+        .shell[data-state="paused"] .status-card { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+        .shell[data-state="error"] .status-card { border-color: color-mix(in srgb, var(--bad) 55%, var(--line)); }
+        .shell[data-state="done"] .status-card { border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); }
+        .shell[data-state="running"] .state,
+        .shell[data-state="waiting"] .state,
+        .shell[data-state="window"] .state,
+        .shell[data-state="done"] .state { color: var(--accent); }
+        .shell[data-state="paused"] .state { color: var(--warn); }
+        .shell[data-state="error"] .state { color: var(--bad); }
+        .status-head { margin-bottom: 10px; padding-bottom: 9px; }
+        .status-head span, .status-head b { letter-spacing: .04em; }
+        .count-row { align-items: baseline; gap: 8px; margin-top: 8px; }
+        .count { font-size: 48px; line-height: .9; font-variant-numeric: tabular-nums; }
+        .of { font-size: 13px; }
+        .eta { font-size: 11px; line-height: 1.35; }
+        .track { height: 6px; border-radius: 999px; margin: 10px 0; }
+        .track i { border-radius: 999px; }
+        .shell[data-state="running"] .track i { box-shadow: 0 0 12px -2px var(--accent); }
+        .mode-row { margin-top: 8px; padding-top: 9px; }
+        .mode-option {
+          min-height: 28px; padding: 4px 10px; font-size: 10px; border-radius: 6px;
+          transition: color .14s ease, background .14s ease, border-color .14s ease;
+        }
+        .mode-option:hover { color: var(--ink); border-color: var(--line-strong); }
+        .mode-hint { font-size: 10px; }
+        .budget { margin-top: 9px; border-radius: 10px; }
+        .budget > div { padding: 8px 9px; }
+        .budget span { font-size: 10px; letter-spacing: .03em; }
+        .budget b { font-size: 15px; }
+        .budget-state { margin-top: 6px; font-size: 11px; }
+        .nextup { margin-top: 10px; padding-top: 9px; }
+        .nextup-head span { font-size: 10px; letter-spacing: .04em; }
+        .nextup-head b { font-size: 11px; }
+        .nextup-text { margin-top: 5px; font-size: 13px; line-height: 1.45; }
+        .nextup-meta { margin-top: 3px; font-size: 11px; }
+        .metrics { gap: 6px; margin-top: 10px; }
+        .metrics div { padding-left: 8px; }
+        .metrics span { font-size: 10px; letter-spacing: .03em; }
+        .metrics b { font-size: 14px; margin-top: 2px; }
+        .plan-more { margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line); }
+        .plan-more summary {
+          display: flex; align-items: center; gap: 7px; cursor: pointer; list-style: none;
+          color: var(--muted); font: 600 10px "Segoe UI", system-ui, sans-serif;
+          letter-spacing: .04em; text-transform: lowercase; user-select: none;
+        }
+        .plan-more summary::-webkit-details-marker { display: none; }
+        .plan-more summary::before {
+          content: ""; width: 0; height: 0; flex: 0 0 auto;
+          border-left: 4px solid currentColor; border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent;
+          transform-origin: 2px 50%; transition: transform .14s ease;
+        }
+        .plan-more[open] summary::before { transform: rotate(90deg); }
+        .plan-more summary:hover { color: var(--ink); }
+        .plan-more summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+        .plan-lines { margin-top: 8px; display: grid; gap: 3px; }
+        .plan-lines p, .status-card > .run-mix, .status-card > .start-line {
+          margin: 0; font: 600 11px/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace;
+          color: var(--muted); overflow-wrap: anywhere;
+        }
+        .status-card > .run-mix, .status-card > .start-line { margin-top: 6px; }
+        .status-card > .start-line { color: var(--accent); }
+        .status-card > .run-mix.storm { color: var(--warn); }
+        .status-card > .run-mix.bucket[data-state="ok"] { color: var(--accent); }
+        .status-card > .run-mix.bucket[data-state="empty"] { color: var(--bad); }
+        .setup-hint {
+          display: block; width: 100%; margin: 8px 0 0; padding: 6px 9px; text-align: left;
+          border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); border-radius: 8px;
+          background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn);
+          font: 600 11px/1.35 "Segoe UI", system-ui, sans-serif; cursor: pointer;
+          transition: background .14s ease, border-color .14s ease;
+        }
+        .setup-hint:hover { background: color-mix(in srgb, var(--warn) 16%, transparent); border-color: var(--warn); }
+        .setup-hint[hidden] { display: none; }
+        .setup-hint:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .shell[data-ui-mode="advanced"] .setup-hint { display: none; }
+        .readiness { margin: 0 0 9px; border-radius: 10px; }
+        .ready-step { min-height: 50px; padding: 8px 10px; transition: background .14s ease; }
+        .ready-step span { font-size: 10px; letter-spacing: .02em; }
+        .ready-step b { font-size: 10px; letter-spacing: .03em; }
+        .ready-step em { font-size: 11px; }
+        .ready-step em::before {
+          content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+          background: currentColor; margin-right: 5px; vertical-align: 1px;
+        }
+        .preflight { margin: 0 0 9px; padding: 10px 11px; border-radius: 10px; }
+        .preflight-head span { font-size: 10px; letter-spacing: .04em; }
+        .preflight-head b { font-size: 11px; }
+        .preflight-detail { margin-top: 5px; font-size: 11px; line-height: 1.45; }
+        .preflight-fixes { margin-top: 7px; gap: 5px; }
+        .preflight-fixes button { min-height: 28px; padding: 4px 9px; font-size: 10px; border-radius: 6px; }
+        .transport { gap: 8px; margin: 10px 0 9px; }
+        .btn { min-height: 40px; font-size: 12.5px; border-radius: 10px; }
+        .btn.primary { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22), 0 10px 20px -14px var(--accent); }
+        .tabs { gap: 0; }
+        .tab {
+          position: relative; min-height: 40px; font-size: 10px; letter-spacing: .08em;
+          padding: 9px 4px 8px; transition: color .14s ease, background .14s ease;
+        }
+        .tab-badge {
+          display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px;
+          margin-left: 5px; border-radius: 999px; vertical-align: 1px;
+          background: color-mix(in srgb, var(--bad) 20%, transparent); color: var(--bad);
+          border: 1px solid color-mix(in srgb, var(--bad) 40%, transparent);
+          font: 700 9px/1 ui-monospace, monospace;
+        }
+        .tab-badge[hidden] { display: none; }
+        .pane { padding-top: 12px; }
+        .field { font-size: 10px; letter-spacing: .03em; margin-bottom: 10px; }
+        .field > span { font-size: 10px; }
+        textarea, input[type="number"], input[type="text"], input[type="password"], input[type="search"], input[type="time"], select {
+          border-radius: 8px; border-color: var(--line); background: var(--card); color: var(--ink);
+          font: 12.5px/1.45 ui-monospace, "SFMono-Regular", Consolas, monospace;
+          padding: 8px 9px; min-height: 34px;
+          transition: border-color .14s ease, box-shadow .14s ease;
+        }
+        input[type="time"] {
+          display: block; width: 100%; margin-top: 4px; height: 34px;
+          color-scheme: dark; background-color: var(--card); color: var(--ink);
+        }
+        .shell[data-theme="paper"] input[type="time"] { color-scheme: light; }
+        input[type="time"]::-webkit-calendar-picker-indicator { opacity: .7; cursor: pointer; }
+        .shell[data-theme="night"] input[type="time"]::-webkit-calendar-picker-indicator,
+        .shell[data-theme="rgb"] input[type="time"]::-webkit-calendar-picker-indicator { filter: invert(.82); }
+        textarea:hover, input:hover, select:hover { border-color: var(--line-strong); }
+        textarea:focus, input:focus, select:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+        input[type="number"] { height: 34px; }
+        textarea { min-height: 104px; }
+        .meta-row { font-size: 11px; margin: -4px 0 9px; }
+        .field-group { margin: 0 0 12px; }
+        .group-head {
+          display: flex; align-items: center; gap: 8px; margin: 0 0 9px;
+          padding-top: 10px; border-top: 1px solid var(--line);
+        }
+        .field-group:first-child .group-head { padding-top: 0; border-top: 0; }
+        .group-head span {
+          color: var(--muted); font: 600 10px "Segoe UI", system-ui, sans-serif;
+          letter-spacing: .04em; text-transform: lowercase;
+        }
+        .group-head::after { content: ""; flex: 1; height: 1px; background: var(--line); opacity: .6; }
+        .switch { margin: 0 0 10px; gap: 9px; }
+        .switch b { font-size: 12px; font-weight: 600; }
+        .switch small { font-size: 10px; line-height: 1.4; margin-top: 1px; }
+        .switch i { width: 32px; height: 18px; flex-basis: 32px; border-radius: 999px; }
+        .switch i::after { width: 12px; height: 12px; left: 2px; top: 2px; }
+        .switch input:checked + i::after { transform: translateX(14px); }
+        .tpl-tools { gap: 6px; margin-top: 4px; }
+        .tpl-tools select { height: 34px; min-height: 34px; padding: 0 8px; font-size: 11px; background: var(--card); border-radius: 8px; }
+        .tpl-tools button, .tpl-io button { height: 34px; font-size: 10px; border-radius: 8px; }
+        .tpl-io { gap: 6px; margin-top: 5px; }
+        .tpl-line { font-size: 10px; }
+        .queue-board { padding: 0; overflow: hidden; border-radius: 12px; }
+        .queue-head { padding: 9px 11px 8px; }
+        .queue-head span { font-size: 10px; letter-spacing: .04em; }
+        .queue-head b { font-size: 11px; }
+        .queue-filter { padding: 7px 11px; }
+        .queue-filter input { min-height: 30px; font-size: 11px; }
+        .queue-list { max-height: 140px; }
+        .queue-row { padding: 5px 11px; align-items: center; transition: background .12s ease; }
+        .queue-row:hover { background: var(--soft); }
+        .queue-num { font-size: 10px; }
+        .queue-text { font-size: 12.5px; }
+        .queue-len { font-size: 10px; }
+        .queue-state {
+          font-size: 10px; font-weight: 700; letter-spacing: .01em; text-transform: lowercase;
+          padding: 1px 6px; border-radius: 999px; border: 1px solid transparent; line-height: 1.5;
+        }
+        .queue-row[data-line-state="sent"] .queue-state {
+          color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent);
+          border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+        }
+        .queue-row[data-line-state="dry"] .queue-state {
+          color: var(--muted); background: color-mix(in srgb, var(--muted) 12%, transparent);
+          border-color: var(--line);
+        }
+        .queue-row[data-line-state="failed"] .queue-state {
+          color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent);
+          border-color: color-mix(in srgb, var(--bad) 34%, transparent);
+        }
+        .queue-row[data-line-state="sending"] .queue-state,
+        .queue-row[data-line-state="skipped repeat"] .queue-state {
+          color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent);
+          border-color: color-mix(in srgb, var(--warn) 34%, transparent);
+        }
+        .queue-tools { padding: 7px 11px; gap: 5px; }
+        .queue-tools button, .queue-filter button { min-height: 28px; padding: 4px 9px; font-size: 10px; border-radius: 6px; }
+        .queue-empty { font-size: 11px; padding: 9px 11px; }
+        .queue-error { font-size: 11px; padding: 0 11px 8px; }
+        .queue-repeats { font-size: 11px; margin: 6px 0 0; padding: 0 11px; }
+        .render-head { padding: 8px 11px 5px; font-size: 10px; }
+        .render-head b { font-size: 11px; }
+        .render-list { padding: 0 11px 5px; gap: 4px; }
+        .render-row .r-num { font-size: 10px; }
+        .render-row .r-text { font-size: 11.5px; }
+        .render-row .r-len { font-size: 10px; }
+        .render-note, .render-stats { margin-left: 11px; margin-right: 11px; font-size: 10.5px; }
+        .render-tools { padding: 0 11px 9px; gap: 5px; }
+        .render-tools button { min-height: 28px; padding: 4px 9px; font-size: 10px; border-radius: 6px; }
+        .draft-save { padding: 0 11px 8px; }
+        .draft-save input { min-height: 32px; font-size: 11px; border-radius: 7px; }
+        .draft-save button { min-height: 32px; font-size: 10px; border-radius: 7px; }
+        .drafts { padding: 8px 11px; }
+        .drafts-head span { font-size: 10px; }
+        .drafts-head b { font-size: 11px; }
+        .draft-row b { font-size: 11px; }
+        .draft-row small { font-size: 10px; }
+        .draft-row button { min-height: 28px; font-size: 10px; }
+        .seg button { min-height: 32px; font-size: 10px; border-radius: 7px; }
+        .tokens > span { font-size: 10px; }
+        .tokens button { min-height: 28px; font-size: 10px; padding: 3px 7px; border-radius: 6px; }
+        .tokens button:hover { background: var(--soft); }
+        .api-box { padding: 12px 13px; border-radius: 12px; margin: 12px 0 0; }
+        .api-head { font-size: 10px; letter-spacing: .04em; margin-bottom: 9px; }
+        .token-state { font-size: 11px; margin-bottom: 7px; }
+        .token-row button, .api-actions button { min-height: 32px; font-size: 11px; border-radius: 7px; }
+        .api-actions { gap: 6px; margin: 6px 0 7px; }
+        .api-name { font-size: 11px; }
+        .api-note { font-size: 10px; line-height: 1.45; }
+        .recent-channels { margin: -2px 0 9px; gap: 5px; }
+        .recent-channels button { min-height: 28px; font-size: 10px; border-radius: 6px; }
+        .log-tools { gap: 5px; margin-bottom: 8px; }
+        .log-tools button { min-height: 30px; padding: 5px 9px; font-size: 10px; border-radius: 6px; }
+        .log-filter { gap: 5px; margin-bottom: 8px; }
+        .log-filter > span { font-size: 10px; }
+        .log-filter button { min-height: 28px; padding: 4px 8px; font-size: 10px; border-radius: 6px; }
+        .log-filter b { font-size: 10px; }
+        .log { max-height: 220px; }
+        .log li { grid-template-columns: 40px 38px 1fr; gap: 6px; padding: 7px 2px; }
+        .log time { font-size: 10px; }
+        .log b { font-size: 10px; letter-spacing: .02em; }
+        .log p { font-size: 11.5px; line-height: 1.45; }
+        .log .empty { font-size: 11px; }
+        .doctor-head b { font-size: 13px; }
+        .doctor-head small { font-size: 10px; }
+        .doctor-head button { min-height: 30px; font-size: 10px; border-radius: 6px; }
+        .mount-switch { padding: 8px 10px; border-radius: 8px; }
+        .mount-switch b { font-size: 11px; }
+        .mount-switch small { font-size: 10px; }
+        .mount-switch button { min-height: 30px; font-size: 10px; border-radius: 6px; }
+        .doctor-summary { font-size: 11px; }
+        .doctor-next { font-size: 10.5px; }
+        .doc-row { grid-template-columns: 38px minmax(0, 1fr) minmax(72px, 40%); gap: 7px; padding: 7px 1px; }
+        .doc-flag { font-size: 9px; padding: 2px 3px; }
+        .doc-row b { font-size: 11px; }
+        .doc-row small { font-size: 10px; line-height: 1.4; }
+        .doc-value { font-size: 10px; }
+        .doctor-foot { font-size: 10px; }
+        .preset-head b { font-size: 13px; }
+        .preset-head small { font-size: 10px; }
+        .preset-head button { min-height: 30px; font-size: 10px; border-radius: 6px; }
+        .preset-find > span { font-size: 10px; }
+        .preset { border-radius: 8px; padding: 8px 10px; }
+        .preset b { font-size: 10px; }
+        .preset code, .preset pre { font-size: 11px; }
+        .preset-empty { font-size: 11px; }
+        .preset-note { font-size: 10px; }
+        .receipt { padding: 12px 13px 11px; }
+        .receipt-head span, .receipt-head b { font-size: 10px; }
+        .receipt-summary { font-size: 13px; }
+        .receipt-grid span { font-size: 10px; }
+        .receipt-grid b { font-size: 12px; }
+        .receipt-actions button { min-height: 32px; font-size: 11px; border-radius: 7px; }
+        .receipt-note { font-size: 10px; }
+        .history { padding: 11px 12px; }
+        .history-head span, .history-head b { font-size: 10px; }
+        .history-head button { min-height: 30px; font-size: 10px; border-radius: 6px; }
+        .history-list li { font-size: 11px; }
+        .history-note { font-size: 10px; }
+        .cadence-head span, .runway-head span { font-size: 10px; letter-spacing: .04em; }
+        .cadence-head b, .runway-head b { font-size: 11px; }
+        .cadence-axis, .runway-axis { font-size: 10px; }
+        .runway-detail { font-size: 11px; }
+        .slowmode-match { padding: 9px 10px; border-radius: 9px; font-size: 11px; }
+        .slowmode-match button { min-height: 30px; font-size: 10px; border-radius: 7px; }
+        .window-note { font-size: 11px; margin: 0 0 10px; }
+        .fineprint { font-size: 10px; line-height: 1.5; }
+        .update-bar { padding: 10px 11px; font-size: 11px; border-radius: 10px; }
+        .update-bar b { font-size: 11px; }
+        .update-bar small { font-size: 10px; }
+        .update-bar a, .update-bar button { min-height: 28px; font-size: 10px; border-radius: 6px; }
+        footer { font-size: 10px; padding-top: 10px; margin-top: 12px; gap: 8px; }
+        .notice {
+          position: sticky; bottom: 10px; z-index: 6;
+          margin: 0 12px 12px; padding: 10px 12px; border-radius: 10px;
+          border: 1px solid var(--warn); border-left-width: 3px;
+          background: var(--card); color: var(--ink); font-size: 12px; line-height: 1.4;
+          box-shadow: 0 12px 30px -10px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .25);
+          animation: ds-toast-in .18s cubic-bezier(.2, .8, .2, 1) both;
+        }
+        .notice.bad { border-color: var(--bad); }
+        .notice[hidden] { display: none; }
+        @keyframes ds-toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+        @media (max-width: 460px) {
+          .shell { width: calc(100vw - 20px); }
+          .content { padding: 12px; }
+          .bar { padding: 10px 9px; gap: 5px; }
+          .brand { gap: 7px; }
+          .logo { width: 30px; height: 30px; flex-basis: 30px; border-radius: 9px; font-size: 10px; }
+          .name { font-size: 11px; letter-spacing: 0; }
+          .bar-button { padding: 0 6px; min-height: 28px; font-size: 9px; }
+          .top-actions { gap: 3px; }
+          .sub { display: none; }
+          .count { font-size: 42px; }
+          .notice { margin: 0 8px 8px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .bar-progress, .status-card, .queue-row, .tab, .bar-button, .mode-option,
+          textarea, input, select, .ready-step { transition: none; }
+          .notice { animation: none; }
+          .bar-button:active { transform: none; }
+        }
       </style>
       <div class="shell" data-theme="night" data-minimized="false" role="region" aria-label="Discord Spammer panel">
         <header class="bar" data-drag>
@@ -875,7 +1256,7 @@ const DS_UI_SHELL = (function () {
             <span class="logo" aria-hidden="true">DS</span>
             <div>
               <div class="name">DISCORD SPAMMER<span class="mini" id="mini">0/0</span></div>
-              <div class="sub">v${version} · queue · repeat · log · <span class="by">made by ezur</span></div>
+              <div class="sub">v${version} · <span class="by">made by ezur</span></div>
             </div>
           </div>
           <div class="top-actions">
@@ -883,6 +1264,7 @@ const DS_UI_SHELL = (function () {
             <button class="bar-button" data-act="theme" type="button" title="Switch the theme" aria-label="Switch the theme">theme</button>
             <button class="bar-button" data-act="minimize" type="button" title="Minimize panel" aria-label="Minimize panel">hide</button>
           </div>
+          <i class="bar-progress" id="barProgress" aria-hidden="true"></i>
         </header>
         <div class="content">
           <section class="status-card" aria-label="Run monitor">
@@ -894,6 +1276,7 @@ const DS_UI_SHELL = (function () {
               <span class="tag" id="dry">DRY RUN</span>
               <span class="chan" id="channel">no channel</span>
             </div>
+            <button class="setup-hint" id="setupHint" type="button" hidden></button>
             <div class="count-row">
               <span class="count" id="sent">0</span>
               <span class="of">/ <b id="total">0</b> sent</span>
@@ -925,13 +1308,18 @@ const DS_UI_SHELL = (function () {
               <div><span>RATE · 60S</span><b id="rate" title="Real sends in the last 60 seconds">—</b></div>
               <div><span>LEFT</span><b id="left">0</b></div>
             </div>
-            <p class="gap-range" id="gapRange">gap 3s\u20134.3s</p>
-            <p class="dry-run" id="dryRunLine">dry-run 1h</p>
-            <p class="run-mix" id="runMix">mix</p>
-          <p class="run-mix" id="nextSend" hidden></p>
-          <p class="run-mix storm" id="storm" hidden></p>
+            <details class="plan-more" id="planMore">
+              <summary><span>plan details</span></summary>
+              <div class="plan-lines" id="planLines">
+                <p class="gap-range" id="gapRange">gap 3s\u20134.3s</p>
+                <p class="dry-run" id="dryRunLine">dry-run 1h</p>
+                <p class="run-mix" id="runMix">mix</p>
+                <p class="timeline" id="timeline">timeline</p>
+              </div>
+            </details>
+            <p class="run-mix" id="nextSend" hidden></p>
+            <p class="run-mix storm" id="storm" hidden></p>
             <p class="run-mix bucket" id="bucket" hidden></p>
-            <p class="timeline" id="timeline">timeline</p>
             <p class="start-line" id="startLine" hidden></p>
           </section>
           <section class="receipt" id="receiptCard" hidden aria-labelledby="receiptTitle" role="status" aria-live="polite" aria-atomic="true">
@@ -996,7 +1384,6 @@ const DS_UI_SHELL = (function () {
             <div class="runway-axis"><span>planned start</span><span id="runwayEnd">—</span></div>
             <p class="runway-detail" id="runwayDetail">The runway uses the current queue and timing.</p>
           </section>
-          <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
           <div class="update-bar" id="updateBar" hidden>
             <span><b>Update available <span id="updateVersion"></span></b><small id="updateNote">Open the raw script and install it again.</small></span>
             <span class="update-acts"><button id="updateInstall" type="button">Install</button><a id="updateLink" href="#" target="_blank" rel="noopener noreferrer">Download</a></span>
@@ -1005,31 +1392,11 @@ const DS_UI_SHELL = (function () {
             <button class="tab" data-tab="compose" role="tab" aria-selected="true" tabindex="0" aria-controls="pane-compose" id="tab-compose">COMPOSE</button>
             <button class="tab" data-tab="timing" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-timing" id="tab-timing">TIMING</button>
             <button class="tab" data-tab="presets" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-presets" id="tab-presets">PRESETS</button>
-            <button class="tab" data-tab="log" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-log" id="tab-log">LOG</button>
-            <button class="tab" data-tab="check" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-check" id="tab-check">CHECK</button>
+            <button class="tab" data-tab="log" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-log" id="tab-log">LOG<span class="tab-badge" id="logBadge" hidden></span></button>
+            <button class="tab" data-tab="check" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-check" id="tab-check">CHECK<span class="tab-badge" id="checkBadge" hidden></span></button>
           </nav>
           <div class="panes">
             <section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
-              <section class="api-box" id="apiBox" aria-labelledby="apiTitle">
-                <div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
-                <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
-                <div class="recent-channels" id="recentChannels" role="group" aria-label="Recent channels" hidden></div>
-                <label class="field" for="apiExtra">EXTRA CHANNELS <span>optional · rotates per send</span><input id="apiExtra" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="comma separated channel IDs"></label>
-                <label class="field" for="apiToken">TOKEN</label>
-                <p class="token-state" id="tokenState">No token detected. Paste one by hand or press Detect again.</p>
-                <div class="token-row">
-                  <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="Your Discord token">
-                  <button data-act="showToken" type="button" aria-pressed="false">Show</button>
-                </div>
-                <div class="api-actions">
-                  <button data-act="detect" type="button">Detect again</button>
-                  <button data-act="checkChannel" type="button">Check channel</button>
-                  <button data-act="useChannel" type="button">Use open channel</button>
-                  <button data-act="clearApi" type="button">Clear saved</button>
-                </div>
-                <p class="api-name" id="apiName" aria-live="polite">Add a channel ID and a token.</p>
-                <p class="api-note">The token stays in this browser and is never logged. Dry run makes no API call.</p>
-              </section>
               <label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
               <textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
               <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
@@ -1079,6 +1446,7 @@ const DS_UI_SHELL = (function () {
                   <button data-act="importQueue" type="button">import queue</button>
                   <button data-act="exportQueue" type="button">export queue</button>
                   <button data-act="dedupeQueue" type="button">dedupe queue</button>
+                  <button data-act="clearQueue" type="button">clear queue</button>
                   <button data-act="splitLong" type="button" hidden>split over 2000</button>
                   <input id="queueFile" type="file" accept=".txt,.csv,text/plain,text/csv" hidden>
                 </div>
@@ -1114,38 +1482,73 @@ const DS_UI_SHELL = (function () {
                 <button data-token="{a|b}" type="button" title="Pick one of the choices at random. Nest braces for more.">spintax</button>
               </div>
               <label class="field" for="maxSends">RUN LIMIT <span id="maxHint">legit cap 200</span><input id="maxSends" type="number" min="1" max="200" step="1"></label>
+              <section class="api-box" id="apiBox" aria-labelledby="apiTitle">
+                <div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
+                <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                <div class="recent-channels" id="recentChannels" role="group" aria-label="Recent channels" hidden></div>
+                <label class="field" for="apiExtra">EXTRA CHANNELS <span>optional · rotates per send</span><input id="apiExtra" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="comma separated channel IDs"></label>
+                <label class="field" for="apiToken">TOKEN</label>
+                <p class="token-state" id="tokenState">No token detected. Paste one by hand or press Detect again.</p>
+                <div class="token-row">
+                  <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="Your Discord token">
+                  <button data-act="showToken" type="button" aria-pressed="false">Show</button>
+                </div>
+                <div class="api-actions">
+                  <button data-act="detect" type="button">Detect again</button>
+                  <button data-act="checkChannel" type="button">Check channel</button>
+                  <button data-act="useChannel" type="button">Use open channel</button>
+                  <button data-act="clearApi" type="button">Clear saved</button>
+                </div>
+                <p class="api-name" id="apiName" aria-live="polite">Add a channel ID and a token.</p>
+                <p class="api-note">The token stays in this browser and is never logged. Dry run makes no API call.</p>
+              </section>
             </section>
             <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
-              <div class="two">
-                <label class="field" for="legitDelay">LEGIT DELAY (S)<input id="legitDelay" type="number" min="1" max="3600" step="1"></label>
-                <label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
+              <div class="field-group">
+                <div class="group-head"><span>pace</span></div>
+                <div class="two">
+                  <label class="field" for="legitDelay">LEGIT DELAY (S)<input id="legitDelay" type="number" min="1" max="3600" step="1"></label>
+                  <label class="field" for="startDelay">START DELAY (S)<input id="startDelay" type="number" min="0" max="3600" step="5"></label>
+                </div>
+                <label class="field" for="jitter">LEGIT JITTER <span>±% of the delay · 0 = fixed</span><input id="jitter" type="number" min="0" max="50" step="1"></label>
+                <div class="slowmode-match" id="slowmodeMatch" role="status" hidden>
+                  <span id="slowmodeMatchText"></span>
+                  <button data-act="matchSlowmode" type="button">match slowmode</button>
+                </div>
               </div>
-              <label class="field" for="jitter">LEGIT JITTER <span>±% of the delay · 0 = fixed</span><input id="jitter" type="number" min="0" max="50" step="1"></label>
-              <div class="slowmode-match" id="slowmodeMatch" role="status" hidden>
-                <span id="slowmodeMatchText"></span>
-                <button data-act="matchSlowmode" type="button">match slowmode</button>
+              <div class="field-group">
+                <div class="group-head"><span>typing &amp; breaks</span></div>
+                <div class="two">
+                  <label class="field" for="typeMin">TYPE MIN (MS)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
+                  <label class="field" for="typeMax">TYPE MAX (MS)<input id="typeMax" type="number" min="120" max="5000" step="10"></label>
+                </div>
+                <div class="two">
+                  <label class="field" for="breakEvery">BREAK EVERY<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
+                  <label class="field" for="breakFor">BREAK (S)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
+                </div>
               </div>
-              <div class="two">
-                <label class="field" for="typeMin">TYPE MIN (MS)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
-                <label class="field" for="typeMax">TYPE MAX (MS)<input id="typeMax" type="number" min="120" max="5000" step="10"></label>
+              <div class="field-group">
+                <div class="group-head"><span>limits</span></div>
+                <label class="field" for="failLimit">STOP AFTER <span>failed sends · 1–10</span><input id="failLimit" type="number" min="1" max="10" step="1"></label>
+                <label class="field" for="autoPauseEvery">PAUSE AFTER <span>sends · 0 = off</span><input id="autoPauseEvery" type="number" min="0" max="500" step="1"></label>
+                <label class="field" for="stopAfter">run time cap <span>minutes · 0 = off</span><input id="stopAfter" type="number" min="0" max="1440" step="1"></label>
               </div>
-              <div class="two">
-                <label class="field" for="breakEvery">BREAK EVERY<input id="breakEvery" type="number" min="0" max="100" step="1"></label>
-                <label class="field" for="breakFor">BREAK (S)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
+              <div class="field-group">
+                <div class="group-head"><span>schedule</span></div>
+                <label class="field" for="startAt">start at <span>HH:MM · empty = now</span><input id="startAt" type="time" step="60"></label>
+                <div class="two">
+                  <label class="field" for="windowFrom">send from <span>HH:MM</span><input id="windowFrom" type="time" step="60"></label>
+                  <label class="field" for="windowTo">send until <span>HH:MM</span><input id="windowTo" type="time" step="60"></label>
+                </div>
+                <p class="window-note" id="windowNote">Sends all day. Set both times to hold a run outside the window.</p>
               </div>
-              <label class="field" for="failLimit">STOP AFTER <span>failed sends · 1–10</span><input id="failLimit" type="number" min="1" max="10" step="1"></label>
-              <label class="field" for="autoPauseEvery">PAUSE AFTER <span>sends · 0 = off</span><input id="autoPauseEvery" type="number" min="0" max="500" step="1"></label>
-              <label class="field" for="startAt">start at <span>HH:MM · empty = now</span><input id="startAt" type="time" step="60"></label>
-              <div class="two">
-                <label class="field" for="windowFrom">send from <span>HH:MM</span><input id="windowFrom" type="time" step="60"></label>
-                <label class="field" for="windowTo">send until <span>HH:MM</span><input id="windowTo" type="time" step="60"></label>
+              <div class="field-group">
+                <div class="group-head"><span>switches</span></div>
+                <label class="switch"><input id="skipRepeats" type="checkbox"><i></i><span><b>skip repeats for 60 s</b><small>Do not send the same line to the same channel twice inside a minute. Live runs only.</small></span></label>
+                <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
+                <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
+                <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
               </div>
-              <p class="window-note" id="windowNote">Sends all day. Set both times to hold a run outside the window.</p>
-              <label class="field" for="stopAfter">run time cap <span>minutes · 0 = off</span><input id="stopAfter" type="number" min="0" max="1440" step="1"></label>
-              <label class="switch"><input id="skipRepeats" type="checkbox"><i></i><span><b>skip repeats for 60 s</b><small>Do not send the same line to the same channel twice inside a minute. Live runs only.</small></span></label>
-              <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
-              <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
-              <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
               <div class="themes" role="group" aria-label="Themes">
                 <div class="themes-head">
                   <span>themes</span>
@@ -1215,6 +1618,7 @@ const DS_UI_SHELL = (function () {
             <span id="clock">--:--</span>
           </footer>
         </div>
+        <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
       </div>
     `;
   }
