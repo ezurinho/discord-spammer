@@ -244,13 +244,13 @@ test('the built userscript carries the same pass', () => {
   }
 });
 
-test('docs, package and built bundle agree on 1.47.0', () => {
-  assert.equal(pkg.version, '1.47.0');
-  assert.match(built, /\/\/ @version\s+1\.47\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.47.0';"));
+test('docs, package and built bundle agree on 1.48.0', () => {
+  assert.equal(pkg.version, '1.48.0');
+  assert.match(built, /\/\/ @version\s+1\.48\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.48.0';"));
   assert.ok(readme.includes('find & replace'));
   assert.ok(readme.includes('discord look'));
-  assert.match(changelog, /^## 1\.47\.0 - 2026-12-22$/m);
+  assert.match(changelog, /^## 1\.48\.0 - 2026-12-22$/m);
   assert.ok(verify.includes('## 59. Queue edit tools and Discord look (1.47.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND105.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.47.0.md')));

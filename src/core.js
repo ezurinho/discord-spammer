@@ -755,11 +755,22 @@
     const maxGap = trimNumber(value.maxGap, gap, LIMITS.maxGap, Math.max(gap, DEFAULTS.maxGap));
     const typeMin = trimNumber(value.typeMin, LIMITS.minTyping, LIMITS.maxTyping, DEFAULTS.typeMin);
     const typeMax = trimNumber(value.typeMax, typeMin, LIMITS.maxTyping, Math.max(typeMin, DEFAULTS.typeMax));
+    // An explicit empty list stays empty, so clearing the queue survives a
+    // reload. A missing list or a broken one still falls back to the demo
+    // messages.
     let messages = DEFAULTS.messages;
-    try {
-      messages = parseMessages(Array.isArray(value.messages) ? value.messages.join('\n') : value.messages);
-    } catch (_) {
-      messages = DEFAULTS.messages;
+    const rawMessages = value.messages;
+    if (Array.isArray(rawMessages) || typeof rawMessages === 'string') {
+      const joined = Array.isArray(rawMessages) ? rawMessages.join('\n') : rawMessages;
+      if (!String(joined).trim()) {
+        messages = [];
+      } else {
+        try {
+          messages = parseMessages(joined);
+        } catch (_) {
+          messages = DEFAULTS.messages;
+        }
+      }
     }
     const paceMode = PACES.includes(value.paceMode) ? value.paceMode : DEFAULTS.paceMode;
     // Rage has no per-run cap (round 90); legit keeps the 200 cap.

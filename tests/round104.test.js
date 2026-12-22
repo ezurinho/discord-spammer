@@ -80,7 +80,7 @@ test('the header points at the release meta and script assets', () => {
   assert.match(built, /@connect\s+release-assets\.githubusercontent\.com/);
   assert.match(built, /@connect\s+objects\.githubusercontent\.com/);
   assert.ok(meta.startsWith('// ==UserScript==\n'));
-  assert.ok(meta.includes('// @version      1.47.0\n'));
+  assert.ok(meta.includes('// @version      1.48.0\n'));
   assert.ok(meta.trimEnd().endsWith('// ==/UserScript=='));
   assert.equal(meta.includes('(function'), false, 'the meta file has no script body');
   assert.ok(sums.includes(sha(built) + '  discord-spammer.user.js\n'));
@@ -111,7 +111,7 @@ test('the release API answer carries the asset, digest and sums URL', () => {
     assets: [{ name: 'discord-spammer.user.js', browser_download_url: 'http://example.test/s.user.js' }],
   });
   assert.equal(plain.assetUrl, '', 'a non-HTTPS asset URL is ignored');
-  assert.equal(doctor.releaseAssetUrlFor('v1.47.0', 'discord-spammer.user.js'), ASSET.replace('v9.9.9', 'v1.47.0'));
+  assert.equal(doctor.releaseAssetUrlFor('v1.48.0', 'discord-spammer.user.js'), ASSET.replace('v9.9.9', 'v1.48.0'));
   assert.equal(doctor.releaseAssetUrlFor('junk', 'discord-spammer.user.js'), '');
   assert.equal(doctor.sumsUrlFor(ASSET), SUMS_URL);
   assert.equal(doctor.sumsUrlFor('http://example.test/s.user.js'), '');
@@ -299,7 +299,7 @@ test('downloadUpdate verifies SHA-256, version and full userscript shape', async
   assert.equal(wrongVersion.text, '');
 
   const metaOnly = await doctor.downloadUpdate(
-    { downloadURL: ASSET, digest: 'sha256:' + sha(meta), latest: '1.47.0' },
+    { downloadURL: ASSET, digest: 'sha256:' + sha(meta), latest: '1.48.0' },
     { get: byteServer(meta), chunkSize: 4096, retryMs: 1 },
   );
   assert.equal(metaOnly.ok, false);
@@ -369,13 +369,13 @@ test('the panel checks, caches, verifies and opens the release page', () => {
   assert.ok(check.indexOf('writeUpdateCache(result);') > newerAt);
 });
 
-test('docs, package and built bundle agree on 1.47.0', () => {
-  assert.equal(pkg.version, '1.47.0');
-  assert.match(built, /\/\/ @version\s+1\.47\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.47.0';"));
-  assert.match(meta, /\/\/ @version\s+1\.47\.0\b/);
-  assert.match(changelog, /^## 1\.47\.0 /m);
-  assert.match(readme, /Release 1\.47\.0 adds \*\*find & replace\*\*/);
+test('docs, package and built bundle agree on 1.48.0', () => {
+  assert.equal(pkg.version, '1.48.0');
+  assert.match(built, /\/\/ @version\s+1\.48\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.48.0';"));
+  assert.match(meta, /\/\/ @version\s+1\.48\.0\b/);
+  assert.match(changelog, /^## 1\.48\.0 /m);
+  assert.match(readme, /Release 1\.48\.0 fixes \*\*start delay\*\*/);
   assert.ok(built.includes('function downloadUpdate'));
   assert.ok(built.includes('function parseUpdateCache'));
   assert.ok(built.includes('function updateCacheRecord'));

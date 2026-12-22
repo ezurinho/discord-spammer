@@ -720,3 +720,13 @@ Pass: the chunk download handles the non-ASCII text in the script, a missing has
 5. Add a line with `**bold**`, `*italic*`, `__under__`, `~~gone~~`, `||secret||`, `` `code` `` and a code block. Press `discord look`: the preview shows the styles, the code box and the hidden spoiler. Reload: the look is still on.
 
 Pass: replace keeps fenced blocks whole and refuses a line over 2000 characters; undo lives in this tab only. Run `node --test tests/round105.test.js` and `node tools/round105-check.js` (needs Playwright).
+
+## 60. Start delay, clear queue and preview cache (1.48.0)
+
+1. Put two lines in MESSAGES, turn dry run on, set TIMING `start delay` to 2 seconds and `legit delay` to 1 second, turn typing off. Press Start: the panel shows STARTING, then RUNNING, and both lines finish. Press Pause during the delay: the panel stays PAUSED until Resume.
+2. Put two lines in MESSAGES and press `clear queue`. Reload: the box stays empty and the queue board shows no lines. Add lines, remove the last row with ×, reload: the box stays empty.
+3. Put a line over 2000 characters in MESSAGES, type a draft name and press `save draft`: the notice reads `A message is longer than 2000 characters.` and no draft is saved.
+4. Fill a channel ID and token, write `hi {channel}` and press `check channel`: Next up and the preview show `hi #general` (the name Discord returned), not `channel <id>`.
+5. Run a dry run with a few lines: the preview list and the preflight card do not rebuild on each send. Press `refresh preview`: the preview rebuilds with new random spintax picks.
+
+Pass: no page errors, the queue stays empty after a reload, and the start delay run reaches DONE. Run `node --test tests/round106.test.js` and `node tools/round106-check.js` (needs Playwright).

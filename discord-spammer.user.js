@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.47.0
+// @version      1.48.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -22,7 +22,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.47.0
+* Discord Spammer 1.48.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -735,11 +735,22 @@ const gap = trimNumber(value.minGap, LIMITS.minGap, LIMITS.maxGap, DEFAULTS.minG
 const maxGap = trimNumber(value.maxGap, gap, LIMITS.maxGap, Math.max(gap, DEFAULTS.maxGap));
 const typeMin = trimNumber(value.typeMin, LIMITS.minTyping, LIMITS.maxTyping, DEFAULTS.typeMin);
 const typeMax = trimNumber(value.typeMax, typeMin, LIMITS.maxTyping, Math.max(typeMin, DEFAULTS.typeMax));
+// An explicit empty list stays empty, so clearing the queue survives a
+// reload. A missing list or a broken one still falls back to the demo
+// messages.
 let messages = DEFAULTS.messages;
+const rawMessages = value.messages;
+if (Array.isArray(rawMessages) || typeof rawMessages === 'string') {
+const joined = Array.isArray(rawMessages) ? rawMessages.join('\n') : rawMessages;
+if (!String(joined).trim()) {
+messages = [];
+} else {
 try {
-messages = parseMessages(Array.isArray(value.messages) ? value.messages.join('\n') : value.messages);
+messages = parseMessages(joined);
 } catch (_) {
 messages = DEFAULTS.messages;
+}
+}
 }
 const paceMode = PACES.includes(value.paceMode) ? value.paceMode : DEFAULTS.paceMode;
 // Rage has no per-run cap (round 90); legit keeps the 200 cap.
@@ -4680,7 +4691,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.47.0';
+const VERSION = '1.48.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -5107,10 +5118,9 @@ limit: config.maxSends,
 // index and pass, mass mentions already stripped like the live send. The
 // channel tokens name the first channel in the rotation, because that is
 // where the next send lands.
-const targets = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [];
-const firstId = targets[0] || '';
-const firstInfo = firstId ? targetInfo[firstId] : null;
-const firstLabel = firstId ? (firstInfo && firstInfo.name ? '#' + firstInfo.name : 'channel ' + firstId) : '';
+const first = firstChannel();
+const firstId = first.id;
+const firstLabel = first.label;
 const shown = plan.hasNext
 ? C.renderMessage(plan.text, {
 index: sent,
@@ -5319,6 +5329,7 @@ apiState.channelId = row.id;
 apiState.token = String(field('apiToken').value || '').trim();
 apiState.extraChannels = String((field('apiExtra') && field('apiExtra').value) || '').trim();
 apiChannel = row.name ? { ok: true, id: row.id, name: row.name, type: 0, direct: false } : null;
+if (apiChannel) targetInfo[row.id] = apiChannel;
 saveApi();
 // Using a chip counts as using the channel: it goes back to the top.
 rememberChannel({ id: row.id, name: row.name });
@@ -5492,7 +5503,10 @@ setNotice(info.error, 'bad');
 return;
 }
 apiChannel = info;
-if (!info.direct) rememberChannel({ id: info.id, name: info.name });
+if (!info.direct) {
+targetInfo[info.id] = info;
+rememberChannel({ id: info.id, name: info.name });
+}
 paintApi();
 const warning = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, config) : '';
 const slow = C.slowmodeSeconds ? C.slowmodeSeconds(info.slowmode) : 0;
@@ -5823,7 +5837,10 @@ return next;
 }
 function commitForm() {
 const next = readForm();
-if (!next.messages.length) {
+const area = field('messages');
+// An empty box is a real edit and stays empty after a reload. A box with
+// broken text keeps the last good queue in storage.
+if (!next.messages.length && area && area.value.trim()) {
 next.messages = config.messages;
 }
 config = next;
@@ -5996,6 +6013,14 @@ if (need.length) refs.setupHint.textContent = 'setup: add a ' + need.join(' and 
 field('apiChannel').setAttribute('aria-invalid', String(Boolean(apiState.channelId) && !channelOk));
 field('apiToken').setAttribute('aria-invalid', String(Boolean(apiState.token) && !tokenOk));
 }
+// The first channel in the rotation, with the name the last check or run
+// read. The preview and next up both name the channel the next send lands on.
+function firstChannel() {
+const targets = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [];
+const id = targets[0] || '';
+const info = id && targetInfo[id] ? targetInfo[id] : null;
+return { id, label: id ? (info && info.name ? '#' + info.name : 'channel ' + id) : '' };
+}
 // Dry-run preview: the text each queue line really renders to (tokens,
 // spintax, variables, the first channel of the rotation), so a template that
 // renders empty or too long is visible before Start. It reads the composer
@@ -6005,10 +6030,9 @@ if (!C.renderPreview || !refs.previewBox) return null;
 const board = parsed().board;
 const items = board.error ? [] : board.items;
 if (!items.length) return null;
-const targets = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [];
-const firstId = targets[0] || '';
-const firstInfo = firstId && targetInfo[firstId] ? targetInfo[firstId] : null;
-const firstLabel = firstId ? (firstInfo && firstInfo.name ? '#' + firstInfo.name : 'channel ' + firstId) : '';
+const first = firstChannel();
+const firstId = first.id;
+const firstLabel = first.label;
 const passes = Math.max(1, Math.min(config.repeat > 0 ? config.repeat : 1, 2000));
 return C.renderPreview(items.map((item) => item.text), {
 variables: field('variables') ? field('variables').value : config.variables,
@@ -6088,8 +6112,41 @@ config.formatPreview = !config.formatPreview;
 saveConfig();
 paintPreview();
 }
+// The preview reads the composer, the variables, the first channel and the
+// timing fields. A paint with the same inputs keeps the rows it already
+// built, so a running queue does not rebuild the list on every send.
+function previewKey() {
+const first = firstChannel();
+return [
+field('messages').value,
+field('variables') ? field('variables').value : config.variables,
+first.id,
+first.label,
+field('repeat') ? field('repeat').value : config.repeat,
+field('legitDelay') ? field('legitDelay').value : config.legitDelay,
+config.repeat,
+config.maxSends,
+config.legitDelay,
+config.jitter,
+config.typing,
+config.paceMode,
+config.breakEvery,
+config.windowFrom,
+config.windowTo,
+config.dryRun,
+config.formatPreview === true,
+].join('\u0000');
+}
+function refreshPreview() {
+if (refs.previewBox) delete refs.previewBox.dataset.previewKey;
+paintPreview();
+setNotice('Preview refreshed.');
+}
 function paintPreview() {
 if (!refs.previewBox || !C.renderPreview) return;
+const key = previewKey();
+if (refs.previewBox.dataset.previewKey === key) return;
+refs.previewBox.dataset.previewKey = key;
 const look = config.formatPreview === true;
 const lookButton = refs.previewTools ? refs.previewTools.querySelector('[data-act="formatPreview"]') : null;
 if (lookButton) lookButton.setAttribute('aria-pressed', String(look));
@@ -6106,7 +6163,6 @@ return;
 }
 refs.previewBox.hidden = false;
 const shows = [];
-const seen = new Set();
 for (const item of preview.items) {
 const key = shows.findIndex((s) => s.lineIndex === item.lineIndex);
 const flag = item.blank ? 'empty' : item.text.length > C.LIMITS.maxLength ? 'long' : '';
@@ -6231,10 +6287,33 @@ function paintPreflight() {
 if (!refs.preflightCard || !C.preflight) return;
 const messages = parsed().messages;
 const slow = apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0;
+const channels = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels).length : 0;
+const key = [
+messages.join('\u0001'),
+config.repeat,
+config.maxSends,
+config.legitDelay,
+config.jitter,
+config.typing,
+config.typeMin,
+config.typeMax,
+config.breakEvery,
+config.breakFor,
+config.startDelay,
+config.windowFrom,
+config.windowTo,
+config.paceMode,
+config.dryRun,
+slow,
+channels,
+Math.floor(nowMs() / 60000),
+].join('\u0000');
+if (refs.preflightCard.dataset.preflightKey === key) return;
+refs.preflightCard.dataset.preflightKey = key;
 const report = C.preflight({ ...config, messages }, {
 now: nowMs(),
 slowmode: slow,
-channels: C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels).length : 0,
+channels,
 });
 refs.preflightCard.dataset.state = report.state;
 refs.preflightState.textContent = report.label;
@@ -6584,9 +6663,10 @@ if (!text.trim()) {
 setNotice('Add one message before saving a draft.', 'bad');
 return;
 }
-const count = C.parseMessages(text).length;
-if (count > 50) {
-setNotice('A draft holds up to 50 lines.', 'bad');
+try {
+C.parseMessages(text);
+} catch (error) {
+setNotice(error && error.message ? error.message : 'The queue is not valid.', 'bad');
 return;
 }
 drafts = C.saveDraft(drafts, name, text, Date.now());
@@ -6892,8 +6972,6 @@ const extraWarn = C.slowmodeWarning ? C.slowmodeWarning(extra.slowmode, config) 
 if (extraWarn) logEntry('warn', API.target({ channelId: id, name: extra.name }) + ' · ' + extraWarn);
 }
 }
-runViaApi = true;
-runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId(apiState.channelId);
 try {
 queue = C.buildQueue(config);
 } catch (error) {
@@ -6904,6 +6982,8 @@ if (!queue.length) {
 setNotice('Add at least one message.', 'bad');
 return;
 }
+runViaApi = true;
+runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId(apiState.channelId);
 hideReceipt();
 sent = 0;
 sentByChannel = {};
@@ -7036,6 +7116,9 @@ setState('running');
 if (cfg.startDelay) {
 const ok = await wait(cfg.startDelay * 1000, id);
 if (!ok) return;
+// The wait ends while the panel still says STARTING. Move to RUNNING
+// before the hold check, or the run returns and stays on STARTING.
+if (state === 'waiting') setState('running');
 if (!(await holdUntilRunning(id))) return;
 }
 if (id !== token) return;
@@ -8227,8 +8310,7 @@ refs.previewTools.addEventListener('click', (event) => {
 const button = event.target.closest('[data-act]');
 if (!button) return;
 if (button.dataset.act === 'refreshPreview') {
-paintPreview();
-setNotice('Preview refreshed.');
+refreshPreview();
 } else if (button.dataset.act === 'copyPlan') copyPlan();
 else if (button.dataset.act === 'dropEmpty') dropByPreview('empty');
 else if (button.dataset.act === 'dropRenderedLong') dropByPreview('longer');

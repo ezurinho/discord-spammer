@@ -99,8 +99,8 @@ test('queueBoard flags lines over the hard limit without changing the parser err
 });
 
 test('the panel ships channel tokens and the split button', () => {
-  assert.equal(pkg.version, '1.47.0');
-  assert.match(ui, /const VERSION = '1.47.0'/);
+  assert.equal(pkg.version, '1.48.0');
+  assert.match(ui, /const VERSION = '1.48.0'/);
   assert.ok(shell.includes('<button data-token="{channel}" type="button"'));
   assert.ok(shell.includes('<button data-token="{channelid}" type="button"'));
   assert.ok(shell.includes('<button data-act="splitLong" type="button" hidden>split over 2000</button>'));
@@ -111,7 +111,7 @@ test('the panel ships channel tokens and the split button', () => {
   assert.ok(ui.includes('channel: sendLabel,'));
   assert.ok(ui.includes('channelId: sendChannel,'));
   assert.ok(ui.includes('channel: firstLabel,'));
-  assert.match(built, /@version\s+1.47.0/);
+  assert.match(built, /@version\s+1.48.0/);
   assert.ok(built.includes('data-act="splitLong"'));
   // The split handler touches the composer only: no storage, no network.
   const start = ui.indexOf('function splitLongQueue()');
@@ -121,7 +121,7 @@ test('the panel ships channel tokens and the split button', () => {
   assert.equal(/fetch\(|localStorage|API\.|saveConfig/.test(bodyText), false);
 });
 
-test('docs, package and built bundle agree on 1.47.0', () => {
+test('docs, package and built bundle agree on 1.48.0', () => {
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
   assert.match(changelog, /^## 1\.20\.0\b/m);
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');

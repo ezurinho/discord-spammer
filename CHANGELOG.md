@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.48.0 - 2026-12-22
+
+- **Start delay fixed**: a run with a Start delay (TIMING `start delay`) waited the delay and then stayed on STARTING forever. The wait ended while the panel still said STARTING, so the hold check returned and the run stopped. The loop now moves to RUNNING after the wait, and Pause/Resume during the delay still works.
+- **Clear queue stays cleared**: clearing the queue (or removing the last line, or replacing all text with nothing) came back after a reload. `commitForm` kept the old messages in storage and `normalizeConfig` fell back to the demo messages on an empty list. An explicit empty list now stays empty; a missing or broken list still falls back to the demo messages, and a box with broken text keeps the last good queue in storage.
+- **Save draft no longer crashes**: `save draft` called `parseMessages` without a guard, so a queue with a line over 2000 characters or more than 50 rows threw an uncaught error and showed no notice. It now shows the real error in the notice and saves nothing.
+- **Channel name in `{channel}` right after Check channel**: `checkChannel` and the recent channel chips now store the channel info in `targetInfo`, so Next up and the dry-run preview show `#general` instead of `channel 123...` before the first run.
+- **Preview and preflight cache**: `paintPreview` and `paintPreflight` keep their last render keyed on the inputs they read, so a running queue does not rebuild the preview list or the preflight card on every send. The `refresh preview` button forces a fresh render (new spintax picks).
+- `src/core.js`: `normalizeConfig` keeps an explicit empty messages list; `src/ui.js`: `commitForm`, start delay wait, `saveDraftFromQueue`, `checkChannel`, `useRecentChannel`, `firstChannel`, `previewKey`, `refreshPreview`, preview and preflight caches, `runViaApi` set after the queue builds.
+- `tests/round106.test.js` and `tools/round106-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.48.0.md`; renders `docs/renders/panel-round106-*`.
+- Version 1.48.0.
+
 ## 1.47.0 - 2026-12-22
 
 - **Find & replace in the queue**: the queue tools have a `find & replace` row with `find`, `replace with`, `Aa` (match case), `replace all` and a live hit count (`3 hits in 3 lines`). The search is plain text, ignores case by default, works on whole queue rows and keeps fenced code blocks whole. A result that breaks the queue rules (line over 2000 characters, more than 50 rows) is refused and the old text stays. Enter runs replace all, Escape closes the row. `core.countMatches` and `core.replaceMessages` hold the rules.

@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.48.0 fixes **start delay**, **clear queue** and **save draft**. A run with a Start delay no longer stays on STARTING forever: it waits the delay and then runs. Clearing the queue (or removing the last line) now stays cleared after a reload; a box with broken text still keeps the last good queue. `save draft` shows the real queue error instead of crashing on a bad queue. `{channel}` in Next up and the preview shows the channel name right after **Check channel**. The preview and preflight cards now cache their last render, so a running queue does not rebuild them on every send; `refresh preview` still forces a fresh render.
+
 Release 1.47.0 adds **find & replace** and **undo** to the queue box. The `find & replace` button in the queue tools opens a small row with `find`, `replace with`, `Aa` (match case), `replace all` and a live count (`3 hits in 3 lines`). The search is plain text, ignores case by default, works on whole queue rows and keeps fenced code blocks whole. A result that breaks the queue rules (a line over 2000 characters or more than 50 rows) is refused and the old text stays. Enter runs replace all and Escape closes the row. The `undo` button puts back the text from before the last queue edit (remove, move, clear, dedupe, drop long, split long, import, replace all, load draft, load template, retry failed and the preview drop buttons), keeps up to 10 steps in this tab and names the last action (`Undo clear queue`). Typing, pasting or inserting a token clears the list. The dry-run preview also gets a `discord look` toggle: it shows the lines as Discord formats them (bold, italic, underline, strike, hidden spoiler, inline code, code blocks, quotes, headings, subtext, lists and links). The choice is saved in the config.
 
 Release 1.46.0 adds **auto-update** from GitHub releases. The script header now points at the release `.meta.js` and `.user.js` files, so Tampermonkey updates by itself when a new release is out. The panel checks the release API first and the release `.meta.js` as fallback, downloads the script in byte Range chunks, checks its SHA-256 against the release digest (or `SHA256SUMS.txt`), checks the `@version` and full userscript shape, and only then opens the release page in Tampermonkey. A missing hash, a wrong hash, a digest that disagrees with `SHA256SUMS.txt`, a wrong version or a file over 4 MiB stops the install and leaves the script and data alone. The last good check is cached for 5 minutes, and a failed check keeps a newer version on screen. The old chunk download used string length as a byte offset and broke on the 649 non-ASCII characters in the script; it now reads raw bytes.
@@ -30,6 +32,7 @@ Dry run is on by default and returns on every page load. Dry run makes no API ca
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Queue and run fixes**: clearing the queue stays empty after a reload; a Start delay runs after the wait instead of staying on STARTING; `save draft` shows the queue error instead of crashing; `{channel}` shows the channel name right after Check channel; the preview and preflight cards cache their render and `refresh preview` forces a new one.
 - **Find & replace**: the `find & replace` button in the queue tools opens a row with `find`, `replace with`, `Aa` (match case), `replace all`, a live hit count (`3 hits in 3 lines` or `no matches`) and a close button. The search is plain text, not a pattern; it ignores case by default and works on whole queue rows, so a fenced code block stays one block. A result that breaks the queue rules (line over 2000 characters, more than 50 rows) is refused with the error in the notice and the old text stays. Enter runs replace all, Escape closes the row, and the notice reads `Replaced 3 in 3 lines.`. `core.replaceMessages` and `core.countMatches` hold the rules.
 - **Undo queue edits**: the `undo` button in the queue tools puts back the messages text from before the last edit: remove, move, clear, dedupe, drop long, split long, import, replace all, load draft, load template, retry failed and the preview drop buttons. It keeps up to 10 steps in this tab, names the last action (`Undo clear queue`) and says `Undid clear queue.` after a click. Typing, pasting or inserting a token clears the list, so undo never puts old text over a newer edit.
 - **Discord look preview**: the `discord look` button in the dry-run preview tools shows each rendered line with Discord formatting: bold, italic, underline, strikethrough, hidden spoiler (shown on hover), inline code, code blocks with a language, quotes (`>` and `>>>`), headings (`#` to `###`), subtext (`-#`), bullet and numbered lists, masked links and plain URLs. `core.markdownBlocks` returns plain data and the panel builds the nodes with `textContent`, never HTML. The choice is saved in the config as `formatPreview`, off by default, and never touches the send path.
@@ -196,7 +199,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 369 tests, no dependencies
+npm test        # 399 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -209,6 +212,7 @@ npm run test:round76  # channel tokens and split long lines in Chromium
 npm run test:round77  # custom template variables in Chromium
 npm run test:round103 # panel layout pass in Chromium
 npm run test:round104 # auto-update from releases in Chromium
+npm run test:round106 # start delay, clear queue and preview cache in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -239,6 +243,7 @@ Files:
 - `tests/round77.test.js`: custom variable parsing/caps, nested expansion, cycles, mass-mention strip, config shape and the panel contract.
 - `tests/round103.test.js`: panel layout pass: progress line, plan details fold, setup hint, sticky notice, grouped timing, dark time inputs, clear queue, tab badges and state borders.
 - `tests/round104.test.js`: auto-update: release meta and script assets, API and meta fallback, byte Range chunks with non-ASCII text, SHA-256/digest/sums/version/shape checks, cache rules and the panel wiring.
+- `tests/round106.test.js`: empty queue persistence, start delay, save draft error, channel name in tokens, preview and preflight caches and the docs agreement.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -253,7 +258,9 @@ Files:
 - `docs/ROUND77.md`: sources and decisions for custom template variables.
 - `docs/ROUND103.md`: sources and decisions for the panel layout pass.
 - `docs/ROUND104.md`: sources and decisions for auto-update from GitHub releases.
+- `docs/ROUND106.md`: sources and decisions for the start delay, clear queue and preview cache fixes.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
+- `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License
