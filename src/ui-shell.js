@@ -508,7 +508,7 @@ const DS_UI_SHELL = (function () {
         .queue-head span { color: var(--muted); font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
         .queue-head b { margin-left: auto; color: var(--muted); font: 600 9px ui-monospace, monospace; }
         .queue-list { list-style: none; margin: 0; padding: 0; max-height: 96px; overflow: auto; }
-        .queue-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 38px 18px; gap: 6px; align-items: baseline; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+        .queue-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 38px auto; gap: 6px; align-items: baseline; padding: 4px 8px; border-bottom: 1px solid var(--line); }
         .queue-row:last-child { border-bottom: 0; }
         .queue-state { font: 700 8px "Segoe UI", system-ui, sans-serif; letter-spacing: .04em; color: var(--muted); text-transform: lowercase; opacity: 0; transform: translateY(2px); transition: opacity .14s ease, transform .14s ease; }
         .queue-row[data-line-state] .queue-state { opacity: 1; transform: none; }
@@ -517,6 +517,12 @@ const DS_UI_SHELL = (function () {
         .queue-row[data-line-state="failed"] .queue-state { color: var(--bad); }
         .queue-row[data-line-state="sending"] .queue-state { color: var(--warn); }
         .queue-row[data-line-state="skipped repeat"] .queue-state { color: var(--warn); }
+        .queue-actions { display: inline-flex; align-items: baseline; gap: 1px; }
+        .queue-move { border: 0; background: none; color: var(--muted); cursor: pointer; font: 600 11px/1 ui-monospace, monospace; padding: 2px 2px; border-radius: 4px; min-height: 20px; min-width: 14px; text-align: center; transition: color .14s ease, background .14s ease, transform .14s ease; }
+        .queue-move:hover { color: var(--accent); background: var(--soft); }
+        .queue-move:active { transform: scale(.92); }
+        .queue-move:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+        @media (prefers-reduced-motion: reduce) { .queue-move, .queue-del { transition: none; } }
         .queue-del { border: 0; background: none; color: var(--muted); cursor: pointer; font: 600 12px/1 ui-monospace, monospace; padding: 2px 3px; border-radius: 4px; min-height: 20px; transition: color .14s ease, background .14s ease, transform .14s ease; }
         .queue-del:hover { color: var(--bad); background: var(--soft); }
         .queue-del:active { transform: scale(.92); }
@@ -1151,7 +1157,7 @@ const DS_UI_SHELL = (function () {
                   <button class="swatch" data-theme="paper" type="button" aria-pressed="false" title="Paper: light panel"><i class="sw sw-paper" aria-hidden="true"></i><b>paper</b><small>light</small></button>
                 </div>
               </div>
-              <p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. Legit delay is 1 second or more. Rage sends back to back and still stops on a 429 or after 3 failures.</p>
+              <p class="fineprint">Mentions for @everyone and @here are always defused. Direct messages are blocked. Legit delay is 1 second or more. Rage sends back to back with no gap, no repeat guard, no rate-limit wait, no failed-send stop and no run cap; Stop always ends it.</p>
             </section>
             <section class="pane" data-pane="presets" id="pane-presets" role="tabpanel" aria-labelledby="tab-presets" hidden>
               <div class="preset-head">

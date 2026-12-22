@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.45.0 - 2026-12-22
+
+- **Queue reorder**: each row of the queue board now has ↑ and ↓ buttons (`Move line N up` / `Move line N down`, first row has no ↑, last row has no ↓). One click swaps two adjacent rows and keeps fenced code blocks whole; the composer is rebuilt through `moveMessage(text, index, delta)` in `core.js`, the board, next up, preview and budget repaint through the same input event a paste uses, the notice reads `Line N moved up.` / `Line N moved down.`, and focus follows the moved line to its arrow (or to its × at the end) so repeated presses work from the keyboard.
+- **Rage copy fixed**: the TIMING fineprint said Rage "still stops on a 429 or after 3 failures" and the README said Rage waits on a 429 and raises the cap to 500; since 1.32.0 `limitsFor('rage')` gives Rage no gap, no repeat guard, no rate-limit wait, no failed-send stop and no run cap. Both now say that.
+- `core.js`: `moveMessage`; `ui.js`: row arrows, `moveQueueRow`, `data-move` click branch in the queue board; `ui-shell.js`: `.queue-actions`, `.queue-move` (hover/active/focus-visible, no transition under `prefers-reduced-motion`), fixed fineprint.
+- `tests/round101.test.js` and `tools/round101-check.js` (real Chromium: arrow order, keyboard move, fenced block stays whole, focus follow, renders 1920/1440/390); research in `docs/research/round-1.45.0.md`.
+- Version 1.45.0.
+
 ## 1.44.0 - 2026-12-21
 
 - **Finish clock**: the run monitor ETA now also names the local wall-clock time the run should end (`~2m 10s left · ends 21:04`; while paused `paused · 3 left · ~12s to finish · ends 21:05`). Past midnight it reads `ends tomorrow 00:12`. `finishClock(seconds, nowMs)` in `src/core.js` builds the line from the same `estimateSeconds` value the ETA already shows; zero, negative or junk seconds print no clock and a bad `now` falls back to the real clock.

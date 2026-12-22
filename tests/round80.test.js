@@ -51,7 +51,7 @@ test('the panel ships the estimate line and the paint wiring', () => {
   assert.ok(shell.includes('prefers-reduced-motion: reduce') && shell.includes('sched-in'));
   assert.match(ui, /queueSched: \$\(/);
   assert.ok(ui.includes('C.scheduleLine'));
-  assert.match(built, /@version\s+1.44.0/);
+  assert.match(built, /@version\s+1.45.0/);
   assert.ok(built.includes('id="queueSched"'));
 });
 

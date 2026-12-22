@@ -60,7 +60,7 @@ test('the panel ships the run mix line and the wiring', () => {
   assert.match(shell, /\.run-mix \{ margin: 2px 0 0;/);
   assert.ok(ui.includes('C.runMix(config).text'));
   assert.ok(ui.includes("runMix: $('#runMix')"));
-  assert.match(built, /@version\s+1.44.0/);
+  assert.match(built, /@version\s+1.45.0/);
   assert.ok(built.includes('id="runMix"'));
 });
 

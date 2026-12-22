@@ -49,7 +49,7 @@ test('the Log tab has the filter chips and a live shown count', () => {
 });
 
 test('queue rows carry a line state badge with motion and reduce-motion off', () => {
-  assert.ok(shell.includes('.queue-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 38px 18px;'));
+  assert.ok(shell.includes('.queue-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto 38px auto;'));
   assert.ok(shell.includes('.queue-state { font: 700 8px'));
   assert.ok(shell.includes('transition: opacity .14s ease, transform .14s ease;'));
   assert.ok(shell.includes('.queue-row[data-line-state="failed"] .queue-state { color: var(--bad); }'));

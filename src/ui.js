@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.44.0';
+  const VERSION = '1.45.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1306,6 +1306,30 @@ const DS_UI = (function () {
         li.dataset.lineState = stateText;
         badge.textContent = stateText;
       }
+      const actions = document.createElement('span');
+      actions.className = 'queue-actions';
+      if (item.index > 1) {
+        const up = document.createElement('button');
+        up.type = 'button';
+        up.className = 'queue-move';
+        up.dataset.move = String(item.index - 1);
+        up.dataset.step = '-1';
+        up.textContent = '↑';
+        up.title = 'Move line ' + item.index + ' up';
+        up.setAttribute('aria-label', 'Move line ' + item.index + ' up');
+        actions.appendChild(up);
+      }
+      if (item.index < board.count) {
+        const down = document.createElement('button');
+        down.type = 'button';
+        down.className = 'queue-move';
+        down.dataset.move = String(item.index - 1);
+        down.dataset.step = '1';
+        down.textContent = '↓';
+        down.title = 'Move line ' + item.index + ' down';
+        down.setAttribute('aria-label', 'Move line ' + item.index + ' down');
+        actions.appendChild(down);
+      }
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'queue-del';
@@ -1313,7 +1337,8 @@ const DS_UI = (function () {
       del.textContent = '×';
       del.title = 'Remove line ' + item.index;
       del.setAttribute('aria-label', 'Remove line ' + item.index);
-      li.append(num, text, badge, lens, del);
+      actions.appendChild(del);
+      li.append(num, text, badge, lens, actions);
       refs.queueBoard.appendChild(li);
     }
     const repeats = C.duplicateLines(board.items.map((item) => item.text));
@@ -2656,6 +2681,27 @@ const DS_UI = (function () {
     else area.focus();
   }
 
+  // Move one queue row up (-1) or down (+1) from its row arrows. The composer
+  // text is rebuilt from the parsed blocks, so fenced blocks stay whole; the
+  // board, next up, preview and budget repaint through the same input event a
+  // paste uses. Focus follows the moved line to its arrow when it still has
+  // one, else to its remove button, so a second press works from the keyboard.
+  function moveQueueRow(at, step) {
+    const area = field('messages');
+    const before = area.value;
+    const next = C.moveMessage(before, at, step);
+    if (next === before) return;
+    area.value = next;
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    const to = at + step;
+    setNotice('Line ' + (to + 1) + ' moved ' + (step < 0 ? 'up' : 'down') + '.');
+    const moved = refs.queueBoard.querySelector('[data-move="' + to + '"][data-step="' + step + '"]')
+      || refs.queueBoard.querySelector('[data-move="' + to + '"]')
+      || refs.queueBoard.querySelector('[data-remove="' + to + '"]');
+    if (moved) moved.focus();
+    else area.focus();
+  }
+
   // Dedupe queue: drop repeated lines from the composer, keeping the first
   // copy and fenced blocks whole. The board, next up and budget repaint
   // through the same input event a paste uses.
@@ -3331,6 +3377,11 @@ const DS_UI = (function () {
     refs.pause.addEventListener('click', pause);
     refs.stop.addEventListener('click', () => stop(state === 'scheduled' ? 'Start cancelled.' : 'Stopped by you.'));
     refs.queueBoard.addEventListener('click', (event) => {
+      const mover = event.target.closest('[data-move]');
+      if (mover) {
+        moveQueueRow(Number(mover.dataset.move), Number(mover.dataset.step));
+        return;
+      }
       const button = event.target.closest('[data-remove]');
       if (button) removeQueueRow(Number(button.dataset.remove));
     });

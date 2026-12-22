@@ -253,6 +253,27 @@
     return blocks.join('\n');
   }
 
+  // Move one queue row by zero-based index one step up (-1) or down (+1).
+  // Fenced blocks count as one row, same as removeMessage and the board. A
+  // move off either edge, a step other than 1, or an index outside the queue
+  // returns the raw text unchanged so the caller can tell there was no edit.
+  function moveMessage(text, index, delta) {
+    const raw = String(text == null ? '' : text);
+    const blocks = messageBlocks(raw);
+    if (index === null || index === undefined || index === '') return raw;
+    if (delta === null || delta === undefined || delta === '') return raw;
+    const at = Math.round(Number(index));
+    const step = Math.round(Number(delta));
+    if (!Number.isFinite(at) || at < 0 || at >= blocks.length) return raw;
+    if (!Number.isFinite(step) || Math.abs(step) !== 1) return raw;
+    const to = at + step;
+    if (to < 0 || to >= blocks.length) return raw;
+    const moved = blocks[at];
+    blocks[at] = blocks[to];
+    blocks[to] = moved;
+    return blocks.join('\n');
+  }
+
   // Drop repeated queue rows, keeping the first copy of each line and the
   // original order. Fenced blocks count as one row, same as the board, so a
   // deduped queue matches what duplicateLines counted. With no repeats the
@@ -2566,6 +2587,7 @@
     targetAt,
     rotationText,
     removeMessage,
+    moveMessage,
     messageBlocks,
     dedupeMessages,
     filterQueue,
