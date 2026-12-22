@@ -771,9 +771,11 @@
       key: 'mode',
       label: 'Safety mode',
       value: config.dryRun ? 'dry run' : 'live send',
-      detail: config.dryRun
+      detail: (config.dryRun
         ? 'Messages fill the box and clear. Nothing is sent.'
-        : 'Live send is on. A run writes to the open channel.',
+        : 'Live send is on. A run writes to the open channel.')
+        + (config.noPings ? ' No pings is on.' : '')
+        + (config.silent ? ' Silent send is on.' : ''),
       state: config.dryRun ? 'ok' : 'warn',
     });
 

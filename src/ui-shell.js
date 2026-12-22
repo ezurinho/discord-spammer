@@ -1591,6 +1591,8 @@ const DS_UI_SHELL = (function () {
               <div class="field-group">
                 <div class="group-head"><span>switches</span></div>
                 <label class="switch"><input id="skipRepeats" type="checkbox"><i></i><span><b>skip repeats for 60 s</b><small>Do not send the same line to the same channel twice inside a minute. Live runs only.</small></span></label>
+                <label class="switch"><input id="noPings" type="checkbox"><i></i><span><b>no pings</b><small>Do not ping users or roles. The mention text still shows.</small></span></label>
+                <label class="switch"><input id="silent" type="checkbox"><i></i><span><b>silent send</b><small>No push notifications. The message still shows in the channel.</small></span></label>
                 <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
                 <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
                 <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>

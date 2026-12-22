@@ -123,13 +123,13 @@ test('the built bundle carries the fixes', () => {
   }
 });
 
-test('docs, package and built bundle agree on 1.48.0', () => {
-  assert.equal(pkg.version, '1.48.0');
-  assert.match(built, /\/\/ @version\s+1\.48\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.48.0';"));
-  assert.ok(readme.includes('Release 1.48.0 fixes **start delay**'));
+test('docs, package and built bundle agree on 1.49.0', () => {
+  assert.equal(pkg.version, '1.49.0');
+  assert.match(built, /\/\/ @version\s+1\.49\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.49.0';"));
+  assert.ok(readme.includes('Release 1.49.0 adds **safe retries**'));
   assert.ok(readme.includes('clear queue'));
-  assert.match(changelog, /^## 1\.48\.0 - 2026-12-22$/m);
+  assert.match(changelog, /^## 1\.49\.0 - 2026-12-22$/m);
   assert.ok(verify.includes('## 60. Start delay, clear queue and preview cache (1.48.0)'));
   assert.equal(pkg.scripts['test:round106'], 'node tools/round106-check.js');
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND106.md')));

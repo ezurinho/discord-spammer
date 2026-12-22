@@ -69,6 +69,9 @@
         channelId: api.channelId,
         token: api.token,
         content: text,
+        nonce: api.nonce,
+        noPings: config.noPings === true,
+        silent: config.silent === true,
         dryRun: false,
       });
     } catch (error) {

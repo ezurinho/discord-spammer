@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.49.0 - 2026-12-22
+
+- **Safe retries**: every live send now carries a short `nonce` (run id + queue index, 25 chars max) and `enforce_nonce: true`. Discord keeps the nonce for a few minutes and returns the first message when the same nonce arrives again, so a retry after a network timeout or a 5xx reply cannot post the same message twice. A 429 retry and the 5xx/network retry loop reuse the same nonce for the same line; the next line gets a new one.
+- **Quiet send**: TIMING has two new switches. `no pings` adds `allowed_mentions: { parse: [] }`, so `<@id>` and `<@&id>` mentions show as text and ping nobody (`@everyone` and `@here` are still defused). `silent send` adds `flags: 4096` (`SUPPRESS_NOTIFICATIONS`), so the message shows in the channel with no push notification. Both are off by default and saved in the config.
+- **Clear errors**: a 400 or 404 reply now shows the real reason from Discord (`Discord answered 400: Invalid Form Body: content: Must be 2000 or fewer in length.`) instead of only the status code. A 400 or 404 is not retried anymore: only a retryable reply (5xx, 408, network) gets another try, so a bad message fails at once with the reason. A wrong channel ID on Check channel says `Channel not found. Check the channel ID.` A global 429 is named (`429 global · wait Ns`, `Discord global rate limit. Waiting Ns...`) and the bucket line reads `global limit · resets Ns`.
+- **Over-long render guard**: a line that grows past 2000 characters after render (variables, channel names) is skipped with `over 2000 chars after render · skipped` instead of a failed request. It counts as a failed line, so `retry failed` brings it back.
+- **Import empty config**: importing a config with an empty queue works again (the 1.48.0 export could not be imported back). Import now also shows `Config imported from <file>.` in the notice.
+- `src/api.js`: `cleanNonce`, `errorDetail`, `isGlobalRateLimit`, `buildRequest` options, `classify` global flag and error detail, `channelInfo` 404; `src/core.js`: `noPings`, `silent`, `sendNonce`, `rateLine` global; `src/ui.js`: run id and nonce, quiet switches, 429 global copy, over-2000 guard, `importConfig`; `src/boot.js`: send options; `src/ui-shell.js`: switches; `src/doctor.js`: quiet flags in the safety row.
+- `tests/round107.test.js` and `tools/round107-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.49.0.md`; renders `docs/renders/panel-round107-*`.
+- Version 1.49.0.
+
 ## 1.48.0 - 2026-12-22
 
 - **Start delay fixed**: a run with a Start delay (TIMING `start delay`) waited the delay and then stayed on STARTING forever. The wait ended while the panel still said STARTING, so the hold check returned and the run stopped. The loop now moves to RUNNING after the wait, and Pause/Resume during the delay still works.

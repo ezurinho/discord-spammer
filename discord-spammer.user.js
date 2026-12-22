@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.48.0
+// @version      1.49.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -22,7 +22,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.48.0
+* Discord Spammer 1.49.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -105,6 +105,10 @@ failLimit: 3,
 autoPauseEvery: 0,
 stopAfter: 0,
 skipRepeats: true,
+// Quiet send: no pings (allowed_mentions parse []) and silent (no push
+// notifications). Both are off by default.
+noPings: false,
+silent: false,
 dryRun: true,
 holdHidden: false,
 sound: false,
@@ -796,6 +800,8 @@ autoPauseEvery: trimNumber(value.autoPauseEvery, 0, LIMITS.autoPauseMax, DEFAULT
 // so repeat 0 cannot run past the cap. 1..1440.
 stopAfter: trimNumber(value.stopAfter, 0, LIMITS.stopAfterMax, DEFAULTS.stopAfter),
 skipRepeats: value.skipRepeats !== false,
+noPings: value.noPings === true,
+silent: value.silent === true,
 dryRun: value.dryRun !== false,
 holdHidden: value.holdHidden !== false,
 sound: value.sound === true,
@@ -2045,6 +2051,11 @@ const remaining = Math.max(0, Math.min(limit, Math.round(Number(info.remaining) 
 const resetAfter = Math.max(0, Number(info.resetAfter) || 0);
 const at = Number(info.at) || 0;
 const left = at > 0 ? Math.max(0, resetAfter - Math.max(0, (Number(now) || at) - at) / 1000) : resetAfter;
+if (info.global) {
+if (left <= 0) return 'global limit · ready';
+const wait = (left >= 10 ? Math.ceil(left) : Math.round(left * 10) / 10).toFixed(1);
+return 'global limit · resets ' + wait + 's';
+}
 if (left <= 0) return 'bucket ' + remaining + '/' + limit + ' · ready';
 const secs = (left >= 10 ? Math.ceil(left) : Math.round(left * 10) / 10).toFixed(1);
 if (remaining <= 0) return 'bucket empty · resets ' + secs + 's';
@@ -2280,6 +2291,14 @@ detail: 'Next line in the queue.',
 function shouldHold(config, hidden, state) {
 const cfg = config || {};
 return Boolean(hidden && cfg.holdHidden !== false && (state === 'running' || state === 'waiting'));
+}
+// A nonce for one send: the run id plus the queue index, 25 chars max.
+// Discord returns the first message when the same nonce is sent again, so a
+// retry of the same line cannot post twice.
+function sendNonce(runId, index) {
+const base = String(runId == null ? '' : runId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12) || 'run';
+const n = Math.max(0, Math.round(Number(index) || 0)).toString(36);
+return ('ds' + base + '-' + n).slice(0, 25);
 }
 // A pasted value is cleaned before it enters a field. A channel ID keeps
 // digits only. A token keeps its characters and loses whitespace. A message
@@ -2887,6 +2906,7 @@ duplicateLines,
 paceStats,
 planPeak,
 shouldHold,
+sendNonce,
 cleanPaste,
 UPDATE_URL,
 CHANGELOG_URL,
@@ -3907,9 +3927,11 @@ rows.push({
 key: 'mode',
 label: 'Safety mode',
 value: config.dryRun ? 'dry run' : 'live send',
-detail: config.dryRun
+detail: (config.dryRun
 ? 'Messages fill the box and clear. Nothing is sent.'
-: 'Live send is on. A run writes to the open channel.',
+: 'Live send is on. A run writes to the open channel.')
++ (config.noPings ? ' No pings is on.' : '')
++ (config.silent ? ' Silent send is on.' : ''),
 state: config.dryRun ? 'ok' : 'warn',
 });
 const errorText = data.lastError && (data.lastError.message || data.lastError);
@@ -3996,12 +4018,34 @@ const cid = channelId(id);
 if (!cid) throw new Error('Channel ID is not valid.');
 return BASE + '/channels/' + cid;
 }
+// A nonce is a short id for one send. Discord keeps it for a few minutes
+// and returns the first message when the same nonce arrives again, so a
+// retry after a timeout cannot post the message twice. Max 25 characters.
+const NONCE_MAX = 25;
+// SUPPRESS_NOTIFICATIONS: the message shows but sends no push notification.
+const SILENT_FLAG = 4096;
+function cleanNonce(value) {
+return String(value == null ? '' : value)
+.replace(/[^A-Za-z0-9_-]/g, '')
+.slice(0, NONCE_MAX);
+}
 // The token travels in the Authorization header and never in the URL.
-function buildRequest(id, value, content) {
+// options: nonce (safe retry), noPings (allowed_mentions parse []),
+// silent (SUPPRESS_NOTIFICATIONS flag).
+function buildRequest(id, value, content, options) {
 const cid = channelId(id);
 if (!cid) throw new Error('Channel ID is not valid.');
 const secret = token(value);
 if (!secret) throw new Error('Add a token.');
+const opts = options && typeof options === 'object' ? options : {};
+const body = { content: String(content == null ? '' : content) };
+const nonce = cleanNonce(opts.nonce);
+if (nonce) {
+body.nonce = nonce;
+body.enforce_nonce = true;
+}
+if (opts.noPings === true) body.allowed_mentions = { parse: [] };
+if (opts.silent === true) body.flags = SILENT_FLAG;
 return {
 url: messageUrl(cid),
 options: {
@@ -4010,7 +4054,7 @@ headers: {
 Authorization: secret,
 'Content-Type': 'application/json',
 },
-body: JSON.stringify({ content: String(content == null ? '' : content) }),
+body: JSON.stringify(body),
 },
 };
 }
@@ -4070,6 +4114,45 @@ function retryDelayMs(result) {
 const seconds = Math.max(1, Math.ceil(Number(result && result.retryAfter) || 1));
 return seconds * 1000 + 250;
 }
+// Discord error bodies carry a short message and, for 400 form errors, a
+// nested `errors` tree with `_errors[0].message` at the bad field. Read the
+// first one so the panel can show the real reason instead of only the code.
+function firstFieldError(node, path, depth) {
+if (!node || typeof node !== 'object' || depth > 6) return '';
+if (Array.isArray(node._errors) && node._errors.length) {
+const message = clean(node._errors[0] && node._errors[0].message);
+if (message) return (path ? path + ': ' : '') + message.slice(0, 120);
+}
+for (const key of Object.keys(node)) {
+if (key === '_errors') continue;
+const found = firstFieldError(node[key], path ? path + '.' + key : key, depth + 1);
+if (found) return found;
+}
+return '';
+}
+function errorDetail(json) {
+if (!json || typeof json !== 'object') return '';
+const parts = [];
+const head = clean(json.message);
+if (head) parts.push(head.slice(0, 120));
+const field = firstFieldError(json.errors, '', 0);
+if (field) parts.push(field);
+return parts.join(': ').slice(0, 240);
+}
+function sentence(text) {
+const raw = String(text == null ? '' : text).trim();
+if (!raw) return '';
+return /[.!?]$/.test(raw) ? raw : raw + '.';
+}
+// A 429 is global when the body says so or the headers name the global
+// scope. The wait is the same; the panel can name the cause.
+function isGlobalRateLimit(json, headers) {
+if (json && json.global === true) return true;
+const flag = String(headerRaw(headers, 'x-ratelimit-global') || '').trim().toLowerCase();
+if (flag === 'true') return true;
+const scope = String(headerRaw(headers, 'x-ratelimit-scope') || '').trim().toLowerCase();
+return scope === 'global';
+}
 // Round 94: 5xx and 408 are marked retryable so the run loop retries them a
 // bounded number of times; 429 keeps `retryAfter` from body or headers.
 function classify(status, json, headers) {
@@ -4086,6 +4169,7 @@ ok: false,
 kind: '429',
 status: code,
 rateLimited: true,
+global: isGlobalRateLimit(json, headers),
 retryAfter: retryAfter(json, headers),
 error: 'Discord rate limit.',
 };
@@ -4127,11 +4211,12 @@ captcha: true,
 error: 'Discord asked for a captcha.',
 };
 }
+const detail = errorDetail(json);
 return {
 ok: false,
 kind: 'other',
 status: code,
-error: 'Discord answered ' + (code || 'no status') + '.',
+error: 'Discord answered ' + (code || 'no status') + (detail ? ': ' + sentence(detail) : '.'),
 };
 }
 // Round 99: Discord answers a flagged send with a captcha challenge
@@ -4155,7 +4240,11 @@ const opts = options || {};
 if (opts.dryRun) return { ok: true, dry: true, kind: 'dry' };
 let request;
 try {
-request = buildRequest(opts.channelId, opts.token, opts.content);
+request = buildRequest(opts.channelId, opts.token, opts.content, {
+nonce: opts.nonce,
+noPings: opts.noPings,
+silent: opts.silent,
+});
 } catch (error) {
 return { ok: false, kind: 'other', error: error.message };
 }
@@ -4213,8 +4302,14 @@ return { ok: false, error: 'Network error. Check the connection.' };
 const json = await readJson(response);
 if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
 if (response.status === 403) return { ok: false, status: 403, error: 'No permission in that channel.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
 if (response.status < 200 || response.status >= 300) {
-return { ok: false, status: response.status, error: 'Discord answered ' + response.status + '.' };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
 }
 const type = Number(json && json.type);
 return {
@@ -4278,6 +4373,9 @@ messageUrl,
 channelUrl,
 slowmode,
 buildRequest,
+cleanNonce,
+errorDetail,
+isGlobalRateLimit,
 classify,
 captchaChallenge,
 headerSeconds,
@@ -4605,6 +4703,8 @@ return `
 <div class="field-group">
 <div class="group-head"><span>switches</span></div>
 <label class="switch"><input id="skipRepeats" type="checkbox"><i></i><span><b>skip repeats for 60 s</b><small>Do not send the same line to the same channel twice inside a minute. Live runs only.</small></span></label>
+<label class="switch"><input id="noPings" type="checkbox"><i></i><span><b>no pings</b><small>Do not ping users or roles. The mention text still shows.</small></span></label>
+<label class="switch"><input id="silent" type="checkbox"><i></i><span><b>silent send</b><small>No push notifications. The message still shows in the channel.</small></span></label>
 <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
 <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
 <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
@@ -4691,7 +4791,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.48.0';
+const VERSION = '1.49.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_POS = 'ds.pos.v1';
@@ -5829,6 +5929,8 @@ paceMode: config.paceMode,
 typing: field('typing').checked,
 dryRun: field('dryRun').checked,
 skipRepeats: field('skipRepeats').checked,
+noPings: field('noPings').checked,
+silent: field('silent').checked,
 holdHidden: false,
 sound: field('sound').checked,
 });
@@ -6562,6 +6664,8 @@ field('stopAfter').value = String(config.stopAfter);
 field('typing').checked = config.typing;
 field('dryRun').checked = config.dryRun;
 field('skipRepeats').checked = config.skipRepeats !== false;
+field('noPings').checked = config.noPings === true;
+field('silent').checked = config.silent === true;
 field('sound').checked = config.sound;
 applyTheme(themeBeforeChoice());
 mode(config.mode);
@@ -7056,6 +7160,10 @@ const limits = C.limitsFor(cfg.paceMode);
 const rotation = runTargets.length ? runTargets.slice() : [API.channelId(apiState.channelId)];
 const names = { ...targetInfo };
 let turn = 0;
+// One id per run. With the queue index it makes the nonce for each send,
+// so a retry of the same line reuses the nonce and Discord does not post
+// the message twice.
+const runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const labelFor = (channelId) => API.target({ channelId, name: names[channelId] && names[channelId].name });
 try {
 const endless = cfg.repeat === 0;
@@ -7174,6 +7282,20 @@ index += 1;
 paint();
 continue;
 }
+// A line that grows past 2000 chars after render (variables, channel
+// names) would fail with a 400. Skip it here with a clear log line.
+if (text.length > C.LIMITS.maxLength) {
+failed += 1;
+noteError('other');
+failedLines.push(item.text);
+setLineState(item.text, 'failed', slot);
+setNotice('A message is over 2000 characters after render. It was skipped.', 'bad');
+logEntry('err', sendLabel + ' · over 2000 chars after render · skipped');
+index += 1;
+turn += 1;
+paint();
+continue;
+}
 const guardKey = C.repeatKey(sendChannel, C.normalizeText(text));
 // The repeat guard is a live-run rule: a dry run neither reads nor
 // writes the recent send map, and turning the switch off restores
@@ -7199,11 +7321,15 @@ try {
 result = await options.send(text, cfg, runKey, {
 channelId: sendChannel,
 token: apiState.token,
+nonce: C.sendNonce(runId, index),
 });
 } catch (error) {
 result = { ok: false, kind: 'other', error: error.message || 'Send failed.' };
 }
 if (!result || result.ok || result.rateLimited) break;
+// Only a retryable reply (5xx, 408, network) gets another try. A 400
+// or 404 will not fix itself, so it fails at once with the reason.
+if (!result.retryable) break;
 // Round 99: a captcha is not retried here; the loop pauses instead.
 if (result.kind === '401' || result.kind === '403' || result.kind === 'captcha') break;
 if (attempt >= 2) break;
@@ -7260,7 +7386,7 @@ setNotice('');
 // instead of spinning forever.
 rateHits += 1;
 if (rateHits <= 20) {
-logEntry('warn', sendLabel + ' · 429 · rage retries at once');
+logEntry('warn', sendLabel + ' · 429' + (result.global ? ' global' : '') + ' · rage retries at once');
 continue;
 }
 rateHits = 0;
@@ -7273,17 +7399,21 @@ turn += 1;
 logEntry('err', sendLabel + ' · 429 streak, next line');
 } else if (result && result.rateLimited) {
 const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
+const globalLimit = Boolean(result.global);
 noteError('429');
-logEntry('warn', sendLabel + ' · 429 · wait ' + seconds + 's');
-// Round 95: a 429 means the bucket is empty until the reset.
+logEntry('warn', sendLabel + ' · 429' + (globalLimit ? ' global' : '') + ' · wait ' + seconds + 's');
+// Round 95: a 429 means the bucket is empty until the reset. A
+// global 429 names the global limit instead of the channel bucket.
 rateBucket = {
 limit: rateBucket ? rateBucket.limit : 5,
 remaining: 0,
 resetAfter: seconds,
 at: Date.now(),
+global: globalLimit,
 };
 paintRate();
-setNotice('Discord rate limit. Waiting ' + seconds + ' seconds before the next try.', 'bad');
+setNotice((globalLimit ? 'Discord global rate limit.' : 'Discord rate limit.')
++ ' Waiting ' + seconds + ' seconds before the next try.', 'bad');
 paint();
 const ok = await wait(API.retryDelayMs(result), id);
 if (!ok) return;
@@ -7662,13 +7792,15 @@ if (!file) return;
 try {
 const data = JSON.parse(await file.text());
 const raw = data && data.config ? data.config : data;
-if (!raw || !Array.isArray(raw.messages) || !raw.messages.length) throw new Error('The file has no messages.');
+if (!raw || !Array.isArray(raw.messages)) throw new Error('The file has no messages.');
 const next = C.normalizeConfig(raw);
 next.dryRun = true;
 config = next;
 saveConfig();
 fillForm();
+paint();
 logEntry('info', 'Config imported from ' + file.name + '.');
+setNotice('Config imported from ' + file.name + '.');
 } catch (error) {
 setNotice('Import failed: ' + error.message, 'bad');
 }
@@ -8882,6 +9014,9 @@ return API.send({
 channelId: api.channelId,
 token: api.token,
 content: text,
+nonce: api.nonce,
+noPings: config.noPings === true,
+silent: config.silent === true,
 dryRun: false,
 });
 } catch (error) {

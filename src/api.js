@@ -35,12 +35,36 @@
     return BASE + '/channels/' + cid;
   }
 
+  // A nonce is a short id for one send. Discord keeps it for a few minutes
+  // and returns the first message when the same nonce arrives again, so a
+  // retry after a timeout cannot post the message twice. Max 25 characters.
+  const NONCE_MAX = 25;
+  // SUPPRESS_NOTIFICATIONS: the message shows but sends no push notification.
+  const SILENT_FLAG = 4096;
+
+  function cleanNonce(value) {
+    return String(value == null ? '' : value)
+      .replace(/[^A-Za-z0-9_-]/g, '')
+      .slice(0, NONCE_MAX);
+  }
+
   // The token travels in the Authorization header and never in the URL.
-  function buildRequest(id, value, content) {
+  // options: nonce (safe retry), noPings (allowed_mentions parse []),
+  // silent (SUPPRESS_NOTIFICATIONS flag).
+  function buildRequest(id, value, content, options) {
     const cid = channelId(id);
     if (!cid) throw new Error('Channel ID is not valid.');
     const secret = token(value);
     if (!secret) throw new Error('Add a token.');
+    const opts = options && typeof options === 'object' ? options : {};
+    const body = { content: String(content == null ? '' : content) };
+    const nonce = cleanNonce(opts.nonce);
+    if (nonce) {
+      body.nonce = nonce;
+      body.enforce_nonce = true;
+    }
+    if (opts.noPings === true) body.allowed_mentions = { parse: [] };
+    if (opts.silent === true) body.flags = SILENT_FLAG;
     return {
       url: messageUrl(cid),
       options: {
@@ -49,7 +73,7 @@
           Authorization: secret,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ content: String(content == null ? '' : content) }),
+        body: JSON.stringify(body),
       },
     };
   }
@@ -117,6 +141,49 @@
     return seconds * 1000 + 250;
   }
 
+  // Discord error bodies carry a short message and, for 400 form errors, a
+  // nested `errors` tree with `_errors[0].message` at the bad field. Read the
+  // first one so the panel can show the real reason instead of only the code.
+  function firstFieldError(node, path, depth) {
+    if (!node || typeof node !== 'object' || depth > 6) return '';
+    if (Array.isArray(node._errors) && node._errors.length) {
+      const message = clean(node._errors[0] && node._errors[0].message);
+      if (message) return (path ? path + ': ' : '') + message.slice(0, 120);
+    }
+    for (const key of Object.keys(node)) {
+      if (key === '_errors') continue;
+      const found = firstFieldError(node[key], path ? path + '.' + key : key, depth + 1);
+      if (found) return found;
+    }
+    return '';
+  }
+
+  function errorDetail(json) {
+    if (!json || typeof json !== 'object') return '';
+    const parts = [];
+    const head = clean(json.message);
+    if (head) parts.push(head.slice(0, 120));
+    const field = firstFieldError(json.errors, '', 0);
+    if (field) parts.push(field);
+    return parts.join(': ').slice(0, 240);
+  }
+
+  function sentence(text) {
+    const raw = String(text == null ? '' : text).trim();
+    if (!raw) return '';
+    return /[.!?]$/.test(raw) ? raw : raw + '.';
+  }
+
+  // A 429 is global when the body says so or the headers name the global
+  // scope. The wait is the same; the panel can name the cause.
+  function isGlobalRateLimit(json, headers) {
+    if (json && json.global === true) return true;
+    const flag = String(headerRaw(headers, 'x-ratelimit-global') || '').trim().toLowerCase();
+    if (flag === 'true') return true;
+    const scope = String(headerRaw(headers, 'x-ratelimit-scope') || '').trim().toLowerCase();
+    return scope === 'global';
+  }
+
   // Round 94: 5xx and 408 are marked retryable so the run loop retries them a
   // bounded number of times; 429 keeps `retryAfter` from body or headers.
   function classify(status, json, headers) {
@@ -133,6 +200,7 @@
         kind: '429',
         status: code,
         rateLimited: true,
+        global: isGlobalRateLimit(json, headers),
         retryAfter: retryAfter(json, headers),
         error: 'Discord rate limit.',
       };
@@ -174,11 +242,12 @@
         error: 'Discord asked for a captcha.',
       };
     }
+    const detail = errorDetail(json);
     return {
       ok: false,
       kind: 'other',
       status: code,
-      error: 'Discord answered ' + (code || 'no status') + '.',
+      error: 'Discord answered ' + (code || 'no status') + (detail ? ': ' + sentence(detail) : '.'),
     };
   }
 
@@ -205,7 +274,11 @@
     if (opts.dryRun) return { ok: true, dry: true, kind: 'dry' };
     let request;
     try {
-      request = buildRequest(opts.channelId, opts.token, opts.content);
+      request = buildRequest(opts.channelId, opts.token, opts.content, {
+        nonce: opts.nonce,
+        noPings: opts.noPings,
+        silent: opts.silent,
+      });
     } catch (error) {
       return { ok: false, kind: 'other', error: error.message };
     }
@@ -264,8 +337,14 @@
     const json = await readJson(response);
     if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
     if (response.status === 403) return { ok: false, status: 403, error: 'No permission in that channel.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
     if (response.status < 200 || response.status >= 300) {
-      return { ok: false, status: response.status, error: 'Discord answered ' + response.status + '.' };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
     }
     const type = Number(json && json.type);
     return {
@@ -335,6 +414,9 @@
     channelUrl,
     slowmode,
     buildRequest,
+    cleanNonce,
+    errorDetail,
+    isGlobalRateLimit,
     classify,
     captchaChallenge,
     headerSeconds,
