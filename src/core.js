@@ -88,6 +88,7 @@
     // Simple keeps the essentials (run monitor, preview, tabs); advanced adds
     // the cadence, pace, runway and readiness strips.
     uiMode: 'simple',
+    formatPreview: false,
     variables: '',
     templates: [],
     template: '',
@@ -293,6 +294,67 @@
       kept.push(block);
     }
     return { text: removed ? kept.join('\n') : raw, removed, count: kept.length };
+  }
+
+  // Round 105: find and replace across the queue. It works on the same whole
+  // rows as the board, so a fenced block stays one block. The search is plain
+  // text, not a pattern: every character matches itself. Case is ignored
+  // unless `options.caseSensitive` is true. Local text only: no token, no net.
+  function escapeLiteral(text) {
+    return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function literalMatcher(find, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const needle = String(find == null ? '' : find);
+    if (!needle) return null;
+    return new RegExp(escapeLiteral(needle), opts.caseSensitive ? 'g' : 'gi');
+  }
+
+  function countMatches(text, find, options) {
+    const raw = String(find == null ? '' : find);
+    if (!raw) return { hits: 0, lines: 0 };
+    let hits = 0;
+    let lines = 0;
+    for (const block of messageBlocks(text)) {
+      const found = block.match(literalMatcher(raw, options));
+      if (!found || !found.length) continue;
+      hits += found.length;
+      lines += 1;
+    }
+    return { hits, lines };
+  }
+
+  function replaceMessages(text, find, replace, options) {
+    const raw = String(text == null ? '' : text);
+    const needle = String(find == null ? '' : find);
+    const withText = String(replace == null ? '' : replace);
+    if (!needle) return { text: raw, hits: 0, lines: 0, changed: false };
+    let hits = 0;
+    let lines = 0;
+    const next = messageBlocks(raw).map((block) => {
+      const found = block.match(literalMatcher(needle, options));
+      if (!found || !found.length) return block;
+      hits += found.length;
+      lines += 1;
+      return block.replace(literalMatcher(needle, options), () => withText);
+    });
+    if (!hits) return { text: raw, hits: 0, lines: 0, changed: false };
+    const joined = next.join('\n');
+    if (joined.trim()) {
+      try {
+        parseMessages(joined);
+      } catch (failure) {
+        return {
+          text: raw,
+          hits: 0,
+          lines: 0,
+          changed: false,
+          error: failure && failure.message ? failure.message : 'The queue is not valid.',
+        };
+      }
+    }
+    return { text: joined, hits, lines, changed: true };
   }
 
   // Queue filter: keeps the rows whose text holds every word of the query,
@@ -752,6 +814,7 @@
       themePicked: value.themePicked === true,
       minimized: value.minimized === true,
       uiMode: value.uiMode === 'advanced' ? 'advanced' : 'simple',
+      formatPreview: value.formatPreview === true,
       variables: normalizeVariables(value.variables),
     };
   }
@@ -1065,6 +1128,208 @@
     if (lines.size) fixes.push({ id: 'empty', label: 'drop empty · ' + lines.size, lines: lines.size });
     if (long.size) fixes.push({ id: 'longer', label: 'drop over 2000 · ' + long.size, lines: long.size });
     return { fixes, emptyLines: lines.size, longLines: long.size };
+  }
+
+  // Round 105: Discord look for the dry-run preview. It turns one rendered
+  // line into small blocks and text runs, using the rules Discord shows in
+  // chat: bold, italic, underline, strike, spoiler, code, quotes, headings,
+  // subtext, lists and links. It only describes the text; the panel builds
+  // the nodes with textContent, never with HTML. No token, no network.
+  const MD_MARKERS = [
+    { mark: '***', styles: ['bold', 'italic'], boundary: false },
+    { mark: '**', styles: ['bold'], boundary: false },
+    { mark: '__', styles: ['underline'], boundary: true },
+    { mark: '~~', styles: ['strike'], boundary: false },
+    { mark: '||', styles: ['spoiler'], boundary: false },
+    { mark: '*', styles: ['italic'], boundary: false },
+    { mark: '_', styles: ['italic'], boundary: true },
+  ];
+  const MD_ESCAPES = '\\`*_~|[]()#>-+.!';
+
+  function mdWordChar(char) {
+    return /[A-Za-z0-9]/.test(char || '');
+  }
+
+  function mdFindClose(text, from, mark, boundary) {
+    let at = from;
+    while (at < text.length) {
+      const hit = text.indexOf(mark, at);
+      if (hit < 0) return -1;
+      let slashes = 0;
+      for (let k = hit - 1; k >= 0 && text[k] === '\\'; k -= 1) slashes += 1;
+      if (slashes % 2 === 1) {
+        at = hit + 1;
+        continue;
+      }
+      if (hit === from) return -1;
+      if (boundary) {
+        const before = text[hit - 1] || '';
+        const after = text[hit + mark.length] || '';
+        if (!before || /\s/.test(before) || mdWordChar(after)) {
+          at = hit + 1;
+          continue;
+        }
+      }
+      return hit;
+    }
+    return -1;
+  }
+
+  function mdPushRun(runs, text, styles, url) {
+    if (!text) return;
+    const last = runs[runs.length - 1];
+    if (last && last.styles.join(',') === styles.join(',') && (last.url || '') === (url || '')) {
+      last.text += text;
+      return;
+    }
+    const run = { text, styles: styles.slice() };
+    if (url) run.url = url;
+    runs.push(run);
+  }
+
+  function mdInline(text, styles, runs) {
+    const base = Array.isArray(styles) ? styles : [];
+    const out = Array.isArray(runs) ? runs : [];
+    const raw = String(text == null ? '' : text);
+    let i = 0;
+    while (i < raw.length) {
+      const ch = raw[i];
+      if (ch === '\\' && i + 1 < raw.length && MD_ESCAPES.includes(raw[i + 1])) {
+        mdPushRun(out, raw[i + 1], base);
+        i += 2;
+        continue;
+      }
+      if (ch === '`') {
+        const close = raw.indexOf('`', i + 1);
+        if (close > i + 1) {
+          mdPushRun(out, raw.slice(i + 1, close), base.concat('code'));
+          i = close + 1;
+          continue;
+        }
+      }
+      if (ch === '[') {
+        const link = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/.exec(raw.slice(i));
+        if (link) {
+          const label = [];
+          mdInline(link[1], base.concat('link'), label);
+          for (const run of label) mdPushRun(out, run.text, run.styles, link[2]);
+          i += link[0].length;
+          continue;
+        }
+      }
+      if (ch === 'h') {
+        const urlMatch = /^https?:\/\/[^\s<]+/.exec(raw.slice(i));
+        if (urlMatch) {
+          let url = urlMatch[0];
+          while (url.length > 8 && /[.,!?;:)]$/.test(url)) url = url.slice(0, -1);
+          mdPushRun(out, url, base.concat('link'), url);
+          i += url.length;
+          continue;
+        }
+      }
+      let matched = false;
+      for (const rule of MD_MARKERS) {
+        if (!raw.startsWith(rule.mark, i)) continue;
+        if (rule.boundary) {
+          const before = raw[i - 1] || '';
+          const after = raw[i + rule.mark.length] || '';
+          if (mdWordChar(before) || !after || /\s/.test(after)) continue;
+        }
+        const from = i + rule.mark.length;
+        const close = mdFindClose(raw, from, rule.mark, rule.boundary);
+        if (close < 0 || close === from) continue;
+        mdInline(raw.slice(from, close), base.concat(rule.styles), out);
+        i = close + rule.mark.length;
+        matched = true;
+        break;
+      }
+      if (matched) continue;
+      mdPushRun(out, ch, base);
+      i += 1;
+    }
+    return out;
+  }
+
+  function markdownBlocks(text) {
+    const raw = String(text == null ? '' : text).replace(/\r\n?/g, '\n');
+    const lines = raw.split('\n');
+    const blocks = [];
+    let plain = [];
+    const flushPlain = () => {
+      if (!plain.length) return;
+      const joined = plain.join('\n');
+      const runs = mdInline(joined, [], []);
+      if (joined.trim() || runs.length) blocks.push({ type: 'text', runs });
+      plain = [];
+    };
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      const fence = /^\s*```(.*)$/.exec(line);
+      if (fence) {
+        flushPlain();
+        const lang = fence[1].trim().split(/\s+/)[0] || '';
+        const body = [];
+        i += 1;
+        while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+          body.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) i += 1;
+        blocks.push({ type: 'code', lang, text: body.join('\n') });
+        continue;
+      }
+      if (/^>>>(\s|$)/.test(line)) {
+        flushPlain();
+        const first = line.replace(/^>>>\s?/, '');
+        const rest = [first].concat(lines.slice(i + 1)).join('\n');
+        blocks.push({ type: 'quote', runs: mdInline(rest, [], []) });
+        i = lines.length;
+        continue;
+      }
+      if (/^>(\s|$)/.test(line)) {
+        flushPlain();
+        const quoted = [];
+        while (i < lines.length && /^>(\s|$)/.test(lines[i])) {
+          quoted.push(lines[i].replace(/^>\s?/, ''));
+          i += 1;
+        }
+        blocks.push({ type: 'quote', runs: mdInline(quoted.join('\n'), [], []) });
+        continue;
+      }
+      const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+      if (heading) {
+        flushPlain();
+        blocks.push({ type: 'heading', level: heading[1].length, runs: mdInline(heading[2], [], []) });
+        i += 1;
+        continue;
+      }
+      const subtext = /^-#\s+(.+)$/.exec(line);
+      if (subtext) {
+        flushPlain();
+        blocks.push({ type: 'subtext', runs: mdInline(subtext[1], [], []) });
+        i += 1;
+        continue;
+      }
+      const bullet = /^[-*+]\s+(.+)$/.exec(line);
+      if (bullet) {
+        flushPlain();
+        blocks.push({ type: 'list', marker: '\u2022', runs: mdInline(bullet[1], [], []) });
+        i += 1;
+        continue;
+      }
+      const numbered = /^(\d{1,3})\.\s+(.+)$/.exec(line);
+      if (numbered) {
+        flushPlain();
+        blocks.push({ type: 'list', marker: numbered[1] + '.', runs: mdInline(numbered[2], [], []) });
+        i += 1;
+        continue;
+      }
+      plain.push(line);
+      i += 1;
+    }
+    flushPlain();
+    return blocks;
   }
 
   // Round 79: queue stats for the composer. One pure pass over the lines the
@@ -2644,6 +2909,8 @@
     moveMessage,
     messageBlocks,
     dedupeMessages,
+    countMatches,
+    replaceMessages,
     filterQueue,
     dropLongMessages,
     splitLongMessages,
@@ -2733,6 +3000,7 @@
     planText,
     rendersEmpty,
     previewFixes,
+    markdownBlocks,
     RENDER_PREVIEW_CAP,
     runBudget,
     nextUp,

@@ -710,3 +710,13 @@ Pass: no sideways scroll at 1920, 1440 and 390 px, queue rows stay one line tall
 7. Reload within 5 minutes: the bar paints from the cache without a new GitHub request.
 
 Pass: the chunk download handles the non-ASCII text in the script, a missing hash or a digest/sums mismatch stops the install, and the panel never offers a downgrade. Run `node --test tests/round104.test.js` and `node tools/round104-check.js` (needs Playwright).
+
+## 59. Queue edit tools and Discord look (1.47.0)
+
+1. Put `Hello ana` and `hello bob` in MESSAGES. Open `find & replace`, type `hello`: the hint reads `2 hits in 2 lines`. Type `hi` and press Enter: both lines change and the notice reads `Replaced 2 in 2 lines.`.
+2. Press `undo`: the two lines come back and the notice reads `Undid replace all.`. Click `clear queue`, then `undo`: the queue comes back.
+3. Type in MESSAGES by hand: the `undo` button hides again.
+4. Turn on `Aa`: `hello` no longer matches `Hello`, and the hint drops to `1 hit in 1 line`.
+5. Add a line with `**bold**`, `*italic*`, `__under__`, `~~gone~~`, `||secret||`, `` `code` `` and a code block. Press `discord look`: the preview shows the styles, the code box and the hidden spoiler. Reload: the look is still on.
+
+Pass: replace keeps fenced blocks whole and refuses a line over 2000 characters; undo lives in this tab only. Run `node --test tests/round105.test.js` and `node tools/round105-check.js` (needs Playwright).
