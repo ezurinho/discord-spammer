@@ -730,3 +730,15 @@ Pass: replace keeps fenced blocks whole and refuses a line over 2000 characters;
 5. Run a dry run with a few lines: the preview list and the preflight card do not rebuild on each send. Press `refresh preview`: the preview rebuilds with new random spintax picks.
 
 Pass: no page errors, the queue stays empty after a reload, and the start delay run reaches DONE. Run `node --test tests/round106.test.js` and `node tools/round106-check.js` (needs Playwright).
+
+## 61. Safe retries, quiet send and clear errors (1.49.0)
+
+1. Open DevTools > **Network** and run a live send on a test channel. Read the POST body: it has `nonce` (25 chars or fewer) and `enforce_nonce: true`. Run a second line: the nonce is different.
+2. Make the first reply fail with a 503 and the retry pass with 200: both POST bodies carry the same nonce and the channel gets one message.
+3. Open TIMING and turn on `no pings` and `silent send`. Run a live send: the POST body has `allowed_mentions: { "parse": [] }` and `flags: 4096`. Reload: both switches stay on. Turn them off: the body has neither field.
+4. Make a test reply with a 400 body (for example `Invalid Form Body` with `Must be 2000 or fewer in length.`). The log and notice show the real reason from Discord, not only `Discord answered 400.`. The panel makes one POST for that line, not three.
+5. Check a channel ID that does not exist: the line reads `Channel not found. Check the channel ID.`
+6. If a 429 reply has `global: true` (or `X-RateLimit-Global: true`), the log reads `429 global · wait Ns`, the notice says `Discord global rate limit.`, and the bucket line reads `global limit · resets Ns`.
+7. Export the config with an empty queue, then import it: the notice reads `Config imported from <file>.` and the queue stays empty after a reload.
+
+Pass: no page errors, the nonce is the same on a retry and different on the next line, and the quiet switches change the body only when they are on. Run `node --test tests/round107.test.js` and `node tools/round107-check.js` (needs Playwright).

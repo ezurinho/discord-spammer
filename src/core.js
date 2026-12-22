@@ -79,6 +79,10 @@
     autoPauseEvery: 0,
     stopAfter: 0,
     skipRepeats: true,
+    // Quiet send: no pings (allowed_mentions parse []) and silent (no push
+    // notifications). Both are off by default.
+    noPings: false,
+    silent: false,
     dryRun: true,
     holdHidden: false,
     sound: false,
@@ -816,6 +820,8 @@
       // so repeat 0 cannot run past the cap. 1..1440.
       stopAfter: trimNumber(value.stopAfter, 0, LIMITS.stopAfterMax, DEFAULTS.stopAfter),
       skipRepeats: value.skipRepeats !== false,
+      noPings: value.noPings === true,
+      silent: value.silent === true,
       dryRun: value.dryRun !== false,
       holdHidden: value.holdHidden !== false,
       sound: value.sound === true,
@@ -2127,6 +2133,11 @@
     const resetAfter = Math.max(0, Number(info.resetAfter) || 0);
     const at = Number(info.at) || 0;
     const left = at > 0 ? Math.max(0, resetAfter - Math.max(0, (Number(now) || at) - at) / 1000) : resetAfter;
+    if (info.global) {
+      if (left <= 0) return 'global limit · ready';
+      const wait = (left >= 10 ? Math.ceil(left) : Math.round(left * 10) / 10).toFixed(1);
+      return 'global limit · resets ' + wait + 's';
+    }
     if (left <= 0) return 'bucket ' + remaining + '/' + limit + ' · ready';
     const secs = (left >= 10 ? Math.ceil(left) : Math.round(left * 10) / 10).toFixed(1);
     if (remaining <= 0) return 'bucket empty · resets ' + secs + 's';
@@ -2375,6 +2386,15 @@
   function shouldHold(config, hidden, state) {
     const cfg = config || {};
     return Boolean(hidden && cfg.holdHidden !== false && (state === 'running' || state === 'waiting'));
+  }
+
+  // A nonce for one send: the run id plus the queue index, 25 chars max.
+  // Discord returns the first message when the same nonce is sent again, so a
+  // retry of the same line cannot post twice.
+  function sendNonce(runId, index) {
+    const base = String(runId == null ? '' : runId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12) || 'run';
+    const n = Math.max(0, Math.round(Number(index) || 0)).toString(36);
+    return ('ds' + base + '-' + n).slice(0, 25);
   }
 
   // A pasted value is cleaned before it enters a field. A channel ID keeps
@@ -3020,6 +3040,7 @@
     paceStats,
     planPeak,
     shouldHold,
+    sendNonce,
     cleanPaste,
     UPDATE_URL,
     CHANGELOG_URL,

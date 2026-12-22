@@ -39,7 +39,7 @@ test('pacingSummary is empty without sends and measures a burst', () => {
 test('runReceipt adds a Pacing line and field only when send timestamps exist', () => {
   const withTimes = core.runReceipt({
     sent: 5, failed: 0, startedAt: 1000, endedAt: 1500, dryRun: false, paceMode: 'rage',
-    channel: '#general', channels: { '#general': 5 }, sendTimes: [1000, 1100, 1200, 1300, 1400], version: '1.48.0',
+    channel: '#general', channels: { '#general': 5 }, sendTimes: [1000, 1100, 1200, 1300, 1400], version: '1.49.0',
   });
   assert.equal(withTimes.pacing, 'pacing 5.0 msg/s avg · peak 5/s · 5 sent');
   assert.match(withTimes.text, /^Pacing: 5\.0 msg\/s avg · peak 5\/s · 5 sent$/m);

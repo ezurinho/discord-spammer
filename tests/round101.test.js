@@ -90,12 +90,12 @@ test('Rage copy matches limitsFor(rage): no rate-limit wait, no failed-send stop
   assert.match(readme, /Rage has no gap, no repeat guard, no rate-limit wait, no failed-send stop and no run cap/);
 });
 
-test('docs, package and built bundle agree on 1.48.0', () => {
-  assert.equal(pkg.version, '1.48.0');
-  assert.match(built, /\/\/ @version\s+1\.48\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.48.0';"));
-  assert.match(changelog, /^## 1\.48\.0 /m);
-  assert.match(readme, /Release 1\.48\.0 fixes \*\*start delay\*\*/);
+test('docs, package and built bundle agree on 1.49.0', () => {
+  assert.equal(pkg.version, '1.49.0');
+  assert.match(built, /\/\/ @version\s+1\.49\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.49.0';"));
+  assert.match(changelog, /^## 1\.49\.0 /m);
+  assert.match(readme, /Release 1\.49\.0 adds \*\*safe retries\*\*/);
   assert.ok(built.includes('function moveMessage(text, index, delta)'));
   assert.ok(built.includes('queue-move'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.45.0.md')));

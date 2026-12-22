@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.48.0';
+  const VERSION = '1.49.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -1221,6 +1221,8 @@ const DS_UI = (function () {
       typing: field('typing').checked,
       dryRun: field('dryRun').checked,
       skipRepeats: field('skipRepeats').checked,
+      noPings: field('noPings').checked,
+      silent: field('silent').checked,
       holdHidden: false,
       sound: field('sound').checked,
     });
@@ -1984,6 +1986,8 @@ const DS_UI = (function () {
     field('typing').checked = config.typing;
     field('dryRun').checked = config.dryRun;
     field('skipRepeats').checked = config.skipRepeats !== false;
+    field('noPings').checked = config.noPings === true;
+    field('silent').checked = config.silent === true;
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -2503,6 +2507,10 @@ const DS_UI = (function () {
     const rotation = runTargets.length ? runTargets.slice() : [API.channelId(apiState.channelId)];
     const names = { ...targetInfo };
     let turn = 0;
+    // One id per run. With the queue index it makes the nonce for each send,
+    // so a retry of the same line reuses the nonce and Discord does not post
+    // the message twice.
+    const runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const labelFor = (channelId) => API.target({ channelId, name: names[channelId] && names[channelId].name });
     try {
       const endless = cfg.repeat === 0;
@@ -2621,6 +2629,20 @@ const DS_UI = (function () {
           paint();
           continue;
         }
+        // A line that grows past 2000 chars after render (variables, channel
+        // names) would fail with a 400. Skip it here with a clear log line.
+        if (text.length > C.LIMITS.maxLength) {
+          failed += 1;
+          noteError('other');
+          failedLines.push(item.text);
+          setLineState(item.text, 'failed', slot);
+          setNotice('A message is over 2000 characters after render. It was skipped.', 'bad');
+          logEntry('err', sendLabel + ' · over 2000 chars after render · skipped');
+          index += 1;
+          turn += 1;
+          paint();
+          continue;
+        }
         const guardKey = C.repeatKey(sendChannel, C.normalizeText(text));
         // The repeat guard is a live-run rule: a dry run neither reads nor
         // writes the recent send map, and turning the switch off restores
@@ -2646,11 +2668,15 @@ const DS_UI = (function () {
             result = await options.send(text, cfg, runKey, {
               channelId: sendChannel,
               token: apiState.token,
+              nonce: C.sendNonce(runId, index),
             });
           } catch (error) {
             result = { ok: false, kind: 'other', error: error.message || 'Send failed.' };
           }
           if (!result || result.ok || result.rateLimited) break;
+          // Only a retryable reply (5xx, 408, network) gets another try. A 400
+          // or 404 will not fix itself, so it fails at once with the reason.
+          if (!result.retryable) break;
           // Round 99: a captcha is not retried here; the loop pauses instead.
           if (result.kind === '401' || result.kind === '403' || result.kind === 'captcha') break;
           if (attempt >= 2) break;
@@ -2707,7 +2733,7 @@ const DS_UI = (function () {
           // instead of spinning forever.
           rateHits += 1;
           if (rateHits <= 20) {
-            logEntry('warn', sendLabel + ' · 429 · rage retries at once');
+            logEntry('warn', sendLabel + ' · 429' + (result.global ? ' global' : '') + ' · rage retries at once');
             continue;
           }
           rateHits = 0;
@@ -2720,17 +2746,21 @@ const DS_UI = (function () {
           logEntry('err', sendLabel + ' · 429 streak, next line');
         } else if (result && result.rateLimited) {
           const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
+          const globalLimit = Boolean(result.global);
           noteError('429');
-          logEntry('warn', sendLabel + ' · 429 · wait ' + seconds + 's');
-          // Round 95: a 429 means the bucket is empty until the reset.
+          logEntry('warn', sendLabel + ' · 429' + (globalLimit ? ' global' : '') + ' · wait ' + seconds + 's');
+          // Round 95: a 429 means the bucket is empty until the reset. A
+          // global 429 names the global limit instead of the channel bucket.
           rateBucket = {
             limit: rateBucket ? rateBucket.limit : 5,
             remaining: 0,
             resetAfter: seconds,
             at: Date.now(),
+            global: globalLimit,
           };
           paintRate();
-          setNotice('Discord rate limit. Waiting ' + seconds + ' seconds before the next try.', 'bad');
+          setNotice((globalLimit ? 'Discord global rate limit.' : 'Discord rate limit.')
+            + ' Waiting ' + seconds + ' seconds before the next try.', 'bad');
           paint();
           const ok = await wait(API.retryDelayMs(result), id);
           if (!ok) return;
@@ -3131,13 +3161,15 @@ const DS_UI = (function () {
     try {
       const data = JSON.parse(await file.text());
       const raw = data && data.config ? data.config : data;
-      if (!raw || !Array.isArray(raw.messages) || !raw.messages.length) throw new Error('The file has no messages.');
+      if (!raw || !Array.isArray(raw.messages)) throw new Error('The file has no messages.');
       const next = C.normalizeConfig(raw);
       next.dryRun = true;
       config = next;
       saveConfig();
       fillForm();
+      paint();
       logEntry('info', 'Config imported from ' + file.name + '.');
+      setNotice('Config imported from ' + file.name + '.');
     } catch (error) {
       setNotice('Import failed: ' + error.message, 'bad');
     }
