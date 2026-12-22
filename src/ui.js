@@ -1065,9 +1065,10 @@ const DS_UI = (function () {
     paintLog();
   }
 
-  // One state per queue slot, so two equal lines can show different badges
-  // (the first sent, the second skipped repeat). The key falls back to the
-  // text for callers that do not pass a slot.
+  // One state per composer line, keyed by the line id (item.line) so shuffle,
+  // random and repeat cycles paint the badge on the right row, and two equal
+  // lines still show different badges. The key falls back to the text for
+  // callers that do not pass a line.
   function setLineState(text, value, slot) {
     const key = Number.isFinite(slot) ? slot : text;
     if (value) lineStates.set(key, value);
@@ -2133,9 +2134,10 @@ const DS_UI = (function () {
   }
 
   async function startRun() {
+    const board = parsed().board;
     const candidate = readForm();
     if (!candidate.messages.length) {
-      setNotice('Add at least one message.', 'bad');
+      setNotice(board.error || 'Add at least one message.', 'bad');
       return;
     }
     config = candidate;
@@ -2222,7 +2224,7 @@ const DS_UI = (function () {
       }
     }
     runViaApi = true;
-    runKey = 'api:' + API.channelId(apiState.channelId);
+    runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId(apiState.channelId);
     try {
       queue = C.buildQueue(config);
     } catch (error) {
@@ -2314,6 +2316,9 @@ const DS_UI = (function () {
       const endless = cfg.repeat === 0;
       let skippedRun = 0;
       let rateHits = 0;
+      // A 429 wait already covers the retry_after; the next iteration must not
+      // add a full nextGap on top before retrying the same line.
+      let skipGap = false;
       // Runtime cap in minutes, measured from the moment the run really
       // starts, so a scheduled start or a start delay does not eat the cap.
       let stopAtMs = 0;
@@ -2382,7 +2387,7 @@ const DS_UI = (function () {
           if (!endless || !appendBatch(cfg)) break;
           paint();
         }
-        if (index > 0) {
+        if (index > 0 && !skipGap) {
           const gap = C.nextGap(cfg, index);
           // A long gap must not carry the run past the cap: wait only until
           // the deadline, then stop before the next send.
@@ -2397,9 +2402,10 @@ const DS_UI = (function () {
           // loop: no message goes out outside the window.
           if (!(await holdWindow())) return;
         }
+        skipGap = false;
         if (!(await holdUntilRunning(id))) return;
         const item = queue[index];
-        const slot = index;
+        const slot = Number.isFinite(item.line) ? item.line : index;
         // The rotation picks the channel before the template is filled, so
         // {channel} and {channelid} name the channel this send really lands on.
         const sendChannel = C.targetAt ? C.targetAt(rotation, turn) : API.channelId(apiState.channelId);
@@ -2420,7 +2426,6 @@ const DS_UI = (function () {
           paint();
           continue;
         }
-        turn += 1;
         const guardKey = C.repeatKey(sendChannel, C.normalizeText(text));
         // The repeat guard is a live-run rule: a dry run neither reads nor
         // writes the recent send map, and turning the switch off restores
@@ -2469,6 +2474,7 @@ const DS_UI = (function () {
         if (result && result.ok) {
           index += 1;
           sent += 1;
+          turn += 1;
           if (!result.dry) sentByChannel[sendLabel] = (sentByChannel[sendLabel] || 0) + 1;
           rateHits = 0;
           // Round 95: the reply headers carry the channel bucket; show it.
@@ -2515,6 +2521,7 @@ const DS_UI = (function () {
           failedLines.push(item.text);
           setLineState(item.text, 'failed', slot);
           index += 1;
+          turn += 1;
           logEntry('err', sendLabel + ' · 429 streak, next line');
         } else if (result && result.rateLimited) {
           const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
@@ -2532,6 +2539,7 @@ const DS_UI = (function () {
           paint();
           const ok = await wait(API.retryDelayMs(result), id);
           if (!ok) return;
+          skipGap = true;
           continue;
         } else {
           const kind = (result && result.kind) || 'other';
@@ -2581,6 +2589,7 @@ const DS_UI = (function () {
           // A failed line is spent: the run moves to the next one instead of
           // hammering the same message until the fail-limit stop.
           index += 1;
+          turn += 1;
           if (limits.failStop && failed >= cfg.failLimit) {
             stop('Stopped after ' + cfg.failLimit + ' failed sends.');
             return;
