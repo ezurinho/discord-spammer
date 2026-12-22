@@ -1249,6 +1249,41 @@ const DS_UI_SHELL = (function () {
           .notice { animation: none; }
           .bar-button:active { transform: none; }
         }
+        /* Round 105: find and replace, undo, and the Discord look preview. */
+        .queue-tools button[hidden] { display: none; }
+        .queue-tools button[aria-pressed="true"] { color: var(--accent); border-color: var(--line-strong); }
+        .queue-replace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 5px; padding: 7px 11px; border-top: 1px solid var(--line); }
+        .queue-replace[hidden] { display: none; }
+        .queue-replace input[type="search"], .queue-replace input[type="text"] { width: 100%; min-width: 0; margin-top: 0; min-height: 30px; padding: 5px 7px; font: 600 11px "Segoe UI", system-ui, sans-serif; }
+        .queue-replace button { border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 6px; padding: 4px 9px; min-height: 30px; font: 600 10px "Segoe UI", system-ui, sans-serif; text-transform: lowercase; cursor: pointer; transition: color .14s ease, background .14s ease, transform .14s ease; }
+        .queue-replace button:hover:not(:disabled) { color: var(--ink); background: var(--soft); }
+        .queue-replace button:active:not(:disabled) { transform: translateY(1px); }
+        .queue-replace button:disabled { opacity: .45; cursor: default; }
+        .queue-replace button[aria-pressed="true"] { color: var(--accent); border-color: var(--line-strong); }
+        .queue-replace button[data-act="replaceCase"] { text-transform: none; }
+        .replace-hint { align-self: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 600 10px ui-monospace, monospace; }
+        .render-tools button[aria-pressed="true"] { color: var(--accent); border-color: var(--line-strong); }
+        .render-row[data-format="discord"] { align-items: start; }
+        .render-row[data-format="discord"] .r-text { white-space: normal; overflow: visible; text-overflow: clip; font: 11.5px/1.45 "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; }
+        .md-line, .md-head, .md-sub, .md-quote, .md-item, .md-pre { display: block; }
+        .md-b { font-weight: 700; }
+        .md-i { font-style: italic; }
+        .md-u { text-decoration: underline; }
+        .md-s { text-decoration: line-through; }
+        .md-u.md-s { text-decoration: underline line-through; }
+        .md-code { font: 10.5px/1.35 ui-monospace, monospace; background: var(--soft); border: 1px solid var(--line); border-radius: 4px; padding: 0 3px; }
+        .md-sp { background: var(--line-strong); color: transparent; border-radius: 3px; padding: 0 2px; }
+        .md-sp:hover { background: var(--soft); color: var(--ink); }
+        .md-link { color: var(--accent); text-decoration: underline; }
+        .md-pre { margin: 2px 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--soft); font: 10.5px/1.4 ui-monospace, monospace; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 96px; overflow: auto; }
+        .md-quote { margin: 1px 0; padding-left: 6px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+        .md-head { font-weight: 700; color: var(--ink); }
+        .md-h1 { font-size: 14px; }
+        .md-h2 { font-size: 13px; }
+        .md-h3 { font-size: 12px; }
+        .md-sub { font-size: 10px; color: var(--muted); }
+        .md-bullet { color: var(--muted); }
+        @media (prefers-reduced-motion: reduce) { .queue-replace button { transition: none; } .queue-replace button:active:not(:disabled) { transform: none; } }
       </style>
       <div class="shell" data-theme="night" data-minimized="false" role="region" aria-label="Discord Spammer panel">
         <header class="bar" data-drag>
@@ -1435,6 +1470,7 @@ const DS_UI_SHELL = (function () {
                   <div class="render-tools" id="previewTools">
                     <button data-act="refreshPreview" type="button">refresh preview</button>
                     <button data-act="copyPlan" type="button">copy plan</button>
+                    <button data-act="formatPreview" type="button" aria-pressed="false" title="Show how the lines look on Discord">discord look</button>
                     <button data-act="dropEmpty" type="button" hidden>drop empty</button>
                     <button data-act="dropRenderedLong" type="button" hidden>drop over 2000</button>
                   </div>
@@ -1446,9 +1482,19 @@ const DS_UI_SHELL = (function () {
                   <button data-act="importQueue" type="button">import queue</button>
                   <button data-act="exportQueue" type="button">export queue</button>
                   <button data-act="dedupeQueue" type="button">dedupe queue</button>
+                  <button data-act="toggleReplace" type="button" aria-expanded="false" aria-controls="replaceBox">find &amp; replace</button>
+                  <button data-act="undoQueue" type="button" hidden>undo</button>
                   <button data-act="clearQueue" type="button">clear queue</button>
                   <button data-act="splitLong" type="button" hidden>split over 2000</button>
                   <input id="queueFile" type="file" accept=".txt,.csv,text/plain,text/csv" hidden>
+                </div>
+                <div class="queue-replace" id="replaceBox" hidden>
+                  <input id="replaceFind" type="search" placeholder="find" aria-label="Find text in the queue" autocomplete="off" spellcheck="false">
+                  <input id="replaceWith" type="text" placeholder="replace with" aria-label="Replace with text" autocomplete="off" spellcheck="false">
+                  <button data-act="replaceCase" type="button" aria-pressed="false" title="Match case" aria-label="Match case">Aa</button>
+                  <button data-act="replaceAll" type="button" disabled>replace all</button>
+                  <span class="replace-hint" id="replaceHint" role="status" aria-live="polite">type to find</span>
+                  <button data-act="closeReplace" type="button" title="Close find and replace" aria-label="Close find and replace">×</button>
                 </div>
                 <div class="draft-save">
                   <input id="draftName" type="text" maxlength="40" placeholder="draft name" aria-label="Draft name" spellcheck="false">

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.46.0';
+  const VERSION = '1.47.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -92,6 +92,12 @@ const DS_UI = (function () {
   let recentChannels = [];
   let drafts = [];
   let scheduledAt = 0;
+  // Round 105: the last queue actions, so a wrong click can be taken back.
+  // The stack lives in this tab only and clears when the text is typed in.
+  const QUEUE_UNDO_MAX = 10;
+  let queueUndo = [];
+  let queueEditFromPanel = false;
+  let replaceCaseSensitive = false;
 
   // The hue rides a registered property so the browser can ease it between
   // keyframes. Registration is per document; @property inside the shadow style
@@ -1419,8 +1425,88 @@ const DS_UI = (function () {
     }, { passes });
   }
 
+  // Round 105: Discord look for the preview list. Each block becomes span
+  // nodes built with textContent, so a message can never inject HTML.
+  const MD_CLASSES = {
+    bold: 'md-b',
+    italic: 'md-i',
+    underline: 'md-u',
+    strike: 'md-s',
+    spoiler: 'md-sp',
+    code: 'md-code',
+    link: 'md-link',
+  };
+
+  function mdTextNode(text) {
+    const frag = document.createDocumentFragment();
+    String(text == null ? '' : text).split('\n').forEach((part, at) => {
+      if (at) frag.appendChild(document.createElement('br'));
+      if (part) frag.appendChild(document.createTextNode(part));
+    });
+    return frag;
+  }
+
+  function mdRunsNode(runs) {
+    const frag = document.createDocumentFragment();
+    for (const run of Array.isArray(runs) ? runs : []) {
+      const text = String(run && run.text != null ? run.text : '');
+      if (!text) continue;
+      const span = document.createElement('span');
+      const classes = (Array.isArray(run.styles) ? run.styles : [])
+        .map((style) => MD_CLASSES[style])
+        .filter(Boolean);
+      if (classes.length) span.className = classes.join(' ');
+      if (run.url) span.title = run.url;
+      span.appendChild(mdTextNode(text));
+      frag.appendChild(span);
+    }
+    return frag;
+  }
+
+  function paintMarkdown(node, text) {
+    node.textContent = '';
+    const blocks = C.markdownBlocks ? C.markdownBlocks(text) : [];
+    if (!blocks.length) {
+      node.textContent = String(text == null ? '' : text);
+      return;
+    }
+    for (const block of blocks) {
+      if (block.type === 'code') {
+        const pre = document.createElement('span');
+        pre.className = 'md-pre';
+        if (block.lang) pre.title = 'code block · ' + block.lang;
+        pre.textContent = block.text;
+        node.appendChild(pre);
+        continue;
+      }
+      const line = document.createElement('span');
+      if (block.type === 'heading') line.className = 'md-head md-h' + block.level;
+      else if (block.type === 'subtext') line.className = 'md-sub';
+      else if (block.type === 'quote') line.className = 'md-quote';
+      else if (block.type === 'list') line.className = 'md-item';
+      else line.className = 'md-line';
+      if (block.type === 'list') {
+        const bullet = document.createElement('span');
+        bullet.className = 'md-bullet';
+        bullet.textContent = block.marker + ' ';
+        line.appendChild(bullet);
+      }
+      line.appendChild(mdRunsNode(block.runs));
+      node.appendChild(line);
+    }
+  }
+
+  function toggleFormatPreview() {
+    config.formatPreview = !config.formatPreview;
+    saveConfig();
+    paintPreview();
+  }
+
   function paintPreview() {
     if (!refs.previewBox || !C.renderPreview) return;
+    const look = config.formatPreview === true;
+    const lookButton = refs.previewTools ? refs.previewTools.querySelector('[data-act="formatPreview"]') : null;
+    if (lookButton) lookButton.setAttribute('aria-pressed', String(look));
     const preview = computePreview();
     if (!preview || !preview.items.length) {
       refs.previewBox.hidden = true;
@@ -1455,9 +1541,10 @@ const DS_UI = (function () {
       num.textContent = String(row.lineIndex + 1).padStart(2, '0');
       const text = document.createElement('span');
       text.className = 'r-text';
-      text.textContent = row.flag === 'empty'
-        ? 'renders empty · skipped at send'
-        : row.text.replace(/\n/g, ' / ');
+      li.dataset.format = look ? 'discord' : 'plain';
+      if (row.flag === 'empty') text.textContent = 'renders empty · skipped at send';
+      else if (look) paintMarkdown(text, row.text);
+      else text.textContent = row.text.replace(/\n/g, ' / ');
       text.title = row.text;
       const len = document.createElement('span');
       len.className = 'r-len';
@@ -1551,9 +1638,8 @@ const DS_UI = (function () {
     }
     const board = parsed().board;
     const kept = board.items.filter((item, i) => !targets.has(i)).map((item) => item.text);
-    const area = field('messages');
-    area.value = kept.join('\n');
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    pushQueueUndo(kind === 'empty' ? 'drop empty lines' : 'drop long lines');
+    writeQueueText(kept.join('\n'));
     setNotice('Removed ' + targets.size + (kind === 'empty' ? ' empty' : ' rendered long') + ' line' + (targets.size === 1 ? '' : 's') + '.');
   }
 
@@ -1653,6 +1739,8 @@ const DS_UI = (function () {
     paintBudget();
     paintNextUp();
     paintPreview();
+    paintUndo();
+    if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
     paintWindowNote();
     const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
     if (announce !== lastAnnounce) {
@@ -1804,6 +1892,7 @@ const DS_UI = (function () {
   }
 
   function fillForm() {
+    clearQueueUndo();
     field('messages').value = config.messages.join('\n');
     if (field('variables')) field('variables').value = config.variables || '';
     field('repeat').value = String(config.repeat);
@@ -1946,6 +2035,7 @@ const DS_UI = (function () {
     const draft = (Array.isArray(drafts) ? drafts : []).find((item) => item.name === name);
     if (!draft) return;
     const area = field('messages');
+    if (draft.text !== area.value) pushQueueUndo('load draft');
     area.value = draft.text;
     commitForm();
     setNotice('Draft loaded: ' + draft.name + '.');
@@ -2118,8 +2208,14 @@ const DS_UI = (function () {
     const lines = Array.isArray(lastFailed) ? lastFailed : [];
     const area = field('messages');
     if (!lines.length || !area) return;
-    area.value = lines.join('\n');
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    pushQueueUndo('retry failed');
+    queueEditFromPanel = true;
+    try {
+      area.value = lines.join('\n');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    } finally {
+      queueEditFromPanel = false;
+    }
     hideReceipt();
     const tab = shell.querySelector('[data-tab="compose"]');
     if (tab) tab.click();
@@ -2697,6 +2793,117 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 105: undo for queue edits. Every panel action that changes the
+  // composer saves the text from before it. Typing in the box clears the
+  // list, so undo never puts old text over a newer edit. This tab only.
+  function paintUndo() {
+    const button = refs.undoQueue;
+    if (!button) return;
+    const last = queueUndo[queueUndo.length - 1];
+    button.hidden = !last;
+    if (last) {
+      const label = 'Undo ' + last.label;
+      button.title = label;
+      button.setAttribute('aria-label', label);
+    }
+  }
+
+  function pushQueueUndo(label) {
+    queueUndo.push({ text: field('messages').value, label });
+    if (queueUndo.length > QUEUE_UNDO_MAX) queueUndo.shift();
+    paintUndo();
+  }
+
+  function clearQueueUndo() {
+    if (!queueUndo.length) return;
+    queueUndo = [];
+    paintUndo();
+  }
+
+  function writeQueueText(text) {
+    const area = field('messages');
+    queueEditFromPanel = true;
+    area.value = text;
+    try {
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    } finally {
+      queueEditFromPanel = false;
+    }
+  }
+
+  function undoQueue() {
+    const entry = queueUndo.pop();
+    if (!entry) {
+      setNotice('Nothing to undo.');
+      return;
+    }
+    writeQueueText(entry.text);
+    setNotice('Undid ' + entry.label + '.');
+    paintUndo();
+    if (queueUndo.length && refs.undoQueue) refs.undoQueue.focus();
+    else field('messages').focus();
+  }
+
+  // Round 105: find and replace in the queue box. The row opens from the
+  // queue tools, counts hits as you type and replaces every hit in one click.
+  function updateReplaceHint() {
+    const find = refs.replaceFind ? refs.replaceFind.value : '';
+    const button = refs.replaceAllButton;
+    if (!find) {
+      if (refs.replaceHint) refs.replaceHint.textContent = 'type to find';
+      if (button) button.disabled = true;
+      return;
+    }
+    const count = C.countMatches
+      ? C.countMatches(field('messages').value, find, { caseSensitive: replaceCaseSensitive })
+      : { hits: 0, lines: 0 };
+    if (refs.replaceHint) {
+      refs.replaceHint.textContent = count.hits
+        ? count.hits + (count.hits === 1 ? ' hit' : ' hits') + ' in ' + count.lines + (count.lines === 1 ? ' line' : ' lines')
+        : 'no matches';
+    }
+    if (button) button.disabled = !count.hits;
+  }
+
+  function toggleReplace(open) {
+    if (!refs.replaceBox) return;
+    const show = open === undefined ? refs.replaceBox.hidden : Boolean(open);
+    refs.replaceBox.hidden = !show;
+    if (refs.toggleReplace) refs.toggleReplace.setAttribute('aria-expanded', String(show));
+    if (show) {
+      if (refs.replaceFind) refs.replaceFind.focus();
+      updateReplaceHint();
+    } else if (refs.toggleReplace) refs.toggleReplace.focus();
+  }
+
+  function toggleReplaceCase() {
+    replaceCaseSensitive = !replaceCaseSensitive;
+    if (refs.replaceCaseButton) refs.replaceCaseButton.setAttribute('aria-pressed', String(replaceCaseSensitive));
+    updateReplaceHint();
+  }
+
+  function replaceAllInQueue() {
+    const find = refs.replaceFind ? refs.replaceFind.value : '';
+    const withText = refs.replaceWith ? refs.replaceWith.value : '';
+    if (!find) {
+      setNotice('Type text to find.');
+      return;
+    }
+    const result = C.replaceMessages(field('messages').value, find, withText, { caseSensitive: replaceCaseSensitive });
+    if (result.error) {
+      setNotice('Replace failed: ' + result.error, 'bad');
+      return;
+    }
+    if (!result.hits) {
+      setNotice('No matches.');
+      return;
+    }
+    pushQueueUndo('replace all');
+    writeQueueText(result.text);
+    setNotice('Replaced ' + result.hits + ' in ' + result.lines + ' line' + (result.lines === 1 ? '' : 's') + '.');
+    updateReplaceHint();
+  }
+
   // Queue row remove: delete one parsed row from the composer and repaint the
   // board, next-up, repeats and budget. Focus lands on the next remove button
   // (or the textarea when the queue is empty) so the keyboard stays in place.
@@ -2705,8 +2912,8 @@ const DS_UI = (function () {
     const before = area.value;
     const next = C.removeMessage(before, at);
     if (next === before) return;
-    area.value = next;
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    pushQueueUndo('remove line');
+    writeQueueText(next);
     const count = parsed().board.items.length;
     setNotice('Line ' + (at + 1) + ' removed.');
     const buttons = refs.queueBoard.querySelectorAll('[data-remove]');
@@ -2724,8 +2931,8 @@ const DS_UI = (function () {
     const before = area.value;
     const next = C.moveMessage(before, at, step);
     if (next === before) return;
-    area.value = next;
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    pushQueueUndo('move line');
+    writeQueueText(next);
     const to = at + step;
     setNotice('Line ' + (to + 1) + ' moved ' + (step < 0 ? 'up' : 'down') + '.');
     const moved = refs.queueBoard.querySelector('[data-move="' + to + '"][data-step="' + step + '"]')
@@ -2743,8 +2950,8 @@ const DS_UI = (function () {
       setNotice('Queue is already empty.');
       return;
     }
-    area.value = '';
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    pushQueueUndo('clear queue');
+    writeQueueText('');
     setNotice('Queue cleared.');
     area.focus();
   }
@@ -2759,8 +2966,8 @@ const DS_UI = (function () {
       setNotice('Every line is different.');
       return;
     }
-    area.value = result.text;
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    pushQueueUndo('dedupe queue');
+    writeQueueText(result.text);
     setNotice('Removed ' + result.removed + ' duplicate line' + (result.removed === 1 ? '' : 's') + '.');
   }
 
@@ -2774,8 +2981,8 @@ const DS_UI = (function () {
       setNotice('No lines over the long-line limit.');
       return;
     }
-    area.value = result.text;
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    pushQueueUndo('drop long lines');
+    writeQueueText(result.text);
     setNotice('Removed ' + result.removed + ' long line' + (result.removed === 1 ? '' : 's') + '.');
   }
 
@@ -2789,8 +2996,8 @@ const DS_UI = (function () {
       setNotice('No lines over 2000 characters.');
       return;
     }
-    area.value = result.text;
-    area.dispatchEvent(new Event('input', { bubbles: true }));
+    pushQueueUndo('split long lines');
+    writeQueueText(result.text);
     const pieces = result.added + result.split;
     setNotice('Split ' + result.split + ' long line' + (result.split === 1 ? '' : 's') + ' into ' + pieces + ' messages.');
   }
@@ -2818,11 +3025,10 @@ const DS_UI = (function () {
     if (!file) return;
     try {
       const messages = C.parseQueueFile(file.name, await file.text());
-      const area = field('messages');
       // Rebuild through the txt writer so a quoted CSV cell with a line break
       // goes back as one fenced message instead of splitting into two rows.
-      area.value = C.formatQueueFile(messages, 'txt').replace(/\n$/, '');
-      area.dispatchEvent(new Event('input', { bubbles: true }));
+      pushQueueUndo('import queue');
+      writeQueueText(C.formatQueueFile(messages, 'txt').replace(/\n$/, ''));
       hideReceipt();
       setNotice('Imported ' + messages.length + ' line' + (messages.length === 1 ? '' : 's') + ' from ' + file.name + '.');
       logEntry('info', 'Queue imported from ' + file.name + ' · ' + messages.length + ' line' + (messages.length === 1 ? '' : 's') + '.');
@@ -2908,6 +3114,7 @@ const DS_UI = (function () {
     const end = area.selectionEnd == null ? start : area.selectionEnd;
     area.setRangeText(value, start, end, 'end');
     area.focus();
+    clearQueueUndo();
     commitForm();
   }
 
@@ -3018,9 +3225,11 @@ const DS_UI = (function () {
       paint();
       return;
     }
+    const nextText = tpl.lines.join('\n');
+    if (field('messages').value !== nextText) pushQueueUndo('load template');
     config.template = tpl.name;
     config.messages = tpl.lines.slice();
-    field('messages').value = config.messages.join('\n');
+    field('messages').value = nextText;
     saveConfig();
     paintTemplates();
     summary();
@@ -3130,6 +3339,7 @@ const DS_UI = (function () {
     const end = area.selectionEnd == null ? start : area.selectionEnd;
     area.setRangeText(spacer + item.payload, start, end, 'end');
     area.focus();
+    clearQueueUndo();
     commitForm();
     setNotice('Added ' + item.name + ' to the message list.');
   }
@@ -3139,6 +3349,7 @@ const DS_UI = (function () {
     const items = C.shuffled(PRESETS.PRESETS, Math.random);
     config.mode = 'sequence';
     mode('sequence');
+    clearQueueUndo();
     field('messages').value = items.map((item) => item.payload).join('\n');
     field('repeat').value = '1';
     field('maxSends').value = String(items.length);
@@ -3357,6 +3568,7 @@ const DS_UI = (function () {
       paintTokenAndApi();
       return;
     }
+    if (input.id === 'messages' && !queueEditFromPanel) clearQueueUndo();
     commitForm();
     if (input.id === 'messages') leaveTemplateIfEdited();
   }
@@ -3493,6 +3705,33 @@ const DS_UI = (function () {
     if (dropLongButton) dropLongButton.addEventListener('click', dropLongQueue);
     const splitLongButton = shell.querySelector('[data-act="splitLong"]');
     if (splitLongButton) splitLongButton.addEventListener('click', splitLongQueue);
+    const undoQueueButton = shell.querySelector('[data-act="undoQueue"]');
+    if (undoQueueButton) undoQueueButton.addEventListener('click', undoQueue);
+    const toggleReplaceButton = shell.querySelector('[data-act="toggleReplace"]');
+    if (toggleReplaceButton) toggleReplaceButton.addEventListener('click', () => toggleReplace());
+    const closeReplaceButton = shell.querySelector('[data-act="closeReplace"]');
+    if (closeReplaceButton) closeReplaceButton.addEventListener('click', () => toggleReplace(false));
+    const replaceCaseButton = shell.querySelector('[data-act="replaceCase"]');
+    if (replaceCaseButton) replaceCaseButton.addEventListener('click', toggleReplaceCase);
+    const replaceAllButton = shell.querySelector('[data-act="replaceAll"]');
+    if (replaceAllButton) replaceAllButton.addEventListener('click', replaceAllInQueue);
+    for (const id of ['replaceFind', 'replaceWith']) {
+      const input = field(id);
+      if (input) input.addEventListener('input', updateReplaceHint);
+    }
+    // The panel key guard stops keydown before it reaches a field, so the
+    // replace row listens on the shell capture path instead.
+    shell.addEventListener('keydown', (event) => {
+      const target = event.target;
+      if (!target || (target.id !== 'replaceFind' && target.id !== 'replaceWith')) return;
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        replaceAllInQueue();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        toggleReplace(false);
+      }
+    }, true);
     if (refs.previewTools) {
       refs.previewTools.addEventListener('click', (event) => {
         const button = event.target.closest('[data-act]');
@@ -3503,6 +3742,7 @@ const DS_UI = (function () {
         } else if (button.dataset.act === 'copyPlan') copyPlan();
         else if (button.dataset.act === 'dropEmpty') dropByPreview('empty');
         else if (button.dataset.act === 'dropRenderedLong') dropByPreview('longer');
+        else if (button.dataset.act === 'formatPreview') toggleFormatPreview();
       });
     }
     if (refs.queueSearch) {
@@ -3661,6 +3901,7 @@ const DS_UI = (function () {
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
       if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'draftName' || input.id === 'queueSearch') continue;
+      if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
       if (input.type === 'number') input.addEventListener('blur', () => {
@@ -3854,6 +4095,14 @@ const DS_UI = (function () {
       queueRead: $('#queueRead'),
       queueSched: $('#queueSched'),
       previewTools: $('#previewTools'),
+      undoQueue: $('[data-act="undoQueue"]'),
+      toggleReplace: $('[data-act="toggleReplace"]'),
+      replaceBox: $('#replaceBox'),
+      replaceFind: $('#replaceFind'),
+      replaceWith: $('#replaceWith'),
+      replaceHint: $('#replaceHint'),
+      replaceAllButton: $('[data-act="replaceAll"]'),
+      replaceCaseButton: $('[data-act="replaceCase"]'),
       queueLong: $('[data-act="dropLong"]'),
       queueSplit: $('[data-act="splitLong"]'),
       recentChannels: $('#recentChannels'),

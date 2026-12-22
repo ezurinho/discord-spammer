@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.47.0 - 2026-12-22
+
+- **Find & replace in the queue**: the queue tools have a `find & replace` row with `find`, `replace with`, `Aa` (match case), `replace all` and a live hit count (`3 hits in 3 lines`). The search is plain text, ignores case by default, works on whole queue rows and keeps fenced code blocks whole. A result that breaks the queue rules (line over 2000 characters, more than 50 rows) is refused and the old text stays. Enter runs replace all, Escape closes the row. `core.countMatches` and `core.replaceMessages` hold the rules.
+- **Undo for queue edits**: a new `undo` button in the queue tools puts back the text from before the last edit: remove, move, clear, dedupe, drop long, split long, import, replace all, load draft, load template, retry failed and the preview drop buttons. It keeps up to 10 steps in this tab, names the last action (`Undo clear queue`) and shows `Undid clear queue.`. Typing, pasting or inserting a token clears the list, so undo never puts old text over a newer edit.
+- **Discord look preview**: a `discord look` toggle in the dry-run preview shows the lines with Discord formatting: bold, italic, underline, strikethrough, hidden spoiler (shown on hover), inline code, code blocks with a language, quotes (`>` and `>>>`), headings (`#` to `###`), subtext (`-#`), lists, masked links and plain URLs. `core.markdownBlocks` returns plain data and the panel builds the nodes with `textContent`, never HTML. The choice is saved in the config as `formatPreview`.
+- `src/core.js`: `countMatches`, `replaceMessages`, `markdownBlocks`, `DEFAULTS.formatPreview`; `src/ui-shell.js`: replace row, undo button, `discord look` button and preview styles; `src/ui.js`: undo stack, replace row, `paintMarkdown`.
+- `tests/round105.test.js` and `tools/round105-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.47.0.md`; renders `docs/renders/panel-round105-*`.
+- Version 1.47.0.
+
 ## 1.46.0 - 2026-12-22
 
 - **Auto-update from GitHub releases**: the header now points `@updateURL` at `releases/latest/download/discord-spammer.meta.js` and `@downloadURL` at `releases/latest/download/discord-spammer.user.js`, so Tampermonkey updates by itself from the published release, not from raw `main`. `@connect` adds `github.com`, `release-assets.githubusercontent.com` and `objects.githubusercontent.com` for the release asset redirect. The build writes `discord-spammer.meta.js` (header only) and `SHA256SUMS.txt` (both files); `npm run check` verifies all three outputs.
