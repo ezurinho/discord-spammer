@@ -112,6 +112,8 @@
     // Publish announcement: crosspost each sent message in an announcement
     // channel. Off by default.
     crosspost: false,
+    // Pin each sent message. Off by default. Needs the Pin Messages permission.
+    pinMessage: false,
     // Delete each sent message after this many seconds. 0 is off.
     deleteAfter: 0,
     // React with this emoji after each live send. Empty is off.
@@ -899,6 +901,7 @@
       replyTo: messageId(value.replyTo),
       tts: value.tts === true,
       crosspost: value.crosspost === true,
+      pinMessage: value.pinMessage === true,
       deleteAfter: trimNumber(value.deleteAfter, 0, LIMITS.deleteAfterMax, DEFAULTS.deleteAfter),
       reactWith: normalizeText(value.reactWith).slice(0, LIMITS.reactWithMax),
       pollQuestion: normalizeText(value.pollQuestion).slice(0, LIMITS.pollQuestionMax),
@@ -2612,6 +2615,7 @@
     const stickers = Math.max(0, Math.round(Number(data.stickers) || 0));
     const themeColors = Math.max(0, Math.round(Number(data.themeColors) || 0));
     const theme = themeColors > 0 || Boolean(data.theme);
+    const pinned = Math.max(0, Math.round(Number(data.pinned) || 0));
     const channel = normalizeText(data.channel) || 'No channel';
     const reason = normalizeText(data.reason)
       || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
@@ -2640,6 +2644,7 @@
       ...(buttons ? ['Buttons: ' + buttons + (buttons === 1 ? ' link button' : ' link buttons')] : []),
       ...(stickers ? ['Stickers: ' + stickers + (stickers === 1 ? ' sticker' : ' stickers')] : []),
       ...(theme ? ['Theme: ' + themeColors + (themeColors === 1 ? ' color' : ' colors')] : []),
+      ...(pinned ? ['Pinned: ' + pinned + (pinned === 1 ? ' message' : ' messages')] : []),
       'Sent: ' + sent,
       'Failed: ' + failed,
       'Elapsed: ' + formatDuration(seconds),
@@ -2673,6 +2678,7 @@
       stickers,
       theme,
       themeColors,
+      pinned,
       reason,
       channels: channelTally(data.channels),
       pacing: pacing.text,
@@ -3353,6 +3359,7 @@
     const channels = Math.max(0, Math.round(Number(data.channels) || 0));
     if (channels > 1) notes.push('sends rotate over ' + channels + ' channels');
     if (cfg.deleteAfter > 0) notes.push('deletes each message after ' + cfg.deleteAfter + 's');
+    if (cfg.pinMessage) notes.push('pins each message');
     if (cfg.reactWith) notes.push('adds reaction ' + cfg.reactWith);
     if (data.webhook) notes.push('sends by webhook');
     const webhookThreadName = normalizeText(data.webhookThreadName);
@@ -3418,6 +3425,7 @@
       trimmed,
       channels,
       deleteAfter: cfg.deleteAfter,
+      pinMessage: cfg.pinMessage,
       reactWith: cfg.reactWith,
       webhook: Boolean(data.webhook),
       attachments,

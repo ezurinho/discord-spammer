@@ -80,7 +80,7 @@ test('the header points at the release meta and script assets', () => {
   assert.match(built, /@connect\s+release-assets\.githubusercontent\.com/);
   assert.match(built, /@connect\s+objects\.githubusercontent\.com/);
   assert.ok(meta.startsWith('// ==UserScript==\n'));
-  assert.ok(meta.includes('// @version      1.62.0\n'));
+  assert.ok(meta.includes('// @version      1.63.0\n'));
   assert.ok(meta.trimEnd().endsWith('// ==/UserScript=='));
   assert.equal(meta.includes('(function'), false, 'the meta file has no script body');
   assert.ok(sums.includes(sha(built) + '  discord-spammer.user.js\n'));
@@ -369,11 +369,11 @@ test('the panel checks, caches, verifies and opens the release page', () => {
   assert.ok(check.indexOf('writeUpdateCache(result);') > newerAt);
 });
 
-test('docs, package and built bundle agree on 1.62.0', () => {
-  assert.equal(pkg.version, '1.62.0');
-  assert.match(built, /\/\/ @version\s+1.62.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.62.0';"));
-  assert.match(meta, /\/\/ @version\s+1.62.0\b/);
+test('docs, package and built bundle agree on 1.63.0', () => {
+  assert.equal(pkg.version, '1.63.0');
+  assert.match(built, /\/\/ @version\s+1.63.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.63.0';"));
+  assert.match(meta, /\/\/ @version\s+1.63.0\b/);
   assert.match(changelog, /^## 1\.50\.0 /m);
   assert.match(readme, /Release 1\.50\.0 fixes every finding/);
   assert.ok(built.includes('function downloadUpdate'));

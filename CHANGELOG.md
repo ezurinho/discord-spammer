@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.63.0 - 2026-12-23
+
+- **Pin after send**: TIMING has a `pin message` switch. After each live token send the panel calls `PUT /channels/{id}/messages/pins/{message}` with the sent message ID. It needs the Pin Messages permission; the old route is deprecated and not used. A pin failure only logs a warning and the send still counts. The preflight says `pins each message`, the receipt adds `Pinned: N message(s)` and the note adds `· pinned N`. Webhook mode blocks it with `Pin needs token mode.` The new error text covers the 50 pin cap and system messages. `api.pinUrl` and `api.pinMessage` hold the request side.
+- **Edit message**: the API box has an `EDIT A MESSAGE` fold in token mode. `MESSAGE ID` is 15 to 22 digits and `NEW TEXT` is up to 2000 chars. `edit message` sends `PATCH /channels/{id}/messages/{id}` and adds `allowed_mentions: { parse: [] }` when `no pings` is on. Bad input stops before any request. The edit fields stay in memory only. `api.editBody` and `api.editMessage` hold the request side.
+- **is_spoiler metadata**: spoiler files now send `is_spoiler: true` in the `attachments` array of `payload_json`, next to the `SPOILER_` upload name prefix. Alt text alone sends only `description`; a spoiler without alt text sends `filename` and `is_spoiler`.
+- `src/core.js`: `pinMessage` config, preflight note and receipt line; `src/api.js`: `pinUrl`, `pinMessage`, `editMessageUrl`, `editBody`, `editMessage`, `is_spoiler` metadata and pin error text; `src/ui.js`: pin switch, edit fold, hints, checks, run loop and receipt; `src/ui-shell.js`: edit fold and pin switch.
+- `tests/round121.test.js` and `tools/round121-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.63.0.md`; renders `docs/renders/panel-round121-*`.
+- Version 1.63.0.
+
 ## 1.62.0 - 2026-12-23
 
 - **Shared client theme**: COMPOSE has a `THEME` fold under `BUTTONS`. `COLORS` takes 1 to 5 hex colors, comma or space separated, with or without a leading `#`. `ANGLE` is 0 to 360, `BASE MIX` is 0 to 100 and `BASE THEME` is dark, light, darker or midnight. The fold shows a gradient preview and a hint like `theme on · 2 colors · angle 0° · mix 58 · dark`. Empty colors mean no theme and `clear theme` empties every field. `core.parseThemeColors` and `core.sharedThemeFromConfig` check the form side; `api.cleanSharedTheme` checks the request side. Token sends carry `shared_client_theme`. Webhook mode blocks themes with `Themes need token mode.` Forum starters block themes with `Themes are not supported in forum starters.` The preflight adds `shares a theme with N colors` or `theme: <error>`. The receipt adds `Theme: N colors` and the note adds `· theme`.

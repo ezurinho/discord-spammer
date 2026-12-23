@@ -108,7 +108,7 @@ test('runReceipt adds the stickers line', () => {
     dryRun: false,
     stickers: 2,
     channel: '#general',
-    version: '1.62.0',
+    version: '1.63.0',
   });
   assert.equal(receipt.stickers, 2);
   assert.match(receipt.text, /Stickers: 2 stickers/);
@@ -150,7 +150,7 @@ test('buildUploadRequest prefixes spoiler files and keeps alt text', () => {
   }, files);
   const body = JSON.parse(request.options.body.get('payload_json'));
   assert.deepEqual(body.attachments, [
-    { id: 0, filename: 'SPOILER_pic.png', description: 'A small cat' },
+    { id: 0, filename: 'SPOILER_pic.png', description: 'A small cat', is_spoiler: true },
     { id: 1, filename: 'note.txt' },
   ]);
   assert.equal(request.options.body.get('files[0]').name, 'SPOILER_pic.png');
@@ -180,7 +180,7 @@ test('sendWebhook rejects stickers and prefixes spoiler files', async () => {
   });
   assert.equal(sent.ok, true);
   const body = JSON.parse(seen.options.body.get('payload_json'));
-  assert.deepEqual(body.attachments, [{ id: 0, filename: 'SPOILER_pic.png', description: 'A small cat' }]);
+  assert.deepEqual(body.attachments, [{ id: 0, filename: 'SPOILER_pic.png', description: 'A small cat', is_spoiler: true }]);
   assert.equal(seen.options.body.get('files[0]').name, 'SPOILER_pic.png');
 });
 
@@ -201,7 +201,7 @@ test('createForumThread carries sticker_ids and spoiler filenames', async () => 
   });
   assert.equal(result.ok, true);
   assert.deepEqual(body.message.sticker_ids, [STICKER1]);
-  assert.equal(body.message.attachments, undefined);
+  assert.deepEqual(body.message.attachments, [{ id: 0, filename: 'SPOILER_pic.png', is_spoiler: true }]);
   assert.equal(body.message.content, 'hello forum');
 });
 
@@ -260,13 +260,13 @@ test('the panel wires spoilers and stickers into form, preflight, start and send
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.62.0', () => {
-  assert.equal(pkg.version, '1.62.0');
-  assert.match(built, /\/\/ @version\s+1.62.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.62.0';"));
-  assert.match(meta, /\/\/ @version\s+1.62.0\b/);
-  assert.match(changelog, /^## 1\.62\.0 /m);
-  assert.match(readme, /1\.62\.0/);
+test('docs, package and built bundle agree on 1.63.0', () => {
+  assert.equal(pkg.version, '1.63.0');
+  assert.match(built, /\/\/ @version\s+1.63.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.63.0';"));
+  assert.match(meta, /\/\/ @version\s+1.63.0\b/);
+  assert.match(changelog, /^## 1\.63\.0 /m);
+  assert.match(readme, /1\.63\.0/);
   assert.ok(verify.includes('## 73. Attachment spoilers, sticker IDs and format bar (1.61.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND119.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.61.0.md')));

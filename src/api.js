@@ -205,6 +205,25 @@
     return baseFor(origin) + '/channels/' + cid + '/messages/' + mid;
   }
 
+  // Round 121: pin one message with the current endpoint. The old
+  // /channels/{id}/pins/{id} route is deprecated.
+  function pinUrl(id, messageIdValue, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const mid = messageId(messageIdValue);
+    if (!mid) throw new Error('Message ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/messages/pins/' + mid;
+  }
+
+  // Round 121: edit one message with the current endpoint.
+  function editMessageUrl(id, messageIdValue, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const mid = messageId(messageIdValue);
+    if (!mid) throw new Error('Message ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/messages/' + mid;
+  }
+
   // Round 113: add a reaction to a sent message. The emoji is URL encoded;
   // a custom emoji uses the name:id form.
   function reactionUrl(id, messageIdValue, emojiValue, origin) {
@@ -296,9 +315,11 @@
         const name = file && file.name ? file.name : 'file ' + (index + 1);
         throw new Error('Alt text for ' + name + ' is over 1024 characters.');
       }
-      if (description) any = true;
-      const item = { id: index, filename: uploadName(file, spoilers[index] === true) };
+      const spoiler = spoilers[index] === true;
+      if (description || spoiler) any = true;
+      const item = { id: index, filename: uploadName(file, spoiler) };
       if (description) item.description = description;
+      if (spoiler) item.is_spoiler = true;
       return item;
     });
     return any ? meta : null;
@@ -729,6 +750,8 @@
     50083: 'Thread is archived. Send to an open thread.',
     160005: 'Thread is locked.',
     160014: 'You cannot forward a message you cannot read.',
+    30003: 'This channel already has 50 pins.',
+    50021: 'Cannot pin a system message.',
     10014: 'Unknown emoji. Check the emoji name.',
   };
 
@@ -1875,6 +1898,135 @@
     return classify(response.status, json, response.headers);
   }
 
+  // Round 121: pin one message. Uses the current /messages/pins route. A
+  // success is 204 and a failure keeps the Discord error text.
+  async function pinMessage(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = pinUrl(opts.channelId, opts.messageId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'PUT', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    return classify(response.status, json, response.headers);
+  }
+
+  // Round 121: edit one message. The body carries the new text and, when no
+  // pings is on, allowed_mentions parse [].
+  function editBody(content, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const text = String(content == null ? '' : content);
+    if (!text.trim()) throw new Error('Add the new message text.');
+    if (text.length > 2000) throw new Error('New message text is over 2000 characters.');
+    const body = { content: text };
+    if (opts.noPings === true) body.allowed_mentions = { parse: [] };
+    return body;
+  }
+
+  async function editMessage(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = editMessageUrl(opts.channelId, opts.messageId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    let body;
+    try {
+      body = editBody(opts.content, { noPings: opts.noPings === true });
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = {
+      method: 'PATCH',
+      headers: { Authorization: secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+    };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    return classify(response.status, json, response.headers);
+  }
+
   // A live run must know the channel type. A checked channel is reused; an
   // unchecked one is read once before the first send.
   async function verifyChannel(options) {
@@ -1947,6 +2099,8 @@
     guildChannelsUrl,
     crosspostUrl,
     deleteMessageUrl,
+    pinUrl,
+    editMessageUrl,
     reactionUrl,
     POLL_QUESTION_MAX,
     POLL_ANSWER_MAX,
@@ -2006,6 +2160,9 @@
     addReaction,
     forwardBody,
     forwardMessage,
+    pinMessage,
+    editBody,
+    editMessage,
     verifyChannel,
     runKeyFor,
     runKeyAllows,

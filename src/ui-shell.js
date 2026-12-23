@@ -1856,6 +1856,15 @@ const DS_UI_SHELL = (function () {
                     <p class="api-note" id="forwardNote">Sends one forward to the target channel. The source message must be readable. Token mode only.</p>
                   </div>
                 </details>
+                <details class="embed-box forward-box" id="editBox" data-token-only>
+                  <summary><span>EDIT A MESSAGE</span><small id="editHint">optional · change one sent message</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="editMessageId">MESSAGE ID <span>15 to 22 digits</span><input id="editMessageId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <label class="field" for="editText">NEW TEXT <span>max 2000 chars</span><textarea id="editText" rows="2" spellcheck="false" placeholder="new message text"></textarea></label>
+                    <div class="embed-actions"><button data-act="editMessage" type="button">edit message</button></div>
+                    <p class="api-note" id="editNote">Changes the text of one message in the target channel. Token mode only.</p>
+                  </div>
+                </details>
                 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
               </section>
             </section>
@@ -1913,6 +1922,7 @@ const DS_UI_SHELL = (function () {
                 <label class="switch"><input id="noPings" type="checkbox"><i></i><span><b>no pings</b><small>Do not ping users or roles. The mention text still shows.</small></span></label>
                 <label class="switch"><input id="silent" type="checkbox"><i></i><span><b>silent send</b><small>No push notifications. The message still shows in the channel.</small></span></label>
                 <label class="switch"><input id="crosspost" type="checkbox"><i></i><span><b>publish announcement</b><small>Crosspost each sent message in an announcement channel.</small></span></label>
+                <label class="switch"><input id="pinMessage" type="checkbox"><i></i><span><b>pin message</b><small>Pin each sent message. Needs the Pin Messages permission.</small></span></label>
                 <label class="switch"><input id="noEmbeds" type="checkbox"><i></i><span><b>no link previews</b><small>Links stay as text. Discord adds no embed card.</small></span></label>
                 <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
                 <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API. Live mode is never saved: every reload starts in dry run.</small></span></label>

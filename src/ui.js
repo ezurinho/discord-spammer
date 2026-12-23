@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.62.0';
+  const VERSION = '1.63.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -88,6 +88,7 @@ const DS_UI = (function () {
   let runStartedAt = 0;
   let lastReceipt = null;
   let runSentMessages = [];
+  let runPinned = 0;
   let lastSentMessages = [];
   let lastDeleteBusy = false;
   let lastDeleteNote = '';
@@ -1730,6 +1731,94 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 121: edit one message hint. The edit sends a PATCH with the new
+  // text to the target channel.
+  function paintEditHint() {
+    if (!refs.editHint) return;
+    const idRaw = field('editMessageId') ? field('editMessageId').value.trim() : '';
+    const text = field('editText') ? field('editText').value : '';
+    const idOk = !idRaw || Boolean(C.messageId(idRaw));
+    let hint = 'optional · change one sent message';
+    let state = 'off';
+    if (idRaw || text) {
+      if (!idOk) {
+        hint = 'message ID must be 15 to 22 digits';
+        state = 'bad';
+      } else if (!idRaw) {
+        hint = 'add a message ID to edit';
+        state = 'bad';
+      } else if (!text.trim()) {
+        hint = 'add the new message text';
+        state = 'bad';
+      } else if (text.length > C.LIMITS.maxLength) {
+        hint = 'new text is over 2000 characters';
+        state = 'bad';
+      } else {
+        hint = 'edits message ' + idRaw + ' · ' + text.length + ' chars';
+        state = 'on';
+      }
+    }
+    refs.editHint.textContent = hint;
+    if (refs.editBox) refs.editBox.dataset.state = state;
+  }
+
+  async function editMessage() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const idRaw = field('editMessageId') ? field('editMessageId').value.trim() : '';
+    const text = field('editText') ? field('editText').value : '';
+    if (!C.messageId(idRaw)) {
+      setNotice('Edit message ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    if (!text.trim()) {
+      setNotice('Add the new message text.', 'bad');
+      return;
+    }
+    if (text.length > C.LIMITS.maxLength) {
+      setNotice('New message text is over 2000 characters.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="editMessage"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.editMessage({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        messageId: idRaw,
+        content: text,
+        noPings: config.noPings === true,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Edit failed.', 'bad');
+        logEntry('err', 'Edit failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · edited message ' + idRaw + ' · ' + text);
+      setNotice('Edited message ' + idRaw + '.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'edit message';
+      }
+    }
+  }
+
   function clearTheme() {
     if (field('themeColors')) field('themeColors').value = '';
     if (field('themeAngle')) field('themeAngle').value = '0';
@@ -2413,7 +2502,10 @@ const DS_UI = (function () {
     if (field('webhookTags')) field('webhookTags').value = '';
     if (field('forwardMessage')) field('forwardMessage').value = '';
     if (field('forwardChannel')) field('forwardChannel').value = '';
+    if (field('editMessageId')) field('editMessageId').value = '';
+    if (field('editText')) field('editText').value = '';
     paintForwardHint();
+    paintEditHint();
     paintWebhookTags();
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
     if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
@@ -2742,6 +2834,7 @@ const DS_UI = (function () {
       tts: field('tts') ? field('tts').checked : config.tts === true,
       reactWith: field('reactWith') ? field('reactWith').value : config.reactWith,
       crosspost: field('crosspost') ? field('crosspost').checked : config.crosspost === true,
+      pinMessage: field('pinMessage') ? field('pinMessage').checked : config.pinMessage === true,
       pollQuestion: field('pollQuestion') ? field('pollQuestion').value : config.pollQuestion,
       pollAnswers: field('pollAnswers') ? field('pollAnswers').value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : config.pollAnswers,
       pollMulti: field('pollMulti') ? field('pollMulti').checked : config.pollMulti === true,
@@ -3309,6 +3402,7 @@ const DS_UI = (function () {
       alts,
       spoilers,
       config.deleteAfter,
+      config.pinMessage,
       config.reactWith,
       pollKey,
       embedKey,
@@ -3433,6 +3527,7 @@ const DS_UI = (function () {
     paintPreview();
     paintTheme();
     paintForwardHint();
+    paintEditHint();
     paintUndo();
     if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
     paintWindowNote();
@@ -3616,6 +3711,7 @@ const DS_UI = (function () {
     if (field('tts')) field('tts').checked = config.tts === true;
     if (field('reactWith')) field('reactWith').value = config.reactWith || '';
     if (field('crosspost')) field('crosspost').checked = config.crosspost === true;
+    if (field('pinMessage')) field('pinMessage').checked = config.pinMessage === true;
     if (field('pollQuestion')) field('pollQuestion').value = config.pollQuestion || '';
     if (field('pollAnswers')) field('pollAnswers').value = (config.pollAnswers || []).join('\n');
     if (field('pollDuration')) field('pollDuration').value = String(config.pollDuration || 24);
@@ -3654,6 +3750,7 @@ const DS_UI = (function () {
     paintLinkButtonsHint();
     paintTheme();
     paintForwardHint();
+    paintEditHint();
     paintWebhookTags();
     summary();
   }
@@ -3697,6 +3794,7 @@ const DS_UI = (function () {
       + (receipt.pollAnswers ? ' · poll ' + receipt.pollAnswers + (receipt.pollAnswers === 1 ? ' answer' : ' answers') : '')
       + (receipt.embed ? ' · embed' : '')
       + (receipt.theme ? ' · theme' : '')
+      + (receipt.pinned ? ' · pinned ' + receipt.pinned : '')
       + ' · the receipt never includes the token.';
   }
 
@@ -4036,6 +4134,7 @@ const DS_UI = (function () {
       stickers: meta.stickers ? meta.stickers.length : 0,
       theme: Boolean(meta.theme),
       themeColors: meta.themeColors || 0,
+      pinned: runPinned,
       channel: channelText,
       channels: sentByChannel,
       sendTimes: runSendTimes.slice(),
@@ -4197,6 +4296,10 @@ const DS_UI = (function () {
       }
       if (candidate.crosspost) {
         setNotice('Publish works with token mode only.', 'bad');
+        return;
+      }
+      if (candidate.pinMessage) {
+        setNotice('Pin needs token mode.', 'bad');
         return;
       }
       const hookUrl = API.parseWebhookUrl(apiState.webhookUrl);
@@ -4421,6 +4524,7 @@ const DS_UI = (function () {
     runMeta = {
       dryRun: frozen.dryRun,
       paceMode: frozen.paceMode,
+      pinMessage: frozen.pinMessage === true,
       deleteAfter: frozen.deleteAfter,
       attachments: attachmentFiles.slice(),
       fileAlts: attachmentAlts.slice(),
@@ -4451,6 +4555,7 @@ const DS_UI = (function () {
     };
     hideReceipt();
     sent = 0;
+    runPinned = 0;
     sentByChannel = {};
     stormPeak = 0;
     runSendTimes = [];
@@ -4843,6 +4948,23 @@ const DS_UI = (function () {
               } else {
                 logEntry('warn', sendLabel + ' · reaction failed: ' + reacted.error);
               }
+            }
+          }
+          // Round 121: pin after send. A pin failure is a warning; the send
+          // still counts. Only token mode reaches this block.
+          if (!result.dry && cfg.pinMessage && result.id && !isWebhook) {
+            const pinned = await API.pinMessage({
+              channelId: sendChannel,
+              messageId: result.id,
+              token: sendToken,
+              origin: apiOrigin(),
+            });
+            if (id !== token) return;
+            if (pinned.ok) {
+              runPinned += 1;
+              logEntry('ok', sendLabel + ' · pinned · ' + text);
+            } else {
+              logEntry('warn', sendLabel + ' · pin failed: ' + pinned.error);
             }
           }
           // Round 111: keep the message ID for delete sent and delete after.
@@ -5799,6 +5921,7 @@ const DS_UI = (function () {
       || node === field('webhookName') || node === field('webhookAvatar')
       || node === field('webhookThreadName') || node === field('webhookTags')
       || node === field('forwardMessage') || node === field('forwardChannel')
+      || node === field('editMessageId') || node === field('editText')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
       ? node
@@ -5812,6 +5935,10 @@ const DS_UI = (function () {
     }
     if (input.id === 'forwardMessage' || input.id === 'forwardChannel') {
       paintForwardHint();
+      return;
+    }
+    if (input.id === 'editMessageId' || input.id === 'editText') {
+      paintEditHint();
       return;
     }
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -5885,7 +6012,7 @@ const DS_UI = (function () {
   }
 
   function writePaste(input, raw) {
-    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel'
+    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId'
       ? 'channel'
       : input.id === 'apiExtra'
         ? 'channels'
@@ -6284,6 +6411,11 @@ const DS_UI = (function () {
     for (const id of ['forwardMessage', 'forwardChannel']) {
       if (field(id)) field(id).addEventListener('input', paintForwardHint);
     }
+    const editButton = shell.querySelector('[data-act="editMessage"]');
+    if (editButton) editButton.addEventListener('click', editMessage);
+    for (const id of ['editMessageId', 'editText']) {
+      if (field(id)) field(id).addEventListener('input', paintEditHint);
+    }
     if (field('themeBase')) field('themeBase').addEventListener('change', commitForm);
     const clearThemeButton = shell.querySelector('[data-act="clearTheme"]');
     if (clearThemeButton) clearThemeButton.addEventListener('click', clearTheme);
@@ -6310,10 +6442,13 @@ const DS_UI = (function () {
     for (const id of ['forwardMessage', 'forwardChannel']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
+    for (const id of ['editMessageId', 'editText']) {
+      if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+    }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -6558,6 +6693,8 @@ const DS_UI = (function () {
       themePreview: $('#themePreview'),
       forwardBox: $('#forwardBox'),
       forwardHint: $('#forwardHint'),
+      editBox: $('#editBox'),
+      editHint: $('#editHint'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),

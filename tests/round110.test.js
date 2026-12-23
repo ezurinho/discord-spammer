@@ -329,13 +329,13 @@ test('the panel ships the channel picker, thread starter and publish switch', ()
 
 test('the doctor names the publish announcement switch', () => {
   const report = doctor.buildReport({
-    version: '1.62.0',
+    version: '1.63.0',
     config: { messages: ['hi'], dryRun: false, crosspost: true },
   });
   const mode = report.rows.find((row) => row.key === 'mode');
   assert.match(mode.detail, /Publish announcement is on\./);
   const off = doctor.buildReport({
-    version: '1.62.0',
+    version: '1.63.0',
     config: { messages: ['hi'], dryRun: false, crosspost: false },
   });
   assert.equal(/Publish announcement/.test(off.rows.find((row) => row.key === 'mode').detail), false);
@@ -343,13 +343,13 @@ test('the doctor names the publish announcement switch', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.62.0', () => {
-  assert.equal(pkg.version, '1.62.0');
-  assert.match(built, /\/\/ @version\s+1\.62\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.62.0';"));
-  assert.match(meta, /\/\/ @version\s+1\.62\.0\b/);
-  assert.match(changelog, /^## 1\.62\.0 /m);
-  assert.match(readme, /1\.62\.0/);
+test('docs, package and built bundle agree on 1.63.0', () => {
+  assert.equal(pkg.version, '1.63.0');
+  assert.match(built, /\/\/ @version\s+1\.63\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.63.0';"));
+  assert.match(meta, /\/\/ @version\s+1\.63\.0\b/);
+  assert.match(changelog, /^## 1\.63\.0 /m);
+  assert.match(readme, /1\.63\.0/);
   assert.ok(verify.includes('## 64. Server channels, forum threads and announcement publish (1.52.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND110.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.52.0.md')));

@@ -911,3 +911,17 @@ Pass: no page errors, spoiler files upload with the `SPOILER_` prefix, stickers 
 9. Clear the token and press `load tags`: the note says `Add a token in token mode to load tags.` Use a webhook in a text channel: the note says `This webhook is not in a forum or media channel.`
 
 Pass: no page errors, the theme preview shows the gradient, a bad theme stops Start, token sends carry `shared_client_theme`, webhook mode and forum starters block themes, the forward tool sends only a message reference, and the webhook tag picker loads and toggles tags. Run `node --test tests/round120.test.js` and `node tools/round120-check.js` (needs Playwright).
+
+## 75. Pin after send, edit message and is_spoiler metadata (1.63.0)
+
+1. Open COMPOSE and set a token and channel. Add a PNG in ATTACHMENTS, fill its alt text with "A small cat" and tick its spoiler box. Open TIMING in Advanced and turn on `pin message`. The preflight says `pins each message` and `marks 1 file as spoiler`.
+2. Turn off dry run and press Start with one message. In DevTools > Network the POST body has `attachments: [{ id: 0, filename: "SPOILER_pic.png", description: "A small cat", is_spoiler: true }]`. The file part is named `SPOILER_pic.png`. A `PUT /channels/<channel>/messages/pins/<message>` request follows with the sent message ID.
+3. The log says `pinned`. Copy the receipt: it has `Pinned: 1 message` and the receipt note says `pinned 1`.
+4. Remove the Pin Messages permission from the test role and run again. The send still counts as sent, the log says `pin failed: Missing permission in that channel.`, and the receipt has no pinned count.
+5. Switch to WEBHOOK with `pin message` still on: Start stops with `Pin needs token mode.` and sends no request.
+6. Back in token mode, open `EDIT A MESSAGE` in the API box. Fill `MESSAGE ID` with a message ID you sent and `NEW TEXT` with `new text`. The hint says `edits message <id> · 8 chars`. Press `edit message`: the message text changes, the notice says `Edited message <id>.` and the log says `edited message <id> · new text`. In DevTools > Network the PATCH body is `{ "content": "new text" }`.
+7. Turn on `no pings` in TIMING and edit again: the PATCH body is `{ "content": "...", "allowed_mentions": { "parse": [] } }`.
+8. Put `abc` in `MESSAGE ID`: the notice says `Edit message ID must be 15 to 22 digits.` Empty the text: `Add the new message text.` Put 2001 characters: `New message text is over 2000 characters.` No request goes out for these.
+9. Press `clear api` in token mode: the edit fields empty and the hint says `optional · change one sent message`. Reload the page: the `pin message` switch comes back, and the edit fields stay empty.
+
+Pass: no page errors, upload metadata carries `is_spoiler: true` next to the legacy prefix, a pin follows each live token send with the current route, a pin failure only warns, webhook mode blocks pin, the edit tool sends a PATCH with optional `allowed_mentions`, and the edit fields stay in memory only. Run `node --test tests/round121.test.js` and `node tools/round121-check.js` (needs Playwright).

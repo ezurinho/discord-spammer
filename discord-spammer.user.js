@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.62.0
+// @version      1.63.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.62.0
+* Discord Spammer 1.63.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -142,6 +142,8 @@ tts: false,
 // Publish announcement: crosspost each sent message in an announcement
 // channel. Off by default.
 crosspost: false,
+// Pin each sent message. Off by default. Needs the Pin Messages permission.
+pinMessage: false,
 // Delete each sent message after this many seconds. 0 is off.
 deleteAfter: 0,
 // React with this emoji after each live send. Empty is off.
@@ -882,6 +884,7 @@ noEmbeds: value.noEmbeds === true,
 replyTo: messageId(value.replyTo),
 tts: value.tts === true,
 crosspost: value.crosspost === true,
+pinMessage: value.pinMessage === true,
 deleteAfter: trimNumber(value.deleteAfter, 0, LIMITS.deleteAfterMax, DEFAULTS.deleteAfter),
 reactWith: normalizeText(value.reactWith).slice(0, LIMITS.reactWithMax),
 pollQuestion: normalizeText(value.pollQuestion).slice(0, LIMITS.pollQuestionMax),
@@ -2515,6 +2518,7 @@ const buttons = Math.max(0, Math.round(Number(data.buttons) || 0));
 const stickers = Math.max(0, Math.round(Number(data.stickers) || 0));
 const themeColors = Math.max(0, Math.round(Number(data.themeColors) || 0));
 const theme = themeColors > 0 || Boolean(data.theme);
+const pinned = Math.max(0, Math.round(Number(data.pinned) || 0));
 const channel = normalizeText(data.channel) || 'No channel';
 const reason = normalizeText(data.reason)
 || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
@@ -2543,6 +2547,7 @@ const text = [
 ...(buttons ? ['Buttons: ' + buttons + (buttons === 1 ? ' link button' : ' link buttons')] : []),
 ...(stickers ? ['Stickers: ' + stickers + (stickers === 1 ? ' sticker' : ' stickers')] : []),
 ...(theme ? ['Theme: ' + themeColors + (themeColors === 1 ? ' color' : ' colors')] : []),
+...(pinned ? ['Pinned: ' + pinned + (pinned === 1 ? ' message' : ' messages')] : []),
 'Sent: ' + sent,
 'Failed: ' + failed,
 'Elapsed: ' + formatDuration(seconds),
@@ -2576,6 +2581,7 @@ buttons,
 stickers,
 theme,
 themeColors,
+pinned,
 reason,
 channels: channelTally(data.channels),
 pacing: pacing.text,
@@ -3207,6 +3213,7 @@ if (trimmed) notes.push('run is capped at ' + sends + ' sends');
 const channels = Math.max(0, Math.round(Number(data.channels) || 0));
 if (channels > 1) notes.push('sends rotate over ' + channels + ' channels');
 if (cfg.deleteAfter > 0) notes.push('deletes each message after ' + cfg.deleteAfter + 's');
+if (cfg.pinMessage) notes.push('pins each message');
 if (cfg.reactWith) notes.push('adds reaction ' + cfg.reactWith);
 if (data.webhook) notes.push('sends by webhook');
 const webhookThreadName = normalizeText(data.webhookThreadName);
@@ -3272,6 +3279,7 @@ mentions,
 trimmed,
 channels,
 deleteAfter: cfg.deleteAfter,
+pinMessage: cfg.pinMessage,
 reactWith: cfg.reactWith,
 webhook: Boolean(data.webhook),
 attachments,
@@ -4890,6 +4898,23 @@ const mid = messageId(messageIdValue);
 if (!mid) throw new Error('Message ID is not valid.');
 return baseFor(origin) + '/channels/' + cid + '/messages/' + mid;
 }
+// Round 121: pin one message with the current endpoint. The old
+// /channels/{id}/pins/{id} route is deprecated.
+function pinUrl(id, messageIdValue, origin) {
+const cid = channelId(id);
+if (!cid) throw new Error('Channel ID is not valid.');
+const mid = messageId(messageIdValue);
+if (!mid) throw new Error('Message ID is not valid.');
+return baseFor(origin) + '/channels/' + cid + '/messages/pins/' + mid;
+}
+// Round 121: edit one message with the current endpoint.
+function editMessageUrl(id, messageIdValue, origin) {
+const cid = channelId(id);
+if (!cid) throw new Error('Channel ID is not valid.');
+const mid = messageId(messageIdValue);
+if (!mid) throw new Error('Message ID is not valid.');
+return baseFor(origin) + '/channels/' + cid + '/messages/' + mid;
+}
 // Round 113: add a reaction to a sent message. The emoji is URL encoded;
 // a custom emoji uses the name:id form.
 function reactionUrl(id, messageIdValue, emojiValue, origin) {
@@ -4974,9 +4999,11 @@ if (description.length > ATTACHMENT_ALT_MAX) {
 const name = file && file.name ? file.name : 'file ' + (index + 1);
 throw new Error('Alt text for ' + name + ' is over 1024 characters.');
 }
-if (description) any = true;
-const item = { id: index, filename: uploadName(file, spoilers[index] === true) };
+const spoiler = spoilers[index] === true;
+if (description || spoiler) any = true;
+const item = { id: index, filename: uploadName(file, spoiler) };
 if (description) item.description = description;
+if (spoiler) item.is_spoiler = true;
 return item;
 });
 return any ? meta : null;
@@ -5387,6 +5414,8 @@ const ERROR_TEXT = {
 50083: 'Thread is archived. Send to an open thread.',
 160005: 'Thread is locked.',
 160014: 'You cannot forward a message you cannot read.',
+30003: 'This channel already has 50 pins.',
+50021: 'Cannot pin a system message.',
 10014: 'Unknown emoji. Check the emoji name.',
 };
 function friendlyError(json) {
@@ -6514,6 +6543,132 @@ error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the 
 }
 return classify(response.status, json, response.headers);
 }
+// Round 121: pin one message. Uses the current /messages/pins route. A
+// success is 204 and a failure keeps the Discord error text.
+async function pinMessage(options) {
+const opts = options || {};
+let url;
+try {
+url = pinUrl(opts.channelId, opts.messageId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'PUT', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return classify(response.status, json, response.headers);
+}
+// Round 121: edit one message. The body carries the new text and, when no
+// pings is on, allowed_mentions parse [].
+function editBody(content, options) {
+const opts = options && typeof options === 'object' ? options : {};
+const text = String(content == null ? '' : content);
+if (!text.trim()) throw new Error('Add the new message text.');
+if (text.length > 2000) throw new Error('New message text is over 2000 characters.');
+const body = { content: text };
+if (opts.noPings === true) body.allowed_mentions = { parse: [] };
+return body;
+}
+async function editMessage(options) {
+const opts = options || {};
+let url;
+try {
+url = editMessageUrl(opts.channelId, opts.messageId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+let body;
+try {
+body = editBody(opts.content, { noPings: opts.noPings === true });
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = {
+method: 'PATCH',
+headers: { Authorization: secret, 'Content-Type': 'application/json' },
+body: JSON.stringify(body),
+cache: 'no-store',
+};
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return classify(response.status, json, response.headers);
+}
 // A live run must know the channel type. A checked channel is reused; an
 // unchecked one is read once before the first send.
 async function verifyChannel(options) {
@@ -6581,6 +6736,8 @@ threadsUrl,
 guildChannelsUrl,
 crosspostUrl,
 deleteMessageUrl,
+pinUrl,
+editMessageUrl,
 reactionUrl,
 POLL_QUESTION_MAX,
 POLL_ANSWER_MAX,
@@ -6640,6 +6797,9 @@ deleteMessage,
 addReaction,
 forwardBody,
 forwardMessage,
+pinMessage,
+editBody,
+editMessage,
 verifyChannel,
 runKeyFor,
 runKeyAllows,
@@ -7081,6 +7241,15 @@ return `
 <p class="api-note" id="forwardNote">Sends one forward to the target channel. The source message must be readable. Token mode only.</p>
 </div>
 </details>
+<details class="embed-box forward-box" id="editBox" data-token-only>
+<summary><span>EDIT A MESSAGE</span><small id="editHint">optional · change one sent message</small></summary>
+<div class="embed-body">
+<label class="field" for="editMessageId">MESSAGE ID <span>15 to 22 digits</span><input id="editMessageId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="editText">NEW TEXT <span>max 2000 chars</span><textarea id="editText" rows="2" spellcheck="false" placeholder="new message text"></textarea></label>
+<div class="embed-actions"><button data-act="editMessage" type="button">edit message</button></div>
+<p class="api-note" id="editNote">Changes the text of one message in the target channel. Token mode only.</p>
+</div>
+</details>
 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
 </section>
 </section>
@@ -7138,6 +7307,7 @@ return `
 <label class="switch"><input id="noPings" type="checkbox"><i></i><span><b>no pings</b><small>Do not ping users or roles. The mention text still shows.</small></span></label>
 <label class="switch"><input id="silent" type="checkbox"><i></i><span><b>silent send</b><small>No push notifications. The message still shows in the channel.</small></span></label>
 <label class="switch"><input id="crosspost" type="checkbox"><i></i><span><b>publish announcement</b><small>Crosspost each sent message in an announcement channel.</small></span></label>
+<label class="switch"><input id="pinMessage" type="checkbox"><i></i><span><b>pin message</b><small>Pin each sent message. Needs the Pin Messages permission.</small></span></label>
 <label class="switch"><input id="noEmbeds" type="checkbox"><i></i><span><b>no link previews</b><small>Links stay as text. Discord adds no embed card.</small></span></label>
 <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
 <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API. Live mode is never saved: every reload starts in dry run.</small></span></label>
@@ -7225,7 +7395,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.62.0';
+const VERSION = '1.63.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -7306,6 +7476,7 @@ let detectedToken = null;
 let runStartedAt = 0;
 let lastReceipt = null;
 let runSentMessages = [];
+let runPinned = 0;
 let lastSentMessages = [];
 let lastDeleteBusy = false;
 let lastDeleteNote = '';
@@ -8867,6 +9038,92 @@ button.textContent = 'forward message';
 }
 }
 }
+// Round 121: edit one message hint. The edit sends a PATCH with the new
+// text to the target channel.
+function paintEditHint() {
+if (!refs.editHint) return;
+const idRaw = field('editMessageId') ? field('editMessageId').value.trim() : '';
+const text = field('editText') ? field('editText').value : '';
+const idOk = !idRaw || Boolean(C.messageId(idRaw));
+let hint = 'optional · change one sent message';
+let state = 'off';
+if (idRaw || text) {
+if (!idOk) {
+hint = 'message ID must be 15 to 22 digits';
+state = 'bad';
+} else if (!idRaw) {
+hint = 'add a message ID to edit';
+state = 'bad';
+} else if (!text.trim()) {
+hint = 'add the new message text';
+state = 'bad';
+} else if (text.length > C.LIMITS.maxLength) {
+hint = 'new text is over 2000 characters';
+state = 'bad';
+} else {
+hint = 'edits message ' + idRaw + ' · ' + text.length + ' chars';
+state = 'on';
+}
+}
+refs.editHint.textContent = hint;
+if (refs.editBox) refs.editBox.dataset.state = state;
+}
+async function editMessage() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+const idRaw = field('editMessageId') ? field('editMessageId').value.trim() : '';
+const text = field('editText') ? field('editText').value : '';
+if (!C.messageId(idRaw)) {
+setNotice('Edit message ID must be 15 to 22 digits.', 'bad');
+return;
+}
+if (!text.trim()) {
+setNotice('Add the new message text.', 'bad');
+return;
+}
+if (text.length > C.LIMITS.maxLength) {
+setNotice('New message text is over 2000 characters.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="editMessage"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.editMessage({
+channelId: apiState.channelId,
+token: apiState.token,
+messageId: idRaw,
+content: text,
+noPings: config.noPings === true,
+origin: apiOrigin(),
+});
+if (!result.ok) {
+setNotice(result.error || 'Edit failed.', 'bad');
+logEntry('err', 'Edit failed: ' + (result.error || 'unknown error'));
+return;
+}
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · edited message ' + idRaw + ' · ' + text);
+setNotice('Edited message ' + idRaw + '.');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'edit message';
+}
+}
+}
 function clearTheme() {
 if (field('themeColors')) field('themeColors').value = '';
 if (field('themeAngle')) field('themeAngle').value = '0';
@@ -9530,7 +9787,10 @@ if (field('webhookThreadName')) field('webhookThreadName').value = '';
 if (field('webhookTags')) field('webhookTags').value = '';
 if (field('forwardMessage')) field('forwardMessage').value = '';
 if (field('forwardChannel')) field('forwardChannel').value = '';
+if (field('editMessageId')) field('editMessageId').value = '';
+if (field('editText')) field('editText').value = '';
 paintForwardHint();
+paintEditHint();
 paintWebhookTags();
 if (refs.channelPickRow) refs.channelPickRow.hidden = true;
 if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
@@ -9836,6 +10096,7 @@ replyTo: field('replyTo') ? field('replyTo').value : config.replyTo,
 tts: field('tts') ? field('tts').checked : config.tts === true,
 reactWith: field('reactWith') ? field('reactWith').value : config.reactWith,
 crosspost: field('crosspost') ? field('crosspost').checked : config.crosspost === true,
+pinMessage: field('pinMessage') ? field('pinMessage').checked : config.pinMessage === true,
 pollQuestion: field('pollQuestion') ? field('pollQuestion').value : config.pollQuestion,
 pollAnswers: field('pollAnswers') ? field('pollAnswers').value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : config.pollAnswers,
 pollMulti: field('pollMulti') ? field('pollMulti').checked : config.pollMulti === true,
@@ -10386,6 +10647,7 @@ attachments,
 alts,
 spoilers,
 config.deleteAfter,
+config.pinMessage,
 config.reactWith,
 pollKey,
 embedKey,
@@ -10506,6 +10768,7 @@ paintNextUp();
 paintPreview();
 paintTheme();
 paintForwardHint();
+paintEditHint();
 paintUndo();
 if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
 paintWindowNote();
@@ -10679,6 +10942,7 @@ if (field('replyTo')) field('replyTo').value = config.replyTo || '';
 if (field('tts')) field('tts').checked = config.tts === true;
 if (field('reactWith')) field('reactWith').value = config.reactWith || '';
 if (field('crosspost')) field('crosspost').checked = config.crosspost === true;
+if (field('pinMessage')) field('pinMessage').checked = config.pinMessage === true;
 if (field('pollQuestion')) field('pollQuestion').value = config.pollQuestion || '';
 if (field('pollAnswers')) field('pollAnswers').value = (config.pollAnswers || []).join('\n');
 if (field('pollDuration')) field('pollDuration').value = String(config.pollDuration || 24);
@@ -10717,6 +10981,7 @@ paintEmbed();
 paintLinkButtonsHint();
 paintTheme();
 paintForwardHint();
+paintEditHint();
 paintWebhookTags();
 summary();
 }
@@ -10757,6 +11022,7 @@ return (receipt.dryRun ? 'Dry run' : 'Live send')
 + (receipt.pollAnswers ? ' · poll ' + receipt.pollAnswers + (receipt.pollAnswers === 1 ? ' answer' : ' answers') : '')
 + (receipt.embed ? ' · embed' : '')
 + (receipt.theme ? ' · theme' : '')
++ (receipt.pinned ? ' · pinned ' + receipt.pinned : '')
 + ' · the receipt never includes the token.';
 }
 function paintReceiptDelete() {
@@ -11081,6 +11347,7 @@ buttons: meta.buttons ? meta.buttons.length : 0,
 stickers: meta.stickers ? meta.stickers.length : 0,
 theme: Boolean(meta.theme),
 themeColors: meta.themeColors || 0,
+pinned: runPinned,
 channel: channelText,
 channels: sentByChannel,
 sendTimes: runSendTimes.slice(),
@@ -11233,6 +11500,10 @@ return;
 }
 if (candidate.crosspost) {
 setNotice('Publish works with token mode only.', 'bad');
+return;
+}
+if (candidate.pinMessage) {
+setNotice('Pin needs token mode.', 'bad');
 return;
 }
 const hookUrl = API.parseWebhookUrl(apiState.webhookUrl);
@@ -11457,6 +11728,7 @@ else runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId
 runMeta = {
 dryRun: frozen.dryRun,
 paceMode: frozen.paceMode,
+pinMessage: frozen.pinMessage === true,
 deleteAfter: frozen.deleteAfter,
 attachments: attachmentFiles.slice(),
 fileAlts: attachmentAlts.slice(),
@@ -11487,6 +11759,7 @@ webhookLabel: startLabel,
 };
 hideReceipt();
 sent = 0;
+runPinned = 0;
 sentByChannel = {};
 stormPeak = 0;
 runSendTimes = [];
@@ -11874,6 +12147,23 @@ logEntry('ok', sendLabel + ' · reacted ' + cfg.reactWith + ' · ' + text);
 } else {
 logEntry('warn', sendLabel + ' · reaction failed: ' + reacted.error);
 }
+}
+}
+// Round 121: pin after send. A pin failure is a warning; the send
+// still counts. Only token mode reaches this block.
+if (!result.dry && cfg.pinMessage && result.id && !isWebhook) {
+const pinned = await API.pinMessage({
+channelId: sendChannel,
+messageId: result.id,
+token: sendToken,
+origin: apiOrigin(),
+});
+if (id !== token) return;
+if (pinned.ok) {
+runPinned += 1;
+logEntry('ok', sendLabel + ' · pinned · ' + text);
+} else {
+logEntry('warn', sendLabel + ' · pin failed: ' + pinned.error);
 }
 }
 // Round 111: keep the message ID for delete sent and delete after.
@@ -12785,6 +13075,7 @@ return node === field('apiChannel') || node === field('apiExtra')
 || node === field('webhookName') || node === field('webhookAvatar')
 || node === field('webhookThreadName') || node === field('webhookTags')
 || node === field('forwardMessage') || node === field('forwardChannel')
+|| node === field('editMessageId') || node === field('editText')
 || node === field('messages')
 || node === field('variables') || node === field('channelPickFilter')
 ? node
@@ -12797,6 +13088,10 @@ return;
 }
 if (input.id === 'forwardMessage' || input.id === 'forwardChannel') {
 paintForwardHint();
+return;
+}
+if (input.id === 'editMessageId' || input.id === 'editText') {
+paintEditHint();
 return;
 }
 if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -12868,7 +13163,7 @@ area.setSelectionRange(selStart, selEnd);
 area.dispatchEvent(new Event('input', { bubbles: true }));
 }
 function writePaste(input, raw) {
-const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel'
+const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId'
 ? 'channel'
 : input.id === 'apiExtra'
 ? 'channels'
@@ -13260,6 +13555,11 @@ if (forwardButton) forwardButton.addEventListener('click', forwardMessage);
 for (const id of ['forwardMessage', 'forwardChannel']) {
 if (field(id)) field(id).addEventListener('input', paintForwardHint);
 }
+const editButton = shell.querySelector('[data-act="editMessage"]');
+if (editButton) editButton.addEventListener('click', editMessage);
+for (const id of ['editMessageId', 'editText']) {
+if (field(id)) field(id).addEventListener('input', paintEditHint);
+}
 if (field('themeBase')) field('themeBase').addEventListener('change', commitForm);
 const clearThemeButton = shell.querySelector('[data-act="clearTheme"]');
 if (clearThemeButton) clearThemeButton.addEventListener('click', clearTheme);
@@ -13286,10 +13586,13 @@ if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 for (const id of ['forwardMessage', 'forwardChannel']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
+for (const id of ['editMessageId', 'editText']) {
+if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+}
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -13524,6 +13827,8 @@ themeHint: $('#themeHint'),
 themePreview: $('#themePreview'),
 forwardBox: $('#forwardBox'),
 forwardHint: $('#forwardHint'),
+editBox: $('#editBox'),
+editHint: $('#editHint'),
 threadBox: $('#threadBox'),
 threadName: $('#threadName'),
 threadTag: $('#threadTag'),
