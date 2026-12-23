@@ -2643,6 +2643,171 @@ const DS_UI_SHELL = (function () {
                     <p class="api-note" id="voiceHelp">Lists the server voice regions. set status sets the status on a voice channel (max 500 chars); clear status removes it. Needs Set Voice Channel Status and Manage Channels if you are not in the channel. Token mode only.</p>
                   </div>
                 </details>
+                <details class="embed-box forward-box" id="emojiManageBox" data-token-only>
+                  <summary><span>EMOJIS</span><small id="emHint">optional · list, add, edit or delete server emojis</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions"><button data-act="loadEmojiManager" type="button">load emojis</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="emNote">Load the server emojis with a saved token.</span>
+                    </div>
+                    <div class="pin-list emoji-list" id="emList" role="group" aria-label="Server emojis" hidden></div>
+                    <div class="group-head"><span>add emoji</span></div>
+                    <label class="field" for="emName">EMOJI NAME <span>2–32 letters, numbers or _</span><input id="emName" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="party_blob"></label>
+                    <label class="field" for="emFile">IMAGE FILE <span>png, jpg, gif or webp · max 256 KB</span><input id="emFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp"></label>
+                    <label class="field" for="emRoles">ROLES <span>optional · role IDs, comma separated</span><input id="emRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <label class="field" for="emReason">REASON <span>optional · max 512 chars</span><input id="emReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    <div class="embed-actions"><button data-act="createEmoji" type="button">create emoji</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="emFileNote">Pick a PNG, JPG, GIF or WebP file up to 256 KB.</span>
+                    </div>
+                    <div class="group-head"><span>edit or delete emoji</span></div>
+                    <div class="two">
+                      <label class="field" for="emId">EMOJI ID <span>15 to 22 digits</span><input id="emId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="emEditName">NEW NAME <span>optional · 2–32 chars</span><input id="emEditName" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="new_name"></label>
+                    </div>
+                    <label class="field" for="emEditRoles">NEW ROLES <span>optional · empty clears roles</span><input id="emEditRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="embed-actions">
+                      <button data-act="saveEmoji" type="button">save emoji</button>
+                      <button data-act="deleteEmoji" type="button">delete emoji</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="emEditNote">Press edit on a row or add an emoji ID.</span>
+                    </div>
+                    <p class="api-note" id="emHelp">Lists server emojis with copy markup, edit and a two-step delete. create emoji uploads a small image as a data URI with optional role IDs. Needs Manage Expressions. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="stickerBox" data-token-only>
+                  <summary><span>STICKERS</span><small id="stkHint">optional · list, add, edit or delete server stickers</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions">
+                      <button data-act="loadStickerManager" type="button">load stickers</button>
+                      <button data-act="loadStickerPacks" type="button">load packs</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="stkNote">Load the server stickers with a saved token.</span>
+                    </div>
+                    <div class="pin-list sticker-list" id="stkList" role="group" aria-label="Server stickers" hidden></div>
+                    <div class="group-head"><span>add sticker</span></div>
+                    <div class="two">
+                      <label class="field" for="stkName">STICKER NAME <span>2–30 chars</span><input id="stkName" type="text" maxlength="30" autocomplete="off" spellcheck="false" placeholder="Wave"></label>
+                      <label class="field" for="stkTags">TAGS <span>max 200 chars</span><input id="stkTags" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="wave hello"></label>
+                    </div>
+                    <label class="field" for="stkDesc">DESCRIPTION <span>optional · 2–100 chars</span><input id="stkDesc" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="A waving hand"></label>
+                    <label class="field" for="stkFile">STICKER FILE <span>png, apng, gif or lottie json · max 512 KB</span><input id="stkFile" type="file" accept="image/png,image/apng,image/gif,application/json,.png,.apng,.gif,.json"></label>
+                    <label class="field" for="stkReason">REASON <span>optional · max 512 chars</span><input id="stkReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    <div class="embed-actions"><button data-act="createSticker" type="button">create sticker</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="stkFileNote">Pick a PNG, APNG, GIF or Lottie JSON file up to 512 KB.</span>
+                    </div>
+                    <div class="group-head"><span>edit or delete sticker</span></div>
+                    <div class="two">
+                      <label class="field" for="stkId">STICKER ID <span>15 to 22 digits</span><input id="stkId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="stkEditName">NEW NAME <span>optional · 2–30 chars</span><input id="stkEditName" type="text" maxlength="30" autocomplete="off" spellcheck="false" placeholder="New name"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="stkEditTags">NEW TAGS <span>optional · max 200 chars</span><input id="stkEditTags" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="new tags"></label>
+                      <label class="field" for="stkEditDesc">NEW DESCRIPTION <span>optional · 2–100 chars</span><input id="stkEditDesc" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="New text"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="saveSticker" type="button">save sticker</button>
+                      <button data-act="deleteSticker" type="button">delete sticker</button>
+                      <button data-act="getSticker" type="button">get sticker</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="stkEditNote">Press edit on a row or add a sticker ID.</span>
+                    </div>
+                    <div class="group-head"><span>sticker packs</span></div>
+                    <div class="two">
+                      <label class="field" for="stkPackId">PACK ID <span>15 to 22 digits</span><input id="stkPackId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <div class="embed-actions"><button data-act="getStickerPack" type="button">get pack</button></div>
+                    </div>
+                    <div class="pin-list sticker-pack-list" id="stkPackList" role="group" aria-label="Sticker packs" hidden></div>
+                    <p class="api-note" id="stkHelp">Lists server stickers with copy, edit and a two-step delete. create sticker uploads a PNG, APNG, GIF or Lottie JSON file up to 512 KB. load packs lists the public sticker packs; get sticker and get pack look up one by ID. Needs Manage Expressions. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="templateBox" data-token-only>
+                  <summary><span>TEMPLATES</span><small id="tplHint">optional · server templates</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions"><button data-act="loadTemplates" type="button">load templates</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="tplNote">Load the server templates with a saved token.</span>
+                    </div>
+                    <div class="pin-list template-list" id="tplList" role="group" aria-label="Server templates" hidden></div>
+                    <div class="group-head"><span>create template</span></div>
+                    <div class="two">
+                      <label class="field" for="tplName">TEMPLATE NAME <span>1–100 chars</span><input id="tplName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="My server"></label>
+                      <label class="field" for="tplDesc">DESCRIPTION <span>optional · max 120 chars</span><input id="tplDesc" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="What is inside"></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="createTemplate" type="button">create template</button></div>
+                    <div class="group-head"><span>edit, sync or delete template</span></div>
+                    <div class="two">
+                      <label class="field" for="tplCode">TEMPLATE CODE <span>2–64 letters, numbers, _ or -</span><input id="tplCode" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="abc123"></label>
+                      <label class="field" for="tplEditName">NEW NAME <span>optional · 1–100 chars</span><input id="tplEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="New name"></label>
+                    </div>
+                    <label class="field" for="tplEditDesc">NEW DESCRIPTION <span>optional · max 120 chars</span><input id="tplEditDesc" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="New text"></label>
+                    <div class="embed-actions">
+                      <button data-act="saveGuildTemplate" type="button">save template</button>
+                      <button data-act="syncTemplate" type="button">sync template</button>
+                      <button data-act="deleteGuildTemplate" type="button">delete template</button>
+                      <button data-act="getTemplate" type="button">get template</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="tplEditNote">Press edit on a row or add a template code.</span>
+                    </div>
+                    <p class="api-note" id="tplHelp">Lists server templates with copy code, copy link, edit, sync and a two-step delete. create template saves the server layout with a name and description. get template reads a template by code. Needs Manage Server. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="userBox" data-token-only>
+                  <summary><span>USER</span><small id="userHint">optional · my servers, DMs, typing and my member</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions"><button data-act="loadMyGuilds" type="button">my servers</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="userGuildNote">Load the servers on this account with a saved token.</span>
+                    </div>
+                    <div class="pin-list user-guild-list" id="userGuildList" role="group" aria-label="My servers" hidden></div>
+                    <div class="group-head"><span>create DM</span></div>
+                    <div class="two">
+                      <label class="field" for="dmUserId">USER ID <span>15 to 22 digits</span><input id="dmUserId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <div class="embed-actions"><button data-act="createDm" type="button">create DM</button></div>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="dmNote">Open a DM channel with a user ID.</span>
+                    </div>
+                    <div class="pin-list dm-list" id="dmList" role="group" aria-label="DM channel" hidden></div>
+                    <div class="group-head"><span>typing and user lookup</span></div>
+                    <div class="two">
+                      <label class="field" for="typingChannel">CHANNEL ID <span>empty = target channel</span><input id="typingChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <div class="embed-actions"><button data-act="sendTyping" type="button">send typing</button></div>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="typingNote">Post a typing indicator in the target channel.</span>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="userLookupId">USER ID <span>15 to 22 digits</span><input id="userLookupId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <div class="embed-actions"><button data-act="getUser" type="button">get user</button></div>
+                    </div>
+                    <div class="pin-list user-lookup-list" id="userLookupList" role="group" aria-label="User info" hidden></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="userLookupNote">Load a user profile by ID.</span>
+                    </div>
+                    <div class="group-head"><span>my member profile</span></div>
+                    <div class="embed-actions"><button data-act="loadMyMember" type="button">load my member</button></div>
+                    <div class="two">
+                      <label class="field" for="myMemberNick">NICK <span>optional · max 32 chars</span><input id="myMemberNick" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="My nick"></label>
+                      <label class="field" for="myMemberBio">BIO <span>optional · max 190 chars</span><input id="myMemberBio" type="text" maxlength="190" autocomplete="off" spellcheck="false" placeholder="About me"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="myMemberAvatar">AVATAR <span>optional · png, jpg or gif · max 10 MB</span><input id="myMemberAvatar" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+                      <label class="field" for="myMemberBanner">BANNER <span>optional · png, jpg or gif · max 10 MB</span><input id="myMemberBanner" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+                    </div>
+                    <label class="field" for="myMemberReason">REASON <span>optional · max 512 chars</span><input id="myMemberReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    <div class="embed-actions"><button data-act="saveMyMember" type="button">save my member</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="myMemberNote">Load your member profile first, then save.</span>
+                    </div>
+                    <p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. send typing posts a typing indicator. get user reads a public user profile. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
+                  </div>
+                </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>
                   <summary><span>INVITE</span><small id="inviteHint">optional · create or list channel invites</small></summary>
                   <div class="embed-body">

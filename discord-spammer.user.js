@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.77.0
+// @version      1.78.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.77.0
+* Discord Spammer 1.78.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -12885,6 +12885,900 @@ if (!result.ok) return result;
 const json = result.json && typeof result.json === 'object' ? result.json : {};
 return { ok: true, channelId: channelId(opts.channelId), webhookId: messageId(json.webhook_id) };
 }
+// Round 136: emoji manager, sticker manager, guild templates and user tools.
+const EMOJI_NAME_MIN = 2;
+const EMOJI_NAME_MAX = 32;
+const EMOJI_MAX_BYTES = 256 * 1024;
+const EMOJI_NAME_RE = /^[A-Za-z0-9_]{2,32}$/;
+const STICKER_NAME_MIN = 2;
+const STICKER_NAME_MAX = 30;
+const STICKER_DESCRIPTION_MAX = 100;
+const STICKER_TAGS_MAX = 200;
+const STICKER_MAX_BYTES = 512 * 1024;
+const STICKER_TYPE_NAMES = { 1: 'standard', 2: 'guild' };
+const STICKER_FORMAT_NAMES = { 1: 'png', 2: 'apng', 3: 'lottie', 4: 'gif' };
+const TEMPLATE_NAME_MIN = 1;
+const TEMPLATE_NAME_MAX = 100;
+const TEMPLATE_DESCRIPTION_MAX = 120;
+const TEMPLATE_CODE_RE = /^[A-Za-z0-9_-]{2,64}$/;
+const MEMBER_NICK_MAX = 32;
+const MEMBER_BIO_MAX = 190;
+const IMAGE_DATA_MAX_BYTES = 10 * 1024 * 1024;
+function guildEmojiUrl(guildIdValue, emojiIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const base = baseFor(origin) + '/guilds/' + gid + '/emojis';
+if (emojiIdValue === undefined) return base;
+const eid = snowflake(emojiIdValue);
+if (!eid) throw new Error('Emoji ID is not valid.');
+return base + '/' + eid;
+}
+function emojiFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const id = messageId(row.id);
+const name = clean(row.name);
+const animated = row.animated === true;
+const roles = Array.isArray(row.roles) ? row.roles.map((item) => messageId(item)).filter(Boolean) : [];
+const user = row.user && typeof row.user === 'object' ? row.user : null;
+return {
+id,
+name,
+animated,
+managed: row.managed === true,
+available: row.available !== false,
+requireColons: row.require_colons !== false,
+roles,
+userId: user ? messageId(user.id) : '',
+userName: user ? clean(user.username) : '',
+markup: id && name ? '<' + (animated ? 'a' : '') + ':' + name + ':' + id + '>' : '',
+};
+}
+function emojiName(value) {
+const name = clean(value);
+if (!name) throw new Error('Add an emoji name.');
+if (!EMOJI_NAME_RE.test(name)) throw new Error('Emoji name must be 2 to 32 letters, numbers or underscores.');
+return name;
+}
+function emojiRoles(value) {
+if (value === undefined || value === null || value === '') return undefined;
+const raw = Array.isArray(value) ? value : String(value).split(/[\s,]+/);
+const roles = [];
+for (const item of raw) {
+const text = clean(item);
+if (!text) continue;
+const rid = snowflake(text);
+if (!rid) throw new Error('Role IDs must be 15 to 22 digits.');
+if (!roles.includes(rid)) roles.push(rid);
+}
+return roles;
+}
+function emojiImage(value) {
+const image = clean(value);
+if (!image) throw new Error('Pick an emoji image first.');
+if (!/^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(image)) throw new Error('Emoji image must be a PNG, JPG, GIF or WebP data URI.');
+const comma = image.indexOf(',');
+const bytes = Math.floor(((image.length - comma - 1) * 3) / 4);
+if (bytes > EMOJI_MAX_BYTES) throw new Error('Emoji image must be 256 KB or less.');
+return image;
+}
+async function listGuildEmojis(options) {
+const opts = options || {};
+let url;
+try {
+url = guildEmojiUrl(opts.guildId, undefined, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read server emojis.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const emojis = raw.map(emojiFromJson).filter((item) => item.id);
+return { ok: true, emojis, count: emojis.length };
+}
+async function getGuildEmoji(options) {
+const opts = options || {};
+let url;
+try {
+url = guildEmojiUrl(opts.guildId, opts.emojiId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that emoji.',
+404: 'Emoji not found.',
+});
+if (!result.ok) return result;
+return { ok: true, emoji: emojiFromJson(result.json) };
+}
+async function createGuildEmoji(options) {
+const opts = options || {};
+let url;
+try {
+url = guildEmojiUrl(opts.guildId, undefined, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+try {
+body.name = emojiName(opts.name);
+body.image = emojiImage(opts.image);
+const roles = emojiRoles(opts.roles);
+if (roles && roles.length) body.roles = roles;
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'POST', url, body, headers, {
+403: 'No permission to create emojis.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, emoji: emojiFromJson(result.json) };
+}
+async function modifyGuildEmoji(options) {
+const opts = options || {};
+let url;
+try {
+url = guildEmojiUrl(opts.guildId, opts.emojiId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+try {
+if (opts.name !== undefined) body.name = emojiName(opts.name);
+if (opts.roles !== undefined) {
+const roles = emojiRoles(opts.roles);
+body.roles = roles || [];
+}
+} catch (error) {
+return { ok: false, error: error.message };
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a name or roles first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+403: 'No permission to edit that emoji.',
+404: 'Emoji not found.',
+});
+if (!result.ok) return result;
+return { ok: true, emoji: emojiFromJson(result.json) };
+}
+async function deleteGuildEmoji(options) {
+const opts = options || {};
+let url;
+try {
+url = guildEmojiUrl(opts.guildId, opts.emojiId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+403: 'No permission to delete that emoji.',
+404: 'Emoji not found.',
+});
+if (!result.ok) return result;
+return { ok: true, emojiId: messageId(opts.emojiId) };
+}
+function guildStickerUrl(guildIdValue, stickerIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const base = baseFor(origin) + '/guilds/' + gid + '/stickers';
+if (stickerIdValue === undefined) return base;
+const sid = snowflake(stickerIdValue);
+if (!sid) throw new Error('Sticker ID is not valid.');
+return base + '/' + sid;
+}
+function stickerUrl(stickerIdValue, origin) {
+const sid = snowflake(stickerIdValue);
+if (!sid) throw new Error('Sticker ID is not valid.');
+return baseFor(origin) + '/stickers/' + sid;
+}
+function stickerPacksUrl(origin) {
+return baseFor(origin) + '/sticker-packs';
+}
+function stickerPackUrl(packIdValue, origin) {
+const pid = snowflake(packIdValue);
+if (!pid) throw new Error('Pack ID is not valid.');
+return baseFor(origin) + '/sticker-packs/' + pid;
+}
+function stickerFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const id = messageId(row.id);
+const type = Number(row.type);
+const format = Number(row.format_type);
+const user = row.user && typeof row.user === 'object' ? row.user : null;
+return {
+id,
+packId: messageId(row.pack_id),
+name: clean(row.name),
+description: clean(row.description),
+tags: clean(row.tags),
+type: STICKER_TYPE_NAMES[type] ? type : 0,
+typeName: STICKER_TYPE_NAMES[type] || 'unknown',
+formatType: STICKER_FORMAT_NAMES[format] ? format : 0,
+formatName: STICKER_FORMAT_NAMES[format] || 'unknown',
+available: row.available !== false,
+guildId: messageId(row.guild_id),
+userId: user ? messageId(user.id) : '',
+userName: user ? clean(user.username) : '',
+};
+}
+function stickerPackFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const stickers = Array.isArray(row.stickers) ? row.stickers.map(stickerFromJson).filter((item) => item.id) : [];
+return {
+id: messageId(row.id),
+name: clean(row.name),
+description: clean(row.description),
+skuId: messageId(row.sku_id),
+coverStickerId: messageId(row.cover_sticker_id),
+bannerAssetId: messageId(row.banner_asset_id),
+stickers,
+count: stickers.length,
+};
+}
+function stickerName(value) {
+const name = clean(value);
+if (name.length < STICKER_NAME_MIN || name.length > STICKER_NAME_MAX) throw new Error('Sticker name must be 2 to 30 characters.');
+return name;
+}
+function stickerDescription(value) {
+const text = clean(value);
+if (!text) return '';
+if (text.length < 2 || text.length > STICKER_DESCRIPTION_MAX) throw new Error('Sticker description must be empty or 2 to 100 characters.');
+return text;
+}
+function stickerTags(value) {
+const tags = clean(value);
+if (!tags) throw new Error('Add sticker tags first.');
+if (tags.length > STICKER_TAGS_MAX) throw new Error('Sticker tags must be 200 characters or less.');
+return tags;
+}
+function stickerFileCheck(file, fileName, fileBytes) {
+if (!file) return 'Pick a sticker file first.';
+const name = clean(fileName || (file && file.name) || 'sticker.png');
+const lower = name.toLowerCase();
+const type = String((file && file.type) || '').toLowerCase();
+const okType = type === 'image/png' || type === 'image/apng' || type === 'image/gif' || type === 'application/json' || /\.(png|apng|gif|json)$/.test(lower);
+if (!okType) return 'Sticker file must be PNG, APNG, GIF or Lottie JSON.';
+const bytes = Number(fileBytes || (file && file.size) || 0);
+if (bytes > STICKER_MAX_BYTES) return 'Sticker file must be 512 KB or less.';
+return '';
+}
+async function formRequest(opts, method, url, form, headersExtra, errorMap) {
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const headers = Object.assign({ Authorization: secret }, headersExtra || {});
+const requestOptions = { method, headers, cache: 'no-store', body: form };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+const map = errorMap || {};
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: map[403] || 'No permission.' };
+if (response.status === 404) return { ok: false, status: 404, error: map[404] || 'Not found.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+return { ok: true, status: response.status, json };
+}
+async function listGuildStickers(options) {
+const opts = options || {};
+let url;
+try {
+url = guildStickerUrl(opts.guildId, undefined, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read server stickers.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const stickers = raw.map(stickerFromJson).filter((item) => item.id);
+return { ok: true, stickers, count: stickers.length };
+}
+async function getGuildSticker(options) {
+const opts = options || {};
+let url;
+try {
+url = guildStickerUrl(opts.guildId, opts.stickerId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that sticker.',
+404: 'Sticker not found.',
+});
+if (!result.ok) return result;
+return { ok: true, sticker: stickerFromJson(result.json) };
+}
+async function createGuildSticker(options) {
+const opts = options || {};
+let url;
+try {
+url = guildStickerUrl(opts.guildId, undefined, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+if (typeof FormData !== 'function') return { ok: false, error: 'File upload is not available.' };
+let name;
+let description;
+let tags;
+try {
+name = stickerName(opts.name);
+description = stickerDescription(opts.description);
+tags = stickerTags(opts.tags);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const fileError = stickerFileCheck(opts.file, opts.fileName, opts.fileBytes);
+if (fileError) return { ok: false, error: fileError };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const fileName = clean(opts.fileName || (opts.file && opts.file.name) || 'sticker.png');
+const form = new FormData();
+form.append('name', name);
+if (description) form.append('description', description);
+form.append('tags', tags);
+form.append('file', opts.file, fileName);
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await formRequest(opts, 'POST', url, form, headers, {
+403: 'No permission to create stickers.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, sticker: stickerFromJson(result.json) };
+}
+async function modifyGuildSticker(options) {
+const opts = options || {};
+let url;
+try {
+url = guildStickerUrl(opts.guildId, opts.stickerId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+try {
+if (opts.name !== undefined) body.name = stickerName(opts.name);
+if (opts.description !== undefined) body.description = stickerDescription(opts.description) || null;
+if (opts.tags !== undefined) body.tags = stickerTags(opts.tags);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a name, description or tags first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+403: 'No permission to edit that sticker.',
+404: 'Sticker not found.',
+});
+if (!result.ok) return result;
+return { ok: true, sticker: stickerFromJson(result.json) };
+}
+async function deleteGuildSticker(options) {
+const opts = options || {};
+let url;
+try {
+url = guildStickerUrl(opts.guildId, opts.stickerId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+403: 'No permission to delete that sticker.',
+404: 'Sticker not found.',
+});
+if (!result.ok) return result;
+return { ok: true, stickerId: messageId(opts.stickerId) };
+}
+async function getSticker(options) {
+const opts = options || {};
+let url;
+try {
+url = stickerUrl(opts.stickerId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that sticker.',
+404: 'Sticker not found.',
+});
+if (!result.ok) return result;
+return { ok: true, sticker: stickerFromJson(result.json) };
+}
+async function listStickerPacks(options) {
+const opts = options || {};
+let url;
+try {
+url = stickerPacksUrl(opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read sticker packs.',
+404: 'Sticker packs not found.',
+});
+if (!result.ok) return result;
+const raw = result.json && Array.isArray(result.json.sticker_packs) ? result.json.sticker_packs : [];
+const packs = raw.map(stickerPackFromJson).filter((item) => item.id);
+return { ok: true, packs, count: packs.length };
+}
+async function getStickerPack(options) {
+const opts = options || {};
+let url;
+try {
+url = stickerPackUrl(opts.packId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that sticker pack.',
+404: 'Sticker pack not found.',
+});
+if (!result.ok) return result;
+return { ok: true, pack: stickerPackFromJson(result.json) };
+}
+function templateCode(value) {
+const code = clean(value);
+if (!code) throw new Error('Add a template code.');
+if (!TEMPLATE_CODE_RE.test(code)) throw new Error('Template code is not valid.');
+return code;
+}
+function guildTemplatesUrl(guildIdValue, origin) {
+return guildUrl(guildIdValue, origin) + '/templates';
+}
+function guildTemplateUrl(guildIdValue, codeValue, origin) {
+const code = templateCode(codeValue);
+return guildUrl(guildIdValue, origin) + '/templates/' + code;
+}
+function templateByCodeUrl(codeValue, origin) {
+const code = templateCode(codeValue);
+return baseFor(origin) + '/guilds/templates/' + code;
+}
+function templateFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const creator = row.creator && typeof row.creator === 'object' ? row.creator : null;
+const source = row.serialized_source_guild && typeof row.serialized_source_guild === 'object' ? row.serialized_source_guild : {};
+const code = clean(row.code);
+return {
+code,
+name: clean(row.name),
+description: clean(row.description),
+usageCount: Math.max(0, Math.round(Number(row.usage_count) || 0)),
+creatorId: messageId(row.creator_id),
+creatorName: creator ? clean(creator.username) : '',
+createdAt: clean(row.created_at),
+updatedAt: clean(row.updated_at),
+sourceGuildId: messageId(row.source_guild_id),
+sourceGuildName: clean(source.name),
+dirty: row.is_dirty === true,
+link: code ? 'https://discord.new/' + code : '',
+};
+}
+function templateName(value) {
+const name = clean(value);
+if (name.length < TEMPLATE_NAME_MIN || name.length > TEMPLATE_NAME_MAX) throw new Error('Template name must be 1 to 100 characters.');
+return name;
+}
+function templateDescription(value) {
+const text = clean(value);
+if (text.length > TEMPLATE_DESCRIPTION_MAX) throw new Error('Template description must be 120 characters or less.');
+return text;
+}
+async function listGuildTemplates(options) {
+const opts = options || {};
+let url;
+try {
+url = guildTemplatesUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read server templates.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const templates = raw.map(templateFromJson).filter((item) => item.code);
+return { ok: true, templates, count: templates.length };
+}
+async function getGuildTemplate(options) {
+const opts = options || {};
+let url;
+try {
+url = templateByCodeUrl(opts.code, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that template.',
+404: 'Template not found.',
+});
+if (!result.ok) return result;
+return { ok: true, template: templateFromJson(result.json) };
+}
+async function createGuildTemplate(options) {
+const opts = options || {};
+let url;
+try {
+url = guildTemplatesUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+try {
+body.name = templateName(opts.name);
+if (opts.description !== undefined) body.description = templateDescription(opts.description) || null;
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'POST', url, body, null, {
+403: 'No permission to create templates.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, template: templateFromJson(result.json) };
+}
+async function syncGuildTemplate(options) {
+const opts = options || {};
+let url;
+try {
+url = guildTemplateUrl(opts.guildId, opts.code, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'PUT', url, undefined, null, {
+403: 'No permission to sync that template.',
+404: 'Template not found.',
+});
+if (!result.ok) return result;
+return { ok: true, template: templateFromJson(result.json) };
+}
+async function modifyGuildTemplate(options) {
+const opts = options || {};
+let url;
+try {
+url = guildTemplateUrl(opts.guildId, opts.code, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+try {
+if (opts.name !== undefined) body.name = templateName(opts.name);
+if (opts.description !== undefined) body.description = templateDescription(opts.description) || null;
+} catch (error) {
+return { ok: false, error: error.message };
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a name or description first.' };
+const result = await jsonRequest(opts, 'PATCH', url, body, null, {
+403: 'No permission to edit that template.',
+404: 'Template not found.',
+});
+if (!result.ok) return result;
+return { ok: true, template: templateFromJson(result.json) };
+}
+async function deleteGuildTemplate(options) {
+const opts = options || {};
+let url;
+try {
+url = guildTemplateUrl(opts.guildId, opts.code, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
+403: 'No permission to delete that template.',
+404: 'Template not found.',
+});
+if (!result.ok) return result;
+return { ok: true, code: templateCode(opts.code) };
+}
+function currentUserGuildsUrl(origin) {
+return baseFor(origin) + '/users/@me/guilds?with_counts=true';
+}
+function leaveGuildUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/users/@me/guilds/' + gid;
+}
+function createDmUrl(origin) {
+return baseFor(origin) + '/users/@me/channels';
+}
+function typingUrl(channelIdValue, origin) {
+return channelUrl(channelIdValue, origin) + '/typing';
+}
+function userByIdUrl(userIdValue, origin) {
+const uid = snowflake(userIdValue);
+if (!uid) throw new Error('User ID is not valid.');
+return baseFor(origin) + '/users/' + uid;
+}
+function currentUserGuildMemberUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/users/@me/guilds/' + gid + '/member';
+}
+function currentMemberUrl(guildIdValue, origin) {
+return guildUrl(guildIdValue, origin) + '/members/@me';
+}
+function myGuildFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+return {
+id: messageId(row.id),
+name: clean(row.name),
+icon: clean(row.icon),
+owner: row.owner === true,
+permissions: clean(row.permissions),
+features: Array.isArray(row.features) ? row.features.map((item) => clean(item)).filter(Boolean) : [],
+memberCount: Math.max(0, Math.round(Number(row.approximate_member_count) || 0)),
+presenceCount: Math.max(0, Math.round(Number(row.approximate_presence_count) || 0)),
+};
+}
+function userFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const id = messageId(row.id);
+let createdAt = '';
+if (id) {
+try {
+createdAt = new Date(Number((BigInt(id) >> 22n) + 1420070400000n)).toISOString();
+} catch (_) {
+createdAt = '';
+}
+}
+const accent = row.accent_color === null || row.accent_color === undefined ? null : Number(row.accent_color);
+return {
+id,
+username: clean(row.username),
+globalName: clean(row.global_name),
+discriminator: clean(row.discriminator),
+bot: row.bot === true,
+avatar: clean(row.avatar),
+banner: clean(row.banner),
+accentColor: Number.isInteger(accent) ? accent : null,
+flags: Math.max(0, Math.round(Number(row.public_flags) || 0)),
+createdAt,
+};
+}
+function myMemberFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const user = row.user && typeof row.user === 'object' ? row.user : {};
+return {
+userId: messageId(user.id) || messageId(row.user_id),
+username: clean(user.username),
+nick: clean(row.nick),
+roles: Array.isArray(row.roles) ? row.roles.map((item) => messageId(item)).filter(Boolean) : [],
+joinedAt: clean(row.joined_at),
+avatar: clean(row.avatar),
+banner: clean(row.banner),
+bio: clean(row.bio),
+};
+}
+function imageDataCheck(value, label) {
+const image = clean(value);
+if (!image) return '';
+if (!/^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(image)) return label + ' must be a PNG, JPG, GIF or WebP data URI.';
+const comma = image.indexOf(',');
+const bytes = Math.floor(((image.length - comma - 1) * 3) / 4);
+if (bytes > IMAGE_DATA_MAX_BYTES) return label + ' must be 10 MB or less.';
+return '';
+}
+async function listMyGuilds(options) {
+const opts = options || {};
+let url;
+try {
+url = currentUserGuildsUrl(opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read your servers.',
+404: 'User not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const guilds = raw.map(myGuildFromJson).filter((item) => item.id);
+return { ok: true, guilds, count: guilds.length };
+}
+async function leaveGuild(options) {
+const opts = options || {};
+let url;
+try {
+url = leaveGuildUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
+403: 'No permission to leave that server.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, guildId: snowflake(opts.guildId) };
+}
+async function createDm(options) {
+const opts = options || {};
+let url;
+try {
+url = createDmUrl(opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const uid = snowflake(opts.recipientId);
+if (!uid) return { ok: false, error: 'User ID is not valid.' };
+const result = await jsonRequest(opts, 'POST', url, { recipient_id: uid }, null, {
+403: 'No permission to open a DM with that user.',
+404: 'User not found.',
+});
+if (!result.ok) return result;
+const json = result.json && typeof result.json === 'object' ? result.json : {};
+const recipients = Array.isArray(json.recipients)
+? json.recipients.map((item) => ({ id: messageId(item && item.id), username: clean(item && item.username), globalName: clean(item && item.global_name) })).filter((item) => item.id)
+: [];
+return { ok: true, channelId: messageId(json.id), recipients };
+}
+async function sendTyping(options) {
+const opts = options || {};
+let url;
+try {
+url = typingUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'POST', url, undefined, null, {
+403: 'No permission to type in that channel.',
+404: 'Channel not found.',
+});
+if (!result.ok) return result;
+return { ok: true, channelId: channelId(opts.channelId) };
+}
+async function getUser(options) {
+const opts = options || {};
+let url;
+try {
+url = userByIdUrl(opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that user.',
+404: 'User not found.',
+});
+if (!result.ok) return result;
+return { ok: true, user: userFromJson(result.json) };
+}
+async function getMyMember(options) {
+const opts = options || {};
+let url;
+try {
+url = currentUserGuildMemberUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read your member profile.',
+404: 'Member not found.',
+});
+if (!result.ok) return result;
+return { ok: true, member: myMemberFromJson(result.json) };
+}
+async function modifyMyMember(options) {
+const opts = options || {};
+let url;
+try {
+url = currentMemberUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.nick !== undefined) {
+const nick = clean(opts.nick);
+if (nick.length > MEMBER_NICK_MAX) return { ok: false, error: 'Nick must be 32 characters or less.' };
+body.nick = nick || null;
+}
+if (opts.bio !== undefined) {
+const bio = clean(opts.bio);
+if (bio.length > MEMBER_BIO_MAX) return { ok: false, error: 'Bio must be 190 characters or less.' };
+body.bio = bio || null;
+}
+if (opts.avatar !== undefined) {
+const avatar = clean(opts.avatar);
+const avatarError = imageDataCheck(avatar, 'Avatar');
+if (avatarError) return { ok: false, error: avatarError };
+body.avatar = avatar || null;
+}
+if (opts.banner !== undefined) {
+const banner = clean(opts.banner);
+const bannerError = imageDataCheck(banner, 'Banner');
+if (bannerError) return { ok: false, error: bannerError };
+body.banner = banner || null;
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a nick, bio, avatar or banner first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+403: 'No permission to edit your member profile.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, member: myMemberFromJson(result.json) };
+}
 return {
 BASE,
 baseFor,
@@ -13184,6 +14078,84 @@ setChannelOverwrite,
 deleteChannelOverwrite,
 modifyGuildChannelPositions,
 followAnnouncementChannel,
+EMOJI_NAME_MIN,
+EMOJI_NAME_MAX,
+EMOJI_MAX_BYTES,
+EMOJI_NAME_RE,
+STICKER_NAME_MIN,
+STICKER_NAME_MAX,
+STICKER_DESCRIPTION_MAX,
+STICKER_TAGS_MAX,
+STICKER_MAX_BYTES,
+STICKER_TYPE_NAMES,
+STICKER_FORMAT_NAMES,
+TEMPLATE_NAME_MIN,
+TEMPLATE_NAME_MAX,
+TEMPLATE_DESCRIPTION_MAX,
+TEMPLATE_CODE_RE,
+MEMBER_NICK_MAX,
+MEMBER_BIO_MAX,
+IMAGE_DATA_MAX_BYTES,
+guildEmojiUrl,
+emojiFromJson,
+emojiName,
+emojiRoles,
+emojiImage,
+listGuildEmojis,
+getGuildEmoji,
+createGuildEmoji,
+modifyGuildEmoji,
+deleteGuildEmoji,
+guildStickerUrl,
+stickerUrl,
+stickerPacksUrl,
+stickerPackUrl,
+stickerFromJson,
+stickerPackFromJson,
+stickerName,
+stickerDescription,
+stickerTags,
+stickerFileCheck,
+formRequest,
+listGuildStickers,
+getGuildSticker,
+createGuildSticker,
+modifyGuildSticker,
+deleteGuildSticker,
+getSticker,
+listStickerPacks,
+getStickerPack,
+templateCode,
+guildTemplatesUrl,
+guildTemplateUrl,
+templateByCodeUrl,
+templateFromJson,
+templateName,
+templateDescription,
+listGuildTemplates,
+getGuildTemplate,
+createGuildTemplate,
+syncGuildTemplate,
+modifyGuildTemplate,
+deleteGuildTemplate,
+currentUserGuildsUrl,
+leaveGuildUrl,
+createDmUrl,
+typingUrl,
+userByIdUrl,
+currentUserGuildMemberUrl,
+currentMemberUrl,
+myGuildFromJson,
+userFromJson,
+myMemberFromJson,
+imageDataCheck,
+listMyGuilds,
+leaveGuild,
+createDm,
+sendTyping,
+getUser,
+getMyMember,
+modifyMyMember,
 createInvite,
 listInvites,
 deleteInvite,
@@ -14396,6 +15368,171 @@ return `
 <p class="api-note" id="voiceHelp">Lists the server voice regions. set status sets the status on a voice channel (max 500 chars); clear status removes it. Needs Set Voice Channel Status and Manage Channels if you are not in the channel. Token mode only.</p>
 </div>
 </details>
+<details class="embed-box forward-box" id="emojiManageBox" data-token-only>
+<summary><span>EMOJIS</span><small id="emHint">optional · list, add, edit or delete server emojis</small></summary>
+<div class="embed-body">
+<div class="embed-actions"><button data-act="loadEmojiManager" type="button">load emojis</button></div>
+<div class="tag-row">
+<span class="tag-note" id="emNote">Load the server emojis with a saved token.</span>
+</div>
+<div class="pin-list emoji-list" id="emList" role="group" aria-label="Server emojis" hidden></div>
+<div class="group-head"><span>add emoji</span></div>
+<label class="field" for="emName">EMOJI NAME <span>2–32 letters, numbers or _</span><input id="emName" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="party_blob"></label>
+<label class="field" for="emFile">IMAGE FILE <span>png, jpg, gif or webp · max 256 KB</span><input id="emFile" type="file" accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp"></label>
+<label class="field" for="emRoles">ROLES <span>optional · role IDs, comma separated</span><input id="emRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="emReason">REASON <span>optional · max 512 chars</span><input id="emReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+<div class="embed-actions"><button data-act="createEmoji" type="button">create emoji</button></div>
+<div class="tag-row">
+<span class="tag-note" id="emFileNote">Pick a PNG, JPG, GIF or WebP file up to 256 KB.</span>
+</div>
+<div class="group-head"><span>edit or delete emoji</span></div>
+<div class="two">
+<label class="field" for="emId">EMOJI ID <span>15 to 22 digits</span><input id="emId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="emEditName">NEW NAME <span>optional · 2–32 chars</span><input id="emEditName" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="new_name"></label>
+</div>
+<label class="field" for="emEditRoles">NEW ROLES <span>optional · empty clears roles</span><input id="emEditRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions">
+<button data-act="saveEmoji" type="button">save emoji</button>
+<button data-act="deleteEmoji" type="button">delete emoji</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="emEditNote">Press edit on a row or add an emoji ID.</span>
+</div>
+<p class="api-note" id="emHelp">Lists server emojis with copy markup, edit and a two-step delete. create emoji uploads a small image as a data URI with optional role IDs. Needs Manage Expressions. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="stickerBox" data-token-only>
+<summary><span>STICKERS</span><small id="stkHint">optional · list, add, edit or delete server stickers</small></summary>
+<div class="embed-body">
+<div class="embed-actions">
+<button data-act="loadStickerManager" type="button">load stickers</button>
+<button data-act="loadStickerPacks" type="button">load packs</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="stkNote">Load the server stickers with a saved token.</span>
+</div>
+<div class="pin-list sticker-list" id="stkList" role="group" aria-label="Server stickers" hidden></div>
+<div class="group-head"><span>add sticker</span></div>
+<div class="two">
+<label class="field" for="stkName">STICKER NAME <span>2–30 chars</span><input id="stkName" type="text" maxlength="30" autocomplete="off" spellcheck="false" placeholder="Wave"></label>
+<label class="field" for="stkTags">TAGS <span>max 200 chars</span><input id="stkTags" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="wave hello"></label>
+</div>
+<label class="field" for="stkDesc">DESCRIPTION <span>optional · 2–100 chars</span><input id="stkDesc" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="A waving hand"></label>
+<label class="field" for="stkFile">STICKER FILE <span>png, apng, gif or lottie json · max 512 KB</span><input id="stkFile" type="file" accept="image/png,image/apng,image/gif,application/json,.png,.apng,.gif,.json"></label>
+<label class="field" for="stkReason">REASON <span>optional · max 512 chars</span><input id="stkReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+<div class="embed-actions"><button data-act="createSticker" type="button">create sticker</button></div>
+<div class="tag-row">
+<span class="tag-note" id="stkFileNote">Pick a PNG, APNG, GIF or Lottie JSON file up to 512 KB.</span>
+</div>
+<div class="group-head"><span>edit or delete sticker</span></div>
+<div class="two">
+<label class="field" for="stkId">STICKER ID <span>15 to 22 digits</span><input id="stkId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="stkEditName">NEW NAME <span>optional · 2–30 chars</span><input id="stkEditName" type="text" maxlength="30" autocomplete="off" spellcheck="false" placeholder="New name"></label>
+</div>
+<div class="two">
+<label class="field" for="stkEditTags">NEW TAGS <span>optional · max 200 chars</span><input id="stkEditTags" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="new tags"></label>
+<label class="field" for="stkEditDesc">NEW DESCRIPTION <span>optional · 2–100 chars</span><input id="stkEditDesc" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="New text"></label>
+</div>
+<div class="embed-actions">
+<button data-act="saveSticker" type="button">save sticker</button>
+<button data-act="deleteSticker" type="button">delete sticker</button>
+<button data-act="getSticker" type="button">get sticker</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="stkEditNote">Press edit on a row or add a sticker ID.</span>
+</div>
+<div class="group-head"><span>sticker packs</span></div>
+<div class="two">
+<label class="field" for="stkPackId">PACK ID <span>15 to 22 digits</span><input id="stkPackId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions"><button data-act="getStickerPack" type="button">get pack</button></div>
+</div>
+<div class="pin-list sticker-pack-list" id="stkPackList" role="group" aria-label="Sticker packs" hidden></div>
+<p class="api-note" id="stkHelp">Lists server stickers with copy, edit and a two-step delete. create sticker uploads a PNG, APNG, GIF or Lottie JSON file up to 512 KB. load packs lists the public sticker packs; get sticker and get pack look up one by ID. Needs Manage Expressions. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="templateBox" data-token-only>
+<summary><span>TEMPLATES</span><small id="tplHint">optional · server templates</small></summary>
+<div class="embed-body">
+<div class="embed-actions"><button data-act="loadTemplates" type="button">load templates</button></div>
+<div class="tag-row">
+<span class="tag-note" id="tplNote">Load the server templates with a saved token.</span>
+</div>
+<div class="pin-list template-list" id="tplList" role="group" aria-label="Server templates" hidden></div>
+<div class="group-head"><span>create template</span></div>
+<div class="two">
+<label class="field" for="tplName">TEMPLATE NAME <span>1–100 chars</span><input id="tplName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="My server"></label>
+<label class="field" for="tplDesc">DESCRIPTION <span>optional · max 120 chars</span><input id="tplDesc" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="What is inside"></label>
+</div>
+<div class="embed-actions"><button data-act="createTemplate" type="button">create template</button></div>
+<div class="group-head"><span>edit, sync or delete template</span></div>
+<div class="two">
+<label class="field" for="tplCode">TEMPLATE CODE <span>2–64 letters, numbers, _ or -</span><input id="tplCode" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="abc123"></label>
+<label class="field" for="tplEditName">NEW NAME <span>optional · 1–100 chars</span><input id="tplEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="New name"></label>
+</div>
+<label class="field" for="tplEditDesc">NEW DESCRIPTION <span>optional · max 120 chars</span><input id="tplEditDesc" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="New text"></label>
+<div class="embed-actions">
+<button data-act="saveGuildTemplate" type="button">save template</button>
+<button data-act="syncTemplate" type="button">sync template</button>
+<button data-act="deleteGuildTemplate" type="button">delete template</button>
+<button data-act="getTemplate" type="button">get template</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="tplEditNote">Press edit on a row or add a template code.</span>
+</div>
+<p class="api-note" id="tplHelp">Lists server templates with copy code, copy link, edit, sync and a two-step delete. create template saves the server layout with a name and description. get template reads a template by code. Needs Manage Server. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="userBox" data-token-only>
+<summary><span>USER</span><small id="userHint">optional · my servers, DMs, typing and my member</small></summary>
+<div class="embed-body">
+<div class="embed-actions"><button data-act="loadMyGuilds" type="button">my servers</button></div>
+<div class="tag-row">
+<span class="tag-note" id="userGuildNote">Load the servers on this account with a saved token.</span>
+</div>
+<div class="pin-list user-guild-list" id="userGuildList" role="group" aria-label="My servers" hidden></div>
+<div class="group-head"><span>create DM</span></div>
+<div class="two">
+<label class="field" for="dmUserId">USER ID <span>15 to 22 digits</span><input id="dmUserId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions"><button data-act="createDm" type="button">create DM</button></div>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="dmNote">Open a DM channel with a user ID.</span>
+</div>
+<div class="pin-list dm-list" id="dmList" role="group" aria-label="DM channel" hidden></div>
+<div class="group-head"><span>typing and user lookup</span></div>
+<div class="two">
+<label class="field" for="typingChannel">CHANNEL ID <span>empty = target channel</span><input id="typingChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions"><button data-act="sendTyping" type="button">send typing</button></div>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="typingNote">Post a typing indicator in the target channel.</span>
+</div>
+<div class="two">
+<label class="field" for="userLookupId">USER ID <span>15 to 22 digits</span><input id="userLookupId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions"><button data-act="getUser" type="button">get user</button></div>
+</div>
+<div class="pin-list user-lookup-list" id="userLookupList" role="group" aria-label="User info" hidden></div>
+<div class="tag-row">
+<span class="tag-note" id="userLookupNote">Load a user profile by ID.</span>
+</div>
+<div class="group-head"><span>my member profile</span></div>
+<div class="embed-actions"><button data-act="loadMyMember" type="button">load my member</button></div>
+<div class="two">
+<label class="field" for="myMemberNick">NICK <span>optional · max 32 chars</span><input id="myMemberNick" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="My nick"></label>
+<label class="field" for="myMemberBio">BIO <span>optional · max 190 chars</span><input id="myMemberBio" type="text" maxlength="190" autocomplete="off" spellcheck="false" placeholder="About me"></label>
+</div>
+<div class="two">
+<label class="field" for="myMemberAvatar">AVATAR <span>optional · png, jpg or gif · max 10 MB</span><input id="myMemberAvatar" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+<label class="field" for="myMemberBanner">BANNER <span>optional · png, jpg or gif · max 10 MB</span><input id="myMemberBanner" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+</div>
+<label class="field" for="myMemberReason">REASON <span>optional · max 512 chars</span><input id="myMemberReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+<div class="embed-actions"><button data-act="saveMyMember" type="button">save my member</button></div>
+<div class="tag-row">
+<span class="tag-note" id="myMemberNote">Load your member profile first, then save.</span>
+</div>
+<p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. send typing posts a typing indicator. get user reads a public user profile. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
+</div>
+</details>
 <details class="embed-box forward-box" id="inviteBox" data-token-only>
 <summary><span>INVITE</span><small id="inviteHint">optional · create or list channel invites</small></summary>
 <div class="embed-body">
@@ -14664,7 +15801,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.77.0';
+const VERSION = '1.78.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -14824,6 +15961,38 @@ let overwritesLoaded = false;
 let overwritesChannel = '';
 let overwriteArmed = '';
 let overwriteTimer = null;
+let emojiManagerList = [];
+let emojiManagerLoaded = false;
+let emojiManagerGuild = '';
+let emojiFileData = null;
+let emojiEditLoaded = null;
+let emojiArmed = '';
+let emojiTimer = null;
+let stickerManagerList = [];
+let stickerManagerLoaded = false;
+let stickerManagerGuild = '';
+let stickerFileData = null;
+let stickerEditLoaded = null;
+let stickerArmed = '';
+let stickerTimer = null;
+let stickerPackList = [];
+let stickerPackLoaded = false;
+let templateList = [];
+let templatesLoaded = false;
+let templatesGuild = '';
+let templateEditLoaded = null;
+let templateArmed = '';
+let templateTimer = null;
+let myGuildList = [];
+let myGuildsLoaded = false;
+let myGuildArmed = '';
+let myGuildTimer = null;
+let dmChannel = null;
+let userLookup = null;
+let myMemberInfo = null;
+let myMemberLoaded = false;
+let myMemberAvatarData = null;
+let myMemberBannerData = null;
 let webhookList = [];
 let webhooksLoaded = false;
 let webhookDeleteArmed = '';
@@ -24704,6 +25873,1729 @@ button.textContent = 'follow channel';
 }
 }
 }
+// Round 136: emoji manager, sticker manager, guild templates and user tools.
+function userToken(noteEl, tokenMessage) {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+const text = 'Add a token in token mode to ' + tokenMessage + '.';
+if (noteEl) noteEl.textContent = text;
+setNotice(text, 'bad');
+return false;
+}
+return true;
+}
+function paintEmojiFileNote() {
+if (!refs.emFileNote) return;
+if (!emojiFileData) {
+refs.emFileNote.textContent = 'Pick a PNG, JPG, GIF or WebP file up to 256 KB.';
+return;
+}
+const kb = Math.max(1, Math.round(emojiFileData.bytes / 1024));
+refs.emFileNote.textContent = emojiFileData.name + ' · ' + kb + ' KB ready.';
+}
+function readEmojiFile(file) {
+if (!file) {
+emojiFileData = null;
+paintEmojiFileNote();
+return;
+}
+const name = String(file.name || 'emoji');
+const lower = name.toLowerCase();
+const type = String(file.type || '').toLowerCase();
+const okType = type === 'image/png' || type === 'image/jpeg' || type === 'image/jpg' || type === 'image/gif' || type === 'image/webp' || /\.(png|jpg|jpeg|gif|webp)$/.test(lower);
+if (!okType) {
+emojiFileData = null;
+paintEmojiFileNote();
+if (refs.emFileNote) refs.emFileNote.textContent = 'Pick a PNG, JPG, GIF or WebP file.';
+setNotice('Pick a PNG, JPG, GIF or WebP file.', 'bad');
+return;
+}
+if (file.size > API.EMOJI_MAX_BYTES) {
+emojiFileData = null;
+paintEmojiFileNote();
+if (refs.emFileNote) refs.emFileNote.textContent = 'Emoji image must be 256 KB or less.';
+setNotice('Emoji image must be 256 KB or less.', 'bad');
+return;
+}
+const reader = new FileReader();
+reader.onload = () => {
+let dataUri = String(reader.result || '');
+if (!/^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(dataUri)) {
+const comma = dataUri.indexOf(',');
+if (comma === -1) {
+emojiFileData = null;
+paintEmojiFileNote();
+if (refs.emFileNote) refs.emFileNote.textContent = 'Could not read that file.';
+setNotice('Could not read that file.', 'bad');
+return;
+}
+let mime = 'image/png';
+if (/\.jpe?g$/.test(lower)) mime = 'image/jpeg';
+else if (/\.gif$/.test(lower)) mime = 'image/gif';
+else if (/\.webp$/.test(lower)) mime = 'image/webp';
+dataUri = 'data:' + mime + ';base64,' + dataUri.slice(comma + 1);
+}
+emojiFileData = { name, bytes: file.size, dataUri };
+paintEmojiFileNote();
+setNotice('Emoji file ready.');
+};
+reader.onerror = () => {
+emojiFileData = null;
+paintEmojiFileNote();
+if (refs.emFileNote) refs.emFileNote.textContent = 'Could not read that file.';
+setNotice('Could not read that file.', 'bad');
+};
+reader.readAsDataURL(file);
+}
+function paintEmojiManager() {
+const box = refs.emList;
+if (!box) return;
+box.textContent = '';
+const rows = Array.isArray(emojiManagerList) ? emojiManagerList : [];
+if (!rows.length) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row emoji-row';
+const main = document.createElement('div');
+main.className = 'pin-main emoji-main';
+const name = document.createElement('b');
+name.textContent = row.name || row.id;
+const meta = document.createElement('span');
+const bits = [row.animated ? 'animated' : 'static', row.managed ? 'managed' : 'custom', row.available ? 'available' : 'unavailable'];
+if (row.roles.length) bits.push(row.roles.length + (row.roles.length === 1 ? ' role' : ' roles'));
+meta.textContent = bits.join(' · ');
+const small = document.createElement('small');
+small.textContent = 'ID ' + row.id + (row.markup ? ' · ' + row.markup : '');
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyEmojiMarkup';
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyEmojiMarkup(row));
+actions.appendChild(copy);
+const edit = document.createElement('button');
+edit.type = 'button';
+edit.dataset.act = 'editEmojiRow';
+edit.textContent = 'edit';
+edit.addEventListener('click', () => fillEmojiEdit(row));
+actions.appendChild(edit);
+const del = document.createElement('button');
+del.type = 'button';
+del.dataset.act = 'deleteEmojiRow';
+del.textContent = 'delete';
+del.addEventListener('click', () => deleteEmoji(row, del));
+actions.appendChild(del);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyEmojiMarkup(row) {
+const text = row && (row.markup || row.id);
+if (!text) return;
+try {
+await navigator.clipboard.writeText(text);
+setNotice('Emoji markup copied.');
+} catch (_) {
+setNotice('Copy failed. The markup stays in the panel.', 'bad');
+}
+}
+function fillEmojiEdit(row) {
+emojiEditLoaded = row;
+if (field('emId')) field('emId').value = row.id;
+if (field('emEditName')) field('emEditName').value = row.name;
+if (field('emEditRoles')) field('emEditRoles').value = row.roles.join(', ');
+if (refs.emEditNote) refs.emEditNote.textContent = 'Editing emoji ' + row.name + '.';
+setNotice('Loaded emoji ' + row.name + ' for edit.');
+}
+function disarmEmoji(button) {
+emojiArmed = '';
+if (emojiTimer) {
+clearTimeout(emojiTimer);
+emojiTimer = null;
+}
+const target = button || shell.querySelector('[data-act="deleteEmoji"][data-armed="1"], [data-act="deleteEmojiRow"][data-armed="1"]');
+if (target) {
+delete target.dataset.armed;
+target.textContent = target.dataset.act === 'deleteEmoji' ? 'delete emoji' : 'delete';
+}
+}
+async function loadEmojiManager() {
+const guildId = await serverGuild(refs.emNote, 'load emojis', 'Emoji tools work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadEmojiManager"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listGuildEmojis({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.emNote) refs.emNote.textContent = result.error || 'Load emojis failed.';
+setNotice(result.error || 'Load emojis failed.', 'bad');
+logEntry('err', 'Load emojis failed: ' + (result.error || 'unknown error'));
+return;
+}
+emojiManagerList = result.emojis;
+emojiManagerLoaded = true;
+emojiManagerGuild = guildId;
+paintEmojiManager();
+const text = 'Loaded ' + result.count + (result.count === 1 ? ' emoji.' : ' emojis.');
+if (refs.emNote) refs.emNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded ' + result.count + ' emojis');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load emojis';
+}
+}
+}
+async function createEmoji() {
+const guildId = await serverGuild(refs.emNote, 'create an emoji', 'Emoji tools work in a server channel.');
+if (!guildId) return;
+const name = field('emName') ? field('emName').value.trim() : '';
+const roles = field('emRoles') ? field('emRoles').value.trim() : '';
+const reason = field('emReason') ? field('emReason').value.trim() : '';
+if (!name) {
+if (refs.emFileNote) refs.emFileNote.textContent = 'Add an emoji name first.';
+setNotice('Add an emoji name first.', 'bad');
+return;
+}
+if (!emojiFileData) {
+if (refs.emFileNote) refs.emFileNote.textContent = 'Pick an emoji image first.';
+setNotice('Pick an emoji image first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="createEmoji"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Creating...';
+}
+try {
+const result = await API.createGuildEmoji({
+guildId,
+name,
+image: emojiFileData.dataUri,
+roles,
+reason,
+token: apiState.token,
+origin: apiOrigin(),
+});
+if (!result.ok) {
+if (refs.emFileNote) refs.emFileNote.textContent = result.error || 'Create emoji failed.';
+setNotice(result.error || 'Create emoji failed.', 'bad');
+logEntry('err', 'Create emoji failed: ' + (result.error || 'unknown error'));
+return;
+}
+if (!emojiManagerList.some((item) => item.id === result.emoji.id)) emojiManagerList = emojiManagerList.concat([result.emoji]);
+emojiManagerLoaded = true;
+paintEmojiManager();
+const text = 'Created emoji ' + result.emoji.markup + '.';
+if (refs.emFileNote) refs.emFileNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · created emoji ' + result.emoji.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'create emoji';
+}
+}
+}
+async function saveEmoji() {
+const guildId = await serverGuild(refs.emEditNote, 'edit an emoji', 'Emoji tools work in a server channel.');
+if (!guildId) return;
+const emojiId = field('emId') ? field('emId').value.trim() : '';
+if (!API.channelId(emojiId)) {
+if (refs.emEditNote) refs.emEditNote.textContent = 'Add an emoji ID first.';
+setNotice('Add an emoji ID first.', 'bad');
+return;
+}
+const nameRaw = field('emEditName') ? field('emEditName').value.trim() : '';
+const rolesRaw = field('emEditRoles') ? field('emEditRoles').value.trim() : '';
+const reason = field('emReason') ? field('emReason').value.trim() : '';
+const loaded = emojiEditLoaded && emojiEditLoaded.id === emojiId ? emojiEditLoaded : null;
+const options = { guildId, emojiId, reason, token: apiState.token, origin: apiOrigin() };
+if (nameRaw) options.name = nameRaw;
+if (rolesRaw !== '' || (loaded && loaded.roles.length)) options.roles = rolesRaw;
+if (!options.name && options.roles === undefined) {
+if (refs.emEditNote) refs.emEditNote.textContent = 'Add a name or roles first.';
+setNotice('Add a name or roles first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="saveEmoji"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyGuildEmoji(options);
+if (!result.ok) {
+if (refs.emEditNote) refs.emEditNote.textContent = result.error || 'Save emoji failed.';
+setNotice(result.error || 'Save emoji failed.', 'bad');
+logEntry('err', 'Save emoji failed: ' + (result.error || 'unknown error'));
+return;
+}
+const index = emojiManagerList.findIndex((item) => item.id === result.emoji.id);
+if (index >= 0) emojiManagerList[index] = result.emoji;
+else emojiManagerList = emojiManagerList.concat([result.emoji]);
+emojiEditLoaded = result.emoji;
+paintEmojiManager();
+const text = 'Saved emoji ' + result.emoji.name + '.';
+if (refs.emEditNote) refs.emEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved emoji ' + result.emoji.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save emoji';
+}
+}
+}
+async function deleteEmoji(row, button) {
+const key = row.id;
+if (emojiArmed === key) {
+disarmEmoji(button);
+const guildId = await serverGuild(refs.emEditNote, 'delete an emoji', 'Emoji tools work in a server channel.');
+if (!guildId) return;
+const reason = field('emReason') ? field('emReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.emEditNote) refs.emEditNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+if (button) {
+button.disabled = true;
+button.textContent = 'Deleting...';
+}
+try {
+const result = await API.deleteGuildEmoji({ guildId, emojiId: row.id, reason, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.emEditNote) refs.emEditNote.textContent = result.error || 'Delete emoji failed.';
+setNotice(result.error || 'Delete emoji failed.', 'bad');
+logEntry('err', 'Delete emoji failed: ' + (result.error || 'unknown error'));
+return;
+}
+emojiManagerList = emojiManagerList.filter((item) => item.id !== row.id);
+if (emojiEditLoaded && emojiEditLoaded.id === row.id) emojiEditLoaded = null;
+paintEmojiManager();
+const text = 'Deleted emoji ' + (row.name || row.id) + '.';
+if (refs.emEditNote) refs.emEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · deleted emoji ' + row.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = button.dataset.act === 'deleteEmoji' ? 'delete emoji' : 'delete';
+}
+}
+return;
+}
+emojiArmed = key;
+if (button) {
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+}
+setNotice('Press delete emoji again to remove ' + (row.name || row.id) + '.');
+if (emojiTimer) clearTimeout(emojiTimer);
+emojiTimer = setTimeout(() => {
+if (emojiArmed === key) disarmEmoji(button);
+}, 4000);
+}
+function deleteEmojiById(act) {
+const emojiId = field('emId') ? field('emId').value.trim() : '';
+if (!API.channelId(emojiId)) {
+if (refs.emEditNote) refs.emEditNote.textContent = 'Add an emoji ID first.';
+setNotice('Add an emoji ID first.', 'bad');
+return;
+}
+const row = emojiManagerList.find((item) => item.id === emojiId) || { id: emojiId, name: emojiId };
+const button = shell.querySelector('[data-act="' + act + '"]');
+deleteEmoji(row, button);
+}
+function paintStickerFileNote() {
+if (!refs.stkFileNote) return;
+if (!stickerFileData) {
+refs.stkFileNote.textContent = 'Pick a PNG, APNG, GIF or Lottie JSON file up to 512 KB.';
+return;
+}
+const kb = Math.max(1, Math.round(stickerFileData.bytes / 1024));
+refs.stkFileNote.textContent = stickerFileData.name + ' · ' + kb + ' KB ready.';
+}
+function readStickerFile(file) {
+if (!file) {
+stickerFileData = null;
+paintStickerFileNote();
+return;
+}
+const name = String(file.name || 'sticker.png');
+const lower = name.toLowerCase();
+const type = String(file.type || '').toLowerCase();
+const okType = type === 'image/png' || type === 'image/apng' || type === 'image/gif' || type === 'application/json' || /\.(png|apng|gif|json)$/.test(lower);
+if (!okType) {
+stickerFileData = null;
+paintStickerFileNote();
+if (refs.stkFileNote) refs.stkFileNote.textContent = 'Pick a PNG, APNG, GIF or Lottie JSON file.';
+setNotice('Pick a PNG, APNG, GIF or Lottie JSON file.', 'bad');
+return;
+}
+if (file.size > API.STICKER_MAX_BYTES) {
+stickerFileData = null;
+paintStickerFileNote();
+if (refs.stkFileNote) refs.stkFileNote.textContent = 'Sticker file must be 512 KB or less.';
+setNotice('Sticker file must be 512 KB or less.', 'bad');
+return;
+}
+stickerFileData = { name, bytes: file.size, file };
+paintStickerFileNote();
+setNotice('Sticker file ready.');
+}
+function paintStickerManager() {
+const box = refs.stkList;
+if (!box) return;
+box.textContent = '';
+const rows = Array.isArray(stickerManagerList) ? stickerManagerList : [];
+if (!rows.length) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row sticker-row';
+const main = document.createElement('div');
+main.className = 'pin-main sticker-main';
+const name = document.createElement('b');
+name.textContent = row.name || row.id;
+const meta = document.createElement('span');
+const bits = [row.formatName || 'unknown', row.typeName || 'unknown', row.available ? 'available' : 'unavailable'];
+if (row.tags) bits.push('tags ' + row.tags);
+meta.textContent = bits.join(' · ');
+const small = document.createElement('small');
+small.textContent = 'ID ' + row.id + (row.description ? ' · ' + row.description : '');
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyStickerId';
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyStickerId(row.id));
+actions.appendChild(copy);
+const edit = document.createElement('button');
+edit.type = 'button';
+edit.dataset.act = 'editStickerRow';
+edit.textContent = 'edit';
+edit.addEventListener('click', () => fillStickerEdit(row));
+actions.appendChild(edit);
+const del = document.createElement('button');
+del.type = 'button';
+del.dataset.act = 'deleteStickerRow';
+del.textContent = 'delete';
+del.addEventListener('click', () => deleteSticker(row, del));
+actions.appendChild(del);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyStickerId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('Sticker ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+function fillStickerEdit(row) {
+stickerEditLoaded = row;
+if (field('stkId')) field('stkId').value = row.id;
+if (field('stkEditName')) field('stkEditName').value = row.name;
+if (field('stkEditTags')) field('stkEditTags').value = row.tags;
+if (field('stkEditDesc')) field('stkEditDesc').value = row.description;
+if (refs.stkEditNote) refs.stkEditNote.textContent = 'Editing sticker ' + row.name + '.';
+setNotice('Loaded sticker ' + row.name + ' for edit.');
+}
+function disarmSticker(button) {
+stickerArmed = '';
+if (stickerTimer) {
+clearTimeout(stickerTimer);
+stickerTimer = null;
+}
+const target = button || shell.querySelector('[data-act="deleteSticker"][data-armed="1"], [data-act="deleteStickerRow"][data-armed="1"]');
+if (target) {
+delete target.dataset.armed;
+target.textContent = target.dataset.act === 'deleteSticker' ? 'delete sticker' : 'delete';
+}
+}
+async function loadStickerManager() {
+const guildId = await serverGuild(refs.stkNote, 'load stickers', 'Sticker tools work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadStickerManager"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listGuildStickers({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.stkNote) refs.stkNote.textContent = result.error || 'Load stickers failed.';
+setNotice(result.error || 'Load stickers failed.', 'bad');
+logEntry('err', 'Load stickers failed: ' + (result.error || 'unknown error'));
+return;
+}
+stickerManagerList = result.stickers;
+stickerManagerLoaded = true;
+stickerManagerGuild = guildId;
+paintStickerManager();
+const text = 'Loaded ' + result.count + (result.count === 1 ? ' sticker.' : ' stickers.');
+if (refs.stkNote) refs.stkNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded ' + result.count + ' stickers');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load stickers';
+}
+}
+}
+async function createSticker() {
+const guildId = await serverGuild(refs.stkNote, 'create a sticker', 'Sticker tools work in a server channel.');
+if (!guildId) return;
+const name = field('stkName') ? field('stkName').value.trim() : '';
+const tags = field('stkTags') ? field('stkTags').value.trim() : '';
+const description = field('stkDesc') ? field('stkDesc').value.trim() : '';
+const reason = field('stkReason') ? field('stkReason').value.trim() : '';
+if (!name) {
+if (refs.stkFileNote) refs.stkFileNote.textContent = 'Add a sticker name first.';
+setNotice('Add a sticker name first.', 'bad');
+return;
+}
+if (!tags) {
+if (refs.stkFileNote) refs.stkFileNote.textContent = 'Add sticker tags first.';
+setNotice('Add sticker tags first.', 'bad');
+return;
+}
+if (!stickerFileData) {
+if (refs.stkFileNote) refs.stkFileNote.textContent = 'Pick a sticker file first.';
+setNotice('Pick a sticker file first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="createSticker"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Creating...';
+}
+try {
+const result = await API.createGuildSticker({
+guildId,
+name,
+description,
+tags,
+file: stickerFileData.file,
+fileName: stickerFileData.name,
+fileBytes: stickerFileData.bytes,
+reason,
+token: apiState.token,
+origin: apiOrigin(),
+});
+if (!result.ok) {
+if (refs.stkFileNote) refs.stkFileNote.textContent = result.error || 'Create sticker failed.';
+setNotice(result.error || 'Create sticker failed.', 'bad');
+logEntry('err', 'Create sticker failed: ' + (result.error || 'unknown error'));
+return;
+}
+if (!stickerManagerList.some((item) => item.id === result.sticker.id)) stickerManagerList = stickerManagerList.concat([result.sticker]);
+stickerManagerLoaded = true;
+paintStickerManager();
+const text = 'Created sticker ' + result.sticker.name + '.';
+if (refs.stkFileNote) refs.stkFileNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · created sticker ' + result.sticker.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'create sticker';
+}
+}
+}
+async function saveSticker() {
+const guildId = await serverGuild(refs.stkEditNote, 'edit a sticker', 'Sticker tools work in a server channel.');
+if (!guildId) return;
+const stickerId = field('stkId') ? field('stkId').value.trim() : '';
+if (!API.channelId(stickerId)) {
+if (refs.stkEditNote) refs.stkEditNote.textContent = 'Add a sticker ID first.';
+setNotice('Add a sticker ID first.', 'bad');
+return;
+}
+const nameRaw = field('stkEditName') ? field('stkEditName').value.trim() : '';
+const tagsRaw = field('stkEditTags') ? field('stkEditTags').value.trim() : '';
+const descRaw = field('stkEditDesc') ? field('stkEditDesc').value.trim() : '';
+const reason = field('stkReason') ? field('stkReason').value.trim() : '';
+const loaded = stickerEditLoaded && stickerEditLoaded.id === stickerId ? stickerEditLoaded : null;
+const options = { guildId, stickerId, reason, token: apiState.token, origin: apiOrigin() };
+if (nameRaw) options.name = nameRaw;
+if (tagsRaw) options.tags = tagsRaw;
+if (descRaw !== '' || (loaded && loaded.description)) options.description = descRaw;
+if (!options.name && !options.tags && options.description === undefined) {
+if (refs.stkEditNote) refs.stkEditNote.textContent = 'Add a name, description or tags first.';
+setNotice('Add a name, description or tags first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="saveSticker"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyGuildSticker(options);
+if (!result.ok) {
+if (refs.stkEditNote) refs.stkEditNote.textContent = result.error || 'Save sticker failed.';
+setNotice(result.error || 'Save sticker failed.', 'bad');
+logEntry('err', 'Save sticker failed: ' + (result.error || 'unknown error'));
+return;
+}
+const index = stickerManagerList.findIndex((item) => item.id === result.sticker.id);
+if (index >= 0) stickerManagerList[index] = result.sticker;
+else stickerManagerList = stickerManagerList.concat([result.sticker]);
+stickerEditLoaded = result.sticker;
+paintStickerManager();
+const text = 'Saved sticker ' + result.sticker.name + '.';
+if (refs.stkEditNote) refs.stkEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved sticker ' + result.sticker.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save sticker';
+}
+}
+}
+async function deleteSticker(row, button) {
+const key = row.id;
+if (stickerArmed === key) {
+disarmSticker(button);
+const guildId = await serverGuild(refs.stkEditNote, 'delete a sticker', 'Sticker tools work in a server channel.');
+if (!guildId) return;
+const reason = field('stkReason') ? field('stkReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.stkEditNote) refs.stkEditNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+if (button) {
+button.disabled = true;
+button.textContent = 'Deleting...';
+}
+try {
+const result = await API.deleteGuildSticker({ guildId, stickerId: row.id, reason, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.stkEditNote) refs.stkEditNote.textContent = result.error || 'Delete sticker failed.';
+setNotice(result.error || 'Delete sticker failed.', 'bad');
+logEntry('err', 'Delete sticker failed: ' + (result.error || 'unknown error'));
+return;
+}
+stickerManagerList = stickerManagerList.filter((item) => item.id !== row.id);
+if (stickerEditLoaded && stickerEditLoaded.id === row.id) stickerEditLoaded = null;
+paintStickerManager();
+const text = 'Deleted sticker ' + (row.name || row.id) + '.';
+if (refs.stkEditNote) refs.stkEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · deleted sticker ' + row.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = button.dataset.act === 'deleteSticker' ? 'delete sticker' : 'delete';
+}
+}
+return;
+}
+stickerArmed = key;
+if (button) {
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+}
+setNotice('Press delete sticker again to remove ' + (row.name || row.id) + '.');
+if (stickerTimer) clearTimeout(stickerTimer);
+stickerTimer = setTimeout(() => {
+if (stickerArmed === key) disarmSticker(button);
+}, 4000);
+}
+function deleteStickerById(act) {
+const stickerId = field('stkId') ? field('stkId').value.trim() : '';
+if (!API.channelId(stickerId)) {
+if (refs.stkEditNote) refs.stkEditNote.textContent = 'Add a sticker ID first.';
+setNotice('Add a sticker ID first.', 'bad');
+return;
+}
+const row = stickerManagerList.find((item) => item.id === stickerId) || { id: stickerId, name: stickerId };
+const button = shell.querySelector('[data-act="' + act + '"]');
+deleteSticker(row, button);
+}
+async function getSticker() {
+if (!userToken(refs.stkEditNote, 'get a sticker')) return;
+const stickerId = field('stkId') ? field('stkId').value.trim() : '';
+if (!API.channelId(stickerId)) {
+if (refs.stkEditNote) refs.stkEditNote.textContent = 'Add a sticker ID first.';
+setNotice('Add a sticker ID first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="getSticker"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getSticker({ stickerId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.stkEditNote) refs.stkEditNote.textContent = result.error || 'Get sticker failed.';
+setNotice(result.error || 'Get sticker failed.', 'bad');
+logEntry('err', 'Get sticker failed: ' + (result.error || 'unknown error'));
+return;
+}
+const sticker = result.sticker;
+stickerEditLoaded = sticker;
+if (field('stkId')) field('stkId').value = sticker.id;
+if (field('stkEditName')) field('stkEditName').value = sticker.name;
+if (field('stkEditTags')) field('stkEditTags').value = sticker.tags;
+if (field('stkEditDesc')) field('stkEditDesc').value = sticker.description;
+const text = 'Sticker: ' + sticker.name + ' · ' + sticker.formatName + ' · ' + sticker.typeName + '.';
+if (refs.stkEditNote) refs.stkEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · got sticker ' + sticker.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'get sticker';
+}
+}
+}
+function paintStickerPacks() {
+const box = refs.stkPackList;
+if (!box) return;
+box.textContent = '';
+const rows = Array.isArray(stickerPackList) ? stickerPackList : [];
+if (!rows.length) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row sticker-pack-row';
+const main = document.createElement('div');
+main.className = 'pin-main sticker-pack-main';
+const name = document.createElement('b');
+name.textContent = row.name || row.id;
+const meta = document.createElement('span');
+meta.textContent = row.count + (row.count === 1 ? ' sticker' : ' stickers') + (row.description ? ' · ' + row.description : '');
+const small = document.createElement('small');
+small.textContent = 'ID ' + row.id + (row.coverStickerId ? ' · cover ' + row.coverStickerId : '');
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyStickerPackId';
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyStickerPackId(row.id));
+actions.appendChild(copy);
+const use = document.createElement('button');
+use.type = 'button';
+use.dataset.act = 'useStickerPack';
+use.textContent = 'get';
+use.addEventListener('click', () => {
+if (field('stkPackId')) field('stkPackId').value = row.id;
+getStickerPack();
+});
+actions.appendChild(use);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyStickerPackId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('Pack ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+async function loadStickerPacks() {
+if (!userToken(refs.stkNote, 'load sticker packs')) return;
+const button = shell.querySelector('[data-act="loadStickerPacks"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listStickerPacks({ token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.stkNote) refs.stkNote.textContent = result.error || 'Load packs failed.';
+setNotice(result.error || 'Load packs failed.', 'bad');
+logEntry('err', 'Load packs failed: ' + (result.error || 'unknown error'));
+return;
+}
+stickerPackList = result.packs;
+stickerPackLoaded = true;
+paintStickerPacks();
+const text = 'Loaded ' + result.count + (result.count === 1 ? ' sticker pack.' : ' sticker packs.');
+if (refs.stkNote) refs.stkNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded ' + result.count + ' sticker packs');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load packs';
+}
+}
+}
+async function getStickerPack() {
+if (!userToken(refs.stkEditNote, 'get a sticker pack')) return;
+const packId = field('stkPackId') ? field('stkPackId').value.trim() : '';
+if (!API.channelId(packId)) {
+if (refs.stkEditNote) refs.stkEditNote.textContent = 'Add a pack ID first.';
+setNotice('Add a pack ID first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="getStickerPack"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getStickerPack({ packId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.stkEditNote) refs.stkEditNote.textContent = result.error || 'Get pack failed.';
+setNotice(result.error || 'Get pack failed.', 'bad');
+logEntry('err', 'Get pack failed: ' + (result.error || 'unknown error'));
+return;
+}
+stickerPackList = [result.pack];
+stickerPackLoaded = true;
+paintStickerPacks();
+const text = 'Pack: ' + result.pack.name + ' · ' + result.pack.count + (result.pack.count === 1 ? ' sticker.' : ' stickers.');
+if (refs.stkEditNote) refs.stkEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · got sticker pack ' + result.pack.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'get pack';
+}
+}
+}
+function paintGuildTemplates() {
+const box = refs.tplList;
+if (!box) return;
+box.textContent = '';
+const rows = Array.isArray(templateList) ? templateList : [];
+if (!rows.length) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row template-row';
+const main = document.createElement('div');
+main.className = 'pin-main template-main';
+const name = document.createElement('b');
+name.textContent = row.name || row.code;
+const meta = document.createElement('span');
+const bits = ['code ' + row.code, row.usageCount + (row.usageCount === 1 ? ' use' : ' uses'), row.dirty ? 'needs sync' : 'synced'];
+if (row.creatorName) bits.push('by ' + row.creatorName);
+meta.textContent = bits.join(' · ');
+const small = document.createElement('small');
+small.textContent = row.link + (row.description ? ' · ' + row.description : '');
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copyCode = document.createElement('button');
+copyCode.type = 'button';
+copyCode.dataset.act = 'copyTemplateCode';
+copyCode.textContent = 'copy code';
+copyCode.addEventListener('click', () => copyTemplateCode(row.code));
+actions.appendChild(copyCode);
+const copyLink = document.createElement('button');
+copyLink.type = 'button';
+copyLink.dataset.act = 'copyTemplateLink';
+copyLink.textContent = 'copy link';
+copyLink.addEventListener('click', () => copyTemplateLink(row.link));
+actions.appendChild(copyLink);
+const edit = document.createElement('button');
+edit.type = 'button';
+edit.dataset.act = 'editTemplateRow';
+edit.textContent = 'edit';
+edit.addEventListener('click', () => fillTemplateEdit(row));
+actions.appendChild(edit);
+const sync = document.createElement('button');
+sync.type = 'button';
+sync.dataset.act = 'syncTemplateRow';
+sync.textContent = 'sync';
+sync.addEventListener('click', () => syncTemplateByCode(row.code, sync));
+actions.appendChild(sync);
+const del = document.createElement('button');
+del.type = 'button';
+del.dataset.act = 'deleteTemplateRow';
+del.textContent = 'delete';
+del.addEventListener('click', () => deleteTemplate(row, del));
+actions.appendChild(del);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyTemplateCode(code) {
+if (!code) return;
+try {
+await navigator.clipboard.writeText(code);
+setNotice('Template code copied.');
+} catch (_) {
+setNotice('Copy failed. The code stays in the panel.', 'bad');
+}
+}
+async function copyTemplateLink(link) {
+if (!link) return;
+try {
+await navigator.clipboard.writeText(link);
+setNotice('Template link copied.');
+} catch (_) {
+setNotice('Copy failed. The link stays in the panel.', 'bad');
+}
+}
+function fillTemplateEdit(row) {
+templateEditLoaded = row;
+if (field('tplCode')) field('tplCode').value = row.code;
+if (field('tplEditName')) field('tplEditName').value = row.name;
+if (field('tplEditDesc')) field('tplEditDesc').value = row.description;
+if (refs.tplEditNote) refs.tplEditNote.textContent = 'Editing template ' + row.code + '.';
+setNotice('Loaded template ' + row.code + ' for edit.');
+}
+function disarmTemplate(button) {
+templateArmed = '';
+if (templateTimer) {
+clearTimeout(templateTimer);
+templateTimer = null;
+}
+const target = button || shell.querySelector('[data-act="deleteGuildTemplate"][data-armed="1"], [data-act="deleteTemplateRow"][data-armed="1"]');
+if (target) {
+delete target.dataset.armed;
+target.textContent = target.dataset.act === 'deleteGuildTemplate' ? 'delete template' : 'delete';
+}
+}
+async function loadTemplates() {
+const guildId = await serverGuild(refs.tplNote, 'load templates', 'Template tools work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadTemplates"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listGuildTemplates({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.tplNote) refs.tplNote.textContent = result.error || 'Load templates failed.';
+setNotice(result.error || 'Load templates failed.', 'bad');
+logEntry('err', 'Load templates failed: ' + (result.error || 'unknown error'));
+return;
+}
+templateList = result.templates;
+templatesLoaded = true;
+templatesGuild = guildId;
+paintGuildTemplates();
+const text = 'Loaded ' + result.count + (result.count === 1 ? ' template.' : ' templates.');
+if (refs.tplNote) refs.tplNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded ' + result.count + ' templates');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load templates';
+}
+}
+}
+async function createTemplate() {
+const guildId = await serverGuild(refs.tplNote, 'create a template', 'Template tools work in a server channel.');
+if (!guildId) return;
+const name = field('tplName') ? field('tplName').value.trim() : '';
+const description = field('tplDesc') ? field('tplDesc').value.trim() : '';
+if (!name) {
+if (refs.tplNote) refs.tplNote.textContent = 'Add a template name first.';
+setNotice('Add a template name first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="createTemplate"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Creating...';
+}
+try {
+const result = await API.createGuildTemplate({ guildId, name, description, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.tplNote) refs.tplNote.textContent = result.error || 'Create template failed.';
+setNotice(result.error || 'Create template failed.', 'bad');
+logEntry('err', 'Create template failed: ' + (result.error || 'unknown error'));
+return;
+}
+if (!templateList.some((item) => item.code === result.template.code)) templateList = templateList.concat([result.template]);
+templatesLoaded = true;
+paintGuildTemplates();
+const text = 'Created template ' + result.template.code + '.';
+if (refs.tplNote) refs.tplNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · created template ' + result.template.code);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'create template';
+}
+}
+}
+async function saveTemplate() {
+const guildId = await serverGuild(refs.tplEditNote, 'edit a template', 'Template tools work in a server channel.');
+if (!guildId) return;
+const code = field('tplCode') ? field('tplCode').value.trim() : '';
+if (!code) {
+if (refs.tplEditNote) refs.tplEditNote.textContent = 'Add a template code first.';
+setNotice('Add a template code first.', 'bad');
+return;
+}
+const nameRaw = field('tplEditName') ? field('tplEditName').value.trim() : '';
+const descRaw = field('tplEditDesc') ? field('tplEditDesc').value.trim() : '';
+const loaded = templateEditLoaded && templateEditLoaded.code === code ? templateEditLoaded : null;
+const options = { guildId, code, token: apiState.token, origin: apiOrigin() };
+if (nameRaw) options.name = nameRaw;
+if (descRaw !== '' || (loaded && loaded.description)) options.description = descRaw;
+if (!options.name && options.description === undefined) {
+if (refs.tplEditNote) refs.tplEditNote.textContent = 'Add a name or description first.';
+setNotice('Add a name or description first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="saveTemplate"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyGuildTemplate(options);
+if (!result.ok) {
+if (refs.tplEditNote) refs.tplEditNote.textContent = result.error || 'Save template failed.';
+setNotice(result.error || 'Save template failed.', 'bad');
+logEntry('err', 'Save template failed: ' + (result.error || 'unknown error'));
+return;
+}
+const index = templateList.findIndex((item) => item.code === result.template.code);
+if (index >= 0) templateList[index] = result.template;
+else templateList = templateList.concat([result.template]);
+templateEditLoaded = result.template;
+paintGuildTemplates();
+const text = 'Saved template ' + result.template.code + '.';
+if (refs.tplEditNote) refs.tplEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved template ' + result.template.code);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save template';
+}
+}
+}
+async function syncTemplateByCode(code, button) {
+const guildId = await serverGuild(refs.tplEditNote, 'sync a template', 'Template tools work in a server channel.');
+if (!guildId) return;
+if (!code) {
+if (refs.tplEditNote) refs.tplEditNote.textContent = 'Add a template code first.';
+setNotice('Add a template code first.', 'bad');
+return;
+}
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Syncing...';
+}
+try {
+const result = await API.syncGuildTemplate({ guildId, code, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.tplEditNote) refs.tplEditNote.textContent = result.error || 'Sync template failed.';
+setNotice(result.error || 'Sync template failed.', 'bad');
+logEntry('err', 'Sync template failed: ' + (result.error || 'unknown error'));
+return;
+}
+const index = templateList.findIndex((item) => item.code === result.template.code);
+if (index >= 0) templateList[index] = result.template;
+else templateList = templateList.concat([result.template]);
+templateEditLoaded = result.template;
+paintGuildTemplates();
+const text = 'Synced template ' + result.template.code + '.';
+if (refs.tplEditNote) refs.tplEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · synced template ' + result.template.code);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'sync';
+}
+}
+}
+function syncTemplateFromForm() {
+const code = field('tplCode') ? field('tplCode').value.trim() : '';
+if (!code) {
+if (refs.tplEditNote) refs.tplEditNote.textContent = 'Add a template code first.';
+setNotice('Add a template code first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="syncTemplate"]');
+syncTemplateByCode(code, button);
+}
+async function deleteTemplate(row, button) {
+const key = row.code;
+if (templateArmed === key) {
+disarmTemplate(button);
+const guildId = await serverGuild(refs.tplEditNote, 'delete a template', 'Template tools work in a server channel.');
+if (!guildId) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Deleting...';
+}
+try {
+const result = await API.deleteGuildTemplate({ guildId, code: row.code, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.tplEditNote) refs.tplEditNote.textContent = result.error || 'Delete template failed.';
+setNotice(result.error || 'Delete template failed.', 'bad');
+logEntry('err', 'Delete template failed: ' + (result.error || 'unknown error'));
+return;
+}
+templateList = templateList.filter((item) => item.code !== row.code);
+if (templateEditLoaded && templateEditLoaded.code === row.code) templateEditLoaded = null;
+paintGuildTemplates();
+const text = 'Deleted template ' + row.code + '.';
+if (refs.tplEditNote) refs.tplEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · deleted template ' + row.code);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = button.dataset.act === 'deleteGuildTemplate' ? 'delete template' : 'delete';
+}
+}
+return;
+}
+templateArmed = key;
+if (button) {
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+}
+setNotice('Press delete template again to remove ' + row.code + '.');
+if (templateTimer) clearTimeout(templateTimer);
+templateTimer = setTimeout(() => {
+if (templateArmed === key) disarmTemplate(button);
+}, 4000);
+}
+function deleteTemplateById(act) {
+const code = field('tplCode') ? field('tplCode').value.trim() : '';
+if (!code) {
+if (refs.tplEditNote) refs.tplEditNote.textContent = 'Add a template code first.';
+setNotice('Add a template code first.', 'bad');
+return;
+}
+const row = templateList.find((item) => item.code === code) || { code, name: code };
+const button = shell.querySelector('[data-act="' + act + '"]');
+deleteTemplate(row, button);
+}
+async function getTemplate() {
+if (!userToken(refs.tplEditNote, 'get a template')) return;
+const code = field('tplCode') ? field('tplCode').value.trim() : '';
+if (!code) {
+if (refs.tplEditNote) refs.tplEditNote.textContent = 'Add a template code first.';
+setNotice('Add a template code first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="getTemplate"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getGuildTemplate({ code, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.tplEditNote) refs.tplEditNote.textContent = result.error || 'Get template failed.';
+setNotice(result.error || 'Get template failed.', 'bad');
+logEntry('err', 'Get template failed: ' + (result.error || 'unknown error'));
+return;
+}
+const template = result.template;
+templateEditLoaded = template;
+if (field('tplCode')) field('tplCode').value = template.code;
+if (field('tplEditName')) field('tplEditName').value = template.name;
+if (field('tplEditDesc')) field('tplEditDesc').value = template.description;
+const text = 'Template: ' + template.name + ' · ' + template.usageCount + (template.usageCount === 1 ? ' use' : ' uses') + (template.sourceGuildName ? ' · ' + template.sourceGuildName : '') + '.';
+if (refs.tplEditNote) refs.tplEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · got template ' + template.code);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'get template';
+}
+}
+}
+function paintMyGuilds() {
+const box = refs.userGuildList;
+if (!box) return;
+box.textContent = '';
+const rows = Array.isArray(myGuildList) ? myGuildList : [];
+if (!rows.length) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row user-guild-row';
+const main = document.createElement('div');
+main.className = 'pin-main user-guild-main';
+const name = document.createElement('b');
+name.textContent = row.name || row.id;
+const meta = document.createElement('span');
+const bits = [];
+if (row.owner) bits.push('owner');
+if (row.memberCount) bits.push(row.memberCount + ' members');
+if (row.presenceCount) bits.push(row.presenceCount + ' online');
+if (row.features.length) bits.push(row.features.slice(0, 3).join(', '));
+meta.textContent = bits.join(' · ') || 'server';
+const small = document.createElement('small');
+small.textContent = 'ID ' + row.id;
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyMyGuildId';
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyMyGuildId(row.id));
+actions.appendChild(copy);
+const leave = document.createElement('button');
+leave.type = 'button';
+leave.dataset.act = 'leaveGuildRow';
+leave.textContent = 'leave';
+leave.addEventListener('click', () => leaveGuildRow(row, leave));
+actions.appendChild(leave);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyMyGuildId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('Server ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+function disarmMyGuild(button) {
+myGuildArmed = '';
+if (myGuildTimer) {
+clearTimeout(myGuildTimer);
+myGuildTimer = null;
+}
+const target = button || shell.querySelector('[data-act="leaveGuildRow"][data-armed="1"]');
+if (target) {
+delete target.dataset.armed;
+target.textContent = 'leave';
+}
+}
+async function loadMyGuilds() {
+if (!userToken(refs.userGuildNote, 'load your servers')) return;
+const button = shell.querySelector('[data-act="loadMyGuilds"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listMyGuilds({ token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.userGuildNote) refs.userGuildNote.textContent = result.error || 'Load servers failed.';
+setNotice(result.error || 'Load servers failed.', 'bad');
+logEntry('err', 'Load servers failed: ' + (result.error || 'unknown error'));
+return;
+}
+myGuildList = result.guilds;
+myGuildsLoaded = true;
+paintMyGuilds();
+const text = 'Loaded ' + result.count + (result.count === 1 ? ' server.' : ' servers.');
+if (refs.userGuildNote) refs.userGuildNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'loaded ' + result.count + ' servers');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'my servers';
+}
+}
+}
+async function leaveGuildRow(row, button) {
+const key = row.id;
+if (myGuildArmed === key) {
+disarmMyGuild(button);
+if (!userToken(refs.userGuildNote, 'leave a server')) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Leaving...';
+}
+try {
+const result = await API.leaveGuild({ guildId: row.id, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.userGuildNote) refs.userGuildNote.textContent = result.error || 'Leave server failed.';
+setNotice(result.error || 'Leave server failed.', 'bad');
+logEntry('err', 'Leave server failed: ' + (result.error || 'unknown error'));
+return;
+}
+myGuildList = myGuildList.filter((item) => item.id !== row.id);
+paintMyGuilds();
+const text = 'Left server ' + (row.name || row.id) + '.';
+if (refs.userGuildNote) refs.userGuildNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'left server ' + row.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'leave';
+}
+}
+return;
+}
+myGuildArmed = key;
+if (button) {
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+}
+setNotice('Press leave again to leave ' + (row.name || row.id) + '.');
+if (myGuildTimer) clearTimeout(myGuildTimer);
+myGuildTimer = setTimeout(() => {
+if (myGuildArmed === key) disarmMyGuild(button);
+}, 4000);
+}
+function paintDm() {
+const box = refs.dmList;
+if (!box) return;
+box.textContent = '';
+if (!dmChannel || !dmChannel.channelId) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+const item = document.createElement('div');
+item.className = 'pin-row dm-row';
+const main = document.createElement('div');
+main.className = 'pin-main dm-main';
+const name = document.createElement('b');
+const names = dmChannel.recipients.map((item) => item.globalName || item.username || item.id).filter(Boolean);
+name.textContent = names.length ? 'DM with ' + names.join(', ') : 'DM channel';
+const small = document.createElement('small');
+small.textContent = 'ID ' + dmChannel.channelId;
+main.appendChild(name);
+main.appendChild(small);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyDmChannel';
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyDmChannel());
+actions.appendChild(copy);
+const use = document.createElement('button');
+use.type = 'button';
+use.dataset.act = 'useDmChannel';
+use.textContent = 'use';
+use.addEventListener('click', () => useDmChannel());
+actions.appendChild(use);
+item.appendChild(actions);
+box.appendChild(item);
+}
+async function copyDmChannel() {
+if (!dmChannel || !dmChannel.channelId) return;
+try {
+await navigator.clipboard.writeText(dmChannel.channelId);
+setNotice('DM channel ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+function useDmChannel() {
+if (!dmChannel || !dmChannel.channelId) return;
+if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') {
+setNotice('Stop the run before changing the target.', 'bad');
+return;
+}
+readApiFields();
+const id = dmChannel.channelId;
+const first = dmChannel.recipients[0] || {};
+const name = first.globalName || first.username || 'dm';
+apiState.channelId = id;
+if (field('apiChannel')) field('apiChannel').value = id;
+saveApi();
+apiChannel = {
+ok: true,
+id,
+name,
+type: 1,
+typeName: 'dm',
+direct: true,
+sendable: true,
+nsfw: false,
+guildId: '',
+parentId: '',
+topic: '',
+slowmode: 0,
+flags: 0,
+availableTags: [],
+};
+targetInfo[id] = apiChannel;
+rememberChannel({ id, name });
+paintApi();
+paint();
+setNotice('DM channel ' + id + ' is the target.');
+logEntry('ok', 'Target set to DM channel ' + id + '.');
+}
+async function createDm() {
+if (!userToken(refs.dmNote, 'create a DM')) return;
+const recipientId = field('dmUserId') ? field('dmUserId').value.trim() : '';
+if (!API.channelId(recipientId)) {
+if (refs.dmNote) refs.dmNote.textContent = 'Add a user ID first.';
+setNotice('Add a user ID first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="createDm"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Opening...';
+}
+try {
+const result = await API.createDm({ recipientId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.dmNote) refs.dmNote.textContent = result.error || 'Create DM failed.';
+setNotice(result.error || 'Create DM failed.', 'bad');
+logEntry('err', 'Create DM failed: ' + (result.error || 'unknown error'));
+return;
+}
+dmChannel = { channelId: result.channelId, recipients: result.recipients };
+paintDm();
+const text = 'DM channel ready: ' + result.channelId + '.';
+if (refs.dmNote) refs.dmNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'opened DM channel ' + result.channelId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'create DM';
+}
+}
+}
+async function sendTyping() {
+if (!userToken(refs.typingNote, 'send a typing indicator')) return;
+const raw = field('typingChannel') ? field('typingChannel').value.trim() : '';
+const channelId = raw || apiState.channelId || '';
+if (!API.channelId(channelId)) {
+if (refs.typingNote) refs.typingNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="sendTyping"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Sending...';
+}
+try {
+const result = await API.sendTyping({ channelId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.typingNote) refs.typingNote.textContent = result.error || 'Send typing failed.';
+setNotice(result.error || 'Send typing failed.', 'bad');
+logEntry('err', 'Send typing failed: ' + (result.error || 'unknown error'));
+return;
+}
+const text = 'Typing sent to ' + channelId + '.';
+if (refs.typingNote) refs.typingNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'sent typing to ' + channelId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'send typing';
+}
+}
+}
+function paintUserLookup() {
+const box = refs.userLookupList;
+if (!box) return;
+box.textContent = '';
+const user = userLookup;
+if (!user || !user.id) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+const item = document.createElement('div');
+item.className = 'pin-row user-lookup-row';
+const main = document.createElement('div');
+main.className = 'pin-main user-lookup-main';
+const name = document.createElement('b');
+name.textContent = user.globalName ? user.globalName + ' (@' + user.username + ')' : '@' + user.username;
+const meta = document.createElement('span');
+const bits = [user.bot ? 'bot' : 'user', 'ID ' + user.id];
+if (user.createdAt) bits.push('created ' + user.createdAt.slice(0, 10));
+meta.textContent = bits.join(' · ');
+const small = document.createElement('small');
+const extra = [];
+if (user.avatar) extra.push('avatar ' + user.avatar);
+if (user.banner) extra.push('banner ' + user.banner);
+if (user.flags) extra.push('flags ' + user.flags);
+small.textContent = extra.join(' · ') || 'no avatar or banner';
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyUserLookupId';
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyUserLookupId(user.id));
+actions.appendChild(copy);
+item.appendChild(actions);
+box.appendChild(item);
+}
+async function copyUserLookupId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('User ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+async function getUser() {
+if (!userToken(refs.userLookupNote, 'look up a user')) return;
+const userId = field('userLookupId') ? field('userLookupId').value.trim() : '';
+if (!API.channelId(userId)) {
+if (refs.userLookupNote) refs.userLookupNote.textContent = 'Add a user ID first.';
+setNotice('Add a user ID first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="getUser"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getUser({ userId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.userLookupNote) refs.userLookupNote.textContent = result.error || 'Get user failed.';
+setNotice(result.error || 'Get user failed.', 'bad');
+logEntry('err', 'Get user failed: ' + (result.error || 'unknown error'));
+return;
+}
+userLookup = result.user;
+paintUserLookup();
+const text = 'Loaded user @' + result.user.username + '.';
+if (refs.userLookupNote) refs.userLookupNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'loaded user ' + result.user.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'get user';
+}
+}
+}
+function paintMyMemberNote() {
+if (!refs.myMemberNote) return;
+if (!myMemberLoaded || !myMemberInfo) {
+refs.myMemberNote.textContent = 'Load your member profile first, then save.';
+return;
+}
+const name = myMemberInfo.nick || myMemberInfo.username || 'me';
+const bits = ['my member: ' + name];
+if (myMemberInfo.roles.length) bits.push(myMemberInfo.roles.length + (myMemberInfo.roles.length === 1 ? ' role' : ' roles'));
+if (myMemberInfo.bio) bits.push('bio set');
+if (myMemberAvatarData) bits.push('new avatar');
+if (myMemberBannerData) bits.push('new banner');
+refs.myMemberNote.textContent = bits.join(' · ') + '.';
+}
+function readMyMemberFile(kind, file) {
+const label = kind === 'banner' ? 'Banner' : 'Avatar';
+const setData = (value) => {
+if (kind === 'banner') myMemberBannerData = value;
+else myMemberAvatarData = value;
+paintMyMemberNote();
+};
+if (!file) {
+setData(null);
+return;
+}
+const name = String(file.name || 'image');
+const lower = name.toLowerCase();
+const type = String(file.type || '').toLowerCase();
+const okType = type === 'image/png' || type === 'image/jpeg' || type === 'image/jpg' || type === 'image/gif' || /\.(png|jpg|jpeg|gif)$/.test(lower);
+if (!okType) {
+setData(null);
+if (refs.myMemberNote) refs.myMemberNote.textContent = 'Pick a PNG, JPG or GIF file.';
+setNotice('Pick a PNG, JPG or GIF file.', 'bad');
+return;
+}
+if (file.size > API.IMAGE_DATA_MAX_BYTES) {
+setData(null);
+if (refs.myMemberNote) refs.myMemberNote.textContent = label + ' must be 10 MB or less.';
+setNotice(label + ' must be 10 MB or less.', 'bad');
+return;
+}
+const reader = new FileReader();
+reader.onload = () => {
+let dataUri = String(reader.result || '');
+if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(dataUri)) {
+const comma = dataUri.indexOf(',');
+if (comma === -1) {
+setData(null);
+if (refs.myMemberNote) refs.myMemberNote.textContent = 'Could not read that file.';
+setNotice('Could not read that file.', 'bad');
+return;
+}
+let mime = 'image/png';
+if (/\.jpe?g$/.test(lower)) mime = 'image/jpeg';
+else if (/\.gif$/.test(lower)) mime = 'image/gif';
+dataUri = 'data:' + mime + ';base64,' + dataUri.slice(comma + 1);
+}
+setData({ name, bytes: file.size, dataUri });
+setNotice(label + ' ready.');
+};
+reader.onerror = () => {
+setData(null);
+if (refs.myMemberNote) refs.myMemberNote.textContent = 'Could not read that file.';
+setNotice('Could not read that file.', 'bad');
+};
+reader.readAsDataURL(file);
+}
+async function loadMyMember() {
+const guildId = await serverGuild(refs.myMemberNote, 'load your member profile', 'Member tools work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadMyMember"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getMyMember({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.myMemberNote) refs.myMemberNote.textContent = result.error || 'Load my member failed.';
+setNotice(result.error || 'Load my member failed.', 'bad');
+logEntry('err', 'Load my member failed: ' + (result.error || 'unknown error'));
+return;
+}
+myMemberInfo = result.member;
+myMemberLoaded = true;
+if (field('myMemberNick')) field('myMemberNick').value = myMemberInfo.nick;
+if (field('myMemberBio')) field('myMemberBio').value = myMemberInfo.bio;
+paintMyMemberNote();
+const text = 'Loaded my member: ' + (myMemberInfo.nick || myMemberInfo.username || 'me') + '.';
+if (refs.myMemberNote) refs.myMemberNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded my member');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load my member';
+}
+}
+}
+async function saveMyMember() {
+const guildId = await serverGuild(refs.myMemberNote, 'save your member profile', 'Member tools work in a server channel.');
+if (!guildId) return;
+const nickRaw = field('myMemberNick') ? field('myMemberNick').value.trim() : '';
+const bioRaw = field('myMemberBio') ? field('myMemberBio').value.trim() : '';
+const reason = field('myMemberReason') ? field('myMemberReason').value.trim() : '';
+const loaded = myMemberLoaded ? myMemberInfo : null;
+const options = { guildId, reason, token: apiState.token, origin: apiOrigin() };
+if (nickRaw !== '' || (loaded && loaded.nick)) options.nick = nickRaw;
+if (bioRaw !== '' || (loaded && loaded.bio)) options.bio = bioRaw;
+if (myMemberAvatarData) options.avatar = myMemberAvatarData.dataUri;
+if (myMemberBannerData) options.banner = myMemberBannerData.dataUri;
+if (options.nick === undefined && options.bio === undefined && options.avatar === undefined && options.banner === undefined) {
+if (refs.myMemberNote) refs.myMemberNote.textContent = 'Add a nick, bio, avatar or banner first.';
+setNotice('Add a nick, bio, avatar or banner first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="saveMyMember"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyMyMember(options);
+if (!result.ok) {
+if (refs.myMemberNote) refs.myMemberNote.textContent = result.error || 'Save my member failed.';
+setNotice(result.error || 'Save my member failed.', 'bad');
+logEntry('err', 'Save my member failed: ' + (result.error || 'unknown error'));
+return;
+}
+myMemberInfo = result.member;
+myMemberLoaded = true;
+myMemberAvatarData = null;
+myMemberBannerData = null;
+paintMyMemberNote();
+const text = 'Saved my member: ' + (myMemberInfo.nick || myMemberInfo.username || 'me') + '.';
+if (refs.myMemberNote) refs.myMemberNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved my member');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save my member';
+}
+}
+}
 // Round 128: channel webhook manager. The webhook token is a secret; the
 // panel only uses it to fill the webhook URL field and never logs it.
 function paintWebhooksHint() {
@@ -25787,6 +28679,34 @@ overwriteList = [];
 overwritesLoaded = false;
 overwritesChannel = '';
 disarmOverwrite();
+emojiManagerList = [];
+emojiManagerLoaded = false;
+emojiManagerGuild = '';
+emojiFileData = null;
+emojiEditLoaded = null;
+disarmEmoji();
+stickerManagerList = [];
+stickerManagerLoaded = false;
+stickerManagerGuild = '';
+stickerFileData = null;
+stickerEditLoaded = null;
+disarmSticker();
+stickerPackList = [];
+stickerPackLoaded = false;
+templateList = [];
+templatesLoaded = false;
+templatesGuild = '';
+templateEditLoaded = null;
+disarmTemplate();
+myGuildList = [];
+myGuildsLoaded = false;
+disarmMyGuild();
+dmChannel = null;
+userLookup = null;
+myMemberInfo = null;
+myMemberLoaded = false;
+myMemberAvatarData = null;
+myMemberBannerData = null;
 threadEditLoaded = null;
 threadMembers = [];
 threadMembersLoaded = false;
@@ -25921,6 +28841,36 @@ if (field('channelMovePosition')) field('channelMovePosition').value = '';
 if (field('channelMoveParent')) field('channelMoveParent').value = '';
 if (field('channelMoveLock')) field('channelMoveLock').checked = false;
 if (field('channelFollowTarget')) field('channelFollowTarget').value = '';
+if (field('emName')) field('emName').value = '';
+if (field('emFile')) field('emFile').value = '';
+if (field('emRoles')) field('emRoles').value = '';
+if (field('emReason')) field('emReason').value = '';
+if (field('emId')) field('emId').value = '';
+if (field('emEditName')) field('emEditName').value = '';
+if (field('emEditRoles')) field('emEditRoles').value = '';
+if (field('stkName')) field('stkName').value = '';
+if (field('stkTags')) field('stkTags').value = '';
+if (field('stkDesc')) field('stkDesc').value = '';
+if (field('stkFile')) field('stkFile').value = '';
+if (field('stkReason')) field('stkReason').value = '';
+if (field('stkId')) field('stkId').value = '';
+if (field('stkEditName')) field('stkEditName').value = '';
+if (field('stkEditTags')) field('stkEditTags').value = '';
+if (field('stkEditDesc')) field('stkEditDesc').value = '';
+if (field('stkPackId')) field('stkPackId').value = '';
+if (field('tplName')) field('tplName').value = '';
+if (field('tplDesc')) field('tplDesc').value = '';
+if (field('tplCode')) field('tplCode').value = '';
+if (field('tplEditName')) field('tplEditName').value = '';
+if (field('tplEditDesc')) field('tplEditDesc').value = '';
+if (field('dmUserId')) field('dmUserId').value = '';
+if (field('typingChannel')) field('typingChannel').value = '';
+if (field('userLookupId')) field('userLookupId').value = '';
+if (field('myMemberNick')) field('myMemberNick').value = '';
+if (field('myMemberBio')) field('myMemberBio').value = '';
+if (field('myMemberAvatar')) field('myMemberAvatar').value = '';
+if (field('myMemberBanner')) field('myMemberBanner').value = '';
+if (field('myMemberReason')) field('myMemberReason').value = '';
 if (field('searchEveryone')) field('searchEveryone').value = '';
 if (field('searchNsfw')) field('searchNsfw').checked = false;
 if (field('searchHost')) field('searchHost').value = '';
@@ -25976,6 +28926,16 @@ paintStageHint();
 paintStage();
 paintRegions();
 paintOverwrites();
+paintEmojiManager();
+paintEmojiFileNote();
+paintStickerManager();
+paintStickerFileNote();
+paintStickerPacks();
+paintGuildTemplates();
+paintMyGuilds();
+paintDm();
+paintUserLookup();
+paintMyMemberNote();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -29434,6 +32394,15 @@ return node === field('apiChannel') || node === field('apiExtra')
 || node === field('overwriteAllow') || node === field('overwriteDeny')
 || node === field('channelMovePosition') || node === field('channelMoveParent')
 || node === field('channelMoveLock') || node === field('channelFollowTarget')
+|| node === field('emName') || node === field('emRoles') || node === field('emReason')
+|| node === field('emId') || node === field('emEditName') || node === field('emEditRoles')
+|| node === field('stkName') || node === field('stkTags') || node === field('stkDesc')
+|| node === field('stkReason') || node === field('stkId') || node === field('stkEditName')
+|| node === field('stkEditTags') || node === field('stkEditDesc') || node === field('stkPackId')
+|| node === field('tplName') || node === field('tplDesc') || node === field('tplCode')
+|| node === field('tplEditName') || node === field('tplEditDesc')
+|| node === field('dmUserId') || node === field('typingChannel') || node === field('userLookupId')
+|| node === field('myMemberNick') || node === field('myMemberBio') || node === field('myMemberReason')
 || node === field('messages')
 || node === field('variables') || node === field('channelPickFilter')
 ? node
@@ -30147,7 +33116,7 @@ const loadWelcomeButton = shell.querySelector('[data-act="loadWelcome"]');
 if (loadWelcomeButton) loadWelcomeButton.addEventListener('click', loadWelcome);
 const saveWelcomeButton = shell.querySelector('[data-act="saveWelcome"]');
 if (saveWelcomeButton) saveWelcomeButton.addEventListener('click', saveWelcome);
-for (const id of ['welcomeDesc', 'welcomeChannels', 'serverName', 'serverDesc', 'serverAfkChannel', 'serverSystemChannel', 'serverRulesChannel', 'serverUpdatesChannel', 'serverSafetyChannel', 'serverReason', 'incidentInvites', 'incidentDms', 'widgetChannel', 'onboardingChannels', 'integrationReason', 'stageChannel', 'stageTopic', 'stageEvent', 'stageReason', 'voiceChannel', 'voiceStatus', 'roleEditId', 'roleEditName', 'roleEditColor', 'roleEditPerms', 'memberEditUser', 'memberEditNick', 'memberEditChannel', 'memberEditReason', 'overwriteChannel', 'overwriteTarget', 'overwriteReason', 'overwriteAllow', 'overwriteDeny', 'channelMovePosition', 'channelMoveParent', 'channelFollowTarget']) {
+for (const id of ['welcomeDesc', 'welcomeChannels', 'serverName', 'serverDesc', 'serverAfkChannel', 'serverSystemChannel', 'serverRulesChannel', 'serverUpdatesChannel', 'serverSafetyChannel', 'serverReason', 'incidentInvites', 'incidentDms', 'widgetChannel', 'onboardingChannels', 'integrationReason', 'stageChannel', 'stageTopic', 'stageEvent', 'stageReason', 'voiceChannel', 'voiceStatus', 'roleEditId', 'roleEditName', 'roleEditColor', 'roleEditPerms', 'memberEditUser', 'memberEditNick', 'memberEditChannel', 'memberEditReason', 'overwriteChannel', 'overwriteTarget', 'overwriteReason', 'overwriteAllow', 'overwriteDeny', 'channelMovePosition', 'channelMoveParent', 'channelFollowTarget', 'emName', 'emRoles', 'emReason', 'emId', 'emEditName', 'emEditRoles', 'stkName', 'stkTags', 'stkDesc', 'stkReason', 'stkId', 'stkEditName', 'stkEditTags', 'stkEditDesc', 'stkPackId', 'tplName', 'tplDesc', 'tplCode', 'tplEditName', 'tplEditDesc', 'dmUserId', 'typingChannel', 'userLookupId', 'myMemberNick', 'myMemberBio', 'myMemberReason']) {
 if (field(id)) {
 field(id).addEventListener('input', paintWelcomeHint);
 field(id).addEventListener('change', paintWelcomeHint);
@@ -30236,6 +33205,68 @@ const moveChannelButton = shell.querySelector('[data-act="moveChannel"]');
 if (moveChannelButton) moveChannelButton.addEventListener('click', moveChannel);
 const followChannelButton = shell.querySelector('[data-act="followChannel"]');
 if (followChannelButton) followChannelButton.addEventListener('click', followChannel);
+const loadEmojiManagerButton = shell.querySelector('[data-act="loadEmojiManager"]');
+if (loadEmojiManagerButton) loadEmojiManagerButton.addEventListener('click', loadEmojiManager);
+const createEmojiButton = shell.querySelector('[data-act="createEmoji"]');
+if (createEmojiButton) createEmojiButton.addEventListener('click', createEmoji);
+const saveEmojiButton = shell.querySelector('[data-act="saveEmoji"]');
+if (saveEmojiButton) saveEmojiButton.addEventListener('click', saveEmoji);
+const deleteEmojiButton = shell.querySelector('[data-act="deleteEmoji"]');
+if (deleteEmojiButton) deleteEmojiButton.addEventListener('click', () => deleteEmojiById('deleteEmoji'));
+if (field('emFile')) field('emFile').addEventListener('change', () => {
+const file = field('emFile').files && field('emFile').files[0] ? field('emFile').files[0] : null;
+readEmojiFile(file);
+});
+const loadStickerManagerButton = shell.querySelector('[data-act="loadStickerManager"]');
+if (loadStickerManagerButton) loadStickerManagerButton.addEventListener('click', loadStickerManager);
+const loadStickerPacksButton = shell.querySelector('[data-act="loadStickerPacks"]');
+if (loadStickerPacksButton) loadStickerPacksButton.addEventListener('click', loadStickerPacks);
+const createStickerButton = shell.querySelector('[data-act="createSticker"]');
+if (createStickerButton) createStickerButton.addEventListener('click', createSticker);
+const saveStickerButton = shell.querySelector('[data-act="saveSticker"]');
+if (saveStickerButton) saveStickerButton.addEventListener('click', saveSticker);
+const deleteStickerButton = shell.querySelector('[data-act="deleteSticker"]');
+if (deleteStickerButton) deleteStickerButton.addEventListener('click', () => deleteStickerById('deleteSticker'));
+const getStickerButton = shell.querySelector('[data-act="getSticker"]');
+if (getStickerButton) getStickerButton.addEventListener('click', getSticker);
+const getStickerPackButton = shell.querySelector('[data-act="getStickerPack"]');
+if (getStickerPackButton) getStickerPackButton.addEventListener('click', getStickerPack);
+if (field('stkFile')) field('stkFile').addEventListener('change', () => {
+const file = field('stkFile').files && field('stkFile').files[0] ? field('stkFile').files[0] : null;
+readStickerFile(file);
+});
+const loadTemplatesButton = shell.querySelector('[data-act="loadTemplates"]');
+if (loadTemplatesButton) loadTemplatesButton.addEventListener('click', loadTemplates);
+const createTemplateButton = shell.querySelector('[data-act="createTemplate"]');
+if (createTemplateButton) createTemplateButton.addEventListener('click', createTemplate);
+const saveGuildTemplateButton = shell.querySelector('[data-act="saveGuildTemplate"]');
+if (saveGuildTemplateButton) saveGuildTemplateButton.addEventListener('click', saveTemplate);
+const syncTemplateButton = shell.querySelector('[data-act="syncTemplate"]');
+if (syncTemplateButton) syncTemplateButton.addEventListener('click', syncTemplateFromForm);
+const deleteGuildTemplateButton = shell.querySelector('[data-act="deleteGuildTemplate"]');
+if (deleteGuildTemplateButton) deleteGuildTemplateButton.addEventListener('click', () => deleteTemplateById('deleteGuildTemplate'));
+const getTemplateButton = shell.querySelector('[data-act="getTemplate"]');
+if (getTemplateButton) getTemplateButton.addEventListener('click', getTemplate);
+const loadMyGuildsButton = shell.querySelector('[data-act="loadMyGuilds"]');
+if (loadMyGuildsButton) loadMyGuildsButton.addEventListener('click', loadMyGuilds);
+const createDmButton = shell.querySelector('[data-act="createDm"]');
+if (createDmButton) createDmButton.addEventListener('click', createDm);
+const sendTypingButton = shell.querySelector('[data-act="sendTyping"]');
+if (sendTypingButton) sendTypingButton.addEventListener('click', sendTyping);
+const getUserButton = shell.querySelector('[data-act="getUser"]');
+if (getUserButton) getUserButton.addEventListener('click', getUser);
+const loadMyMemberButton = shell.querySelector('[data-act="loadMyMember"]');
+if (loadMyMemberButton) loadMyMemberButton.addEventListener('click', loadMyMember);
+const saveMyMemberButton = shell.querySelector('[data-act="saveMyMember"]');
+if (saveMyMemberButton) saveMyMemberButton.addEventListener('click', saveMyMember);
+if (field('myMemberAvatar')) field('myMemberAvatar').addEventListener('change', () => {
+const file = field('myMemberAvatar').files && field('myMemberAvatar').files[0] ? field('myMemberAvatar').files[0] : null;
+readMyMemberFile('avatar', file);
+});
+if (field('myMemberBanner')) field('myMemberBanner').addEventListener('change', () => {
+const file = field('myMemberBanner').files && field('myMemberBanner').files[0] ? field('myMemberBanner').files[0] : null;
+readMyMemberFile('banner', file);
+});
 const checkInviteButton = shell.querySelector('[data-act="checkInvite"]');
 if (checkInviteButton) checkInviteButton.addEventListener('click', checkInvite);
 const createInviteButton = shell.querySelector('[data-act="createInvite"]');
@@ -30325,7 +33356,7 @@ if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -30664,6 +33695,68 @@ memberEditNote: $('#memberEditNote'),
 overwriteNote: $('#overwriteNote'),
 overwriteList: $('#overwriteList'),
 channelMoveNote: $('#channelMoveNote'),
+emojiManageBox: $('#emojiManageBox'),
+emHint: $('#emHint'),
+emNote: $('#emNote'),
+emList: $('#emList'),
+emName: $('#emName'),
+emFile: $('#emFile'),
+emRoles: $('#emRoles'),
+emReason: $('#emReason'),
+emFileNote: $('#emFileNote'),
+emId: $('#emId'),
+emEditName: $('#emEditName'),
+emEditRoles: $('#emEditRoles'),
+emEditNote: $('#emEditNote'),
+emHelp: $('#emHelp'),
+stickerBox: $('#stickerBox'),
+stkHint: $('#stkHint'),
+stkNote: $('#stkNote'),
+stkList: $('#stkList'),
+stkName: $('#stkName'),
+stkTags: $('#stkTags'),
+stkDesc: $('#stkDesc'),
+stkFile: $('#stkFile'),
+stkReason: $('#stkReason'),
+stkFileNote: $('#stkFileNote'),
+stkId: $('#stkId'),
+stkEditName: $('#stkEditName'),
+stkEditTags: $('#stkEditTags'),
+stkEditDesc: $('#stkEditDesc'),
+stkEditNote: $('#stkEditNote'),
+stkPackId: $('#stkPackId'),
+stkPackList: $('#stkPackList'),
+stkHelp: $('#stkHelp'),
+templateBox: $('#templateBox'),
+tplHint: $('#tplHint'),
+tplNote: $('#tplNote'),
+tplList: $('#tplList'),
+tplName: $('#tplName'),
+tplDesc: $('#tplDesc'),
+tplCode: $('#tplCode'),
+tplEditName: $('#tplEditName'),
+tplEditDesc: $('#tplEditDesc'),
+tplEditNote: $('#tplEditNote'),
+tplHelp: $('#tplHelp'),
+userBox: $('#userBox'),
+userHint: $('#userHint'),
+userGuildNote: $('#userGuildNote'),
+userGuildList: $('#userGuildList'),
+dmUserId: $('#dmUserId'),
+dmNote: $('#dmNote'),
+dmList: $('#dmList'),
+typingChannel: $('#typingChannel'),
+typingNote: $('#typingNote'),
+userLookupId: $('#userLookupId'),
+userLookupList: $('#userLookupList'),
+userLookupNote: $('#userLookupNote'),
+myMemberNick: $('#myMemberNick'),
+myMemberBio: $('#myMemberBio'),
+myMemberAvatar: $('#myMemberAvatar'),
+myMemberBanner: $('#myMemberBanner'),
+myMemberReason: $('#myMemberReason'),
+myMemberNote: $('#myMemberNote'),
+userHelp: $('#userHelp'),
 inviteBox: $('#inviteBox'),
 inviteHint: $('#inviteHint'),
 inviteResult: $('#inviteResult'),

@@ -345,13 +345,13 @@ test('the panel stores webhook forum fields with the webhook and clears them', (
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.77.0', () => {
-  assert.equal(pkg.version, '1.77.0');
-  assert.match(built, /\/\/ @version\s+1.77.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.77.0';"));
-  assert.match(meta, /\/\/ @version\s+1.77.0\b/);
-  assert.match(changelog, /^## 1\.77\.0 /m);
-  assert.match(readme, /1\.77\.0/);
+test('docs, package and built bundle agree on 1.78.0', () => {
+  assert.equal(pkg.version, '1.78.0');
+  assert.match(built, /\/\/ @version\s+1.78.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.78.0';"));
+  assert.match(meta, /\/\/ @version\s+1.78.0\b/);
+  assert.match(changelog, /^## 1\.78\.0 /m);
+  assert.match(readme, /1\.78\.0/);
   assert.ok(verify.includes('## 70. Embed fields, time and webhook forum posts (1.58.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND116.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.58.0.md')));

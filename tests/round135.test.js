@@ -748,12 +748,12 @@ test('the panel wires the new tools and keeps the token out of notes', () => {
   assert.ok(ui.includes('Press delete again to remove integration'));
 });
 
-test('the version, changelog, readme and verify docs match 1.77.0', () => {
-  assert.equal(pkg.version, '1.77.0');
-  assert.match(built, /@version\s+1\.77\.0/);
-  assert.match(meta, /@version\s+1\.77\.0/);
-  assert.ok(changelog.includes('## 1.77.0'));
-  assert.ok(readme.includes('1.77.0'));
+test('the version, changelog, readme and verify docs match 1.78.0', () => {
+  assert.equal(pkg.version, '1.78.0');
+  assert.match(built, /@version\s+1\.78\.0/);
+  assert.match(meta, /@version\s+1\.78\.0/);
+  assert.ok(changelog.includes('## 1.78.0'));
+  assert.ok(readme.includes('1.78.0'));
   assert.ok(verify.includes('## 89.'));
   assert.ok(pkg.scripts['test:round135'] === 'node tools/round135-check.js');
 });

@@ -8453,6 +8453,961 @@
     return { ok: true, channelId: channelId(opts.channelId), webhookId: messageId(json.webhook_id) };
   }
 
+  // Round 136: emoji manager, sticker manager, guild templates and user tools.
+  const EMOJI_NAME_MIN = 2;
+  const EMOJI_NAME_MAX = 32;
+  const EMOJI_MAX_BYTES = 256 * 1024;
+  const EMOJI_NAME_RE = /^[A-Za-z0-9_]{2,32}$/;
+  const STICKER_NAME_MIN = 2;
+  const STICKER_NAME_MAX = 30;
+  const STICKER_DESCRIPTION_MAX = 100;
+  const STICKER_TAGS_MAX = 200;
+  const STICKER_MAX_BYTES = 512 * 1024;
+  const STICKER_TYPE_NAMES = { 1: 'standard', 2: 'guild' };
+  const STICKER_FORMAT_NAMES = { 1: 'png', 2: 'apng', 3: 'lottie', 4: 'gif' };
+  const TEMPLATE_NAME_MIN = 1;
+  const TEMPLATE_NAME_MAX = 100;
+  const TEMPLATE_DESCRIPTION_MAX = 120;
+  const TEMPLATE_CODE_RE = /^[A-Za-z0-9_-]{2,64}$/;
+  const MEMBER_NICK_MAX = 32;
+  const MEMBER_BIO_MAX = 190;
+  const IMAGE_DATA_MAX_BYTES = 10 * 1024 * 1024;
+
+  function guildEmojiUrl(guildIdValue, emojiIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const base = baseFor(origin) + '/guilds/' + gid + '/emojis';
+    if (emojiIdValue === undefined) return base;
+    const eid = snowflake(emojiIdValue);
+    if (!eid) throw new Error('Emoji ID is not valid.');
+    return base + '/' + eid;
+  }
+
+  function emojiFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const id = messageId(row.id);
+    const name = clean(row.name);
+    const animated = row.animated === true;
+    const roles = Array.isArray(row.roles) ? row.roles.map((item) => messageId(item)).filter(Boolean) : [];
+    const user = row.user && typeof row.user === 'object' ? row.user : null;
+    return {
+      id,
+      name,
+      animated,
+      managed: row.managed === true,
+      available: row.available !== false,
+      requireColons: row.require_colons !== false,
+      roles,
+      userId: user ? messageId(user.id) : '',
+      userName: user ? clean(user.username) : '',
+      markup: id && name ? '<' + (animated ? 'a' : '') + ':' + name + ':' + id + '>' : '',
+    };
+  }
+
+  function emojiName(value) {
+    const name = clean(value);
+    if (!name) throw new Error('Add an emoji name.');
+    if (!EMOJI_NAME_RE.test(name)) throw new Error('Emoji name must be 2 to 32 letters, numbers or underscores.');
+    return name;
+  }
+
+  function emojiRoles(value) {
+    if (value === undefined || value === null || value === '') return undefined;
+    const raw = Array.isArray(value) ? value : String(value).split(/[\s,]+/);
+    const roles = [];
+    for (const item of raw) {
+      const text = clean(item);
+      if (!text) continue;
+      const rid = snowflake(text);
+      if (!rid) throw new Error('Role IDs must be 15 to 22 digits.');
+      if (!roles.includes(rid)) roles.push(rid);
+    }
+    return roles;
+  }
+
+  function emojiImage(value) {
+    const image = clean(value);
+    if (!image) throw new Error('Pick an emoji image first.');
+    if (!/^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(image)) throw new Error('Emoji image must be a PNG, JPG, GIF or WebP data URI.');
+    const comma = image.indexOf(',');
+    const bytes = Math.floor(((image.length - comma - 1) * 3) / 4);
+    if (bytes > EMOJI_MAX_BYTES) throw new Error('Emoji image must be 256 KB or less.');
+    return image;
+  }
+
+  async function listGuildEmojis(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildEmojiUrl(opts.guildId, undefined, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read server emojis.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const emojis = raw.map(emojiFromJson).filter((item) => item.id);
+    return { ok: true, emojis, count: emojis.length };
+  }
+
+  async function getGuildEmoji(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildEmojiUrl(opts.guildId, opts.emojiId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that emoji.',
+      404: 'Emoji not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, emoji: emojiFromJson(result.json) };
+  }
+
+  async function createGuildEmoji(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildEmojiUrl(opts.guildId, undefined, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    try {
+      body.name = emojiName(opts.name);
+      body.image = emojiImage(opts.image);
+      const roles = emojiRoles(opts.roles);
+      if (roles && roles.length) body.roles = roles;
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'POST', url, body, headers, {
+      403: 'No permission to create emojis.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, emoji: emojiFromJson(result.json) };
+  }
+
+  async function modifyGuildEmoji(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildEmojiUrl(opts.guildId, opts.emojiId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    try {
+      if (opts.name !== undefined) body.name = emojiName(opts.name);
+      if (opts.roles !== undefined) {
+        const roles = emojiRoles(opts.roles);
+        body.roles = roles || [];
+      }
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a name or roles first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit that emoji.',
+      404: 'Emoji not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, emoji: emojiFromJson(result.json) };
+  }
+
+  async function deleteGuildEmoji(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildEmojiUrl(opts.guildId, opts.emojiId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to delete that emoji.',
+      404: 'Emoji not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, emojiId: messageId(opts.emojiId) };
+  }
+
+  function guildStickerUrl(guildIdValue, stickerIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const base = baseFor(origin) + '/guilds/' + gid + '/stickers';
+    if (stickerIdValue === undefined) return base;
+    const sid = snowflake(stickerIdValue);
+    if (!sid) throw new Error('Sticker ID is not valid.');
+    return base + '/' + sid;
+  }
+
+  function stickerUrl(stickerIdValue, origin) {
+    const sid = snowflake(stickerIdValue);
+    if (!sid) throw new Error('Sticker ID is not valid.');
+    return baseFor(origin) + '/stickers/' + sid;
+  }
+
+  function stickerPacksUrl(origin) {
+    return baseFor(origin) + '/sticker-packs';
+  }
+
+  function stickerPackUrl(packIdValue, origin) {
+    const pid = snowflake(packIdValue);
+    if (!pid) throw new Error('Pack ID is not valid.');
+    return baseFor(origin) + '/sticker-packs/' + pid;
+  }
+
+  function stickerFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const id = messageId(row.id);
+    const type = Number(row.type);
+    const format = Number(row.format_type);
+    const user = row.user && typeof row.user === 'object' ? row.user : null;
+    return {
+      id,
+      packId: messageId(row.pack_id),
+      name: clean(row.name),
+      description: clean(row.description),
+      tags: clean(row.tags),
+      type: STICKER_TYPE_NAMES[type] ? type : 0,
+      typeName: STICKER_TYPE_NAMES[type] || 'unknown',
+      formatType: STICKER_FORMAT_NAMES[format] ? format : 0,
+      formatName: STICKER_FORMAT_NAMES[format] || 'unknown',
+      available: row.available !== false,
+      guildId: messageId(row.guild_id),
+      userId: user ? messageId(user.id) : '',
+      userName: user ? clean(user.username) : '',
+    };
+  }
+
+  function stickerPackFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const stickers = Array.isArray(row.stickers) ? row.stickers.map(stickerFromJson).filter((item) => item.id) : [];
+    return {
+      id: messageId(row.id),
+      name: clean(row.name),
+      description: clean(row.description),
+      skuId: messageId(row.sku_id),
+      coverStickerId: messageId(row.cover_sticker_id),
+      bannerAssetId: messageId(row.banner_asset_id),
+      stickers,
+      count: stickers.length,
+    };
+  }
+
+  function stickerName(value) {
+    const name = clean(value);
+    if (name.length < STICKER_NAME_MIN || name.length > STICKER_NAME_MAX) throw new Error('Sticker name must be 2 to 30 characters.');
+    return name;
+  }
+
+  function stickerDescription(value) {
+    const text = clean(value);
+    if (!text) return '';
+    if (text.length < 2 || text.length > STICKER_DESCRIPTION_MAX) throw new Error('Sticker description must be empty or 2 to 100 characters.');
+    return text;
+  }
+
+  function stickerTags(value) {
+    const tags = clean(value);
+    if (!tags) throw new Error('Add sticker tags first.');
+    if (tags.length > STICKER_TAGS_MAX) throw new Error('Sticker tags must be 200 characters or less.');
+    return tags;
+  }
+
+  function stickerFileCheck(file, fileName, fileBytes) {
+    if (!file) return 'Pick a sticker file first.';
+    const name = clean(fileName || (file && file.name) || 'sticker.png');
+    const lower = name.toLowerCase();
+    const type = String((file && file.type) || '').toLowerCase();
+    const okType = type === 'image/png' || type === 'image/apng' || type === 'image/gif' || type === 'application/json' || /\.(png|apng|gif|json)$/.test(lower);
+    if (!okType) return 'Sticker file must be PNG, APNG, GIF or Lottie JSON.';
+    const bytes = Number(fileBytes || (file && file.size) || 0);
+    if (bytes > STICKER_MAX_BYTES) return 'Sticker file must be 512 KB or less.';
+    return '';
+  }
+
+  async function formRequest(opts, method, url, form, headersExtra, errorMap) {
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const headers = Object.assign({ Authorization: secret }, headersExtra || {});
+    const requestOptions = { method, headers, cache: 'no-store', body: form };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    const map = errorMap || {};
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: map[403] || 'No permission.' };
+    if (response.status === 404) return { ok: false, status: 404, error: map[404] || 'Not found.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    return { ok: true, status: response.status, json };
+  }
+
+  async function listGuildStickers(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildStickerUrl(opts.guildId, undefined, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read server stickers.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const stickers = raw.map(stickerFromJson).filter((item) => item.id);
+    return { ok: true, stickers, count: stickers.length };
+  }
+
+  async function getGuildSticker(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildStickerUrl(opts.guildId, opts.stickerId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that sticker.',
+      404: 'Sticker not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, sticker: stickerFromJson(result.json) };
+  }
+
+  async function createGuildSticker(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildStickerUrl(opts.guildId, undefined, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    if (typeof FormData !== 'function') return { ok: false, error: 'File upload is not available.' };
+    let name;
+    let description;
+    let tags;
+    try {
+      name = stickerName(opts.name);
+      description = stickerDescription(opts.description);
+      tags = stickerTags(opts.tags);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const fileError = stickerFileCheck(opts.file, opts.fileName, opts.fileBytes);
+    if (fileError) return { ok: false, error: fileError };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const fileName = clean(opts.fileName || (opts.file && opts.file.name) || 'sticker.png');
+    const form = new FormData();
+    form.append('name', name);
+    if (description) form.append('description', description);
+    form.append('tags', tags);
+    form.append('file', opts.file, fileName);
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await formRequest(opts, 'POST', url, form, headers, {
+      403: 'No permission to create stickers.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, sticker: stickerFromJson(result.json) };
+  }
+
+  async function modifyGuildSticker(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildStickerUrl(opts.guildId, opts.stickerId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    try {
+      if (opts.name !== undefined) body.name = stickerName(opts.name);
+      if (opts.description !== undefined) body.description = stickerDescription(opts.description) || null;
+      if (opts.tags !== undefined) body.tags = stickerTags(opts.tags);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a name, description or tags first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit that sticker.',
+      404: 'Sticker not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, sticker: stickerFromJson(result.json) };
+  }
+
+  async function deleteGuildSticker(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildStickerUrl(opts.guildId, opts.stickerId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to delete that sticker.',
+      404: 'Sticker not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, stickerId: messageId(opts.stickerId) };
+  }
+
+  async function getSticker(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = stickerUrl(opts.stickerId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that sticker.',
+      404: 'Sticker not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, sticker: stickerFromJson(result.json) };
+  }
+
+  async function listStickerPacks(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = stickerPacksUrl(opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read sticker packs.',
+      404: 'Sticker packs not found.',
+    });
+    if (!result.ok) return result;
+    const raw = result.json && Array.isArray(result.json.sticker_packs) ? result.json.sticker_packs : [];
+    const packs = raw.map(stickerPackFromJson).filter((item) => item.id);
+    return { ok: true, packs, count: packs.length };
+  }
+
+  async function getStickerPack(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = stickerPackUrl(opts.packId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that sticker pack.',
+      404: 'Sticker pack not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, pack: stickerPackFromJson(result.json) };
+  }
+
+  function templateCode(value) {
+    const code = clean(value);
+    if (!code) throw new Error('Add a template code.');
+    if (!TEMPLATE_CODE_RE.test(code)) throw new Error('Template code is not valid.');
+    return code;
+  }
+
+  function guildTemplatesUrl(guildIdValue, origin) {
+    return guildUrl(guildIdValue, origin) + '/templates';
+  }
+
+  function guildTemplateUrl(guildIdValue, codeValue, origin) {
+    const code = templateCode(codeValue);
+    return guildUrl(guildIdValue, origin) + '/templates/' + code;
+  }
+
+  function templateByCodeUrl(codeValue, origin) {
+    const code = templateCode(codeValue);
+    return baseFor(origin) + '/guilds/templates/' + code;
+  }
+
+  function templateFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const creator = row.creator && typeof row.creator === 'object' ? row.creator : null;
+    const source = row.serialized_source_guild && typeof row.serialized_source_guild === 'object' ? row.serialized_source_guild : {};
+    const code = clean(row.code);
+    return {
+      code,
+      name: clean(row.name),
+      description: clean(row.description),
+      usageCount: Math.max(0, Math.round(Number(row.usage_count) || 0)),
+      creatorId: messageId(row.creator_id),
+      creatorName: creator ? clean(creator.username) : '',
+      createdAt: clean(row.created_at),
+      updatedAt: clean(row.updated_at),
+      sourceGuildId: messageId(row.source_guild_id),
+      sourceGuildName: clean(source.name),
+      dirty: row.is_dirty === true,
+      link: code ? 'https://discord.new/' + code : '',
+    };
+  }
+
+  function templateName(value) {
+    const name = clean(value);
+    if (name.length < TEMPLATE_NAME_MIN || name.length > TEMPLATE_NAME_MAX) throw new Error('Template name must be 1 to 100 characters.');
+    return name;
+  }
+
+  function templateDescription(value) {
+    const text = clean(value);
+    if (text.length > TEMPLATE_DESCRIPTION_MAX) throw new Error('Template description must be 120 characters or less.');
+    return text;
+  }
+
+  async function listGuildTemplates(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildTemplatesUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read server templates.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const templates = raw.map(templateFromJson).filter((item) => item.code);
+    return { ok: true, templates, count: templates.length };
+  }
+
+  async function getGuildTemplate(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = templateByCodeUrl(opts.code, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that template.',
+      404: 'Template not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, template: templateFromJson(result.json) };
+  }
+
+  async function createGuildTemplate(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildTemplatesUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    try {
+      body.name = templateName(opts.name);
+      if (opts.description !== undefined) body.description = templateDescription(opts.description) || null;
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'POST', url, body, null, {
+      403: 'No permission to create templates.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, template: templateFromJson(result.json) };
+  }
+
+  async function syncGuildTemplate(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildTemplateUrl(opts.guildId, opts.code, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'PUT', url, undefined, null, {
+      403: 'No permission to sync that template.',
+      404: 'Template not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, template: templateFromJson(result.json) };
+  }
+
+  async function modifyGuildTemplate(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildTemplateUrl(opts.guildId, opts.code, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    try {
+      if (opts.name !== undefined) body.name = templateName(opts.name);
+      if (opts.description !== undefined) body.description = templateDescription(opts.description) || null;
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a name or description first.' };
+    const result = await jsonRequest(opts, 'PATCH', url, body, null, {
+      403: 'No permission to edit that template.',
+      404: 'Template not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, template: templateFromJson(result.json) };
+  }
+
+  async function deleteGuildTemplate(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildTemplateUrl(opts.guildId, opts.code, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
+      403: 'No permission to delete that template.',
+      404: 'Template not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, code: templateCode(opts.code) };
+  }
+
+  function currentUserGuildsUrl(origin) {
+    return baseFor(origin) + '/users/@me/guilds?with_counts=true';
+  }
+
+  function leaveGuildUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/users/@me/guilds/' + gid;
+  }
+
+  function createDmUrl(origin) {
+    return baseFor(origin) + '/users/@me/channels';
+  }
+
+  function typingUrl(channelIdValue, origin) {
+    return channelUrl(channelIdValue, origin) + '/typing';
+  }
+
+  function userByIdUrl(userIdValue, origin) {
+    const uid = snowflake(userIdValue);
+    if (!uid) throw new Error('User ID is not valid.');
+    return baseFor(origin) + '/users/' + uid;
+  }
+
+  function currentUserGuildMemberUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/users/@me/guilds/' + gid + '/member';
+  }
+
+  function currentMemberUrl(guildIdValue, origin) {
+    return guildUrl(guildIdValue, origin) + '/members/@me';
+  }
+
+  function myGuildFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    return {
+      id: messageId(row.id),
+      name: clean(row.name),
+      icon: clean(row.icon),
+      owner: row.owner === true,
+      permissions: clean(row.permissions),
+      features: Array.isArray(row.features) ? row.features.map((item) => clean(item)).filter(Boolean) : [],
+      memberCount: Math.max(0, Math.round(Number(row.approximate_member_count) || 0)),
+      presenceCount: Math.max(0, Math.round(Number(row.approximate_presence_count) || 0)),
+    };
+  }
+
+  function userFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const id = messageId(row.id);
+    let createdAt = '';
+    if (id) {
+      try {
+        createdAt = new Date(Number((BigInt(id) >> 22n) + 1420070400000n)).toISOString();
+      } catch (_) {
+        createdAt = '';
+      }
+    }
+    const accent = row.accent_color === null || row.accent_color === undefined ? null : Number(row.accent_color);
+    return {
+      id,
+      username: clean(row.username),
+      globalName: clean(row.global_name),
+      discriminator: clean(row.discriminator),
+      bot: row.bot === true,
+      avatar: clean(row.avatar),
+      banner: clean(row.banner),
+      accentColor: Number.isInteger(accent) ? accent : null,
+      flags: Math.max(0, Math.round(Number(row.public_flags) || 0)),
+      createdAt,
+    };
+  }
+
+  function myMemberFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const user = row.user && typeof row.user === 'object' ? row.user : {};
+    return {
+      userId: messageId(user.id) || messageId(row.user_id),
+      username: clean(user.username),
+      nick: clean(row.nick),
+      roles: Array.isArray(row.roles) ? row.roles.map((item) => messageId(item)).filter(Boolean) : [],
+      joinedAt: clean(row.joined_at),
+      avatar: clean(row.avatar),
+      banner: clean(row.banner),
+      bio: clean(row.bio),
+    };
+  }
+
+  function imageDataCheck(value, label) {
+    const image = clean(value);
+    if (!image) return '';
+    if (!/^data:image\/(png|jpeg|jpg|gif|webp);base64,/.test(image)) return label + ' must be a PNG, JPG, GIF or WebP data URI.';
+    const comma = image.indexOf(',');
+    const bytes = Math.floor(((image.length - comma - 1) * 3) / 4);
+    if (bytes > IMAGE_DATA_MAX_BYTES) return label + ' must be 10 MB or less.';
+    return '';
+  }
+
+  async function listMyGuilds(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = currentUserGuildsUrl(opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read your servers.',
+      404: 'User not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const guilds = raw.map(myGuildFromJson).filter((item) => item.id);
+    return { ok: true, guilds, count: guilds.length };
+  }
+
+  async function leaveGuild(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = leaveGuildUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
+      403: 'No permission to leave that server.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, guildId: snowflake(opts.guildId) };
+  }
+
+  async function createDm(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = createDmUrl(opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const uid = snowflake(opts.recipientId);
+    if (!uid) return { ok: false, error: 'User ID is not valid.' };
+    const result = await jsonRequest(opts, 'POST', url, { recipient_id: uid }, null, {
+      403: 'No permission to open a DM with that user.',
+      404: 'User not found.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    const recipients = Array.isArray(json.recipients)
+      ? json.recipients.map((item) => ({ id: messageId(item && item.id), username: clean(item && item.username), globalName: clean(item && item.global_name) })).filter((item) => item.id)
+      : [];
+    return { ok: true, channelId: messageId(json.id), recipients };
+  }
+
+  async function sendTyping(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = typingUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'POST', url, undefined, null, {
+      403: 'No permission to type in that channel.',
+      404: 'Channel not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, channelId: channelId(opts.channelId) };
+  }
+
+  async function getUser(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = userByIdUrl(opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that user.',
+      404: 'User not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, user: userFromJson(result.json) };
+  }
+
+  async function getMyMember(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = currentUserGuildMemberUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read your member profile.',
+      404: 'Member not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, member: myMemberFromJson(result.json) };
+  }
+
+  async function modifyMyMember(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = currentMemberUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.nick !== undefined) {
+      const nick = clean(opts.nick);
+      if (nick.length > MEMBER_NICK_MAX) return { ok: false, error: 'Nick must be 32 characters or less.' };
+      body.nick = nick || null;
+    }
+    if (opts.bio !== undefined) {
+      const bio = clean(opts.bio);
+      if (bio.length > MEMBER_BIO_MAX) return { ok: false, error: 'Bio must be 190 characters or less.' };
+      body.bio = bio || null;
+    }
+    if (opts.avatar !== undefined) {
+      const avatar = clean(opts.avatar);
+      const avatarError = imageDataCheck(avatar, 'Avatar');
+      if (avatarError) return { ok: false, error: avatarError };
+      body.avatar = avatar || null;
+    }
+    if (opts.banner !== undefined) {
+      const banner = clean(opts.banner);
+      const bannerError = imageDataCheck(banner, 'Banner');
+      if (bannerError) return { ok: false, error: bannerError };
+      body.banner = banner || null;
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a nick, bio, avatar or banner first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit your member profile.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, member: myMemberFromJson(result.json) };
+  }
+
   return {
     BASE,
     baseFor,
@@ -8752,6 +9707,84 @@
     deleteChannelOverwrite,
     modifyGuildChannelPositions,
     followAnnouncementChannel,
+    EMOJI_NAME_MIN,
+    EMOJI_NAME_MAX,
+    EMOJI_MAX_BYTES,
+    EMOJI_NAME_RE,
+    STICKER_NAME_MIN,
+    STICKER_NAME_MAX,
+    STICKER_DESCRIPTION_MAX,
+    STICKER_TAGS_MAX,
+    STICKER_MAX_BYTES,
+    STICKER_TYPE_NAMES,
+    STICKER_FORMAT_NAMES,
+    TEMPLATE_NAME_MIN,
+    TEMPLATE_NAME_MAX,
+    TEMPLATE_DESCRIPTION_MAX,
+    TEMPLATE_CODE_RE,
+    MEMBER_NICK_MAX,
+    MEMBER_BIO_MAX,
+    IMAGE_DATA_MAX_BYTES,
+    guildEmojiUrl,
+    emojiFromJson,
+    emojiName,
+    emojiRoles,
+    emojiImage,
+    listGuildEmojis,
+    getGuildEmoji,
+    createGuildEmoji,
+    modifyGuildEmoji,
+    deleteGuildEmoji,
+    guildStickerUrl,
+    stickerUrl,
+    stickerPacksUrl,
+    stickerPackUrl,
+    stickerFromJson,
+    stickerPackFromJson,
+    stickerName,
+    stickerDescription,
+    stickerTags,
+    stickerFileCheck,
+    formRequest,
+    listGuildStickers,
+    getGuildSticker,
+    createGuildSticker,
+    modifyGuildSticker,
+    deleteGuildSticker,
+    getSticker,
+    listStickerPacks,
+    getStickerPack,
+    templateCode,
+    guildTemplatesUrl,
+    guildTemplateUrl,
+    templateByCodeUrl,
+    templateFromJson,
+    templateName,
+    templateDescription,
+    listGuildTemplates,
+    getGuildTemplate,
+    createGuildTemplate,
+    syncGuildTemplate,
+    modifyGuildTemplate,
+    deleteGuildTemplate,
+    currentUserGuildsUrl,
+    leaveGuildUrl,
+    createDmUrl,
+    typingUrl,
+    userByIdUrl,
+    currentUserGuildMemberUrl,
+    currentMemberUrl,
+    myGuildFromJson,
+    userFromJson,
+    myMemberFromJson,
+    imageDataCheck,
+    listMyGuilds,
+    leaveGuild,
+    createDm,
+    sendTyping,
+    getUser,
+    getMyMember,
+    modifyMyMember,
     createInvite,
     listInvites,
     deleteInvite,
