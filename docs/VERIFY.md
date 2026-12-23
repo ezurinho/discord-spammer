@@ -876,3 +876,14 @@ Pass: no page errors, field rows add and remove, the preview shows the fields an
 6. Reload the page: the author link and both icons come back from storage and the fold opens by itself.
 
 Pass: no page errors, the preview shows the icons, bad author URLs and icons stop Start with a clear notice, token sends carry `author.url`, `author.icon_url` and `footer.icon_url`, and `clear embed` empties every field. Run `node --test tests/round117.test.js` and `node tools/round117-check.js` (needs Playwright).
+
+## 72. Attachment alt text and link buttons (1.60.0)
+
+1. Open COMPOSE and attach a small image. Under the file name type `A small cat` in the `alt text` box. The preflight adds `1 alt text`. Turn off dry run and press Start with a token. In DevTools > Network the multipart `payload_json` has `attachments: [{ id: 0, filename, description: "A small cat" }]`.
+2. Open the `BUTTONS` fold under `EMBED`. Press `add button`, type `Open site` in the label and `https://example.com` in the URL. The hint reads `buttons on · 1 button` and a chip preview shows `Open site`. Add a second button: the hint reads `buttons on · 2 buttons` and the count reads `2 of 5 buttons`.
+3. Press the `×` button on the second row: the row leaves and the hint reads `buttons on · 1 button`. Add a row with a label and no URL: the hint says `Button 2 needs a URL.` and Start stops with that notice. Put `ftp://example.com` in a URL: Start stops with `Button 1 URL must start with http:// or https://.`
+4. Press Start with a token. In DevTools > Network the POST body has `components: [{ type: 1, components: [{ type: 2, style: 5, label, url }] }]`. The message shows the link button under the text.
+5. Switch to `WEBHOOK` and send one message with the button. The webhook URL has `with_components=true` and the body has the same `components` array. The message shows the link button.
+6. Press `clear buttons`: the rows leave, the preview hides and the notice says `Buttons cleared.` Reload the page: the button rows come back from storage and the fold opens by itself.
+
+Pass: no page errors, alt text rides in `attachments`, link buttons ride in `components`, webhook sends add `with_components=true`, bad rows stop Start with a clear notice, and `clear buttons` empties the list. Run `node --test tests/round118.test.js` and `node tools/round118-check.js` (needs Playwright).

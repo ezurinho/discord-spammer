@@ -42,6 +42,9 @@
     embedFieldsMax: 25,
     embedFieldNameMax: 256,
     embedFieldValueMax: 1024,
+    linkButtonsMax: 5,
+    linkButtonLabelMax: 80,
+    linkButtonUrlMax: 512,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -128,6 +131,7 @@
     embedFooterIcon: '',
     embedFields: [],
     embedTimestamp: false,
+    linkButtons: [],
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -906,6 +910,7 @@
       embedFooterIcon: normalizeText(value.embedFooterIcon).slice(0, 2048),
       embedFields: normalizeEmbedFields(value.embedFields),
       embedTimestamp: value.embedTimestamp === true,
+      linkButtons: normalizeLinkButtons(value.linkButtons),
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
@@ -957,6 +962,23 @@
       if (!name && !value) continue;
       out.push({ name, value, inline: item.inline === true });
       if (out.length >= LIMITS.embedFieldsMax + 1) break;
+    }
+    return out;
+  }
+
+  // Round 118: link button rows. Empty rows drop, the list keeps up to 6 so a
+  // list over 5 can still show its error, and each text keeps one char past
+  // its limit so a too-long value can still show its error.
+  function normalizeLinkButtons(raw) {
+    const list = Array.isArray(raw) ? raw : [];
+    const out = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const label = normalizeText(item.label).slice(0, LIMITS.linkButtonLabelMax + 1);
+      const url = normalizeText(item.url).slice(0, LIMITS.linkButtonUrlMax + 1);
+      if (!label && !url) continue;
+      out.push({ label, url });
+      if (out.length >= LIMITS.linkButtonsMax + 1) break;
     }
     return out;
   }
@@ -1135,6 +1157,29 @@
       embed.timestamp = new Date(now).toISOString();
     }
     return { active: true, valid: true, embed, error: '', title, color: colorCheck.hex, fields: fieldCount, timestamp: timestampOn };
+  }
+
+  // Round 118: link buttons under the message. Each row needs a label (max 80
+  // chars) and an http(s) URL (max 512 chars). Up to 5 buttons fit in one
+  // action row. Empty rows drop on save.
+  function linkButtonsFromConfig(raw) {
+    const cfg = raw && typeof raw === 'object' ? raw : {};
+    const buttons = normalizeLinkButtons(cfg.linkButtons);
+    const count = buttons.length;
+    const active = count > 0;
+    const fail = (error) => ({ active: true, valid: false, buttons: [], error, count });
+    if (!active) return { active: false, valid: true, buttons: [], error: '', count: 0 };
+    if (count > LIMITS.linkButtonsMax) return fail('Use up to 5 buttons.');
+    for (let i = 0; i < buttons.length; i += 1) {
+      const item = buttons[i];
+      const n = i + 1;
+      if (!item.label) return fail('Button ' + n + ' needs a label.');
+      if (!item.url) return fail('Button ' + n + ' needs a URL.');
+      if (item.label.length > LIMITS.linkButtonLabelMax) return fail('Button ' + n + ' label is over 80 characters.');
+      if (item.url.length > LIMITS.linkButtonUrlMax) return fail('Button ' + n + ' URL is over 512 characters.');
+      if (!/^https?:\/\//i.test(item.url)) return fail('Button ' + n + ' URL must start with http:// or https://.');
+    }
+    return { active: true, valid: true, buttons: buttons.map((item) => ({ label: item.label, url: item.url })), error: '', count };
   }
 
   // Custom template variables: one `name=value` per line. Names are simple
@@ -2486,6 +2531,7 @@
     const pollAnswers = Math.max(0, Math.round(Number(data.pollAnswers) || 0));
     const embedTitle = normalizeText(data.embedTitle);
     const embed = Boolean(data.embed) || Boolean(embedTitle);
+    const buttons = Math.max(0, Math.round(Number(data.buttons) || 0));
     const channel = normalizeText(data.channel) || 'No channel';
     const reason = normalizeText(data.reason)
       || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
@@ -2511,6 +2557,7 @@
       ...(attachments ? ['Attachments: ' + attachments + (attachments === 1 ? ' file' : ' files')] : []),
       ...(pollAnswers ? ['Poll: ' + pollAnswers + (pollAnswers === 1 ? ' answer' : ' answers')] : []),
       ...(embed ? ['Embed: ' + (embedTitle || '1')] : []),
+      ...(buttons ? ['Buttons: ' + buttons + (buttons === 1 ? ' link button' : ' link buttons')] : []),
       'Sent: ' + sent,
       'Failed: ' + failed,
       'Elapsed: ' + formatDuration(seconds),
@@ -2540,6 +2587,7 @@
       pollAnswers,
       embed,
       embedTitle,
+      buttons,
       reason,
       channels: channelTally(data.channels),
       pacing: pacing.text,
@@ -3228,6 +3276,8 @@
     if (data.webhook && webhookTags) notes.push('applies ' + webhookTags + (webhookTags === 1 ? ' tag' : ' tags'));
     const attachments = Math.max(0, Math.round(Number(data.attachments) || 0));
     if (attachments > 0) notes.push('sends ' + attachments + (attachments === 1 ? ' attachment' : ' attachments'));
+    const alts = Math.max(0, Math.round(Number(data.alts) || 0));
+    if (alts > 0) notes.push(alts + (alts === 1 ? ' alt text' : ' alt texts'));
     const poll = data.poll && typeof data.poll === 'object' ? data.poll : null;
     const pollError = normalizeText(data.pollError);
     if (pollError) notes.push('poll: ' + pollError);
@@ -3239,6 +3289,10 @@
     const embedError = normalizeText(data.embedError);
     if (embedError) notes.push('embed: ' + embedError);
     else if (embed) notes.push('sends an embed');
+    const buttons = Array.isArray(data.buttons) ? data.buttons : [];
+    const buttonsError = normalizeText(data.buttonsError);
+    if (buttonsError) notes.push('buttons: ' + buttonsError);
+    else if (buttons.length) notes.push('adds ' + buttons.length + (buttons.length === 1 ? ' link button' : ' link buttons'));
     const ready = board.count > 0 && !invalid;
     const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
     const mode = cfg.dryRun ? 'Dry run' : 'Live send';
@@ -3269,12 +3323,15 @@
       reactWith: cfg.reactWith,
       webhook: Boolean(data.webhook),
       attachments,
+      alts,
       poll: Boolean(poll),
       pollAnswers: poll && Array.isArray(poll.answers) ? poll.answers.length : 0,
       pollError,
       embed: Boolean(embed),
       embedTitle: embed && embed.title ? embed.title : '',
       embedError,
+      buttons: buttons.length,
+      buttonsError,
       seconds: plan.totalSeconds,
       inWindow,
       nextOpen,
@@ -3353,8 +3410,10 @@
     pollFromConfig,
     parseEmbedColor,
     normalizeEmbedFields,
+    normalizeLinkButtons,
     parseTagIds,
     embedFromConfig,
+    linkButtonsFromConfig,
     cleanVariableName,
     parseVariables,
     normalizeVariables,

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.59.0';
+  const VERSION = '1.60.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -72,6 +72,7 @@ const DS_UI = (function () {
   let webhookInfo = null;
   let guildChannelList = [];
   let attachmentFiles = [];
+  let attachmentAlts = [];
   let attachUrls = [];
   let targetInfo = {};
   let runTargets = [];
@@ -1354,6 +1355,8 @@ const DS_UI = (function () {
     list.textContent = '';
     attachmentFiles.forEach((file, index) => {
       const item = document.createElement('li');
+      const main = document.createElement('div');
+      main.className = 'attach-main';
       const label = file && file.name ? file.name : 'file ' + (index + 1);
       const image = file && typeof file.type === 'string' && file.type.indexOf('image/') === 0
         && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function';
@@ -1363,13 +1366,13 @@ const DS_UI = (function () {
         thumb.alt = '';
         thumb.src = URL.createObjectURL(file);
         attachUrls.push(thumb.src);
-        item.appendChild(thumb);
+        main.appendChild(thumb);
       } else {
         const kind = document.createElement('span');
         kind.className = 'attach-kind';
         kind.textContent = fileKind(label);
         kind.setAttribute('aria-hidden', 'true');
-        item.appendChild(kind);
+        main.appendChild(kind);
       }
       const name = document.createElement('span');
       name.className = 'attach-name';
@@ -1383,9 +1386,29 @@ const DS_UI = (function () {
       remove.dataset.attachRemove = String(index);
       remove.textContent = '×';
       remove.setAttribute('aria-label', 'Remove ' + name.textContent);
-      item.appendChild(name);
-      item.appendChild(size);
-      item.appendChild(remove);
+      main.appendChild(name);
+      main.appendChild(size);
+      main.appendChild(remove);
+      item.appendChild(main);
+      const alt = document.createElement('input');
+      alt.type = 'text';
+      alt.className = 'attach-alt';
+      alt.maxLength = 1024;
+      alt.placeholder = 'alt text (optional) · max 1024 chars';
+      alt.autocomplete = 'off';
+      alt.spellcheck = false;
+      alt.dataset.attachAlt = String(index);
+      alt.value = attachmentAlts[index] || '';
+      alt.setAttribute('aria-label', 'Alt text for ' + label);
+      alt.addEventListener('input', () => {
+        attachmentAlts[index] = alt.value;
+        commitForm();
+      });
+      alt.addEventListener('change', () => {
+        attachmentAlts[index] = alt.value;
+        commitForm();
+      });
+      item.appendChild(alt);
       list.appendChild(item);
     });
     paintEmbed();
@@ -1401,6 +1424,7 @@ const DS_UI = (function () {
       return;
     }
     attachmentFiles = next;
+    attachmentAlts = attachmentAlts.concat(incoming.map(() => ''));
     paintAttachments();
     setNotice('Attached ' + incoming.length + (incoming.length === 1 ? ' file.' : ' files.'));
   }
@@ -1409,6 +1433,7 @@ const DS_UI = (function () {
     const file = attachmentFiles[index];
     if (!file) return;
     attachmentFiles = attachmentFiles.filter((_, at) => at !== index);
+    attachmentAlts = attachmentAlts.filter((_, at) => at !== index);
     paintAttachments();
     setNotice('Removed ' + (file.name || 'file') + '.');
   }
@@ -1416,6 +1441,7 @@ const DS_UI = (function () {
   function clearAttachments() {
     if (!attachmentFiles.length) return;
     attachmentFiles = [];
+    attachmentAlts = [];
     paintAttachments();
     setNotice('Attachments cleared.');
   }
@@ -1433,6 +1459,31 @@ const DS_UI = (function () {
         + ' · ' + (config.pollDuration || 24) + ' h';
     }
     if (refs.pollBox) refs.pollBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
+  }
+
+  // Round 118: the link button summary line, state and small chip preview.
+  function paintLinkButtonsHint() {
+    if (!refs.buttonsHint) return;
+    const check = C.linkButtonsFromConfig ? C.linkButtonsFromConfig(config) : { active: false, valid: true, buttons: [], error: '', count: 0 };
+    if (!check.active) {
+      refs.buttonsHint.textContent = 'optional · link buttons under the message';
+    } else if (!check.valid) {
+      refs.buttonsHint.textContent = check.error;
+    } else {
+      refs.buttonsHint.textContent = 'buttons on · ' + check.count + (check.count === 1 ? ' button' : ' buttons');
+    }
+    if (refs.buttonsBox) refs.buttonsBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
+    if (refs.buttonsPreview) {
+      refs.buttonsPreview.textContent = '';
+      const list = check.valid && Array.isArray(check.buttons) ? check.buttons : [];
+      refs.buttonsPreview.hidden = !list.length;
+      for (const item of list) {
+        const chip = document.createElement('span');
+        chip.textContent = item.label;
+        chip.title = item.url;
+        refs.buttonsPreview.appendChild(chip);
+      }
+    }
   }
 
   // Round 115: the embed summary line, state and small preview card. Round
@@ -1614,6 +1665,92 @@ const DS_UI = (function () {
     paintEmbedFields([]);
     commitForm();
     setNotice('Embed cleared.');
+  }
+
+  // Round 118: one row per link button. The list is built only on load, add,
+  // remove and clear, so typing in a row never loses focus.
+  function paintLinkButtons(buttons) {
+    const list = refs.buttonsList;
+    if (!list) return;
+    const rows = Array.isArray(buttons) ? buttons : [];
+    list.textContent = '';
+    rows.forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'embed-field-row button-row';
+      const label = document.createElement('input');
+      label.type = 'text';
+      label.maxLength = 80;
+      label.placeholder = 'button label';
+      label.autocomplete = 'off';
+      label.spellcheck = false;
+      label.dataset.buttonField = 'label';
+      label.value = item && item.label ? item.label : '';
+      label.setAttribute('aria-label', 'Button ' + (index + 1) + ' label');
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.dataset.act = 'removeButton';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove button ' + (index + 1));
+      const url = document.createElement('input');
+      url.type = 'text';
+      url.maxLength = 512;
+      url.placeholder = 'https://example.com';
+      url.autocomplete = 'off';
+      url.spellcheck = false;
+      url.dataset.buttonField = 'url';
+      url.value = item && item.url ? item.url : '';
+      url.setAttribute('aria-label', 'Button ' + (index + 1) + ' URL');
+      row.appendChild(label);
+      row.appendChild(remove);
+      row.appendChild(url);
+      list.appendChild(row);
+      for (const input of [label, url]) {
+        input.addEventListener('input', commitForm);
+        input.addEventListener('change', commitForm);
+      }
+      remove.addEventListener('click', () => removeLinkButton(index));
+    });
+    if (refs.buttonsCount) refs.buttonsCount.textContent = rows.length + ' of 5 buttons';
+    const addButton = shell ? shell.querySelector('[data-act="addButton"]') : null;
+    if (addButton) addButton.disabled = rows.length >= 5;
+  }
+
+  function readLinkButtons() {
+    if (!refs.buttonsList) return [];
+    return Array.from(refs.buttonsList.querySelectorAll('.button-row')).map((row) => {
+      const label = row.querySelector('[data-button-field="label"]');
+      const url = row.querySelector('[data-button-field="url"]');
+      return {
+        label: label ? label.value : '',
+        url: url ? url.value : '',
+      };
+    });
+  }
+
+  function addLinkButton() {
+    const rows = readLinkButtons();
+    if (rows.length >= 5) {
+      setNotice('You can add up to 5 buttons.', 'bad');
+      return;
+    }
+    rows.push({ label: '', url: '' });
+    paintLinkButtons(rows);
+    const inputs = refs.buttonsList ? refs.buttonsList.querySelectorAll('[data-button-field="label"]') : [];
+    if (inputs.length) inputs[inputs.length - 1].focus();
+    commitForm();
+  }
+
+  function removeLinkButton(index) {
+    const rows = readLinkButtons();
+    rows.splice(index, 1);
+    paintLinkButtons(rows);
+    commitForm();
+  }
+
+  function clearLinkButtons() {
+    paintLinkButtons([]);
+    commitForm();
+    setNotice('Buttons cleared.');
   }
 
   // When the checked channel has a slowmode above the Legit delay, offer one
@@ -1866,6 +2003,16 @@ const DS_UI = (function () {
       setNotice(embedCheck.error, 'bad');
       return;
     }
+    const altCheck = API.checkFileAlts ? API.checkFileAlts(attachmentFiles, attachmentAlts) : { ok: true, error: '' };
+    if (!altCheck.ok) {
+      setNotice(altCheck.error, 'bad');
+      return;
+    }
+    const buttonsCheck = C.linkButtonsFromConfig ? C.linkButtonsFromConfig(candidate) : { active: false, valid: true, buttons: [], error: '', count: 0 };
+    if (buttonsCheck.active && !buttonsCheck.valid) {
+      setNotice(buttonsCheck.error, 'bad');
+      return;
+    }
     const first = board.items[0].text;
     const text = C.renderMessage(first, {
       index: 0,
@@ -1911,9 +2058,11 @@ const DS_UI = (function () {
         name,
         content: text,
         embed: embedCheck.embed,
+        components: buttonsCheck.buttons,
         appliedTags: tagId ? [tagId] : [],
         autoArchiveDuration,
         files: attachmentFiles.slice(),
+        fileAlts: attachmentAlts.slice(),
         origin: apiOrigin(),
       });
       if (!result.ok) {
@@ -2339,6 +2488,7 @@ const DS_UI = (function () {
       embedFooterIcon: field('embedFooterIcon') ? field('embedFooterIcon').value : config.embedFooterIcon,
       embedFields: readEmbedFields(),
       embedTimestamp: field('embedTimestamp') ? field('embedTimestamp').checked : config.embedTimestamp === true,
+      linkButtons: readLinkButtons(),
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -2421,6 +2571,7 @@ const DS_UI = (function () {
     paintReadiness();
     paintPoll();
     paintEmbed();
+    paintLinkButtonsHint();
     paintPreflight();
   }
 
@@ -2851,6 +3002,9 @@ const DS_UI = (function () {
     const files = attachmentFiles.map((file) => (file && file.name ? file.name : ''));
     const embedCheck = C.embedFromConfig ? C.embedFromConfig(config, { files }) : { active: false, valid: true, embed: null, error: '', title: '', color: '', fields: 0, timestamp: false };
     const embedKey = embedCheck.active ? (embedCheck.valid ? 'embed:' + (embedCheck.title || '1') + ':' + (embedCheck.fields || 0) + ':' + (embedCheck.timestamp ? '1' : '0') : 'embedbad:' + embedCheck.error) : '';
+    const buttonsCheck = C.linkButtonsFromConfig ? C.linkButtonsFromConfig(config) : { active: false, valid: true, buttons: [], error: '', count: 0 };
+    const buttonsKey = buttonsCheck.active ? (buttonsCheck.valid ? 'buttons:' + buttonsCheck.count : 'buttonsbad:' + buttonsCheck.error) : '';
+    const alts = attachmentAlts.filter((text) => String(text == null ? '' : text).trim()).length;
     const webhookThreadName = webhook ? apiState.webhookThreadName || '' : '';
     const webhookTags = webhook && C.parseTagIds ? C.parseTagIds(apiState.webhookTags).length : 0;
     const key = [
@@ -2872,10 +3026,12 @@ const DS_UI = (function () {
       slow,
       channels,
       attachments,
+      alts,
       config.deleteAfter,
       config.reactWith,
       pollKey,
       embedKey,
+      buttonsKey,
       webhookThreadName,
       webhookTags,
       webhook ? 'webhook' : 'token',
@@ -2888,10 +3044,13 @@ const DS_UI = (function () {
       slowmode: slow,
       channels,
       attachments,
+      alts,
       poll: pollCheck.poll,
       pollError: pollCheck.active && !pollCheck.valid ? pollCheck.error : '',
       embed: embedCheck.embed,
       embedError: embedCheck.active && !embedCheck.valid ? embedCheck.error : '',
+      buttons: buttonsCheck.buttons,
+      buttonsError: buttonsCheck.active && !buttonsCheck.valid ? buttonsCheck.error : '',
       webhook,
       webhookThreadName,
       webhookTags,
@@ -3186,6 +3345,8 @@ const DS_UI = (function () {
     if (field('embedTimestamp')) field('embedTimestamp').checked = config.embedTimestamp === true;
     paintEmbedFields(config.embedFields || []);
     if (refs.embedBox) refs.embedBox.open = Boolean(config.embedTitle || config.embedUrl || config.embedDescription || config.embedColor || config.embedFooter || config.embedImage || config.embedThumbnail || config.embedAuthor || config.embedAuthorUrl || config.embedAuthorIcon || config.embedFooterIcon || (config.embedFields && config.embedFields.length) || config.embedTimestamp);
+    paintLinkButtons(config.linkButtons || []);
+    if (refs.buttonsBox) refs.buttonsBox.open = Boolean(config.linkButtons && config.linkButtons.length);
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -3194,6 +3355,7 @@ const DS_UI = (function () {
     paintAttachments();
     paintPoll();
     paintEmbed();
+    paintLinkButtonsHint();
     summary();
   }
 
@@ -3570,6 +3732,7 @@ const DS_UI = (function () {
       pollAnswers: meta.pollAnswers || 0,
       embed: Boolean(meta.embed),
       embedTitle: meta.embedTitle || '',
+      buttons: meta.buttons ? meta.buttons.length : 0,
       channel: channelText,
       channels: sentByChannel,
       sendTimes: runSendTimes.slice(),
@@ -3786,6 +3949,11 @@ const DS_UI = (function () {
       setNotice(attachCheck.error, 'bad');
       return;
     }
+    const altCheck = API.checkFileAlts ? API.checkFileAlts(attachmentFiles, attachmentAlts) : { ok: true, error: '' };
+    if (!altCheck.ok) {
+      setNotice(altCheck.error, 'bad');
+      return;
+    }
     const pollCheck = C.pollFromConfig ? C.pollFromConfig(frozen) : { active: false, valid: true, poll: null, error: '', answers: 0 };
     if (pollCheck.active && !pollCheck.valid) {
       setNotice(pollCheck.error, 'bad');
@@ -3794,6 +3962,11 @@ const DS_UI = (function () {
     const embedCheck = C.embedFromConfig ? C.embedFromConfig(frozen, { files: attachmentFiles.map((file) => (file && file.name ? file.name : '')) }) : { active: false, valid: true, embed: null, error: '', title: '', color: '' };
     if (embedCheck.active && !embedCheck.valid) {
       setNotice(embedCheck.error, 'bad');
+      return;
+    }
+    const buttonsCheck = C.linkButtonsFromConfig ? C.linkButtonsFromConfig(frozen) : { active: false, valid: true, buttons: [], error: '', count: 0 };
+    if (buttonsCheck.active && !buttonsCheck.valid) {
+      setNotice(buttonsCheck.error, 'bad');
       return;
     }
     const runToken = apiState.token;
@@ -3929,9 +4102,11 @@ const DS_UI = (function () {
       paceMode: frozen.paceMode,
       deleteAfter: frozen.deleteAfter,
       attachments: attachmentFiles.slice(),
+      fileAlts: attachmentAlts.slice(),
       poll: pollCheck.poll,
       pollAnswers: pollCheck.poll ? pollCheck.answers : 0,
       embed: embedCheck.embed,
+      buttons: buttonsCheck.buttons,
       embedTitle: embedCheck.title,
       embedColor: embedCheck.color,
       repeat: frozen.repeat,
@@ -4050,6 +4225,8 @@ const DS_UI = (function () {
     const runFiles = runMeta && Array.isArray(runMeta.attachments) ? runMeta.attachments : attachmentFiles;
     const runPoll = runMeta && runMeta.poll ? runMeta.poll : null;
     const runEmbed = runMeta && runMeta.embed ? runMeta.embed : null;
+    const runButtons = runMeta && Array.isArray(runMeta.buttons) ? runMeta.buttons : [];
+    const runFileAlts = runMeta && Array.isArray(runMeta.fileAlts) ? runMeta.fileAlts : [];
     let turn = 0;
     runTurn = 0;
     // One id per run. With the queue index it makes the nonce for each send,
@@ -4239,7 +4416,9 @@ const DS_UI = (function () {
               nonce: C.sendNonce(runId, index),
               poll: runPoll,
               embed: runEmbed,
+              components: runButtons.slice(),
               files: runFiles.slice(),
+              fileAlts: runFileAlts.slice(),
               webhookUrl: isWebhook ? webhookUrl : '',
               username: isWebhook ? webhookName : '',
               avatarUrl: isWebhook ? webhookAvatar : '',
@@ -5553,6 +5732,10 @@ const DS_UI = (function () {
     if (clearEmbedButton) clearEmbedButton.addEventListener('click', clearEmbed);
     const addEmbedFieldButton = shell.querySelector('[data-act="addEmbedField"]');
     if (addEmbedFieldButton) addEmbedFieldButton.addEventListener('click', addEmbedField);
+    const addButtonButton = shell.querySelector('[data-act="addButton"]');
+    if (addButtonButton) addButtonButton.addEventListener('click', addLinkButton);
+    const clearButtonsButton = shell.querySelector('[data-act="clearButtons"]');
+    if (clearButtonsButton) clearButtonsButton.addEventListener('click', clearLinkButtons);
     const attachBox = shell.querySelector('#attachBox');
     const hasFiles = (event) => Boolean(event.dataTransfer && Array.from(event.dataTransfer.types || []).indexOf('Files') >= 0);
     shell.addEventListener('dragover', (event) => {
@@ -5954,6 +6137,11 @@ const DS_UI = (function () {
       embedPreviewThumb: $('#embedPreviewThumb'),
       embedFieldsList: $('#embedFieldsList'),
       embedFieldsHint: $('#embedFieldsHint'),
+      buttonsBox: $('#buttonsBox'),
+      buttonsHint: $('#buttonsHint'),
+      buttonsCount: $('#buttonsCount'),
+      buttonsList: $('#buttonsList'),
+      buttonsPreview: $('#buttonsPreview'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),

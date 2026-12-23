@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.60.0 adds **attachment alt text** and **link buttons**. Each row in the `ATTACHMENTS` list has an `alt text` input (max 1024 chars) that rides in the `attachments` array of the multipart body. The `BUTTONS` fold under `EMBED` holds up to 5 link buttons: each row has a label (max 80 chars) and an `http(s)` URL (max 512 chars). The fold shows a small chip preview, the preflight names the buttons, and webhook sends add `with_components=true`. `clear buttons` empties the list.
+
 Release 1.59.0 adds an **embed author link** and **embed icons**. The `EMBED` fold has `AUTHOR URL`, `AUTHOR ICON` and `FOOTER ICON` fields. The author URL must start with `http://` or `https://` and links the author name. The two icons take an `http(s)` URL or an `attachment://name` link to a file in the same message. An author URL or icon needs an author name first, and a footer icon needs footer text first. The preview footer shows both icons, the fold hint adds `· icons`, and `clear embed` empties the new fields too.
 
 Release 1.58.0 adds **embed fields**, **embed time** and **webhook forum posts**. The `EMBED` fold has a `FIELDS` list: each row has a name (max 256 chars), a value (max 1024 chars), an `inline` switch and a `×` remove button, up to 25 rows. The preview shows up to 3 field lines. An `add time` switch adds the run start time as an ISO8601 timestamp. The webhook box has `THREAD NAME` and `TAG IDS` fields: a thread name starts a new forum or media post and the tag IDs apply up to 5 tags. Start blocks bad field, time and tag setups before any request.
@@ -246,13 +248,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, and a webhook mode that needs no user token. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text, link buttons, and a webhook mode that needs no user token. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 610 tests, no dependencies
+npm test        # 633 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -276,6 +278,7 @@ npm run test:round114 # webhook mode in Chromium
 npm run test:round115 # rich embeds in Chromium
 npm run test:round116 # embed fields, time and webhook forum posts in Chromium
 npm run test:round117 # embed author link and icons in Chromium
+npm run test:round118 # attachment alt text and link buttons in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -317,6 +320,7 @@ Files:
 - `tests/round115.test.js`: rich embeds: color parsing, config fields, embed builder and limits, attachment links, preflight and receipt lines, token and webhook bodies, forum starters, preview, clear button and the panel wiring.
 - `tests/round116.test.js`: embed fields and time: field rows, add and remove, inline, limits, timestamp, preview, webhook forum thread name and tags, start guards and the panel wiring.
 - `tests/round117.test.js`: embed author link and icons: config fields, author and footer objects, URL and attachment checks, preview icons, hint, clear, token and webhook bodies and the panel wiring.
+- `tests/round118.test.js`: attachment alt text and link buttons: alt text checks, attachments metadata, button limits and errors, components in token, webhook and forum bodies, `with_components`, preview, clear and the panel wiring.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -342,6 +346,7 @@ Files:
 - `docs/ROUND115.md`: sources and decisions for rich embeds.
 - `docs/ROUND116.md`: sources and decisions for embed fields, time and webhook forum posts.
 - `docs/ROUND117.md`: sources and decisions for the embed author link and icons.
+- `docs/ROUND118.md`: sources and decisions for attachment alt text and link buttons.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -354,6 +359,7 @@ Files:
 - `docs/research/round-1.57.0.md`: sources and notes behind 1.57.0.
 - `docs/research/round-1.58.0.md`: sources and notes behind 1.58.0.
 - `docs/research/round-1.59.0.md`: sources and notes behind 1.59.0.
+- `docs/research/round-1.60.0.md`: sources and notes behind 1.60.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

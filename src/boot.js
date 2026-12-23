@@ -72,7 +72,9 @@
           tts: config.tts === true,
           poll: api.poll || null,
           embed: api.embed || null,
+          components: Array.isArray(api.components) ? api.components : [],
           files: Array.isArray(api.files) ? api.files : [],
+          fileAlts: Array.isArray(api.fileAlts) ? api.fileAlts : [],
           origin: location.origin,
           dryRun: false,
         });
@@ -101,7 +103,9 @@
         tts: config.tts === true,
         poll: api.poll || null,
         embed: api.embed || null,
+        components: Array.isArray(api.components) ? api.components : [],
         files: Array.isArray(api.files) ? api.files : [],
+        fileAlts: Array.isArray(api.fileAlts) ? api.fileAlts : [],
         origin: location.origin,
         dryRun: false,
       });

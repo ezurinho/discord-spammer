@@ -81,6 +81,7 @@
     const query = ['wait=true'];
     const threadId = snowflake(opts.threadId) || parts.threadId;
     if (threadId) query.push('thread_id=' + threadId);
+    if (opts.withComponents === true) query.push('with_components=true');
     return baseFor(opts.origin) + '/webhooks/' + parts.id + '/' + parts.token + '?' + query.join('&');
   }
 
@@ -236,6 +237,74 @@
   const MAX_FILES = 10;
   const MAX_FILE_BYTES = 20 * 1024 * 1024;
   const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+  // Round 118: attachment alt text (max 1024 chars) and link buttons. A link
+  // button has a label (max 80 chars) and an http(s) URL (max 512 chars). Up
+  // to 5 buttons fit in one action row.
+  const ATTACHMENT_ALT_MAX = 1024;
+  const LINK_BUTTONS_MAX = 5;
+  const BUTTON_LABEL_MAX = 80;
+  const BUTTON_URL_MAX = 512;
+
+  function checkFileAlts(files, fileAlts) {
+    const list = (Array.isArray(files) ? files : []).filter(Boolean);
+    const alts = Array.isArray(fileAlts) ? fileAlts : [];
+    for (let i = 0; i < list.length; i += 1) {
+      const text = clean(alts[i]);
+      if (text.length > ATTACHMENT_ALT_MAX) {
+        const name = list[i] && list[i].name ? list[i].name : 'file ' + (i + 1);
+        return { ok: false, error: 'Alt text for ' + name + ' is over 1024 characters.' };
+      }
+    }
+    return { ok: true, error: '' };
+  }
+
+  // The attachments array for a multipart send. It goes in only when at least
+  // one file has alt text, so a plain upload keeps the same body as before.
+  function attachmentMeta(files, fileAlts) {
+    const list = (Array.isArray(files) ? files : []).filter(Boolean);
+    const alts = Array.isArray(fileAlts) ? fileAlts : [];
+    let any = false;
+    const meta = list.map((file, index) => {
+      const description = clean(alts[index]);
+      if (description.length > ATTACHMENT_ALT_MAX) {
+        const name = file && file.name ? file.name : 'file ' + (index + 1);
+        throw new Error('Alt text for ' + name + ' is over 1024 characters.');
+      }
+      if (description) any = true;
+      const item = { id: index, filename: file && file.name ? file.name : 'file' + index };
+      if (description) item.description = description;
+      return item;
+    });
+    return any ? meta : null;
+  }
+
+  // Link buttons only. They open a URL and need no app to answer a click, so
+  // they work in token mode and in webhook mode. The list comes as
+  // [{ label, url }] and becomes one action row of style 5 buttons.
+  function cleanComponents(value) {
+    if (value == null) return null;
+    if (!Array.isArray(value)) throw new Error('Components are not valid.');
+    const rows = [];
+    for (const item of value) {
+      if (!item || typeof item !== 'object') continue;
+      const label = clean(item.label);
+      const url = clean(item.url);
+      if (!label && !url) continue;
+      rows.push({ label, url });
+    }
+    if (!rows.length) return null;
+    if (rows.length > LINK_BUTTONS_MAX) throw new Error('Use up to 5 buttons.');
+    const buttons = rows.map((item, index) => {
+      const n = index + 1;
+      if (!item.label) throw new Error('Button ' + n + ' needs a label.');
+      if (!item.url) throw new Error('Button ' + n + ' needs a URL.');
+      if (item.label.length > BUTTON_LABEL_MAX) throw new Error('Button ' + n + ' label is over 80 characters.');
+      if (item.url.length > BUTTON_URL_MAX) throw new Error('Button ' + n + ' URL is over 512 characters.');
+      if (!/^https?:\/\//i.test(item.url)) throw new Error('Button ' + n + ' URL must start with http:// or https://.');
+      return { type: 2, style: 5, label: item.label, url: item.url };
+    });
+    return [{ type: 1, components: buttons }];
+  }
 
   function checkFiles(files) {
     const list = (Array.isArray(files) ? files : []).filter(Boolean);
@@ -426,6 +495,8 @@
     if (poll) body.poll = poll;
     const embed = cleanEmbed(opts.embed);
     if (embed) body.embeds = [embed];
+    const components = cleanComponents(opts.components);
+    if (components) body.components = components;
     return body;
   }
 
@@ -468,6 +539,8 @@
     const check = checkFiles(list);
     if (!check.ok) throw new Error(check.error);
     const body = buildBody(content, opts, cid);
+    const meta = attachmentMeta(list, opts.fileAlts);
+    if (meta) body.attachments = meta;
     const form = new FormData();
     form.append('payload_json', JSON.stringify(body));
     list.forEach((file, index) => {
@@ -731,6 +804,8 @@
         tts: opts.tts,
         poll: opts.poll,
         embed: opts.embed,
+        components: opts.components,
+        fileAlts: opts.fileAlts,
         origin: opts.origin,
       };
       request = files.length
@@ -875,7 +950,11 @@
     if (opts.dryRun) return { ok: true, dry: true, kind: 'dry' };
     let url;
     try {
-      url = webhookExecuteUrl(opts.webhookUrl, { origin: opts.origin, threadId: opts.threadId });
+      url = webhookExecuteUrl(opts.webhookUrl, {
+        origin: opts.origin,
+        threadId: opts.threadId,
+        withComponents: Array.isArray(opts.components) && opts.components.length > 0,
+      });
     } catch (error) {
       return { ok: false, kind: 'other', error: error.message };
     }
@@ -906,6 +985,10 @@
       if (poll) body.poll = poll;
       const embed = cleanEmbed(opts.embed);
       if (embed) body.embeds = [embed];
+      const components = cleanComponents(opts.components);
+      if (components) body.components = components;
+      const meta = attachmentMeta(files, opts.fileAlts);
+      if (meta) body.attachments = meta;
     } catch (error) {
       return { ok: false, kind: 'other', error: error.message };
     }
@@ -1237,13 +1320,19 @@
     const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
     if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
     let embed = null;
+    let components = null;
+    let meta = null;
     try {
       embed = cleanEmbed(opts.embed);
+      components = cleanComponents(opts.components);
+      meta = attachmentMeta(files, opts.fileAlts);
     } catch (error) {
       return { ok: false, error: error.message };
     }
     const body = { name, message: { content } };
     if (embed) body.message.embeds = [embed];
+    if (components) body.message.components = components;
+    if (meta) body.message.attachments = meta;
     const tags = (Array.isArray(opts.appliedTags) ? opts.appliedTags : [])
       .map((tag) => clean(tag))
       .filter(Boolean)
@@ -1737,6 +1826,12 @@
     MAX_FILES,
     MAX_FILE_BYTES,
     MAX_UPLOAD_BYTES,
+    ATTACHMENT_ALT_MAX,
+    LINK_BUTTONS_MAX,
+    BUTTON_LABEL_MAX,
+    BUTTON_URL_MAX,
+    checkFileAlts,
+    cleanComponents,
     checkFiles,
     slowmode,
     buildBody,

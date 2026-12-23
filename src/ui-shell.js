@@ -541,7 +541,11 @@ const DS_UI_SHELL = (function () {
         .attach-row button:hover { color: inherit; background: var(--soft); }
         .attach-row button[hidden] { display: none; }
         .attach-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
-        .attach-list li { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); font-size: 10px; }
+        .attach-list li { display: block; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); font-size: 10px; }
+        .attach-main { display: flex; align-items: center; gap: 6px; }
+        .attach-alt { width: 100%; margin: 4px 0 0; min-height: 24px; padding: 2px 6px; font: inherit; font-size: 10px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 5px; }
+        .attach-alt::placeholder { color: var(--muted); }
+        .attach-alt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
         .attach-list .attach-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
         .attach-list .attach-size { color: var(--muted); font: 600 9px ui-monospace, monospace; }
         .attach-list button { flex: 0 0 auto; min-height: 22px; padding: 0 6px; font: inherit; font-size: 9px; color: var(--bad); background: transparent; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
@@ -592,7 +596,7 @@ const DS_UI_SHELL = (function () {
         .embed-preview-icon[hidden] { display: none; }
         .embed-preview-thumb { grid-area: thumb; align-self: start; width: 44px; height: 44px; object-fit: cover; border-radius: 4px; }
         .embed-preview-thumb[hidden] { display: none; }
-        .embed-actions { display: flex; justify-content: flex-end; }
+        .embed-actions { display: flex; justify-content: flex-end; gap: 5px; }
         .embed-actions button { font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
         .embed-actions button:hover { color: var(--ink); border-color: var(--muted); }
         .embed-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -612,6 +616,9 @@ const DS_UI_SHELL = (function () {
         .embed-fields > button:hover { color: var(--ink); border-color: var(--muted); }
         .embed-fields > button:disabled { opacity: .45; cursor: not-allowed; }
         .embed-fields > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .button-row [data-button-field="url"] { grid-column: 1 / -1; }
+        .buttons-preview { display: flex; flex-wrap: wrap; gap: 5px; }
+        .buttons-preview span { display: inline-flex; align-items: center; min-height: 24px; max-width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--soft); color: var(--ink); font-size: 10px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .embed-time { margin: 0; }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .queue-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 5px; border-bottom: 1px solid var(--line); }
@@ -1612,6 +1619,20 @@ const DS_UI_SHELL = (function () {
                     </div>
                   </div>
                   <div class="embed-actions"><button data-act="clearEmbed" type="button">clear embed</button></div>
+                </div>
+              </details>
+              <details class="embed-box" id="buttonsBox">
+                <summary><span>BUTTONS</span><small id="buttonsHint">optional · link buttons under the message</small></summary>
+                <div class="embed-body">
+                  <div class="embed-fields">
+                    <div class="embed-fields-head"><span>LINK BUTTONS</span><small id="buttonsCount">0 of 5 buttons</small></div>
+                    <div class="embed-fields-list" id="buttonsList"></div>
+                    <div class="embed-actions">
+                      <button data-act="addButton" type="button">add button</button>
+                      <button data-act="clearButtons" type="button">clear buttons</button>
+                    </div>
+                  </div>
+                  <div class="buttons-preview" id="buttonsPreview" hidden aria-label="Button preview"></div>
                 </div>
               </details>
               <div class="tpl-row">
