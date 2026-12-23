@@ -72,6 +72,8 @@
         nonce: api.nonce,
         noPings: config.noPings === true,
         silent: config.silent === true,
+        noEmbeds: config.noEmbeds === true,
+        origin: location.origin,
         dryRun: false,
       });
     } catch (error) {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.49.0
+// @version      1.50.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -10,6 +10,10 @@
 // @match        https://canary.discord.com/channels/*
 // @run-at       document-start
 // @grant        GM.xmlHttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_openInTab
 // @connect      api.github.com
 // @connect      github.com
 // @connect      release-assets.githubusercontent.com

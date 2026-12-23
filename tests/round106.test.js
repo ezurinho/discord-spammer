@@ -104,8 +104,8 @@ test('the preview cache and refresh stay local and token-free', () => {
   assert.equal(/apiToken|apiState\.token|fetch\(|localStorage|GM_xmlhttpRequest/.test(body), false);
 });
 
-test('runViaApi is set after the queue builds', () => {
-  const start = ui.indexOf('try {\n      queue = C.buildQueue(config);');
+test('runViaApi is set after the queue builds from the frozen config', () => {
+  const start = ui.indexOf('try {\n      built = C.buildQueue(frozen);');
   const end = ui.indexOf('runKey = API.runKeyFor', start);
   assert.ok(start > 0 && end > start);
   assert.ok(ui.slice(start, end).includes('runViaApi = true;'));
@@ -123,13 +123,13 @@ test('the built bundle carries the fixes', () => {
   }
 });
 
-test('docs, package and built bundle agree on 1.49.0', () => {
-  assert.equal(pkg.version, '1.49.0');
-  assert.match(built, /\/\/ @version\s+1\.49\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.49.0';"));
+test('docs, package and built bundle agree on 1.50.0', () => {
+  assert.equal(pkg.version, '1.50.0');
+  assert.match(built, /\/\/ @version\s+1\.50\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.50.0';"));
   assert.ok(readme.includes('Release 1.49.0 adds **safe retries**'));
   assert.ok(readme.includes('clear queue'));
-  assert.match(changelog, /^## 1\.49\.0 - 2026-12-22$/m);
+  assert.match(changelog, /^## 1\.50\.0 - 2026-12-22$/m);
   assert.ok(verify.includes('## 60. Start delay, clear queue and preview cache (1.48.0)'));
   assert.equal(pkg.scripts['test:round106'], 'node tools/round106-check.js');
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND106.md')));

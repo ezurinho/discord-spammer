@@ -64,7 +64,8 @@ test('a setup hint in the status card names what is missing in Simple mode', () 
   assert.ok(shell.includes('.setup-hint[hidden] { display: none; }'));
   assert.ok(shell.includes('.shell[data-ui-mode="advanced"] .setup-hint { display: none; }'));
   assert.ok(shell.includes('.shell[data-ui-mode="simple"] .readiness { display: none; }'), 'Simple still hides the readiness strip');
-  assert.ok(ui.includes("shell.dataset.ready = tokenOk && channelOk && board.count > 0 ? 'all' : 'partial';"));
+  assert.ok(ui.includes("const queueOk = board.count > 0 && !board.error;"));
+  assert.ok(ui.includes("shell.dataset.ready = tokenOk && channelOk && queueOk ? 'all' : 'partial';"));
   assert.ok(ui.includes("refs.setupHint.textContent = 'setup: add a ' + need.join(' and a ') + ' in Compose';"));
   assert.ok(ui.includes("setupHint: $('#setupHint'),"));
   assert.ok(ui.includes('refs.setupHint.addEventListener(\'click\', () => {'));

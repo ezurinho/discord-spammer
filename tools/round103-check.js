@@ -98,6 +98,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
     // 5) Timing groups its fields and styles the native time inputs.
     await host.locator('#tab-timing').click();
     assert.equal(await host.locator('#pane-timing .group-head').count(), 5, 'five timing groups');
+    // The schedule group is advanced-only, so open Advanced to measure it.
+    await host.locator('#uiModeToggle').click();
     const timeField = await page.evaluate(() => {
       const node = document.querySelector('#discord-spammer-host');
       const root = node && node.shadowRoot ? node.shadowRoot : document;
@@ -117,6 +119,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
     assert.match(timeField.scheme, /dark/);
     assert.ok(timeField.height >= 30, 'the time field is tall enough: ' + timeField.height);
     assert.ok(timeField.width > 100, 'the time field spans its column');
+    await host.locator('#uiModeToggle').click();
 
     // 6) Advanced opens the plan details and swaps the hint for the checklist.
     await host.locator('#uiModeToggle').click();

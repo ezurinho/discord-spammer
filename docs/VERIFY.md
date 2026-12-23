@@ -742,3 +742,22 @@ Pass: no page errors, the queue stays empty after a reload, and the start delay 
 7. Export the config with an empty queue, then import it: the notice reads `Config imported from <file>.` and the queue stays empty after a reload.
 
 Pass: no page errors, the nonce is the same on a retry and different on the next line, and the quiet switches change the body only when they are on. Run `node --test tests/round107.test.js` and `node tools/round107-check.js` (needs Playwright).
+
+## 62. Review fixes, no link previews and Simple mode (1.50.0)
+
+1. Save a template `greet` with two lines. Pick it, then edit one line by hand (or press an insert token button, load a draft or add a preset). The template line reads `template none · 1 saved`. Reload and press Start in dry run: the edited line sends, not the old template lines.
+2. Put three lines in MESSAGES, pick SHUFFLE and look at Next up: it shows the first line of the shuffled queue. Start a dry run and press Pause: Next up shows the real next line and pass. With EXTRA CHANNELS filled, `{channel}` in Next up names the channel the next send lands on.
+3. Put a line over 2000 characters in MESSAGES: the readiness queue step reads `invalid`, not ready.
+4. Finish a run and look at RECENT RUNS and the receipt `Finished:` line: both use your local time.
+5. Live run on a test channel with a slow channel check: press Pause while the panel says STARTING. It stays PAUSED and sends nothing until Resume. Press Stop during the check: the run stops.
+6. Start a live run, then change the channel ID or turn dry run on while it runs. The receipt still names the original channel and `live send`.
+7. Rage with `repeat 50` and 50 lines: the queue has 2500 lines, not 2000.
+8. With a scheduled run (SCHEDULED state), press Clear saved: the run stops. Pace buttons do nothing while scheduled.
+9. Open the panel on `ptb.discord.com` or `canary.discord.com`: the channel check and sends go to that host's `/api/v9`, not `discord.com`.
+10. In Tampermonkey, check the token: it lives in the userscript storage, and `localStorage.getItem('ds.api.v1')` has no token. An old record with a token moves on load and is rewritten without it. Log in to another Discord account: the panel says `Another token was seen. Press Detect again to use it.`; Detect again switches to the new token.
+11. Type a template name in the `template name` field and press Enter: the template saves with no browser prompt. Press Install on an update: the release page opens in a background tab.
+12. Turn on `no link previews` and send a link: the POST body has `flags: 4`. With `silent send` on too, `flags: 4100`.
+13. Rotate over two channels with different rate headers: the bucket line follows the channel of the next send. A 429 with `Retry-After` as an HTTP-date waits until that date.
+14. In Simple mode, TIMING hides `typing & breaks`, `limits` and `schedule` and shows the note. Switch to Advanced: the groups show and the note hides.
+
+Pass: no page errors, edited lines stay after reload, Pause during the check holds, the receipt matches the frozen run, and the token never appears in `ds.api.v1`. Run `node --test tests/round108.test.js` and `node tools/round108-check.js` (needs Playwright).

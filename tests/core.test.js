@@ -333,14 +333,6 @@ test('planned peak counts sends in any one minute', () => {
   assert.equal(core.planPeak({ legitDelay: 30, typing: false }, 3).peak, 2);
 });
 
-test('hidden tab hold only applies to a run and can be disabled', () => {
-  assert.equal(core.shouldHold({ holdHidden: true }, true, 'running'), true);
-  assert.equal(core.shouldHold({ holdHidden: true }, true, 'waiting'), true);
-  assert.equal(core.shouldHold({ holdHidden: true }, false, 'running'), false);
-  assert.equal(core.shouldHold({ holdHidden: true }, true, 'idle'), false);
-  assert.equal(core.shouldHold({ holdHidden: false }, true, 'running'), false);
-});
-
 test('nextUp names the next line, its length and the pass', () => {
   const one = core.nextUp({ messages: ['alpha', 'bravo'], sent: 0, repeat: 3, limit: 0 });
   assert.equal(one.hasNext, true);
@@ -425,8 +417,8 @@ test('pushHistory drops bad rows and a null entry adds nothing', () => {
   assert.equal(core.pushHistory(null, null).length, 0);
 });
 
-test('historyLine is one short row and never carries a token', () => {
-  const entry = core.historyEntry({ endedAt: Date.UTC(2026, 11, 14, 14, 2), sent: 3, failed: 0, dryRun: true, token: 'secret' });
+test('historyLine is one short row in local time and never carries a token', () => {
+  const entry = core.historyEntry({ endedAt: new Date(2026, 11, 14, 14, 2).getTime(), sent: 3, failed: 0, dryRun: true, token: 'secret' });
   const line = core.historyLine(entry);
   assert.equal(line, '3 sent · 0 failed · dry run · 14:02');
   assert.equal(line.includes('secret'), false);

@@ -83,8 +83,8 @@
     // notifications). Both are off by default.
     noPings: false,
     silent: false,
+    noEmbeds: false,
     dryRun: true,
-    holdHidden: false,
     sound: false,
     theme: 'night',
     themePicked: false,
@@ -764,10 +764,13 @@
     // messages.
     let messages = DEFAULTS.messages;
     const rawMessages = value.messages;
-    if (Array.isArray(rawMessages) || typeof rawMessages === 'string') {
+    const hasMessages = Array.isArray(rawMessages) || typeof rawMessages === 'string';
+    let emptyMessages = false;
+    if (hasMessages) {
       const joined = Array.isArray(rawMessages) ? rawMessages.join('\n') : rawMessages;
       if (!String(joined).trim()) {
         messages = [];
+        emptyMessages = true;
       } else {
         try {
           messages = parseMessages(joined);
@@ -779,13 +782,18 @@
     const paceMode = PACES.includes(value.paceMode) ? value.paceMode : DEFAULTS.paceMode;
     // Rage has no per-run cap (round 90); legit keeps the 200 cap.
     const cap = limitsFor(paceMode).maxSends === Number.POSITIVE_INFINITY ? LIMITS.infiniteCap : LIMITS.hardCap;
-    // Round 86: a named template fills the queue. The active name is kept only
-    // while the template exists, so a deleted or renamed one falls back to the
-    // free text in messages.
+    // Round 86: a named template fills the queue when the queue is missing or
+    // empty. Edited lines always win: when the lines differ from the template,
+    // the template is left behind so a reload or Start never brings it back.
     const templates = normalizeTemplates(value.templates);
     const activeTemplate = templateFind(templates, value.template);
-    const template = activeTemplate ? activeTemplate.name : '';
-    if (activeTemplate) messages = activeTemplate.lines.slice();
+    let template = activeTemplate ? activeTemplate.name : '';
+    if (activeTemplate) {
+      const same = messages.length === activeTemplate.lines.length
+        && messages.every((line, at) => line === activeTemplate.lines[at]);
+      if (!hasMessages || emptyMessages) messages = activeTemplate.lines.slice();
+      else if (!same) template = '';
+    }
     return {
       messages,
       templates,
@@ -822,8 +830,8 @@
       skipRepeats: value.skipRepeats !== false,
       noPings: value.noPings === true,
       silent: value.silent === true,
+      noEmbeds: value.noEmbeds === true,
       dryRun: value.dryRun !== false,
-      holdHidden: value.holdHidden !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
       // True only after the user uses the toggle. Until then the system
@@ -1528,6 +1536,9 @@
     // `line` is the composer row (0-based) the item came from. Shuffle and
     // random reorder the queue, so the queue slot cannot key the row badge.
     const lines = cfg.messages.map((_, at) => at);
+    // Rage with a repeat count sends the whole repeat: the run limit does not
+    // cut the queue short. Endless rage still starts from the run limit size.
+    const cap = cfg.paceMode === 'rage' && cfg.repeat > 0 ? Number.POSITIVE_INFINITY : cfg.maxSends;
     for (let cycle = 0; cycle < cycles; cycle += 1) {
       let order;
       if (cfg.mode === 'shuffle') order = shuffled(lines, rnd);
@@ -1536,7 +1547,7 @@
       } else order = lines.slice();
       for (const line of order) {
         queue.push({ text: stripMassMentions(cfg.messages[line]), cycle, slot: queue.length, line });
-        if (queue.length >= cfg.maxSends) return queue;
+        if (queue.length >= cap) return queue;
       }
     }
     return queue;
@@ -2144,6 +2155,15 @@
     return 'bucket ' + remaining + '/' + limit + ' · resets ' + secs + 's';
   }
 
+  // Local date and time for the panel and the receipt: YYYY-MM-DD HH:MM:SS.
+  // CSV and JSON keep ISO so scripts read one fixed format.
+  function localStamp(ms) {
+    const date = new Date(Number(ms) || Date.now());
+    const pad = (n) => String(n).padStart(2, '0');
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+      + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+  }
+
   function runReceipt(input) {
     const data = input && typeof input === 'object' ? input : {};
     const sent = Math.max(0, Math.round(Number(data.sent) || 0));
@@ -2165,7 +2185,7 @@
     const pacing = pacingSummary(data.sendTimes, endedAt || Date.now());
     const errors = errorTally(data.errors);
     const hasRun = sent > 0 || failed > 0 || outcome === 'error';
-    const when = endedAt ? new Date(endedAt).toISOString() : new Date().toISOString();
+    const when = localStamp(endedAt || Date.now());
     const stats = [
       { label: 'SENT', value: String(sent) },
       { label: 'FAILED', value: String(failed) },
@@ -2266,7 +2286,7 @@
   function historyLine(entry) {
     const row = historyEntry(entry);
     if (!row.at) return '';
-    const time = new Date(row.at).toISOString().slice(11, 16);
+    const time = new Date(row.at).toTimeString().slice(0, 5);
     const counts = row.sent + ' sent · ' + row.failed + ' failed';
     return counts + ' · ' + (row.dryRun ? 'dry run' : 'live') + ' · ' + time;
   }
@@ -2352,6 +2372,9 @@
   // The next line that will send. It shows the text, its length and the
   // repeat pass, so the reader can check the paste before Start. It reads
   // saved queue data and never touches the token.
+  // With a built queue it reads the real queue slot, so shuffle, random and
+  // failed or skipped lines all show the true next line. Without one it keeps
+  // the simple sent-count preview.
   function nextUp(input) {
     const data = input && typeof input === 'object' ? input : {};
     const messages = (Array.isArray(data.messages) ? data.messages : [])
@@ -2359,33 +2382,42 @@
     const sent = Math.max(0, Math.round(Number(data.sent) || 0));
     const repeat = Math.max(0, Math.round(Number(data.repeat) || 0));
     const limit = Math.max(0, Math.round(Number(data.limit) || 0));
-    if (!messages.length) {
+    const queue = (Array.isArray(data.queue) ? data.queue : [])
+      .filter((item) => item && typeof item.text === 'string' && item.text.length > 0);
+    const useQueue = queue.length > 0;
+    const count = useQueue ? Math.max(1, messages.length || queue.length) : messages.length;
+    if (!useQueue && !messages.length) {
       return { hasNext: false, text: '', chars: 0, index: 0, count: 0, pass: 0, passTotal: repeat, passLabel: '-', label: 'no next message', detail: 'Add one message per line in Compose.' };
     }
     if (limit > 0 && sent >= limit) {
-      return { hasNext: false, text: '', chars: 0, index: 0, count: messages.length, pass: 0, passTotal: repeat, passLabel: '-', label: 'run limit reached', detail: 'Raise the run limit or start again.' };
+      return { hasNext: false, text: '', chars: 0, index: 0, count, pass: 0, passTotal: repeat, passLabel: '-', label: 'run limit reached', detail: 'Raise the run limit or start again.' };
     }
-    const index = sent % messages.length;
-    const pass = Math.floor(sent / messages.length) + 1;
-    const text = messages[index];
+    const at = useQueue ? Math.max(0, Math.round(Number(data.index) || 0)) : sent;
+    if (useQueue && at >= queue.length) {
+      return { hasNext: false, text: '', chars: 0, index: 0, count, pass: 0, passTotal: repeat, passLabel: '-', label: 'queue done', detail: 'The queue is finished. Start again to send more.' };
+    }
+    const item = useQueue ? queue[at] : null;
+    const row = item && Number.isFinite(item.line)
+      ? Math.max(0, Math.round(item.line))
+      : at % Math.max(1, messages.length || count);
+    const pass = item && Number.isFinite(item.cycle)
+      ? Math.max(0, Math.round(item.cycle)) + 1
+      : Math.floor(at / Math.max(1, messages.length || count)) + 1;
+    const text = item ? item.text : messages[row % messages.length];
+    const lineIndex = messages.length ? row % messages.length : row;
     const passLabel = repeat > 0 ? pass + '/' + repeat : String(pass);
     return {
       hasNext: true,
       text,
       chars: text.length,
-      index: index + 1,
-      count: messages.length,
+      index: lineIndex + 1,
+      count,
       pass,
       passTotal: repeat,
       passLabel,
-      label: text.length + ' chars · line ' + (index + 1) + '/' + messages.length + ' · pass ' + passLabel,
+      label: text.length + ' chars · line ' + (lineIndex + 1) + '/' + count + ' · pass ' + passLabel,
       detail: 'Next line in the queue.',
     };
-  }
-
-  function shouldHold(config, hidden, state) {
-    const cfg = config || {};
-    return Boolean(hidden && cfg.holdHidden !== false && (state === 'running' || state === 'waiting'));
   }
 
   // A nonce for one send: the run id plus the queue index, 25 chars max.
@@ -3039,7 +3071,6 @@
     duplicateLines,
     paceStats,
     planPeak,
-    shouldHold,
     sendNonce,
     cleanPaste,
     UPDATE_URL,

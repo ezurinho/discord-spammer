@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.50.0 - 2026-12-22
+
+- **Templates no longer overwrite edited lines**: `normalizeConfig` fills the queue from an active template only when the queue is missing or empty. Edited lines win and clear the template. `commitForm` clears the template whenever the lines differ from the active template, so typing, paste, insert token, insert preset, random presets, load draft and every queue tool all leave the template behind. Start and reload keep the edited queue.
+- **Next up tells the truth**: `core.nextUp` accepts the built queue, the real queue index and the rotation turn. During a run the panel reads the real queue slot, so shuffle, random, failed or skipped lines and rotation all show the true next line and channel. While idle it builds a preview queue once per config, so shuffle and random show the true first pick. `doctorInput` uses the same input.
+- **Readiness needs a valid queue**: `paintReadiness` requires `!board.error`, so an over-long line no longer shows ready/all.
+- **Local time**: `historyLine` and the receipt `Finished` line use local time. CSV and JSON keep ISO.
+- **Pause during the channel check**: `waitIfPaused` holds the start after every channel check and before the run until Resume. Stop still wins.
+- **Frozen Start**: `startRun` freezes the config, token, channel ID, extra channels, targets and channel names before the first await. `buildQueue`, `run`, the send token and the receipt read those frozen facts. A form or channel edit during the check cannot change the run or its receipt.
+- **Rage repeat**: `buildQueue` does not cut a Rage queue with `repeat > 0` at `maxSends`; the whole repeat is built. Legit keeps the cap.
+- **Scheduled guards**: `clearApi`, `setRunMode`, `start` and `sendRandomPresets` cover `scheduled`. `clearApi` stops a scheduled run.
+- **Dry run is never saved**: the switch text and README say it: live mode is never saved, every reload starts in dry run.
+- **API follows the page host**: `api.baseFor(origin)` accepts `https://discord.com` and `https://<sub>.discord.com` (ptb, canary) and returns `origin + /api/v9`; any other origin falls back to discord.com. `messageUrl`, `channelUrl`, `buildRequest`, `send` and `channelInfo` take the origin. `boot.send` passes `location.origin`; the panel passes `apiOrigin()`.
+- **Token storage**: `token.js` uses `GM_getValue` / `GM_setValue` / `GM_deleteValue` when available and falls back to localStorage. An old token in page storage moves to GM storage on read. `saveApi` stores only `channelId` and `extraChannels`; `loadApi` migrates an old `saved.token` and rewrites the record without it. `clearApi` clears both stores. The header adds the four GM grants.
+- **Pending token**: a different valid token in an Authorization header is kept as `ds.token.pending.v1`; the current token stays. The panel says `Another token was seen. Press Detect again to use it.` and Detect again adopts the pending token.
+- **Timeouts cover the body**: `send` keeps its AbortController timer until `readJson` finishes. `channelInfo` gets the same 15 s timeout and signal.
+- **Inline template name**: the template row has a `template name` input (32 chars max) and Enter saves. `window.prompt` is gone.
+- **Background update tab**: Install uses `GM_openInTab(target, { active: false, insert: true, setParent: true })` when available, with the `window.open` fallback. The header adds `@grant GM_openInTab`.
+- **Dead hold code removed**: `holdHidden` and `shouldHold` are gone from core, UI and tests.
+- **No link previews**: TIMING has a `no link previews` switch (off by default). It adds `SUPPRESS_EMBEDS` (flag 4); with `silent send` the flags combine to 4100.
+- **Per-channel rate buckets**: the panel keeps one bucket per channel ID and shows the bucket of the channel the next send lands on. A 429 marks that channel's bucket empty.
+- **Retry-After dates**: `headerSeconds` reads delay-seconds or an HTTP-date (RFC 9110). A past date reads 0; a bad value reads 0.
+- **Simple mode**: Simple hides the `typing & breaks`, `limits` and `schedule` groups in TIMING and shows a short note; Advanced shows them.
+- `src/core.js`: template rule, `buildQueue` Rage cap, `nextUp` queue input, `localStamp`, `historyLine` local time, `noEmbeds`, `shouldHold` removed; `src/api.js`: `baseFor`, origin URLs, `NO_EMBEDS_FLAG`, flags bitfield, HTTP-date `headerSeconds`, body-read timeout, `channelInfo` timeout; `src/token.js`: GM storage, migration, pending token; `src/ui.js`: `waitIfPaused`, frozen Start, `runMeta`, `nextUpInput`, `bucketForNext`, `apiOrigin`, inline template name, `GM_openInTab`, pending notice, scheduled guards; `src/ui-shell.js`: template name input, `noEmbeds` switch, `data-advanced` groups, mode note, dry-run copy; `src/boot.js`: origin and `noEmbeds`; `tools/build.js`: GM grants.
+- `tests/round108.test.js` and `tools/round108-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.50.0.md`; renders `docs/renders/panel-round108-*` (1920, 1440, 390, template row, TIMING Simple and Advanced).
+- Version 1.50.0.
+
 ## 1.49.0 - 2026-12-22
 
 - **Safe retries**: every live send now carries a short `nonce` (run id + queue index, 25 chars max) and `enforce_nonce: true`. Discord keeps the nonce for a few minutes and returns the first message when the same nonce arrives again, so a retry after a network timeout or a 5xx reply cannot post the same message twice. A 429 retry and the 5xx/network retry loop reuse the same nonce for the same line; the next line gets a new one.

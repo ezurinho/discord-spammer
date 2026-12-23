@@ -44,11 +44,16 @@ test('save replaces the same name, keeps the newest 30 and remove drops one', ()
   assert.ok(!list.some((t) => t.name === 't0'), 'the oldest template drops');
 });
 
-test('the active template fills messages and an unknown name falls back to free text', () => {
+test('the active template fills an empty queue and edited lines win', () => {
   const templates = core.saveTemplate([], 'greet', ['Hi', 'Hello']);
   const on = core.normalizeConfig({ templates, template: 'GREET', messages: ['free'] });
-  assert.deepEqual(on.messages, ['Hi', 'Hello']);
-  assert.equal(on.template, 'greet');
+  assert.deepEqual(on.messages, ['free']);
+  assert.equal(on.template, '', 'edited lines leave the template');
+  const filled = core.normalizeConfig({ templates, template: 'GREET' });
+  assert.deepEqual(filled.messages, ['Hi', 'Hello']);
+  assert.equal(filled.template, 'greet');
+  const same = core.normalizeConfig({ templates, template: 'GREET', messages: ['Hi', 'Hello'] });
+  assert.equal(same.template, 'greet');
   const off = core.normalizeConfig({ templates, template: 'gone', messages: ['free'] });
   assert.deepEqual(off.messages, ['free']);
   assert.equal(off.template, '');
@@ -85,7 +90,7 @@ test('the panel ships the template picker, the start line and the wiring', () =>
   assert.ok(ui.includes('C.removeTemplate(config.templates'));
   assert.ok(ui.includes('C.startDelay(config, nowMs())'));
   assert.ok(ui.includes('C.templateLine(config)'));
-  assert.match(built, /@version\s+1.49.0/);
+  assert.match(built, /@version\s+1.50.0/);
   assert.ok(built.includes('id="templatePick"'));
   assert.ok(built.includes('id="startLine"'));
 });

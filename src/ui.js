@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.49.0';
+  const VERSION = '1.50.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -39,6 +39,9 @@ const DS_UI = (function () {
   // Round 95: last rate-limit bucket Discord reported for this channel
   // (limit, remaining, resetAfter, at). Null until the first reply.
   let rateBucket = null;
+  // Round 108: one bucket per channel ID, so rotation shows the bucket of the
+  // channel the next send lands on.
+  let rateBuckets = {};
   // Round 93: every send timestamp of the current run, bounded, so the run
   // receipt can print the real pacing (average, peak, total).
   let runSendTimes = [];
@@ -62,11 +65,15 @@ const DS_UI = (function () {
   let latest = null;
   let lastError = null;
   let doctorBusy = false;
-  let visibilityHeld = false;
   let apiState = { channelId: '', token: '', extraChannels: '' };
   let apiChannel = null;
   let targetInfo = {};
   let runTargets = [];
+  // Round 108: frozen run facts for the receipt and the send token, so a live
+  // edit during the run cannot change what the receipt says.
+  let runMeta = null;
+  let runTurn = 0;
+  let nextQueueCache = { key: '', queue: [] };
   let runViaApi = false;
   let detectedToken = null;
   let runStartedAt = 0;
@@ -301,7 +308,7 @@ const DS_UI = (function () {
       config,
       receipt: lastReceipt,
       budget: C.runBudget(config, countQueue()),
-      nextUp: C.nextUp({ messages: parsed().messages, sent, repeat: config.repeat, limit: config.maxSends }),
+      nextUp: C.nextUp(nextUpInput()),
       repeats: C.duplicateLines(parsed().messages),
       latest,
       lastError,
@@ -446,28 +453,72 @@ const DS_UI = (function () {
     refs.budget.setAttribute('aria-label', 'Queue budget: ' + plan.detail + '. ' + plan.label + '.');
   }
 
-  function paintNextUp() {
-    if (!refs.nextUp) return;
-    const plan = C.nextUp({
-      messages: parsed().messages,
-      sent,
+  function activeRun() {
+    return state === 'running' || state === 'paused' || state === 'waiting' || state === 'window' || state === 'scheduled';
+  }
+
+  // The input for core.nextUp. During a run it reads the real queue slot, the
+  // real rotation turn and the frozen targets. While idle it builds a preview
+  // queue once per config, so shuffle and random show the true first pick and
+  // stay still between paints.
+  function nextUpInput() {
+    const messages = parsed().messages;
+    if (activeRun() && queue.length) {
+      return {
+        messages,
+        queue,
+        index,
+        sent,
+        repeat: runMeta && runMeta.repeat !== undefined ? runMeta.repeat : config.repeat,
+        limit: runMeta && runMeta.maxSends !== undefined ? runMeta.maxSends : config.maxSends,
+        turn: runTurn,
+        rotation: runMeta && runMeta.targets && runMeta.targets.length ? runMeta.targets : runTargets,
+      };
+    }
+    const key = [config.mode, config.repeat, config.maxSends, config.paceMode, messages.join('\u0000')].join('\u0001');
+    if (nextQueueCache.key !== key) {
+      let built = [];
+      try {
+        built = C.buildQueue({ ...config, messages });
+      } catch (_) {
+        built = [];
+      }
+      nextQueueCache = { key, queue: built };
+    }
+    return {
+      messages,
+      queue: nextQueueCache.queue,
+      index: 0,
+      sent: 0,
       repeat: config.repeat,
       limit: config.maxSends,
-    });
+      turn: 0,
+      rotation: C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [],
+    };
+  }
+
+  function paintNextUp() {
+    if (!refs.nextUp) return;
+    const input = nextUpInput();
+    const plan = C.nextUp(input);
     // Show the line as it will leave: tokens filled with the next send's
     // index and pass, mass mentions already stripped like the live send. The
-    // channel tokens name the first channel in the rotation, because that is
-    // where the next send lands.
-    const first = firstChannel();
-    const firstId = first.id;
-    const firstLabel = first.label;
+    // channel tokens name the channel the next send really lands on.
+    const rotation = input.rotation && input.rotation.length
+      ? input.rotation
+      : (C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : []);
+    const nextChannelId = C.targetAt ? C.targetAt(rotation, input.turn || 0) : (rotation[0] || '');
+    const nextInfo = nextChannelId && targetInfo[nextChannelId] ? targetInfo[nextChannelId] : null;
+    const nextChannelLabel = nextChannelId
+      ? (nextInfo && nextInfo.name ? '#' + nextInfo.name : 'channel ' + nextChannelId)
+      : '';
     const shown = plan.hasNext
       ? C.renderMessage(plan.text, {
-        index: sent,
+        index: activeRun() && queue.length ? index : 0,
         total: plan.count,
         cycle: Math.max(0, plan.pass - 1),
-        channel: firstLabel,
-        channelId: firstId,
+        channel: nextChannelLabel,
+        channelId: nextChannelId,
         variables: field('variables') ? field('variables').value : config.variables,
       })
       : plan.detail;
@@ -547,16 +598,25 @@ const DS_UI = (function () {
   // Round 95: rate-limit bucket meter, read from Discord's response headers
   // (X-RateLimit-Limit / -Remaining / -Reset-After). Hidden until the first
   // reply; turns red when the bucket is empty and counts the reset down.
+  function bucketForNext() {
+    if (activeRun() && runMeta && runMeta.targets && runMeta.targets.length) {
+      const nextChannel = C.targetAt ? C.targetAt(runMeta.targets, runTurn) : runMeta.targets[0];
+      if (nextChannel && rateBuckets[nextChannel]) return rateBuckets[nextChannel];
+    }
+    return rateBucket;
+  }
+
   function paintBucket() {
     if (!refs.bucket) return;
-    const line = typeof C.rateLine === 'function' ? C.rateLine(rateBucket, Date.now()) : '';
+    const bucket = bucketForNext();
+    const line = typeof C.rateLine === 'function' ? C.rateLine(bucket, Date.now()) : '';
     if (!line) {
       if (!refs.bucket.hidden) refs.bucket.hidden = true;
       return;
     }
     if (refs.bucket.textContent !== line) refs.bucket.textContent = line;
     refs.bucket.hidden = false;
-    refs.bucket.dataset.state = rateBucket && rateBucket.remaining <= 0 ? 'empty' : 'ok';
+    refs.bucket.dataset.state = bucket && bucket.remaining <= 0 ? 'empty' : 'ok';
   }
 
   function recordSend() {
@@ -617,22 +677,34 @@ const DS_UI = (function () {
   function loadApi() {
     const saved = loadJson(STORE_API, null);
     detectedToken = TOKEN ? TOKEN.read(window) : null;
+    let tokenValue = detectedToken ? detectedToken.token : '';
+    if (saved && saved.token) {
+      // Migration: an old token in the page record moves to the token store,
+      // and the page record is rewritten without it.
+      if (!tokenValue && TOKEN && TOKEN.isToken(saved.token)) {
+        const moved = TOKEN.save(window, saved.token, { force: true });
+        tokenValue = moved ? moved.token : String(saved.token);
+        detectedToken = moved || detectedToken;
+      }
+      saveJson(STORE_API, {
+        channelId: saved.channelId ? String(saved.channelId) : '',
+        extraChannels: saved.extraChannels ? String(saved.extraChannels) : '',
+      });
+    }
     apiState = {
       channelId: saved && saved.channelId ? String(saved.channelId) : '',
-      token: saved && saved.token
-        ? String(saved.token)
-        : detectedToken
-          ? detectedToken.token
-          : '',
+      token: tokenValue,
       extraChannels: saved && saved.extraChannels ? String(saved.extraChannels) : '',
     };
   }
 
   function saveApi() {
+    // The token never goes into the page storage. It lives in the token store
+    // (GM_setValue when available), so a manual token also survives a reload.
+    if (TOKEN && TOKEN.isToken(apiState.token)) TOKEN.save(window, apiState.token, { force: true });
     saveJson(STORE_API, {
       channelId: apiState.channelId,
       extraChannels: apiState.extraChannels || '',
-      token: apiState.token,
     });
   }
 
@@ -700,6 +772,12 @@ const DS_UI = (function () {
 
   function paintToken() {
     if (!refs.tokenState) return;
+    const pending = TOKEN && typeof TOKEN.pending === 'function' ? TOKEN.pending(window) : null;
+    if (pending && pending.token !== apiState.token) {
+      refs.tokenState.textContent = 'Another token was seen. Press Detect again to use it.';
+      refs.tokenState.className = 'token-state';
+      return;
+    }
     const hasToken = Boolean(apiState.token);
     if (!hasToken) {
       refs.tokenState.textContent = 'No token detected. Paste one by hand or press Detect again.';
@@ -719,7 +797,9 @@ const DS_UI = (function () {
 
   function syncDetected(force) {
     if (!TOKEN || !field('apiToken')) return;
-    const found = TOKEN.read(window);
+    let found = null;
+    if (force && typeof TOKEN.adoptPending === 'function') found = TOKEN.adoptPending(window);
+    if (!found) found = TOKEN.read(window);
     if (!found) {
       paintToken();
       return;
@@ -735,7 +815,9 @@ const DS_UI = (function () {
 
   function detectToken() {
     if (!TOKEN) return;
-    const found = TOKEN.detect(document, window, { keepFirst: false });
+    // A different token seen in a header waits as pending; Detect again uses it.
+    let found = typeof TOKEN.adoptPending === 'function' ? TOKEN.adoptPending(window) : null;
+    if (!found) found = TOKEN.detect(document, window, { keepFirst: false });
     if (!found) {
       detectedToken = TOKEN.read(window);
       paintToken();
@@ -761,6 +843,16 @@ const DS_UI = (function () {
 
   function apiTarget() {
     return API.target({ channelId: apiState.channelId, name: apiChannel && apiChannel.name });
+  }
+
+  // The API base follows the page host: ptb and canary keep the request on
+  // their own origin. Any other host (preview) falls back to discord.com.
+  function apiOrigin() {
+    try {
+      return C.isDiscordHost(location.host) ? location.origin : '';
+    } catch (_) {
+      return '';
+    }
   }
 
   function paintApi() {
@@ -860,7 +952,7 @@ const DS_UI = (function () {
     refs.apiName.textContent = 'Checking...';
     refs.apiName.className = 'api-name';
     try {
-      const info = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token });
+      const info = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
       if (!info.ok) {
         apiChannel = null;
         paintSlowmodeMatch();
@@ -903,7 +995,7 @@ const DS_UI = (function () {
   }
 
   function clearApi() {
-    if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused') {
+    if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') {
       stop('Saved token cleared. Run stopped.');
     }
     try {
@@ -1223,11 +1315,19 @@ const DS_UI = (function () {
       skipRepeats: field('skipRepeats').checked,
       noPings: field('noPings').checked,
       silent: field('silent').checked,
-      holdHidden: false,
+      noEmbeds: field('noEmbeds').checked,
       sound: field('sound').checked,
     });
     next.messages = messages;
     return next;
+  }
+
+  function templateMatches(next) {
+    if (!next.template) return true;
+    const tpl = C.templateFind(next.templates, next.template);
+    if (!tpl) return false;
+    return next.messages.length === tpl.lines.length
+      && next.messages.every((line, at) => line === tpl.lines[at]);
   }
 
   function commitForm() {
@@ -1238,10 +1338,15 @@ const DS_UI = (function () {
     if (!next.messages.length && area && area.value.trim()) {
       next.messages = config.messages;
     }
+    // Edited lines leave the template behind. This runs for every edit path:
+    // typing, paste, insert token, presets, drafts and queue tools.
+    if (!templateMatches(next)) next.template = '';
+    const hadTemplate = config.template || '';
     config = next;
     saveConfig();
     summary();
     paint();
+    if ((config.template || '') !== hadTemplate) paintTemplates();
   }
 
   function summary() {
@@ -1398,9 +1503,10 @@ const DS_UI = (function () {
       tokenOk ? 'A valid token is saved.' : 'Add a token in Compose.');
     set(refs.readyChannel, channelOk, channelOk ? 'ready' : 'missing',
       channelOk ? 'The channel ID has digits.' : 'Add a channel ID in Compose.');
-    set(refs.readyQueue, board.count > 0, board.count ? board.count + (board.count === 1 ? ' line' : ' lines') : 'empty',
-      board.count ? board.label : 'Add one message per line.');
-    shell.dataset.ready = tokenOk && channelOk && board.count > 0 ? 'all' : 'partial';
+    const queueOk = board.count > 0 && !board.error;
+    set(refs.readyQueue, queueOk, queueOk ? board.count + (board.count === 1 ? ' line' : ' lines') : (board.error ? 'invalid' : 'empty'),
+      queueOk ? board.label : (board.error || 'Add one message per line.'));
+    shell.dataset.ready = tokenOk && channelOk && queueOk ? 'all' : 'partial';
     if (refs.setupHint) {
       const need = [];
       if (!tokenOk) need.push('token');
@@ -1954,7 +2060,7 @@ const DS_UI = (function () {
   }
 
   function setRunMode(value) {
-    if (!C.PACES.includes(value) || state === 'running' || state === 'waiting' || state === 'window' || state === 'paused') return;
+    if (!C.PACES.includes(value) || state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') return;
     config.paceMode = value;
     const cap = value === 'rage' ? C.LIMITS.infiniteCap : C.LIMITS.hardCap;
     config.maxSends = Math.min(config.maxSends, cap);
@@ -1988,6 +2094,7 @@ const DS_UI = (function () {
     field('skipRepeats').checked = config.skipRepeats !== false;
     field('noPings').checked = config.noPings === true;
     field('silent').checked = config.silent === true;
+    field('noEmbeds').checked = config.noEmbeds === true;
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -2187,6 +2294,10 @@ const DS_UI = (function () {
     lastFailed = C && typeof C.retryQueue === 'function'
       ? C.retryQueue(failedLines)
       : failedLines.slice();
+    // The receipt reads the facts frozen at Start, never the live form.
+    const meta = runMeta || {};
+    const channelText = meta.channel || ((apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel)
+      + (runTargets.length > 1 ? ' + ' + (runTargets.length - 1) + ' more' : ''));
     lastReceipt = C.runReceipt({
       sent,
       failed,
@@ -2194,10 +2305,9 @@ const DS_UI = (function () {
       endedAt: Date.now(),
       outcome,
       reason,
-      dryRun: config.dryRun,
-      paceMode: config.paceMode,
-      channel: (apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel)
-        + (runTargets.length > 1 ? ' + ' + (runTargets.length - 1) + ' more' : ''),
+      dryRun: meta.dryRun !== undefined ? meta.dryRun : config.dryRun,
+      paceMode: meta.paceMode || config.paceMode,
+      channel: channelText,
       channels: sentByChannel,
       sendTimes: runSendTimes.slice(),
       errors: { ...runErrors },
@@ -2319,7 +2429,7 @@ const DS_UI = (function () {
   // The live channel check is async. The flag stops a second click from
   // starting a second loop while the first one still waits on the API.
   async function start() {
-    if (starting || state === 'running' || state === 'paused' || state === 'waiting' || state === 'window') return;
+    if (starting || state === 'running' || state === 'paused' || state === 'waiting' || state === 'window' || state === 'scheduled') return;
     if (!options) return;
     starting = true;
     try {
@@ -2359,25 +2469,36 @@ const DS_UI = (function () {
     }
     saveApi();
     rememberChannel({ id: apiState.channelId, name: apiChannel && apiChannel.name });
+    // Freeze every run input at Start. A form edit or a channel edit during
+    // the network check must not change what this run sends or its receipt.
+    const frozen = C.snapshotConfig(candidate);
+    const runToken = apiState.token;
+    const runChannelId = apiState.channelId;
+    const startLabel = channelLabel;
     // Channel rotation: the primary channel plus the extra IDs in the field.
     // The run keeps its own copy so an edit mid-run cannot retarget a send.
-    runTargets = C.targetList
-      ? C.targetList(apiState.channelId, apiState.extraChannels)
-      : [API.channelId(apiState.channelId)];
-    if (!runTargets.length) runTargets = [API.channelId(apiState.channelId)];
-    targetInfo = {};
-    if (apiChannel && apiChannel.ok) targetInfo[API.channelId(apiState.channelId)] = apiChannel;
+    const targets = C.targetList
+      ? C.targetList(runChannelId, apiState.extraChannels)
+      : [API.channelId(runChannelId)];
+    if (!targets.length) targets.push(API.channelId(runChannelId));
+    runTargets = targets;
+    const names = {};
+    if (apiChannel && apiChannel.ok) names[API.channelId(runChannelId)] = apiChannel;
+    targetInfo = { ...names };
+    const origin = apiOrigin();
     // The live channel check is a network round trip. Show STARTING at once so
     // the old DONE from the last run is gone, and so a click on Stop during the
     // check wins: stop() bumps the token, and the check result is dropped.
     const checkState = state;
     const checkToken = token;
-    if (!config.dryRun) {
+    runMeta = null;
+    if (!frozen.dryRun) {
       setState('waiting');
       const info = await API.verifyChannel({
-        channelId: apiState.channelId,
-        token: apiState.token,
+        channelId: runChannelId,
+        token: runToken,
         channel: apiChannel,
+        origin,
       });
       if (token !== checkToken) return;
       if (!info.ok) {
@@ -2387,11 +2508,16 @@ const DS_UI = (function () {
         refs.apiName.className = 'api-name bad';
         return;
       }
-      apiChannel = info;
-      paintApi();
+      if (!(await waitIfPaused(checkToken))) return;
+      names[info.id] = info;
+      targetInfo[info.id] = info;
+      if (apiState.channelId === runChannelId) {
+        apiChannel = info;
+        paintApi();
+      }
       if (!info.direct) rememberChannel({ id: info.id, name: info.name });
-      const slowWarn = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, config) : '';
-      if (slowWarn) logEntry('warn', apiTarget() + ' · ' + slowWarn);
+      const slowWarn = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, frozen) : '';
+      if (slowWarn) logEntry('warn', API.target({ channelId: info.id, name: info.name }) + ' · ' + slowWarn);
       if (info.direct) {
         setState(checkState);
         setNotice('Direct messages are blocked.', 'bad');
@@ -2402,8 +2528,8 @@ const DS_UI = (function () {
       // Every extra channel in the rotation is read once before the first
       // send, so a channel that cannot be posted to stops the run up front
       // instead of failing a send half way through the queue.
-      for (const id of runTargets.slice(1)) {
-        const extra = await API.verifyChannel({ channelId: id, token: apiState.token });
+      for (const id of targets.slice(1)) {
+        const extra = await API.verifyChannel({ channelId: id, token: runToken, origin });
         if (token !== checkToken) return;
         if (!extra.ok || extra.direct) {
           setState(checkState);
@@ -2414,56 +2540,77 @@ const DS_UI = (function () {
           refs.apiName.className = 'api-name bad';
           return;
         }
+        if (!(await waitIfPaused(checkToken))) return;
+        names[id] = extra;
         targetInfo[id] = extra;
-        const extraWarn = C.slowmodeWarning ? C.slowmodeWarning(extra.slowmode, config) : '';
+        const extraWarn = C.slowmodeWarning ? C.slowmodeWarning(extra.slowmode, frozen) : '';
         if (extraWarn) logEntry('warn', API.target({ channelId: id, name: extra.name }) + ' · ' + extraWarn);
       }
     }
+    let built;
     try {
-      queue = C.buildQueue(config);
+      built = C.buildQueue(frozen);
     } catch (error) {
       setNotice(error.message, 'bad');
       return;
     }
-    if (!queue.length) {
+    if (!built.length) {
       setNotice('Add at least one message.', 'bad');
       return;
     }
+    queue = built;
     runViaApi = true;
-    runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId(apiState.channelId);
+    runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId(runChannelId);
+    const primary = names[API.channelId(runChannelId)] || names[runChannelId] || null;
+    runMeta = {
+      dryRun: frozen.dryRun,
+      paceMode: frozen.paceMode,
+      repeat: frozen.repeat,
+      maxSends: frozen.maxSends,
+      channel: (primary && primary.name ? '#' + primary.name : startLabel)
+        + (targets.length > 1 ? ' + ' + (targets.length - 1) + ' more' : ''),
+      targets: targets.slice(),
+      names: { ...names },
+      token: runToken,
+    };
     hideReceipt();
     sent = 0;
     sentByChannel = {};
     stormPeak = 0;
     runSendTimes = [];
     rateBucket = null;
+    rateBuckets = {};
     runErrors = {};
     failed = 0;
     failedLines = [];
     index = 0;
+    runTurn = 0;
     lineStates = new Map();
     paintBoard();
     token += 1;
     nextAt = 0;
     scheduledAt = 0;
     runStartedAt = Date.now();
-    const target = config.startAt ? C.nextStartMs(nowMs(), config.startAt) : 0;
+    const target = frozen.startAt ? C.nextStartMs(nowMs(), frozen.startAt) : 0;
     if (target && target > nowMs()) {
       scheduledAt = target;
       setState('scheduled');
-      logEntry('info', 'Start scheduled for ' + config.startAt + ' · in ' + C.formatCountdown(target - nowMs()) + '. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
+      logEntry('info', 'Start scheduled for ' + frozen.startAt + ' · in ' + C.formatCountdown(target - nowMs()) + '. ' + (frozen.dryRun ? 'Dry run.' : 'Live send.'));
       startClock();
       keepAwake();
-      run(token, C.snapshotConfig(config), target);
+      run(token, frozen, target);
       return;
     }
+    // A Pause during the channel check holds here until Resume. Stop still
+    // wins because it bumps the token.
+    if (!(await waitIfPaused(token))) return;
     setState('waiting');
-    logEntry('info', 'Run started. ' + apiTarget()
-      + (runTargets.length > 1 ? ' · rotates over ' + runTargets.length + ' channels' : '')
-      + ' · ' + queue.length + ' in queue. ' + (config.dryRun ? 'Dry run.' : 'Live send.'));
+    logEntry('info', 'Run started. ' + API.target({ channelId: runChannelId, name: primary && primary.name })
+      + (targets.length > 1 ? ' · rotates over ' + targets.length + ' channels' : '')
+      + ' · ' + queue.length + ' in queue. ' + (frozen.dryRun ? 'Dry run.' : 'Live send.'));
     startClock();
     keepAwake();
-    run(token, C.snapshotConfig(config));
+    run(token, frozen);
   }
 
   function wait(ms, id) {
@@ -2482,6 +2629,13 @@ const DS_UI = (function () {
   async function holdUntilRunning(id) {
     while (id === token && state === 'paused') await sleep(150);
     return id === token && state === 'running';
+  }
+
+  // A Pause during the channel check must hold the start until Resume. Stop
+  // still wins because it bumps the token.
+  async function waitIfPaused(id) {
+    while (id === token && state === 'paused') await sleep(150);
+    return id === token;
   }
 
   function appendBatch(cfg) {
@@ -2504,9 +2658,13 @@ const DS_UI = (function () {
     const limits = C.limitsFor(cfg.paceMode);
     // Rotation: each send moves to the next channel and wraps. The labels come
     // from the channel names read before the run, else the raw ID.
-    const rotation = runTargets.length ? runTargets.slice() : [API.channelId(apiState.channelId)];
-    const names = { ...targetInfo };
+    const rotation = runMeta && runMeta.targets && runMeta.targets.length
+      ? runMeta.targets.slice()
+      : (runTargets.length ? runTargets.slice() : [API.channelId(apiState.channelId)]);
+    const names = runMeta ? { ...runMeta.names } : { ...targetInfo };
+    const sendToken = runMeta ? runMeta.token : apiState.token;
     let turn = 0;
+    runTurn = 0;
     // One id per run. With the queue index it makes the nonce for each send,
     // so a retry of the same line reuses the nonce and Discord does not post
     // the message twice.
@@ -2611,7 +2769,7 @@ const DS_UI = (function () {
         const slot = Number.isFinite(item.line) ? item.line : index;
         // The rotation picks the channel before the template is filled, so
         // {channel} and {channelid} name the channel this send really lands on.
-        const sendChannel = C.targetAt ? C.targetAt(rotation, turn) : API.channelId(apiState.channelId);
+        const sendChannel = C.targetAt ? C.targetAt(rotation, turn) : (rotation[0] || API.channelId(apiState.channelId));
         const sendLabel = labelFor(sendChannel);
         const text = C.renderMessage(item.text, {
           index,
@@ -2640,6 +2798,7 @@ const DS_UI = (function () {
           logEntry('err', sendLabel + ' · over 2000 chars after render · skipped');
           index += 1;
           turn += 1;
+          runTurn = turn;
           paint();
           continue;
         }
@@ -2667,7 +2826,7 @@ const DS_UI = (function () {
           try {
             result = await options.send(text, cfg, runKey, {
               channelId: sendChannel,
-              token: apiState.token,
+              token: sendToken,
               nonce: C.sendNonce(runId, index),
             });
           } catch (error) {
@@ -2696,6 +2855,7 @@ const DS_UI = (function () {
           index += 1;
           sent += 1;
           turn += 1;
+          runTurn = turn;
           if (!result.dry) sentByChannel[sendLabel] = (sentByChannel[sendLabel] || 0) + 1;
           rateHits = 0;
           // Round 95: the reply headers carry the channel bucket; show it.
@@ -2706,6 +2866,7 @@ const DS_UI = (function () {
               resetAfter: result.rate.resetAfter,
               at: Date.now(),
             };
+            rateBuckets[sendChannel] = rateBucket;
             paintBucket();
           }
           if (!result.dry) {
@@ -2743,6 +2904,7 @@ const DS_UI = (function () {
           setLineState(item.text, 'failed', slot);
           index += 1;
           turn += 1;
+          runTurn = turn;
           logEntry('err', sendLabel + ' · 429 streak, next line');
         } else if (result && result.rateLimited) {
           const seconds = Math.max(1, Math.ceil(Number(result.retryAfter) || 1));
@@ -2758,6 +2920,7 @@ const DS_UI = (function () {
             at: Date.now(),
             global: globalLimit,
           };
+          rateBuckets[sendChannel] = rateBucket;
           paintRate();
           setNotice((globalLimit ? 'Discord global rate limit.' : 'Discord rate limit.')
             + ' Waiting ' + seconds + ' seconds before the next try.', 'bad');
@@ -2815,6 +2978,7 @@ const DS_UI = (function () {
           // hammering the same message until the fail-limit stop.
           index += 1;
           turn += 1;
+          runTurn = turn;
           if (limits.failStop && failed >= cfg.failLimit) {
             stop('Stopped after ' + cfg.failLimit + ' failed sends.');
             return;
@@ -2851,8 +3015,6 @@ const DS_UI = (function () {
       setState('paused');
       logEntry('info', 'Paused.');
     } else if (state === 'paused') {
-      visibilityHeld = false;
-      if (!refs.notice.hidden && /Tab hidden|Tab is visible/.test(refs.notice.textContent)) setNotice('');
       setState('running');
       logEntry('info', 'Resumed.');
     }
@@ -2862,8 +3024,6 @@ const DS_UI = (function () {
     // The worker clock owns the schedule. A hidden tab must not pause the run.
     if (document.hidden) {
       logEntry('info', 'Tab hidden. The worker clock keeps the run.');
-    } else if (visibilityHeld && state === 'paused') {
-      setNotice('Tab is visible again. Press Resume to continue.');
     }
   }
 
@@ -3350,20 +3510,18 @@ const DS_UI = (function () {
       setNotice('Add at least one message line before saving a template.', 'bad');
       return;
     }
-    let raw = '';
-    if (typeof window.prompt === 'function') {
-      raw = window.prompt('Template name (up to 32 chars).', config.template || '');
-    } else {
-      raw = config.template || '';
-    }
-    const name = C.cleanTemplateName(raw);
+    const input = field('templateName');
+    const name = C.cleanTemplateName(input ? input.value : '');
     if (!name) {
-      setNotice('Template not saved: a name is required.');
+      setNotice('Template not saved: type a name first.', 'bad');
+      if (input) input.focus();
       return;
     }
     config.templates = C.saveTemplate(config.templates, name, lines);
     const saved = C.templateFind(config.templates, name);
     config.template = saved ? saved.name : '';
+    config.messages = lines.slice();
+    if (input) input.value = '';
     saveConfig();
     paintTemplates();
     summary();
@@ -3424,6 +3582,7 @@ const DS_UI = (function () {
       let merged = config.templates;
       for (const tpl of list) merged = C.saveTemplate(merged, tpl.name, tpl.lines);
       config.templates = merged;
+      if (config.template && !templateMatches(config)) config.template = '';
       saveConfig();
       paintTemplates();
       summary();
@@ -3452,7 +3611,7 @@ const DS_UI = (function () {
   }
 
   function sendRandomPresets() {
-    if (!PRESETS || state === 'running' || state === 'waiting' || state === 'window' || state === 'paused') return;
+    if (!PRESETS || state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') return;
     const items = C.shuffled(PRESETS.PRESETS, Math.random);
     config.mode = 'sequence';
     mode('sequence');
@@ -3598,10 +3757,17 @@ const DS_UI = (function () {
       let opened = false;
       try {
         if (target) {
-          const win = window.open(target, '_blank');
-          if (win) {
-            try { win.opener = null; } catch (_) { /* Cross-origin window. */ }
+          // GM_openInTab opens a background tab without stealing focus. The
+          // plain window.open stays as a fallback outside Tampermonkey.
+          if (typeof GM_openInTab === 'function') {
+            GM_openInTab(target, { active: false, insert: true, setParent: true });
             opened = true;
+          } else {
+            const win = window.open(target, '_blank');
+            if (win) {
+              try { win.opener = null; } catch (_) { /* Cross-origin window. */ }
+              opened = true;
+            }
           }
         }
       } catch (_) {
@@ -3655,19 +3821,6 @@ const DS_UI = (function () {
       : null;
   }
 
-  // Round 86: editing the queue by hand leaves the template; the lines stay
-  // as typed. Runs from the window capture input handler, which stops the
-  // event before the field's own input listeners see it.
-  function leaveTemplateIfEdited() {
-    if (!config.template) return;
-    const tpl = C.templateFind(config.templates, config.template);
-    const lines = parsed().messages;
-    if (tpl && lines.join('\n') === tpl.lines.join('\n')) return;
-    config.template = '';
-    saveConfig();
-    paintTemplates();
-  }
-
   function syncFieldInput(input) {
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
       readApiFields();
@@ -3677,7 +3830,6 @@ const DS_UI = (function () {
     }
     if (input.id === 'messages' && !queueEditFromPanel) clearQueueUndo();
     commitForm();
-    if (input.id === 'messages') leaveTemplateIfEdited();
   }
 
   function writePaste(input, raw) {
@@ -4006,7 +4158,7 @@ const DS_UI = (function () {
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'draftName' || input.id === 'queueSearch') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -4019,6 +4171,13 @@ const DS_UI = (function () {
     if (templatePick) templatePick.addEventListener('change', () => applyTemplate(templatePick.value));
     const saveTemplateButton = shell.querySelector('[data-act="saveTemplate"]');
     if (saveTemplateButton) saveTemplateButton.addEventListener('click', saveTemplateFromQueue);
+    const templateName = field('templateName');
+    if (templateName) templateName.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        saveTemplateFromQueue();
+      }
+    });
     const deleteTemplateButton = shell.querySelector('[data-act="deleteTemplate"]');
     if (deleteTemplateButton) deleteTemplateButton.addEventListener('click', deleteTemplateFromQueue);
     const exportTemplatesButton = shell.querySelector('[data-act="exportTemplates"]');

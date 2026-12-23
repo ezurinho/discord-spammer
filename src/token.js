@@ -6,6 +6,7 @@
   'use strict';
 
   const STORE = 'ds.token.v1';
+  const PENDING = 'ds.token.pending.v1';
 
   function isToken(value) {
     return /^[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}\.[A-Za-z0-9_-]{3,}$/.test(String(value == null ? '' : value).trim());
@@ -19,12 +20,94 @@
     }
   }
 
-  function read(win) {
-    const store = storageOf(win);
-    if (!store) return null;
+  // The token lives in the userscript storage (GM_setValue), not in the page
+  // localStorage, so page scripts cannot read it. Without GM (preview or a
+  // plain browser) the old localStorage path still works.
+  function gmStore() {
     try {
-      const raw = store.getItem(STORE);
-      if (!raw) return null;
+      if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
+        return {
+          get: (key) => GM_getValue(key, ''),
+          set: (key, value) => GM_setValue(key, value),
+          del: (key) => {
+            if (typeof GM_deleteValue === 'function') GM_deleteValue(key);
+          },
+        };
+      }
+    } catch (_) {
+      /* Fall back to localStorage. */
+    }
+    return null;
+  }
+
+  function readRaw(win, key) {
+    const gm = gmStore();
+    if (gm) {
+      try {
+        const value = gm.get(key);
+        if (value != null && value !== '') return String(value);
+      } catch (_) {
+        /* Fall back to localStorage. */
+      }
+    }
+    const store = storageOf(win);
+    if (!store) return '';
+    try {
+      return store.getItem(key) || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function writeRaw(win, key, value) {
+    const gm = gmStore();
+    if (gm) {
+      try {
+        gm.set(key, value);
+        const store = storageOf(win);
+        if (store) {
+          try {
+            store.removeItem(key);
+          } catch (_) {
+            /* The old page copy is optional. */
+          }
+        }
+        return true;
+      } catch (_) {
+        /* Fall back to localStorage. */
+      }
+    }
+    const store = storageOf(win);
+    if (!store) return false;
+    try {
+      store.setItem(key, value);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function removeRaw(win, key) {
+    const gm = gmStore();
+    if (gm) {
+      try {
+        gm.del(key);
+      } catch (_) {
+        /* Storage is optional. */
+      }
+    }
+    const store = storageOf(win);
+    if (!store) return;
+    try {
+      store.removeItem(key);
+    } catch (_) {
+      /* Storage is optional. */
+    }
+  }
+
+  function parseEntry(raw) {
+    if (!raw) return null;
+    try {
       let value = raw;
       try {
         value = JSON.parse(raw);
@@ -39,30 +122,80 @@
     }
   }
 
-  function save(win, value, options) {
-    const token = parseToken(value);
-    if (!token) return null;
+  function read(win) {
+    const gm = gmStore();
     const store = storageOf(win);
+    if (gm) {
+      let raw = '';
+      try {
+        const value = gm.get(STORE);
+        if (value != null && value !== '') raw = String(value);
+      } catch (_) {
+        raw = '';
+      }
+      const entry = parseEntry(raw);
+      if (entry) {
+        // Drop an old page copy left by an earlier version.
+        if (store) {
+          try {
+            store.removeItem(STORE);
+          } catch (_) {
+            /* The old page copy is optional. */
+          }
+        }
+        return entry;
+      }
+      // Migration: an old token in page localStorage moves to GM storage.
+      if (store) {
+        try {
+          const old = parseEntry(store.getItem(STORE));
+          if (old) {
+            const moved = { token: old.token, at: old.at || new Date().toISOString() };
+            if (writeRaw(win, STORE, JSON.stringify(moved))) return moved;
+            return old;
+          }
+        } catch (_) {
+          /* Storage is optional. */
+        }
+      }
+      return null;
+    }
     if (!store) return null;
-    const previous = read(win);
-    if (previous && !(options && options.force)) return previous;
-    const entry = { token, at: new Date().toISOString() };
     try {
-      store.setItem(STORE, JSON.stringify(entry));
-      return entry;
+      return parseEntry(store.getItem(STORE));
     } catch (_) {
       return null;
     }
   }
 
+  function save(win, value, options) {
+    const token = parseToken(value);
+    if (!token) return null;
+    const previous = read(win);
+    if (previous && !(options && options.force)) return previous;
+    const entry = { token, at: new Date().toISOString() };
+    if (!writeRaw(win, STORE, JSON.stringify(entry))) return null;
+    return entry;
+  }
+
   function clear(win) {
-    const store = storageOf(win);
-    if (!store) return;
-    try {
-      store.removeItem(STORE);
-    } catch (_) {
-      /* Storage is optional. */
-    }
+    removeRaw(win, STORE);
+    removeRaw(win, PENDING);
+  }
+
+  // A different valid token seen in a header is kept here until the person
+  // presses Detect again. The current token stays in use meanwhile.
+  function pending(win) {
+    return parseEntry(readRaw(win, PENDING));
+  }
+
+  function adoptPending(win) {
+    const next = pending(win);
+    if (!next) return null;
+    const entry = { token: next.token, at: new Date().toISOString() };
+    if (!writeRaw(win, STORE, JSON.stringify(entry))) return null;
+    removeRaw(win, PENDING);
+    return entry;
   }
 
   function unquote(raw) {
@@ -120,8 +253,15 @@
   }
 
   function saveFromHeader(win, value) {
-    if (!isToken(unquote(value))) return null;
-    return save(win, value, { force: false });
+    const token = parseToken(unquote(value));
+    if (!token) return null;
+    const previous = read(win);
+    if (!previous) return save(win, token, { force: false });
+    if (previous.token === token) return previous;
+    // Another account or a fresh login sent a different token. Keep the
+    // current one and remember this one for Detect again.
+    writeRaw(win, PENDING, JSON.stringify({ token, at: new Date().toISOString() }));
+    return previous;
   }
 
   // Hooks run at document-start. A failure here must never break Discord.
@@ -207,7 +347,7 @@
     return out;
   }
 
-  return { STORE, isToken, parseToken, headerValue, fromFetch, read, save, clear, install, detect, redact };
+  return { STORE, PENDING, isToken, parseToken, headerValue, fromFetch, read, save, saveFromHeader, clear, pending, adoptPending, install, detect, redact };
 });
 
 // This runs before Discord draws the page. The UI loads much later.

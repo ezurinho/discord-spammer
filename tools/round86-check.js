@@ -63,7 +63,7 @@ const ASSET = 'https://github.com/ezurinho/discord-spammer/releases/download/v9.
   assert.equal(before.value, '');
   assert.equal(before.messages, 3, 'three demo lines');
 
-  await page.evaluate(() => { window.prompt = () => 'greet'; });
+  await host.locator('#templateName').fill('greet');
   await host.locator('[data-act="saveTemplate"]').click();
   await page.waitForTimeout(200);
   const saved = await page.evaluate(() => {

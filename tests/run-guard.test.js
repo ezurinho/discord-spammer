@@ -13,7 +13,8 @@ const core = require('../src/core.js');
 const source = fs.readFileSync(path.join(__dirname, '..', 'discord-spammer.user.js'), 'utf8');
 
 test('a run uses the snapshot, not the live form', () => {
-  assert.match(source, /run\(token, C\.snapshotConfig\(config\)\);/);
+  assert.match(source, /run\(token, frozen\);/);
+  assert.match(source, /run\(token, frozen, target\);/);
   assert.match(source, /const cfg = frozen \|\| C\.snapshotConfig\(config\);/);
   assert.match(source, /while \(id === token && \(endless \|\| index < queue\.length\)/);
   assert.match(source, /options\.send\(text, cfg, runKey/);

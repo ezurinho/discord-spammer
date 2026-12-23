@@ -30,7 +30,7 @@ test('the receipt text and note carry the by-channel line when tallied', () => {
     startedAt: 1000,
     endedAt: 5000,
     channels: { '#general': 4, '#other': 1 },
-    version: '1.49.0',
+    version: '1.50.0',
   });
   assert.equal(receipt.channels, 'by channel: #general 4 · #other 1');
   assert.match(receipt.text, /By channel: #general 4 · #other 1/);

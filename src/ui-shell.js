@@ -140,6 +140,9 @@ const DS_UI_SHELL = (function () {
         .shell[data-ui-mode="simple"] .pace,
         .shell[data-ui-mode="simple"] .runway,
         .shell[data-ui-mode="simple"] .readiness { display: none; }
+        .shell[data-ui-mode="simple"] .field-group[data-advanced] { display: none; }
+        .shell[data-ui-mode="advanced"] .mode-note { display: none; }
+        .mode-note { margin: 0 0 10px; color: var(--muted); font: 600 10px/1.45 "Segoe UI", system-ui, sans-serif; }
         .shell[data-ui-mode="advanced"] .content { animation: ds-mode-in 180ms ease-out both; }
         @keyframes ds-mode-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
         @media (prefers-reduced-motion: reduce) { .shell[data-ui-mode="advanced"] .content { animation: none; } }
@@ -495,7 +498,7 @@ const DS_UI_SHELL = (function () {
         input[type="number"] { height: 29px; }
         .meta-row { display: flex; justify-content: space-between; color: var(--muted); font: 10px ui-monospace, monospace; margin: -3px 0 7px; }
         .tpl-row { margin: 0 0 8px; }
-        .tpl-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 5px; align-items: center; margin-top: 3px; }
+        .tpl-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; align-items: center; margin-top: 3px; }
         .tpl-tools select { min-width: 0; height: 26px; padding: 0 6px; font: inherit; font-size: 10px; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; }
         .tpl-tools button, .tpl-io button { height: 26px; padding: 0 8px; font: inherit; font-size: 10px; cursor: pointer; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; transition: transform 160ms ease, opacity 160ms ease; }
         .tpl-tools button:hover, .tpl-io button:hover { color: inherit; transform: translateY(-1px); }
@@ -554,6 +557,7 @@ const DS_UI_SHELL = (function () {
         }
         .draft-save button:hover { color: var(--ink); background: var(--soft); border-color: var(--muted); transform: translateY(-1px); }
         .draft-save button:active { transform: translateY(0) scale(.97); }
+        .tpl-row .tpl-save { padding: 5px 0 0; }
         .drafts { border-top: 1px solid var(--line); padding: 6px 8px; }
         .drafts[hidden] { display: none; }
         .drafts-head { display: flex; align-items: baseline; gap: 7px; }
@@ -1439,8 +1443,11 @@ const DS_UI_SHELL = (function () {
                 <label class="field" for="templatePick">TEMPLATE <span>optional \u00b7 fills the queue with saved lines</span></label>
                 <div class="tpl-tools">
                   <select id="templatePick" aria-label="Message template"><option value="">no template</option></select>
-                  <button data-act="saveTemplate" type="button">save template</button>
                   <button data-act="deleteTemplate" type="button">delete</button>
+                </div>
+                <div class="draft-save tpl-save">
+                  <input id="templateName" type="text" maxlength="32" placeholder="template name" aria-label="Template name" spellcheck="false">
+                  <button data-act="saveTemplate" type="button">save template</button>
                 </div>
                 <div class="tpl-io">
                   <button data-act="exportTemplates" type="button">export templates</button>
@@ -1546,7 +1553,7 @@ const DS_UI_SHELL = (function () {
                   <button data-act="clearApi" type="button">Clear saved</button>
                 </div>
                 <p class="api-name" id="apiName" aria-live="polite">Add a channel ID and a token.</p>
-                <p class="api-note">The token stays in this browser and is never logged. Dry run makes no API call.</p>
+                <p class="api-note">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
               </section>
             </section>
             <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>
@@ -1562,7 +1569,8 @@ const DS_UI_SHELL = (function () {
                   <button data-act="matchSlowmode" type="button">match slowmode</button>
                 </div>
               </div>
-              <div class="field-group">
+              <p class="mode-note" id="modeNote">Simple mode shows the main timing. Switch to Advanced for typing, breaks, limits and schedule.</p>
+              <div class="field-group" data-advanced="1">
                 <div class="group-head"><span>typing &amp; breaks</span></div>
                 <div class="two">
                   <label class="field" for="typeMin">TYPE MIN (MS)<input id="typeMin" type="number" min="120" max="5000" step="10"></label>
@@ -1573,13 +1581,13 @@ const DS_UI_SHELL = (function () {
                   <label class="field" for="breakFor">BREAK (S)<input id="breakFor" type="number" min="0" max="3600" step="5"></label>
                 </div>
               </div>
-              <div class="field-group">
+              <div class="field-group" data-advanced="1">
                 <div class="group-head"><span>limits</span></div>
                 <label class="field" for="failLimit">STOP AFTER <span>failed sends · 1–10</span><input id="failLimit" type="number" min="1" max="10" step="1"></label>
                 <label class="field" for="autoPauseEvery">PAUSE AFTER <span>sends · 0 = off</span><input id="autoPauseEvery" type="number" min="0" max="500" step="1"></label>
                 <label class="field" for="stopAfter">run time cap <span>minutes · 0 = off</span><input id="stopAfter" type="number" min="0" max="1440" step="1"></label>
               </div>
-              <div class="field-group">
+              <div class="field-group" data-advanced="1">
                 <div class="group-head"><span>schedule</span></div>
                 <label class="field" for="startAt">start at <span>HH:MM · empty = now</span><input id="startAt" type="time" step="60"></label>
                 <div class="two">
@@ -1593,8 +1601,9 @@ const DS_UI_SHELL = (function () {
                 <label class="switch"><input id="skipRepeats" type="checkbox"><i></i><span><b>skip repeats for 60 s</b><small>Do not send the same line to the same channel twice inside a minute. Live runs only.</small></span></label>
                 <label class="switch"><input id="noPings" type="checkbox"><i></i><span><b>no pings</b><small>Do not ping users or roles. The mention text still shows.</small></span></label>
                 <label class="switch"><input id="silent" type="checkbox"><i></i><span><b>silent send</b><small>No push notifications. The message still shows in the channel.</small></span></label>
+                <label class="switch"><input id="noEmbeds" type="checkbox"><i></i><span><b>no link previews</b><small>Links stay as text. Discord adds no embed card.</small></span></label>
                 <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
-                <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API.</small></span></label>
+                <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API. Live mode is never saved: every reload starts in dry run.</small></span></label>
                 <label class="switch"><input id="sound" type="checkbox"><i></i><span><b>End sound</b><small>One short beep when the run ends.</small></span></label>
               </div>
               <div class="themes" role="group" aria-label="Themes">

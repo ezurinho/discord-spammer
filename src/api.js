@@ -7,6 +7,15 @@
 
   const BASE = 'https://discord.com/api/v9';
   const DM_TYPES = [1, 3];
+
+  // The API lives on the same host as the page. ptb and canary use their own
+  // origin, so a request from there stays same-origin and the token never
+  // travels to another host. Any other origin falls back to discord.com.
+  function baseFor(origin) {
+    const raw = String(origin == null ? '' : origin).trim().replace(/\/+$/, '');
+    if (/^https:\/\/([a-z0-9-]+\.)?discord\.com$/i.test(raw)) return raw + '/api/v9';
+    return BASE;
+  }
   // Discord caps channel slowmode at 6 hours.
   const SLOWMODE_MAX = 21600;
 
@@ -23,16 +32,16 @@
     return clean(value);
   }
 
-  function messageUrl(id) {
+  function messageUrl(id, origin) {
     const cid = channelId(id);
     if (!cid) throw new Error('Channel ID is not valid.');
-    return BASE + '/channels/' + cid + '/messages';
+    return baseFor(origin) + '/channels/' + cid + '/messages';
   }
 
-  function channelUrl(id) {
+  function channelUrl(id, origin) {
     const cid = channelId(id);
     if (!cid) throw new Error('Channel ID is not valid.');
-    return BASE + '/channels/' + cid;
+    return baseFor(origin) + '/channels/' + cid;
   }
 
   // A nonce is a short id for one send. Discord keeps it for a few minutes
@@ -41,6 +50,8 @@
   const NONCE_MAX = 25;
   // SUPPRESS_NOTIFICATIONS: the message shows but sends no push notification.
   const SILENT_FLAG = 4096;
+  // SUPPRESS_EMBEDS: links stay as text and no link preview is added.
+  const NO_EMBEDS_FLAG = 4;
 
   function cleanNonce(value) {
     return String(value == null ? '' : value)
@@ -50,7 +61,8 @@
 
   // The token travels in the Authorization header and never in the URL.
   // options: nonce (safe retry), noPings (allowed_mentions parse []),
-  // silent (SUPPRESS_NOTIFICATIONS flag).
+  // silent (SUPPRESS_NOTIFICATIONS flag), noEmbeds (SUPPRESS_EMBEDS flag),
+  // origin (same host as the page).
   function buildRequest(id, value, content, options) {
     const cid = channelId(id);
     if (!cid) throw new Error('Channel ID is not valid.');
@@ -64,9 +76,12 @@
       body.enforce_nonce = true;
     }
     if (opts.noPings === true) body.allowed_mentions = { parse: [] };
-    if (opts.silent === true) body.flags = SILENT_FLAG;
+    let flags = 0;
+    if (opts.silent === true) flags |= SILENT_FLAG;
+    if (opts.noEmbeds === true) flags |= NO_EMBEDS_FLAG;
+    if (flags) body.flags = flags;
     return {
-      url: messageUrl(cid),
+      url: messageUrl(cid, opts.origin),
       options: {
         method: 'POST',
         headers: {
@@ -104,9 +119,18 @@
     return raw == null ? null : raw;
   }
 
+  // RFC 9110: Retry-After is delay-seconds or an HTTP-date. A date in the
+  // past reads as 0 (retry now); a bad value reads as 0 (no hint).
   function headerSeconds(headers, name) {
-    const n = Number(headerRaw(headers, name));
-    return Number.isFinite(n) && n >= 0 ? n : 0;
+    const raw = headerRaw(headers, name);
+    if (raw == null) return 0;
+    const text = String(raw).trim();
+    if (!text) return 0;
+    const n = Number(text);
+    if (Number.isFinite(n)) return n >= 0 ? n : 0;
+    const at = Date.parse(text);
+    if (!Number.isFinite(at)) return 0;
+    return Math.max(0, (at - Date.now()) / 1000);
   }
 
   // Round 95: Discord reports the channel rate-limit bucket on every reply
@@ -278,6 +302,8 @@
         nonce: opts.nonce,
         noPings: opts.noPings,
         silent: opts.silent,
+        noEmbeds: opts.noEmbeds,
+        origin: opts.origin,
       });
     } catch (error) {
       return { ok: false, kind: 'other', error: error.message };
@@ -295,11 +321,15 @@
       ? { ...request.options, signal: controller.signal }
       : request.options;
     let response;
+    let json = null;
     try {
       if (controller) {
         timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
       }
       response = await fetchImpl(request.url, sendOptions);
+      // The timer stays on while the body is read: a reply that sends headers
+      // and then hangs must not stall the run loop.
+      json = await readJson(response);
     } catch (error) {
       if (timedOut || (error && error.name === 'AbortError')) {
         return {
@@ -314,7 +344,16 @@
     } finally {
       if (timer) clearTimeout(timer);
     }
-    return classify(response.status, await readJson(response), response.headers);
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    return classify(response.status, json, response.headers);
   }
 
   async function channelInfo(options) {
@@ -325,16 +364,45 @@
     if (!secret) return { ok: false, error: 'Add a token.' };
     const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
     if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    // The channel check gets the same 15 s timeout as a send, so a hung reply
+    // cannot leave the Check channel button or Start stuck.
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
     let response;
+    let json = null;
     try {
-      response = await fetchImpl(channelUrl(id), {
-        headers: { Authorization: secret },
-        cache: 'no-store',
-      });
-    } catch (_) {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(channelUrl(id, opts.origin), requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
       return { ok: false, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    const json = await readJson(response);
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
     if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
     if (response.status === 403) return { ok: false, status: 403, error: 'No permission in that channel.' };
     if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
@@ -408,6 +476,8 @@
 
   return {
     BASE,
+    baseFor,
+    NO_EMBEDS_FLAG,
     channelId,
     token,
     messageUrl,

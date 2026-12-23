@@ -40,6 +40,10 @@ const meta = `// ==UserScript==
 // @match        https://canary.discord.com/channels/*
 // @run-at       document-start
 // @grant        GM.xmlHttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        GM_openInTab
 // @connect      api.github.com
 // @connect      github.com
 // @connect      release-assets.githubusercontent.com
