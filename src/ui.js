@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.63.0';
+  const VERSION = '1.64.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -71,6 +71,8 @@ const DS_UI = (function () {
   let apiUser = null;
   let webhookInfo = null;
   let webhookTagList = [];
+  let pinList = [];
+  let pinsLoaded = false;
   let guildChannelList = [];
   let attachmentFiles = [];
   let attachmentAlts = [];
@@ -1731,16 +1733,19 @@ const DS_UI = (function () {
     }
   }
 
-  // Round 121: edit one message hint. The edit sends a PATCH with the new
-  // text to the target channel.
+  // Round 121: edit one message hint. Round 122 adds webhook mode and an
+  // optional thread ID for a webhook message in a thread.
   function paintEditHint() {
     if (!refs.editHint) return;
+    const hookMode = webhookMode();
     const idRaw = field('editMessageId') ? field('editMessageId').value.trim() : '';
+    const threadRaw = hookMode && field('editThreadId') ? field('editThreadId').value.trim() : '';
     const text = field('editText') ? field('editText').value : '';
     const idOk = !idRaw || Boolean(C.messageId(idRaw));
+    const threadOk = !threadRaw || Boolean(API.channelId(threadRaw));
     let hint = 'optional · change one sent message';
     let state = 'off';
-    if (idRaw || text) {
+    if (idRaw || text || threadRaw) {
       if (!idOk) {
         hint = 'message ID must be 15 to 22 digits';
         state = 'bad';
@@ -1753,8 +1758,11 @@ const DS_UI = (function () {
       } else if (text.length > C.LIMITS.maxLength) {
         hint = 'new text is over 2000 characters';
         state = 'bad';
+      } else if (!threadOk) {
+        hint = 'thread ID must be 15 to 22 digits';
+        state = 'bad';
       } else {
-        hint = 'edits message ' + idRaw + ' · ' + text.length + ' chars';
+        hint = (hookMode ? 'edits webhook message ' : 'edits message ') + idRaw + ' · ' + text.length + ' chars';
         state = 'on';
       }
     }
@@ -1762,15 +1770,48 @@ const DS_UI = (function () {
     if (refs.editBox) refs.editBox.dataset.state = state;
   }
 
+  // Round 122: fill the edit message ID from the last sent message in the
+  // current mode. No network call.
+  function lastSentId() {
+    const hookMode = webhookMode();
+    const rows = (Array.isArray(lastSentMessages) ? lastSentMessages : [])
+      .filter((row) => row && Boolean(row.webhookUrl) === hookMode);
+    const row = rows[rows.length - 1];
+    return row && row.messageId ? row.messageId : '';
+  }
+
+  function useLastSent() {
+    const id = lastSentId();
+    if (!id) {
+      setNotice('Send a message first.', 'bad');
+      return;
+    }
+    const input = field('editMessageId');
+    if (input) input.value = id;
+    paintEditHint();
+    setNotice('Last sent message ID filled.');
+  }
+
   async function editMessage() {
     readApiFields();
     saveApi();
-    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+    const hookMode = webhookMode();
+    if (hookMode) {
+      if (!apiState.webhookUrl) {
+        setNotice('Add a webhook URL first.', 'bad');
+        return;
+      }
+      if (!API.parseWebhookUrl(apiState.webhookUrl)) {
+        setNotice('Webhook URL is not valid.', 'bad');
+        return;
+      }
+    } else if (!TOKEN || !TOKEN.isToken(apiState.token)) {
       setNotice('The token must have three parts separated by dots.', 'bad');
       paintToken();
       return;
     }
     const idRaw = field('editMessageId') ? field('editMessageId').value.trim() : '';
+    const threadRaw = hookMode && field('editThreadId') ? field('editThreadId').value.trim() : '';
     const text = field('editText') ? field('editText').value : '';
     if (!C.messageId(idRaw)) {
       setNotice('Edit message ID must be 15 to 22 digits.', 'bad');
@@ -1784,8 +1825,12 @@ const DS_UI = (function () {
       setNotice('New message text is over 2000 characters.', 'bad');
       return;
     }
-    if (!API.channelId(apiState.channelId)) {
+    if (!hookMode && !API.channelId(apiState.channelId)) {
       setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (hookMode && threadRaw && !API.channelId(threadRaw)) {
+      setNotice('Thread ID must be 15 to 22 digits.', 'bad');
       return;
     }
     const button = shell.querySelector('[data-act="editMessage"]');
@@ -1795,26 +1840,200 @@ const DS_UI = (function () {
       button.textContent = 'Saving...';
     }
     try {
-      const result = await API.editMessage({
-        channelId: apiState.channelId,
-        token: apiState.token,
-        messageId: idRaw,
-        content: text,
-        noPings: config.noPings === true,
-        origin: apiOrigin(),
-      });
+      const result = hookMode
+        ? await API.editWebhookMessage({
+          webhookUrl: apiState.webhookUrl,
+          messageId: idRaw,
+          content: text,
+          noPings: config.noPings === true,
+          threadId: threadRaw,
+          origin: apiOrigin(),
+        })
+        : await API.editMessage({
+          channelId: apiState.channelId,
+          token: apiState.token,
+          messageId: idRaw,
+          content: text,
+          noPings: config.noPings === true,
+          origin: apiOrigin(),
+        });
       if (!result.ok) {
         setNotice(result.error || 'Edit failed.', 'bad');
         logEntry('err', 'Edit failed: ' + (result.error || 'unknown error'));
         return;
       }
-      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      const label = hookMode ? webhookLabel() : (apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId));
       logEntry('ok', label + ' · edited message ' + idRaw + ' · ' + text);
       setNotice('Edited message ' + idRaw + '.');
     } finally {
       if (button) {
         button.disabled = false;
         button.textContent = 'edit message';
+      }
+    }
+  }
+
+  // Round 122: pin and unpin tools. The panel can pin or unpin one message by
+  // ID and load the channel pins with an unpin button on each row.
+  function paintPinHint() {
+    if (!refs.pinHint) return;
+    const raw = field('pinMessageId') ? field('pinMessageId').value.trim() : '';
+    let hint = 'optional · pin or unpin a message';
+    let state = 'off';
+    if (raw) {
+      if (!C.messageId(raw)) {
+        hint = 'message ID must be 15 to 22 digits';
+        state = 'bad';
+      } else {
+        hint = 'message ' + raw + ' ready to pin or unpin';
+        state = 'on';
+      }
+    }
+    refs.pinHint.textContent = hint;
+    if (refs.pinBox) refs.pinBox.dataset.state = state;
+  }
+
+  function paintPins() {
+    const box = refs.pinList;
+    if (!box) return;
+    const rows = Array.isArray(pinList) ? pinList : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row';
+      item.dataset.pinId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main';
+      const who = document.createElement('b');
+      who.textContent = row.author ? '@' + row.author : 'message';
+      const text = document.createElement('span');
+      text.textContent = row.content || '(no text)';
+      const meta = document.createElement('small');
+      const date = row.pinnedAt && row.pinnedAt.length >= 10 ? ' · pinned ' + row.pinnedAt.slice(0, 10) : '';
+      meta.textContent = 'ID ' + row.id + date;
+      main.appendChild(who);
+      main.appendChild(text);
+      main.appendChild(meta);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.act = 'unpinPin';
+      button.dataset.id = row.id;
+      button.textContent = 'unpin';
+      button.addEventListener('click', () => unpinPin(row.id));
+      item.appendChild(main);
+      item.appendChild(button);
+      box.appendChild(item);
+    }
+  }
+
+  async function pinAction(kind, rowId) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const isPin = kind === 'pin';
+    const idRaw = String(rowId || (field('pinMessageId') ? field('pinMessageId').value.trim() : '')).trim();
+    if (!C.messageId(idRaw)) {
+      setNotice((isPin ? 'Pin' : 'Unpin') + ' message ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = isPin
+      ? shell.querySelector('[data-act="pinMessage"]')
+      : (rowId ? shell.querySelector('[data-act="unpinPin"][data-id="' + idRaw + '"]') : shell.querySelector('[data-act="unpinMessage"]'));
+    if (button && button.disabled) return;
+    const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+    if (button) {
+      button.disabled = true;
+      button.textContent = isPin ? 'Pinning...' : 'Unpinning...';
+    }
+    try {
+      const result = isPin
+        ? await API.pinMessage({ channelId: apiState.channelId, token: apiState.token, messageId: idRaw, origin: apiOrigin() })
+        : await API.unpinMessage({ channelId: apiState.channelId, token: apiState.token, messageId: idRaw, origin: apiOrigin() });
+      if (!result.ok) {
+        setNotice(result.error || (isPin ? 'Pin failed.' : 'Unpin failed.'), 'bad');
+        logEntry('err', (isPin ? 'Pin failed: ' : 'Unpin failed: ') + (result.error || 'unknown error'));
+        return;
+      }
+      logEntry('ok', label + ' · ' + (isPin ? 'pinned' : 'unpinned') + ' message ' + idRaw);
+      setNotice((isPin ? 'Pinned' : 'Unpinned') + ' message ' + idRaw + '.');
+      if (!isPin) {
+        pinList = pinList.filter((row) => row.id !== idRaw);
+        if (pinsLoaded) {
+          paintPins();
+          if (refs.pinNote) refs.pinNote.textContent = pinList.length ? pinList.length + (pinList.length === 1 ? ' pin loaded.' : ' pins loaded.') : 'No pins in this channel.';
+        }
+      }
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = isPin ? 'pin message' : (rowId ? 'unpin' : 'unpin message');
+      }
+    }
+  }
+
+  function pinMessage() {
+    return pinAction('pin');
+  }
+
+  function unpinMessage() {
+    return pinAction('unpin');
+  }
+
+  function unpinPin(id) {
+    return pinAction('unpin', id);
+  }
+
+  async function loadPins() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.pinNote) refs.pinNote.textContent = 'Add a token in token mode to load pins.';
+      setNotice('Add a token in token mode to load pins.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.pinNote) refs.pinNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadPins"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.listPins({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.pinNote) refs.pinNote.textContent = result.error || 'Load pins failed.';
+        setNotice(result.error || 'Load pins failed.', 'bad');
+        logEntry('err', 'Load pins failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      pinList = result.pins;
+      pinsLoaded = true;
+      paintPins();
+      if (!pinList.length) {
+        if (refs.pinNote) refs.pinNote.textContent = 'No pins in this channel.';
+        setNotice('No pins in this channel.');
+        return;
+      }
+      if (refs.pinNote) refs.pinNote.textContent = pinList.length + (pinList.length === 1 ? ' pin loaded.' : ' pins loaded.');
+      setNotice('Loaded ' + pinList.length + (pinList.length === 1 ? ' pin.' : ' pins.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load pins';
       }
     }
   }
@@ -2474,6 +2693,8 @@ const DS_UI = (function () {
     detectedToken = null;
     webhookInfo = null;
     webhookTagList = [];
+    pinList = [];
+    pinsLoaded = false;
     apiState = {
       mode: apiState.mode === 'webhook' ? 'webhook' : 'token',
       channelId: '',
@@ -2504,8 +2725,13 @@ const DS_UI = (function () {
     if (field('forwardChannel')) field('forwardChannel').value = '';
     if (field('editMessageId')) field('editMessageId').value = '';
     if (field('editText')) field('editText').value = '';
+    if (field('editThreadId')) field('editThreadId').value = '';
+    if (field('pinMessageId')) field('pinMessageId').value = '';
     paintForwardHint();
     paintEditHint();
+    paintPinHint();
+    paintPins();
+    if (refs.pinNote) refs.pinNote.textContent = 'Load the pins with a saved token.';
     paintWebhookTags();
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
     if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
@@ -3528,6 +3754,7 @@ const DS_UI = (function () {
     paintTheme();
     paintForwardHint();
     paintEditHint();
+    paintPinHint();
     paintUndo();
     if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
     paintWindowNote();
@@ -3751,6 +3978,8 @@ const DS_UI = (function () {
     paintTheme();
     paintForwardHint();
     paintEditHint();
+    paintPinHint();
+    paintPins();
     paintWebhookTags();
     summary();
   }
@@ -5922,6 +6151,7 @@ const DS_UI = (function () {
       || node === field('webhookThreadName') || node === field('webhookTags')
       || node === field('forwardMessage') || node === field('forwardChannel')
       || node === field('editMessageId') || node === field('editText')
+      || node === field('editThreadId') || node === field('pinMessageId')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
       ? node
@@ -5937,8 +6167,12 @@ const DS_UI = (function () {
       paintForwardHint();
       return;
     }
-    if (input.id === 'editMessageId' || input.id === 'editText') {
+    if (input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId') {
       paintEditHint();
+      return;
+    }
+    if (input.id === 'pinMessageId') {
+      paintPinHint();
       return;
     }
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -6012,7 +6246,7 @@ const DS_UI = (function () {
   }
 
   function writePaste(input, raw) {
-    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId'
+    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editThreadId' || input.id === 'pinMessageId'
       ? 'channel'
       : input.id === 'apiExtra'
         ? 'channels'
@@ -6413,9 +6647,18 @@ const DS_UI = (function () {
     }
     const editButton = shell.querySelector('[data-act="editMessage"]');
     if (editButton) editButton.addEventListener('click', editMessage);
-    for (const id of ['editMessageId', 'editText']) {
+    const useLastSentButton = shell.querySelector('[data-act="useLastSent"]');
+    if (useLastSentButton) useLastSentButton.addEventListener('click', useLastSent);
+    for (const id of ['editMessageId', 'editText', 'editThreadId']) {
       if (field(id)) field(id).addEventListener('input', paintEditHint);
     }
+    const pinButton = shell.querySelector('[data-act="pinMessage"]');
+    if (pinButton) pinButton.addEventListener('click', pinMessage);
+    const unpinButton = shell.querySelector('[data-act="unpinMessage"]');
+    if (unpinButton) unpinButton.addEventListener('click', unpinMessage);
+    const loadPinsButton = shell.querySelector('[data-act="loadPins"]');
+    if (loadPinsButton) loadPinsButton.addEventListener('click', loadPins);
+    if (field('pinMessageId')) field('pinMessageId').addEventListener('input', paintPinHint);
     if (field('themeBase')) field('themeBase').addEventListener('change', commitForm);
     const clearThemeButton = shell.querySelector('[data-act="clearTheme"]');
     if (clearThemeButton) clearThemeButton.addEventListener('click', clearTheme);
@@ -6442,13 +6685,14 @@ const DS_UI = (function () {
     for (const id of ['forwardMessage', 'forwardChannel']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
-    for (const id of ['editMessageId', 'editText']) {
+    for (const id of ['editMessageId', 'editText', 'editThreadId']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
+    if (field('pinMessageId')) field('pinMessageId').addEventListener('paste', pasteIntoField);
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -6695,6 +6939,10 @@ const DS_UI = (function () {
       forwardHint: $('#forwardHint'),
       editBox: $('#editBox'),
       editHint: $('#editHint'),
+      pinBox: $('#pinBox'),
+      pinHint: $('#pinHint'),
+      pinList: $('#pinList'),
+      pinNote: $('#pinNote'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),

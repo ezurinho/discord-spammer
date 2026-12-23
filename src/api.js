@@ -215,6 +215,14 @@
     return baseFor(origin) + '/channels/' + cid + '/messages/pins/' + mid;
   }
 
+  // Round 122: list the pins in one channel. Uses the current
+  // /messages/pins route; the old /pins route is deprecated.
+  function pinsUrl(id, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/messages/pins';
+  }
+
   // Round 121: edit one message with the current endpoint.
   function editMessageUrl(id, messageIdValue, origin) {
     const cid = channelId(id);
@@ -1898,9 +1906,10 @@
     return classify(response.status, json, response.headers);
   }
 
-  // Round 121: pin one message. Uses the current /messages/pins route. A
-  // success is 204 and a failure keeps the Discord error text.
-  async function pinMessage(options) {
+  // Round 122: pin and unpin share one request helper. Uses the current
+  // /messages/pins route. A success is 204 and a failure keeps the Discord
+  // error text.
+  async function pinRequest(method, options) {
     const opts = options || {};
     let url;
     try {
@@ -1916,7 +1925,7 @@
     const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
     let timer = null;
     let timedOut = false;
-    const requestOptions = { method: 'PUT', headers: { Authorization: secret }, cache: 'no-store' };
+    const requestOptions = { method, headers: { Authorization: secret }, cache: 'no-store' };
     if (controller) requestOptions.signal = controller.signal;
     let response;
     let json = null;
@@ -1950,6 +1959,92 @@
       };
     }
     return classify(response.status, json, response.headers);
+  }
+
+  async function pinMessage(options) {
+    return pinRequest('PUT', options);
+  }
+
+  async function unpinMessage(options) {
+    return pinRequest('DELETE', options);
+  }
+
+  // Round 122: read the pins in one channel. Returns short rows for the panel:
+  // id, author, text snippet and the time it was pinned.
+  async function listPins(options) {
+    const opts = options || {};
+    let url;
+    try {
+      const cid = channelId(opts.channelId);
+      if (!cid) throw new Error('Channel ID is not valid.');
+      const limit = Math.max(1, Math.min(50, Math.round(Number(opts.limit) || 50)));
+      const query = ['limit=' + limit];
+      const before = clean(opts.before);
+      if (before) query.push('before=' + encodeURIComponent(before));
+      url = pinsUrl(cid, opts.origin) + '?' + query.join('&');
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      return classify(response.status, json, response.headers);
+    }
+    const items = Array.isArray(json && json.items) ? json.items : [];
+    const pins = [];
+    for (const item of items) {
+      const msg = item && item.message ? item.message : {};
+      const id = messageId(msg.id);
+      if (!id) continue;
+      const author = msg.author ? clean(msg.author.global_name || msg.author.username) : '';
+      const content = clean(msg.content).replace(/\s+/g, ' ').slice(0, 120);
+      pins.push({
+        id,
+        author,
+        content,
+        pinnedAt: item && item.pinned_at ? String(item.pinned_at) : '',
+      });
+    }
+    return { ok: true, pins, count: pins.length, hasMore: Boolean(json && json.has_more) };
   }
 
   // Round 121: edit one message. The body carries the new text and, when no
@@ -2022,6 +2117,88 @@
         network: true,
         retryable: true,
         error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    return classify(response.status, json, response.headers);
+  }
+
+  // Round 122: edit a webhook message with the same body rules. The webhook
+  // URL carries the webhook id and token. A thread message can pass threadId.
+  async function editWebhookMessage(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = webhookMessageUrl(opts.webhookUrl, opts.messageId, { origin: opts.origin, threadId: opts.threadId });
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    let body;
+    try {
+      body = editBody(opts.content, { noPings: opts.noPings === true });
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+    };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Webhook token is invalid.' };
+    if (response.status === 403) {
+      const friendly = friendlyError(json);
+      return { ok: false, status: 403, error: friendly || 'Missing access to that webhook.' };
+    }
+    if (response.status === 404) {
+      const friendly = friendlyError(json);
+      return { ok: false, status: 404, error: friendly || 'Webhook message not found.' };
+    }
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit.',
       };
     }
     return classify(response.status, json, response.headers);
@@ -2100,6 +2277,7 @@
     crosspostUrl,
     deleteMessageUrl,
     pinUrl,
+    pinsUrl,
     editMessageUrl,
     reactionUrl,
     POLL_QUESTION_MAX,
@@ -2161,8 +2339,11 @@
     forwardBody,
     forwardMessage,
     pinMessage,
+    unpinMessage,
+    listPins,
     editBody,
     editMessage,
+    editWebhookMessage,
     verifyChannel,
     runKeyFor,
     runKeyAllows,

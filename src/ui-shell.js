@@ -505,6 +505,7 @@ const DS_UI_SHELL = (function () {
         .pane { padding-top: 10px; }
         .pane[hidden] { display: none; }
         .field { display: block; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 8px; }
+        .field[hidden] { display: none; }
         .field > span { float: right; font-weight: 500; letter-spacing: 0; color: var(--muted); text-transform: none; }
         .field, .field > span, label.field { user-select: text; -webkit-user-select: text; }
         #apiChannel, #apiToken, #messages, #variables {
@@ -642,6 +643,16 @@ const DS_UI_SHELL = (function () {
         .tag-chip[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--card); }
         .tag-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         .forward-box { margin: 8px 0 0; }
+        .pin-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+        .pin-list[hidden] { display: none; }
+        .pin-row { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); }
+        .pin-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .pin-main b { font-size: 10px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .pin-main span { font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .pin-main small { font-size: 9px; color: var(--muted); }
+        .pin-row button { flex: 0 0 auto; min-height: 24px; padding: 0 7px; font: inherit; font-size: 9px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+        .pin-row button:hover { color: inherit; background: var(--card); }
+        .pin-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         .embed-time { margin: 0; }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .queue-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 5px; border-bottom: 1px solid var(--line); }
@@ -1856,13 +1867,33 @@ const DS_UI_SHELL = (function () {
                     <p class="api-note" id="forwardNote">Sends one forward to the target channel. The source message must be readable. Token mode only.</p>
                   </div>
                 </details>
-                <details class="embed-box forward-box" id="editBox" data-token-only>
+                <details class="embed-box forward-box" id="editBox">
                   <summary><span>EDIT A MESSAGE</span><small id="editHint">optional · change one sent message</small></summary>
                   <div class="embed-body">
                     <label class="field" for="editMessageId">MESSAGE ID <span>15 to 22 digits</span><input id="editMessageId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <label class="field" for="editThreadId" data-webhook-only hidden>THREAD ID <span>optional · webhook message in a thread</span><input id="editThreadId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     <label class="field" for="editText">NEW TEXT <span>max 2000 chars</span><textarea id="editText" rows="2" spellcheck="false" placeholder="new message text"></textarea></label>
-                    <div class="embed-actions"><button data-act="editMessage" type="button">edit message</button></div>
-                    <p class="api-note" id="editNote">Changes the text of one message in the target channel. Token mode only.</p>
+                    <div class="embed-actions">
+                      <button data-act="useLastSent" type="button">use last sent</button>
+                      <button data-act="editMessage" type="button">edit message</button>
+                    </div>
+                    <p class="api-note" id="editNote">Changes the text of one message in the target channel. Works in token mode and webhook mode.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="pinBox" data-token-only>
+                  <summary><span>PINS</span><small id="pinHint">optional · pin or unpin a message</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="pinMessageId">MESSAGE ID <span>15 to 22 digits</span><input id="pinMessageId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="embed-actions">
+                      <button data-act="pinMessage" type="button">pin message</button>
+                      <button data-act="unpinMessage" type="button">unpin message</button>
+                    </div>
+                    <div class="tag-row">
+                      <button data-act="loadPins" type="button">load pins</button>
+                      <span class="tag-note" id="pinNote">Load the pins with a saved token.</span>
+                    </div>
+                    <div class="pin-list" id="pinList" role="group" aria-label="Pinned messages" hidden></div>
+                    <p class="api-note" id="pinHelp">Pin or unpin one message, or load the pins in the target channel. Needs the Pin Messages permission. Token mode only.</p>
                   </div>
                 </details>
                 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>

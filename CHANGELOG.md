@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.64.0 - 2026-12-23
+
+- **Pins manager**: the API box has a `PINS` fold in token mode. Fill `MESSAGE ID` and press `pin message` or `unpin message` to hit the current `PUT` or `DELETE /channels/{id}/messages/pins/{message}` route. `load pins` reads `GET /channels/{id}/messages/pins` and shows each pin with author, text, ID, pinned date and an `unpin` button. The note says `Load the pins with a saved token.`, then `N pins loaded.` or `No pins in this channel.` Bad IDs stop before any request. The pin field stays in memory only and `clear saved` resets the list and note. `api.pinsUrl`, `api.listPins` and `api.unpinMessage` hold the request side.
+- **Webhook edit message**: the `EDIT A MESSAGE` fold now works in webhook mode with `PATCH /webhooks/{id}/{token}/messages/{message}`. A new `THREAD ID` field shows only in webhook mode, and the hint says `edits webhook message <id> · N chars`. `no pings` adds `allowed_mentions: { parse: [] }`. Bad input stops before any request. `api.editWebhookMessage` holds the request side and maps webhook errors to short text.
+- **Use last sent**: the edit fold has a `use last sent` button that fills `MESSAGE ID` from the last sent message in the current mode. Before any send the notice says `Send a message first.`
+- `src/api.js`: `pinsUrl`, `listPins`, `unpinMessage`, `editWebhookMessage`, shared pin request helper; `src/ui.js`: pins fold, webhook edit branch, `use last sent`, listeners and clear; `src/ui-shell.js`: pins fold, thread ID field, button and CSS.
+- `tests/round122.test.js` and `tools/round122-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.64.0.md`; renders `docs/renders/panel-round122-*`.
+- Version 1.64.0.
+
 ## 1.63.0 - 2026-12-23
 
 - **Pin after send**: TIMING has a `pin message` switch. After each live token send the panel calls `PUT /channels/{id}/messages/pins/{message}` with the sent message ID. It needs the Pin Messages permission; the old route is deprecated and not used. A pin failure only logs a warning and the send still counts. The preflight says `pins each message`, the receipt adds `Pinned: N message(s)` and the note adds `· pinned N`. Webhook mode blocks it with `Pin needs token mode.` The new error text covers the 50 pin cap and system messages. `api.pinUrl` and `api.pinMessage` hold the request side.
