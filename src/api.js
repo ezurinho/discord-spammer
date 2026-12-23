@@ -6614,6 +6614,651 @@
     return { ok: true, users, count: users.length };
   }
 
+  // Round 134: auto moderation rules. List, create, toggle and delete rules.
+  const AUTO_MOD_EVENT_NAMES = { 1: 'message sent', 2: 'member profile' };
+  const AUTO_MOD_TRIGGER_NAMES = { 1: 'keyword', 3: 'spam', 4: 'keyword preset', 5: 'mention spam', 6: 'member profile' };
+  const AUTO_MOD_TRIGGERS = { keyword: 1, spam: 3, preset: 4, mention: 5, profile: 6 };
+  const AUTO_MOD_ACTION_NAMES = { 1: 'block message', 2: 'send alert', 3: 'timeout', 4: 'block interaction' };
+  const AUTO_MOD_ACTIONS = { block: 1, alert: 2, timeout: 3, interaction: 4 };
+  const AUTO_MOD_PRESET_NAMES = { 1: 'profanity', 2: 'sexual content', 3: 'slurs' };
+  const AUTO_MOD_PRESETS = { profanity: 1, sexual: 2, slurs: 3 };
+
+  function guildAutoModRulesUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/auto-moderation/rules';
+  }
+
+  function guildAutoModRuleUrl(guildIdValue, ruleIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const rid = snowflake(ruleIdValue);
+    if (!rid) throw new Error('Rule ID is not valid.');
+    return guildAutoModRulesUrl(gid, origin) + '/' + rid;
+  }
+
+  function autoModRuleFromJson(json) {
+    const item = json && typeof json === 'object' ? json : {};
+    const id = messageId(item.id);
+    const eventType = Number(item.event_type);
+    const triggerType = Number(item.trigger_type);
+    const meta = item.trigger_metadata && typeof item.trigger_metadata === 'object' ? item.trigger_metadata : {};
+    const keywords = Array.isArray(meta.keyword_filter) ? meta.keyword_filter.map(clean).filter(Boolean) : [];
+    const regexPatterns = Array.isArray(meta.regex_patterns) ? meta.regex_patterns.map(clean).filter(Boolean) : [];
+    const presets = Array.isArray(meta.presets) ? meta.presets.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+    const allowList = Array.isArray(meta.allow_list) ? meta.allow_list.map(clean).filter(Boolean) : [];
+    const mentionLimit = typeof meta.mention_total_limit === 'number' ? meta.mention_total_limit : null;
+    const actions = [];
+    for (const raw of Array.isArray(item.actions) ? item.actions : []) {
+      const action = raw && typeof raw === 'object' ? raw : {};
+      const type = Number(action.type);
+      const data = action.metadata && typeof action.metadata === 'object' ? action.metadata : {};
+      actions.push({
+        type: Number.isInteger(type) ? type : 0,
+        name: AUTO_MOD_ACTION_NAMES[type] || 'action',
+        channelId: messageId(data.channel_id),
+        durationSeconds: typeof data.duration_seconds === 'number' ? data.duration_seconds : null,
+        customMessage: clean(data.custom_message),
+      });
+    }
+    const actionText = actions.map((action) => {
+      if (action.type === 3 && action.durationSeconds) return 'timeout ' + Math.round(action.durationSeconds / 60) + ' min';
+      return action.name;
+    }).join(' + ');
+    const triggerName = AUTO_MOD_TRIGGER_NAMES[triggerType] || 'unknown';
+    const bits = [];
+    if (keywords.length) bits.push('keywords: ' + keywords.slice(0, 3).join(', ') + (keywords.length > 3 ? ' +' + (keywords.length - 3) : ''));
+    if (regexPatterns.length) bits.push(regexPatterns.length + ' regex');
+    if (presets.length) bits.push('presets: ' + presets.map((n) => AUTO_MOD_PRESET_NAMES[n] || ('preset ' + n)).join(', '));
+    if (mentionLimit != null) bits.push('mentions over ' + mentionLimit);
+    if (triggerType === 3) bits.push('generic spam');
+    const triggerText = bits.join(' · ') || triggerName;
+    const exemptRoles = Array.isArray(item.exempt_roles) ? item.exempt_roles.map(messageId).filter(Boolean) : [];
+    const exemptChannels = Array.isArray(item.exempt_channels) ? item.exempt_channels.map(messageId).filter(Boolean) : [];
+    return {
+      id,
+      guildId: messageId(item.guild_id),
+      name: clean(item.name),
+      creatorId: messageId(item.creator_id),
+      eventType: Number.isInteger(eventType) ? eventType : 0,
+      eventName: AUTO_MOD_EVENT_NAMES[eventType] || 'unknown',
+      triggerType: Number.isInteger(triggerType) ? triggerType : 0,
+      triggerName,
+      triggerText,
+      keywords,
+      regexPatterns,
+      presets,
+      presetNames: presets.map((n) => AUTO_MOD_PRESET_NAMES[n] || ('preset ' + n)),
+      allowList,
+      mentionLimit,
+      mentionRaid: meta.mention_raid_protection_enabled === true,
+      actions,
+      actionText,
+      enabled: item.enabled === true,
+      exemptRoles,
+      exemptChannels,
+    };
+  }
+
+  function parseTextList(value, max, maxChars, noun, plural, separator) {
+    if (value == null) return { ok: true, list: [] };
+    const raw = Array.isArray(value) ? value : String(value).split(separator || /[,\n]+/);
+    const list = [];
+    for (const item of raw) {
+      const text = clean(item);
+      if (!text) continue;
+      if (text.length > maxChars) return { ok: false, error: noun + ' must be ' + maxChars + ' characters or less.' };
+      if (!list.includes(text)) list.push(text);
+    }
+    if (list.length > max) return { ok: false, error: 'Too many ' + plural + '. Max is ' + max + '.' };
+    return { ok: true, list };
+  }
+
+  async function listAutoModRules(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildAutoModRulesUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read auto mod rules.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const rules = raw.map(autoModRuleFromJson).filter((rule) => rule.id);
+    return { ok: true, rules, count: rules.length };
+  }
+
+  async function createAutoModRule(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildAutoModRulesUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const name = clean(opts.name);
+    if (!name) return { ok: false, error: 'Add a rule name.' };
+    if (name.length > 100) return { ok: false, error: 'Rule name must be 1 to 100 characters.' };
+    const triggerKey = clean(opts.trigger).toLowerCase() || 'keyword';
+    const triggerType = AUTO_MOD_TRIGGERS[triggerKey];
+    if (!triggerType) return { ok: false, error: 'Trigger must be keyword, spam, preset, mention or profile.' };
+    const eventType = triggerType === 6 ? 2 : 1;
+    const body = { name, event_type: eventType, trigger_type: triggerType };
+    const metadata = {};
+    if (triggerType === 1 || triggerType === 6) {
+      const keywords = parseTextList(opts.keywords, 1000, 60, 'Keyword', 'keywords', /[,\n]+/);
+      if (!keywords.ok) return keywords;
+      const regex = parseTextList(opts.regex, 10, 260, 'Regex', 'regex patterns', /\n+/);
+      if (!regex.ok) return regex;
+      if (!keywords.list.length && !regex.list.length) return { ok: false, error: 'Add at least one keyword or regex.' };
+      if (keywords.list.length) metadata.keyword_filter = keywords.list;
+      if (regex.list.length) metadata.regex_patterns = regex.list;
+      const allow = parseTextList(opts.allowList, 100, 60, 'Allow list word', 'allow list words', /[,\n]+/);
+      if (!allow.ok) return allow;
+      if (allow.list.length) metadata.allow_list = allow.list;
+    } else if (triggerType === 4) {
+      const rawPresets = Array.isArray(opts.presets) ? opts.presets : [opts.preset];
+      const presets = [];
+      for (const item of rawPresets) {
+        const key = clean(item).toLowerCase();
+        if (!key) continue;
+        const value = AUTO_MOD_PRESETS[key] || (Number.isInteger(Number(key)) ? Number(key) : 0);
+        if (!value || !AUTO_MOD_PRESET_NAMES[value]) return { ok: false, error: 'Preset must be profanity, sexual or slurs.' };
+        if (!presets.includes(value)) presets.push(value);
+      }
+      if (!presets.length) return { ok: false, error: 'Pick at least one preset.' };
+      metadata.presets = presets;
+      const allow = parseTextList(opts.allowList, 1000, 60, 'Allow list word', 'allow list words', /[,\n]+/);
+      if (!allow.ok) return allow;
+      if (allow.list.length) metadata.allow_list = allow.list;
+    } else if (triggerType === 5) {
+      const rawLimit = opts.mentionLimit === '' || opts.mentionLimit == null ? 5 : Number(opts.mentionLimit);
+      if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 50) return { ok: false, error: 'Mention limit must be 1 to 50.' };
+      metadata.mention_total_limit = rawLimit;
+      if (opts.mentionRaid === true) metadata.mention_raid_protection_enabled = true;
+    }
+    if (Object.keys(metadata).length) body.trigger_metadata = metadata;
+    const actionKey = clean(opts.action).toLowerCase() || 'block';
+    const actionType = AUTO_MOD_ACTIONS[actionKey];
+    if (!actionType) return { ok: false, error: 'Action must be block, alert, timeout or interaction.' };
+    if (actionType === 3 && triggerType !== 1 && triggerType !== 5) {
+      return { ok: false, error: 'Timeout works only with keyword or mention spam rules.' };
+    }
+    const alertRaw = clean(opts.alertChannelId);
+    let alertChannel = '';
+    if (alertRaw) {
+      alertChannel = snowflake(alertRaw);
+      if (!alertChannel) return { ok: false, error: 'Alert channel ID is not valid.' };
+    }
+    const customMessage = clean(opts.customMessage);
+    if (customMessage.length > 150) return { ok: false, error: 'Custom message must be 150 characters or less.' };
+    const actions = [];
+    if (actionType === 1) {
+      const action = { type: 1 };
+      if (customMessage) action.metadata = { custom_message: customMessage };
+      actions.push(action);
+    } else if (actionType === 2) {
+      if (!alertChannel) return { ok: false, error: 'Add an alert channel ID.' };
+      actions.push({ type: 2, metadata: { channel_id: alertChannel } });
+    } else if (actionType === 3) {
+      const minutes = opts.minutes === '' || opts.minutes == null ? 60 : Number(opts.minutes);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 40320) return { ok: false, error: 'Timeout minutes must be 1 to 40320.' };
+      actions.push({ type: 3, metadata: { duration_seconds: minutes * 60 } });
+    } else {
+      actions.push({ type: 4 });
+    }
+    if (alertChannel && actionType !== 2) actions.push({ type: 2, metadata: { channel_id: alertChannel } });
+    body.actions = actions;
+    if (opts.enabled !== undefined) body.enabled = opts.enabled === true;
+    const roles = parseIdList(opts.exemptRoles, 20);
+    if (!roles.ok) return { ok: false, error: roles.error === 'max' ? 'Exempt roles must be 20 or less.' : 'Exempt role IDs must be 15 to 22 digits, separated by commas.' };
+    if (roles.ids.length) body.exempt_roles = roles.ids;
+    const channels = parseIdList(opts.exemptChannels, 50);
+    if (!channels.ok) return { ok: false, error: channels.error === 'max' ? 'Exempt channels must be 50 or less.' : 'Exempt channel IDs must be 15 to 22 digits, separated by commas.' };
+    if (channels.ids.length) body.exempt_channels = channels.ids;
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'POST', url, body, headers, {
+      403: 'No permission to create auto mod rules.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const rule = autoModRuleFromJson(result.json);
+    if (!rule.id) return { ok: false, error: 'Discord did not return a rule ID.' };
+    return { ok: true, rule };
+  }
+
+  async function modifyAutoModRule(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildAutoModRuleUrl(opts.guildId, opts.ruleId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.enabled !== undefined) {
+      if (opts.enabled !== true && opts.enabled !== false) return { ok: false, error: 'Enabled must be true or false.' };
+      body.enabled = opts.enabled;
+    }
+    if (opts.name !== undefined) {
+      const name = clean(opts.name);
+      if (!name) return { ok: false, error: 'Add a rule name.' };
+      if (name.length > 100) return { ok: false, error: 'Rule name must be 1 to 100 characters.' };
+      body.name = name;
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a rule change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit auto mod rules.',
+      404: 'Rule not found. Check the rule ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, rule: autoModRuleFromJson(result.json) };
+  }
+
+  async function deleteAutoModRule(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildAutoModRuleUrl(opts.guildId, opts.ruleId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to delete auto mod rules.',
+      404: 'Rule not found. Check the rule ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: snowflake(opts.ruleId) };
+  }
+
+  // Round 134: create and delete guild channels.
+  const CHANNEL_CREATE_TYPES = { text: 0, voice: 2, category: 4, announcement: 5, stage: 13, forum: 15 };
+
+  async function createGuildChannel(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildChannelsUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const name = clean(opts.name);
+    if (!name) return { ok: false, error: 'Add a channel name.' };
+    if (name.length > 100) return { ok: false, error: 'Channel name must be 1 to 100 characters.' };
+    const kindKey = clean(opts.type).toLowerCase() || 'text';
+    const type = CHANNEL_CREATE_TYPES[kindKey];
+    if (type === undefined) return { ok: false, error: 'Channel type must be text, voice, category, announcement, stage or forum.' };
+    const body = { name, type };
+    const topic = clean(opts.topic);
+    if (topic) {
+      if (type !== 0 && type !== 5 && type !== 15) return { ok: false, error: 'Topic works only on text, announcement or forum channels.' };
+      if (topic.length > 1024) return { ok: false, error: 'Topic must be 0 to 1024 characters.' };
+      body.topic = topic;
+    }
+    const parentRaw = clean(opts.parentId);
+    if (parentRaw) {
+      const parent = snowflake(parentRaw);
+      if (!parent) return { ok: false, error: 'Category ID is not valid.' };
+      body.parent_id = parent;
+    }
+    const slowRaw = opts.slowmode === '' || opts.slowmode == null ? 0 : Number(opts.slowmode);
+    if (!Number.isInteger(slowRaw) || slowRaw < 0 || slowRaw > 21600) return { ok: false, error: 'Slowmode must be 0 to 21600 seconds.' };
+    if (slowRaw > 0) {
+      if (type === 4) return { ok: false, error: 'Slowmode does not work on categories.' };
+      body.rate_limit_per_user = slowRaw;
+    }
+    if (opts.nsfw === true) {
+      if (type === 4) return { ok: false, error: 'NSFW does not work on categories.' };
+      body.nsfw = true;
+    }
+    const limitRaw = opts.userLimit === '' || opts.userLimit == null ? 0 : Number(opts.userLimit);
+    if (!Number.isInteger(limitRaw) || limitRaw < 0 || limitRaw > 99) return { ok: false, error: 'User limit must be 0 to 99.' };
+    if (limitRaw > 0) {
+      if (type !== 2 && type !== 13) return { ok: false, error: 'User limit works only on voice or stage channels.' };
+      body.user_limit = limitRaw;
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'POST', url, body, headers, {
+      403: 'No permission to create channels.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    const id = messageId(json.id);
+    if (!id) return { ok: false, error: 'Discord did not return a channel ID.' };
+    const kind = channelTypeInfo(json.type);
+    return {
+      ok: true,
+      channel: {
+        id,
+        name: clean(json.name) || name,
+        type: kind.type,
+        typeName: kind.typeName || kindKey,
+        guildId: messageId(json.guild_id) || snowflake(opts.guildId),
+        parentId: messageId(json.parent_id),
+        topic: clean(json.topic),
+        nsfw: json.nsfw === true,
+        slowmode: slowmode(json.rate_limit_per_user),
+      },
+    };
+  }
+
+  async function deleteChannel(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = channelUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to delete that channel.',
+      404: 'Channel not found. Check the channel ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: channelId(opts.channelId) };
+  }
+
+  // Round 134: guild soundboard sounds.
+  const SOUND_MAX_BYTES = 512 * 1024;
+
+  function guildSoundboardSoundsUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/soundboard-sounds';
+  }
+
+  function guildSoundboardSoundUrl(guildIdValue, soundIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const sid = snowflake(soundIdValue);
+    if (!sid) throw new Error('Sound ID is not valid.');
+    return guildSoundboardSoundsUrl(gid, origin) + '/' + sid;
+  }
+
+  function defaultSoundboardSoundsUrl(origin) {
+    return baseFor(origin) + '/soundboard-default-sounds';
+  }
+
+  function soundboardSoundFromJson(json) {
+    const item = json && typeof json === 'object' ? json : {};
+    const user = item.user && typeof item.user === 'object' ? item.user : {};
+    const rawVolume = typeof item.volume === 'number' && Number.isFinite(item.volume) ? item.volume : 1;
+    const volume = Math.max(0, Math.min(1, rawVolume));
+    return {
+      id: clean(item.sound_id),
+      guildId: messageId(item.guild_id),
+      name: clean(item.name),
+      volume,
+      volumePercent: Math.round(volume * 100),
+      emojiId: messageId(item.emoji_id),
+      emojiName: clean(item.emoji_name),
+      available: item.available !== false,
+      userId: messageId(user.id),
+      userName: clean(user.global_name) || clean(user.username),
+    };
+  }
+
+  async function listGuildSoundboardSounds(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildSoundboardSoundsUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read soundboard sounds.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = result.json && Array.isArray(result.json.items) ? result.json.items : Array.isArray(result.json) ? result.json : [];
+    const sounds = raw.map(soundboardSoundFromJson).filter((sound) => snowflake(sound.id));
+    return { ok: true, sounds, count: sounds.length };
+  }
+
+  async function listDefaultSoundboardSounds(options) {
+    const opts = options || {};
+    const result = await jsonRequest(opts, 'GET', defaultSoundboardSoundsUrl(opts.origin), undefined, null, {
+      403: 'No permission to read default sounds.',
+      404: 'Default sounds not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const sounds = raw.map(soundboardSoundFromJson).filter((sound) => sound.id);
+    return { ok: true, sounds, count: sounds.length };
+  }
+
+  async function createGuildSoundboardSound(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildSoundboardSoundsUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const name = clean(opts.name);
+    if (name.length < 2 || name.length > 32) return { ok: false, error: 'Sound name must be 2 to 32 characters.' };
+    const sound = clean(opts.sound);
+    if (!sound) return { ok: false, error: 'Pick an mp3 or ogg file first.' };
+    if (!/^data:audio\/(mpeg|mp3|ogg);base64,[A-Za-z0-9+/=]+$/.test(sound)) {
+      return { ok: false, error: 'Sound must be an mp3 or ogg data URI.' };
+    }
+    const base64 = sound.slice(sound.indexOf(',') + 1);
+    const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+    const bytes = Math.floor((base64.length * 3) / 4) - padding;
+    if (bytes > SOUND_MAX_BYTES) return { ok: false, error: 'Sound file must be 512 KB or less.' };
+    const body = { name, sound };
+    if (opts.volume !== undefined && opts.volume !== '' && opts.volume !== null) {
+      const volume = Number(opts.volume);
+      if (!Number.isFinite(volume) || volume < 0 || volume > 1) return { ok: false, error: 'Volume must be 0 to 1.' };
+      body.volume = volume;
+    }
+    const emojiRaw = clean(opts.emoji);
+    if (emojiRaw) {
+      if (/^\d{15,22}$/.test(emojiRaw)) body.emoji_id = emojiRaw;
+      else body.emoji_name = emojiRaw;
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'POST', url, body, headers, {
+      403: 'No permission to add soundboard sounds.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const row = soundboardSoundFromJson(result.json);
+    if (!row.id) return { ok: false, error: 'Discord did not return a sound ID.' };
+    return { ok: true, sound: row };
+  }
+
+  async function deleteGuildSoundboardSound(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildSoundboardSoundUrl(opts.guildId, opts.soundId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to delete that sound.',
+      404: 'Sound not found. Check the sound ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: clean(opts.soundId) };
+  }
+
+  // Round 134: guild welcome screen.
+  const WELCOME_DESCRIPTION_MAX = 140;
+  const WELCOME_CHANNEL_DESCRIPTION_MAX = 50;
+  const WELCOME_CHANNELS_MAX = 5;
+
+  function guildWelcomeScreenUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/welcome-screen';
+  }
+
+  function welcomeScreenFromJson(json) {
+    const item = json && typeof json === 'object' ? json : {};
+    const channels = [];
+    for (const raw of Array.isArray(item.welcome_channels) ? item.welcome_channels : []) {
+      const row = raw && typeof raw === 'object' ? raw : {};
+      const channelIdValue = messageId(row.channel_id);
+      if (!channelIdValue) continue;
+      channels.push({
+        channelId: channelIdValue,
+        description: clean(row.description),
+        emojiId: messageId(row.emoji_id),
+        emojiName: clean(row.emoji_name),
+      });
+    }
+    return {
+      description: clean(item.description),
+      channels,
+      enabled: item.enabled === true,
+    };
+  }
+
+  function parseWelcomeChannelLines(value) {
+    const lines = String(value == null ? '' : value).split(/\n+/);
+    const channels = [];
+    for (const line of lines) {
+      const text = clean(line);
+      if (!text) continue;
+      const parts = text.split('|').map(clean);
+      if (parts.length < 2 || parts.length > 3) return { ok: false, error: 'Each line needs a channel ID, text and emoji, separated by |.' };
+      const cid = snowflake(parts[0]);
+      if (!cid) return { ok: false, error: 'Channel ID must be 15 to 22 digits.' };
+      const description = parts[1];
+      if (!description) return { ok: false, error: 'Add a description for each welcome channel.' };
+      if (description.length > WELCOME_CHANNEL_DESCRIPTION_MAX) return { ok: false, error: 'Channel description must be 50 characters or less.' };
+      const emoji = parts.length === 3 ? parts[2] : '';
+      const entry = { channelId: cid, description };
+      if (emoji) {
+        if (/^\d{15,22}$/.test(emoji)) entry.emojiId = emoji;
+        else entry.emojiName = emoji;
+      }
+      channels.push(entry);
+    }
+    if (channels.length > WELCOME_CHANNELS_MAX) return { ok: false, error: 'Welcome screen channels must be 5 or less.' };
+    return { ok: true, channels };
+  }
+
+  function welcomeChannelLines(channels) {
+    const rows = Array.isArray(channels) ? channels : [];
+    return rows.map((row) => {
+      const emoji = row.emojiId || row.emojiName || '';
+      return emoji ? row.channelId + ' | ' + row.description + ' | ' + emoji : row.channelId + ' | ' + row.description;
+    }).join('\n');
+  }
+
+  async function getGuildWelcomeScreen(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildWelcomeScreenUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read the welcome screen.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, screen: welcomeScreenFromJson(result.json) };
+  }
+
+  async function modifyGuildWelcomeScreen(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildWelcomeScreenUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.enabled !== undefined) {
+      if (opts.enabled !== true && opts.enabled !== false) return { ok: false, error: 'Enabled must be true or false.' };
+      body.enabled = opts.enabled;
+    }
+    if (opts.description !== undefined) {
+      const description = clean(opts.description);
+      if (description.length > WELCOME_DESCRIPTION_MAX) return { ok: false, error: 'Description must be 140 characters or less.' };
+      body.description = description;
+    }
+    if (opts.channels !== undefined) {
+      const raw = Array.isArray(opts.channels) ? opts.channels : [];
+      if (raw.length > WELCOME_CHANNELS_MAX) return { ok: false, error: 'Welcome screen channels must be 5 or less.' };
+      const channels = [];
+      for (const item of raw) {
+        const row = item && typeof item === 'object' ? item : {};
+        const cid = snowflake(row.channelId);
+        if (!cid) return { ok: false, error: 'Channel ID is not valid.' };
+        const text = clean(row.description);
+        if (!text) return { ok: false, error: 'Add a description for each welcome channel.' };
+        if (text.length > WELCOME_CHANNEL_DESCRIPTION_MAX) return { ok: false, error: 'Channel description must be 50 characters or less.' };
+        const entry = { channel_id: cid, description: text };
+        const emojiId = snowflake(row.emojiId);
+        const emojiName = clean(row.emojiName);
+        if (emojiId) entry.emoji_id = emojiId;
+        else if (emojiName) entry.emoji_name = emojiName;
+        else {
+          entry.emoji_id = null;
+          entry.emoji_name = null;
+        }
+        channels.push(entry);
+      }
+      body.welcome_channels = channels;
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a welcome screen change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit the welcome screen.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, screen: welcomeScreenFromJson(result.json) };
+  }
+
   return {
     BASE,
     baseFor,
@@ -6804,6 +7449,40 @@
     modifyGuildScheduledEventStatus,
     deleteGuildScheduledEvent,
     listGuildScheduledEventUsers,
+    AUTO_MOD_TRIGGERS,
+    AUTO_MOD_ACTIONS,
+    AUTO_MOD_PRESETS,
+    AUTO_MOD_TRIGGER_NAMES,
+    AUTO_MOD_ACTION_NAMES,
+    AUTO_MOD_PRESET_NAMES,
+    guildAutoModRulesUrl,
+    guildAutoModRuleUrl,
+    autoModRuleFromJson,
+    listAutoModRules,
+    createAutoModRule,
+    modifyAutoModRule,
+    deleteAutoModRule,
+    CHANNEL_CREATE_TYPES,
+    createGuildChannel,
+    deleteChannel,
+    SOUND_MAX_BYTES,
+    guildSoundboardSoundsUrl,
+    guildSoundboardSoundUrl,
+    defaultSoundboardSoundsUrl,
+    soundboardSoundFromJson,
+    listGuildSoundboardSounds,
+    listDefaultSoundboardSounds,
+    createGuildSoundboardSound,
+    deleteGuildSoundboardSound,
+    WELCOME_DESCRIPTION_MAX,
+    WELCOME_CHANNEL_DESCRIPTION_MAX,
+    WELCOME_CHANNELS_MAX,
+    guildWelcomeScreenUrl,
+    welcomeScreenFromJson,
+    parseWelcomeChannelLines,
+    welcomeChannelLines,
+    getGuildWelcomeScreen,
+    modifyGuildWelcomeScreen,
     createInvite,
     listInvites,
     deleteInvite,

@@ -511,6 +511,7 @@ const DS_UI_SHELL = (function () {
         #apiChannel, #apiToken, #messages, #variables {
           user-select: text; -webkit-user-select: text; pointer-events: auto; cursor: text;
         }
+        .field select { display: block; width: 100%; min-width: 0; max-width: 100%; margin-top: 4px; }
         textarea, input[type="number"], input[type="text"], input[type="password"], input[type="search"] {
           display: block; width: 100%; margin-top: 4px; border: 1px solid var(--line);
           border-radius: 6px; background: var(--card); color: var(--ink);
@@ -745,6 +746,7 @@ const DS_UI_SHELL = (function () {
         .queue-error { color: var(--bad); font-size: 9px; line-height: 1.4; margin: 0; padding: 0 8px 6px; }
         .queue-error[hidden] { display: none; }
         .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .two > * { min-width: 0; }
         .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 4px; float: none; }
         .seg button {
           border: 1px solid var(--line); background: var(--card); color: var(--muted);
@@ -2085,6 +2087,47 @@ const DS_UI_SHELL = (function () {
                     <p class="api-note" id="channelEditHelp">Edits the target channel name, topic, slowmode or age-restricted flag. Load first, then save. Needs Manage Channels. Token mode only.</p>
                   </div>
                 </details>
+                <details class="embed-box forward-box" id="channelsBox" data-token-only>
+                  <summary><span>CHANNELS</span><small id="channelsHint">optional · create or delete a channel</small></summary>
+                  <div class="embed-body">
+                    <div class="group-head"><span>create channel</span></div>
+                    <div class="two">
+                      <label class="field" for="channelNewName">CHANNEL NAME <span>1–100 chars</span><input id="channelNewName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="new-channel"></label>
+                      <label class="field" for="channelNewType">TYPE<select id="channelNewType" aria-label="Channel type">
+                        <option value="text" selected>text</option>
+                        <option value="voice">voice</option>
+                        <option value="category">category</option>
+                        <option value="announcement">announcement</option>
+                        <option value="stage">stage</option>
+                        <option value="forum">forum</option>
+                      </select></label>
+                    </div>
+                    <label class="field" for="channelNewTopic">TOPIC <span>optional · 0–1024 chars</span><textarea id="channelNewTopic" rows="2" maxlength="1024" spellcheck="false" placeholder="What is this channel about?"></textarea></label>
+                    <div class="two">
+                      <label class="field" for="channelNewParent">CATEGORY ID <span>optional · 15 to 22 digits</span><input id="channelNewParent" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="channelNewSlow">SLOWMODE (S) <span>0–21600</span><input id="channelNewSlow" type="number" min="0" max="21600" step="1" value="0"></label>
+                    </div>
+                    <div class="two">
+                      <label class="switch"><input id="channelNewNsfw" type="checkbox"><i></i><span><b>age-restricted</b><small>Marks the channel as NSFW.</small></span></label>
+                      <label class="field" for="channelNewUserLimit">USER LIMIT <span>voice or stage · 0–99</span><input id="channelNewUserLimit" type="number" min="0" max="99" step="1" value="0"></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="createChannel" type="button">create channel</button></div>
+                    <div class="pin-row channel-row" id="channelResult" hidden>
+                      <div class="pin-main channel-main"><b id="channelResultName"></b><span id="channelResultMeta"></span></div>
+                      <div class="recent-actions"><button data-act="copyChannelId" type="button">copy</button></div>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="channelsNote">Create a channel or delete one with a saved token.</span>
+                    </div>
+                    <div class="group-head"><span>delete channel</span></div>
+                    <div class="two">
+                      <label class="field" for="channelDeleteId">CHANNEL ID <span>empty = target channel</span><input id="channelDeleteId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="channelDeleteReason">REASON <span>optional · max 512 chars</span><input id="channelDeleteReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="deleteChannel" type="button">delete channel</button></div>
+                    <p class="api-note" id="channelsHelp">Creates a text, voice, category, announcement, stage or forum channel in the server. delete channel removes one after a second press and needs Manage Channels. Token mode only.</p>
+                  </div>
+                </details>
                 <details class="embed-box forward-box" id="permsBox" data-token-only>
                   <summary><span>PERMS</span><small id="permsHint">optional · check member or role permissions</small></summary>
                   <div class="embed-body">
@@ -2150,6 +2193,58 @@ const DS_UI_SHELL = (function () {
                       <button data-act="runPrune" type="button">run prune</button>
                     </div>
                     <p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. bulk ban bans up to 200 user IDs after a second press; prune counts or removes inactive members. Needs the right permissions. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="autoModBox" data-token-only>
+                  <summary><span>AUTO MOD</span><small id="autoModHint">optional · list or create auto mod rules</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions">
+                      <button data-act="loadAutoMod" type="button">load rules</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="autoModNote">Load the server auto mod rules with a saved token.</span>
+                    </div>
+                    <div class="pin-list automod-list" id="autoModList" role="group" aria-label="Auto mod rules" hidden></div>
+                    <div class="group-head"><span>create rule</span></div>
+                    <label class="field" for="autoModName">RULE NAME <span>1–100 chars</span><input id="autoModName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Block bad words"></label>
+                    <div class="two">
+                      <label class="field" for="autoModTrigger">TRIGGER<select id="autoModTrigger" aria-label="Auto mod trigger">
+                        <option value="keyword" selected>keyword</option>
+                        <option value="spam">spam</option>
+                        <option value="preset">keyword preset</option>
+                        <option value="mention">mention spam</option>
+                        <option value="profile">member profile</option>
+                      </select></label>
+                      <label class="field" for="autoModAction">ACTION<select id="autoModAction" aria-label="Auto mod action">
+                        <option value="block" selected>block message</option>
+                        <option value="alert">send alert</option>
+                        <option value="timeout">timeout</option>
+                        <option value="interaction">block interaction</option>
+                      </select></label>
+                    </div>
+                    <label class="field" for="autoModKeywords">KEYWORDS <span>comma separated · keyword or profile · max 60 chars each</span><input id="autoModKeywords" type="text" autocomplete="off" spellcheck="false" placeholder="badword, scam*"></label>
+                    <label class="field" for="autoModRegex">REGEX <span>one per line · max 10 · max 260 chars each</span><textarea id="autoModRegex" rows="2" spellcheck="false" placeholder="(b|c)at"></textarea></label>
+                    <label class="field" for="autoModAllow">ALLOW LIST <span>comma separated · words that never trigger</span><input id="autoModAllow" type="text" autocomplete="off" spellcheck="false" placeholder="goodword"></label>
+                    <div class="two">
+                      <label class="field" for="autoModMention">MENTION LIMIT <span>mention spam · 1–50</span><input id="autoModMention" type="number" min="1" max="50" step="1" value="5"></label>
+                      <label class="field" for="autoModPreset">PRESET <span>keyword preset only</span><select id="autoModPreset" aria-label="Keyword preset">
+                        <option value="profanity" selected>profanity</option>
+                        <option value="sexual">sexual content</option>
+                        <option value="slurs">slurs</option>
+                      </select></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="autoModAlertChannel">ALERT CHANNEL ID <span>optional · logs triggers</span><input id="autoModAlertChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="autoModMinutes">TIMEOUT MINUTES <span>timeout only · 1–40320</span><input id="autoModMinutes" type="number" min="1" max="40320" step="1" value="60"></label>
+                    </div>
+                    <label class="field" for="autoModMessage">CUSTOM MESSAGE <span>block message only · max 150 chars</span><input id="autoModMessage" type="text" maxlength="150" autocomplete="off" spellcheck="false" placeholder="Keep it friendly"></label>
+                    <div class="two">
+                      <label class="field" for="autoModExemptRoles">EXEMPT ROLE IDS <span>optional · comma separated · max 20</span><input id="autoModExemptRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="autoModExemptChannels">EXEMPT CHANNEL IDS <span>optional · comma separated · max 50</span><input id="autoModExemptChannels" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <label class="switch"><input id="autoModEnabled" type="checkbox" checked><i></i><span><b>enabled</b><small>Turn the rule on right away.</small></span></label>
+                    <div class="embed-actions"><button data-act="createAutoMod" type="button">create rule</button></div>
+                    <p class="api-note" id="autoModHelp">Lists the server auto mod rules. toggle turns one on or off; delete removes one after a second press; copy copies the rule ID. create rule makes a keyword, spam, keyword preset, mention spam or member profile rule. Needs Manage Server. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="auditBox" data-token-only>
@@ -2229,6 +2324,47 @@ const DS_UI_SHELL = (function () {
                     </div>
                     <div class="pin-list event-user-list" id="eventUserList" role="group" aria-label="Event users" hidden></div>
                     <p class="api-note" id="eventsHelp">Lists the server events and creates a voice, stage or external event. start, end, cancel and delete change one event; end, cancel and delete need a second press. users lists who is interested. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="soundboardBox" data-token-only>
+                  <summary><span>SOUNDBOARD</span><small id="soundboardHint">optional · list or add server sounds</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions">
+                      <button data-act="loadSounds" type="button">load sounds</button>
+                      <button data-act="loadDefaultSounds" type="button">default sounds</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="soundboardNote">Load the server soundboard sounds with a saved token.</span>
+                    </div>
+                    <div class="pin-list soundboard-list" id="soundList" role="group" aria-label="Soundboard sounds" hidden></div>
+                    <div class="group-head"><span>add sound</span></div>
+                    <label class="field" for="soundName">SOUND NAME <span>2–32 chars</span><input id="soundName" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="Air horn"></label>
+                    <label class="field" for="soundFile">AUDIO FILE <span>mp3 or ogg · max 512 KB · max 5.2 s</span><input id="soundFile" type="file" accept="audio/mpeg,audio/ogg,.mp3,.ogg"></label>
+                    <div class="two">
+                      <label class="field" for="soundVolume">VOLUME <span>0–100 %</span><input id="soundVolume" type="number" min="0" max="100" step="1" value="100"></label>
+                      <label class="field" for="soundEmoji">EMOJI <span>optional · one emoji</span><input id="soundEmoji" type="text" maxlength="8" autocomplete="off" spellcheck="false" placeholder="🔊"></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="addSound" type="button">add sound</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="soundFileNote">Pick an mp3 or ogg file up to 512 KB.</span>
+                    </div>
+                    <div class="group-head"><span>default sounds</span></div>
+                    <div class="pin-list soundboard-list" id="defaultSoundList" role="group" aria-label="Default soundboard sounds" hidden></div>
+                    <p class="api-note" id="soundboardHelp">Lists the server soundboard sounds. copy copies the sound ID; delete removes one after a second press. add sound uploads a small mp3 or ogg file as a data URI. default sounds lists the built-in Discord sounds. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="welcomeBox" data-token-only>
+                  <summary><span>WELCOME</span><small id="welcomeHint">optional · welcome screen text and channels</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions"><button data-act="loadWelcome" type="button">load welcome</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="welcomeNote">Load the server welcome screen with a saved token.</span>
+                    </div>
+                    <label class="field" for="welcomeDesc">DESCRIPTION <span>0–140 chars</span><textarea id="welcomeDesc" rows="2" maxlength="140" spellcheck="false" placeholder="Welcome to the server"></textarea></label>
+                    <label class="field" for="welcomeChannels">CHANNELS <span>one per line · channelId | text | emoji · up to 5</span><textarea id="welcomeChannels" rows="3" spellcheck="false" placeholder="123456789012345678 | Read the rules | 📜"></textarea></label>
+                    <label class="switch"><input id="welcomeEnabled" type="checkbox"><i></i><span><b>enabled</b><small>Only sent when you flip it. Discord does not say if it is on now.</small></span></label>
+                    <div class="embed-actions"><button data-act="saveWelcome" type="button">save welcome</button></div>
+                    <p class="api-note" id="welcomeHelp">Loads and saves the server welcome screen: description, enabled switch and up to 5 channels. Each channel line is channel ID, text and emoji, separated by |. Needs Manage Server. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>

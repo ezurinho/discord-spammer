@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.76.0 adds **auto mod**, **channels**, **soundboard** and a **welcome screen** editor. The `AUTO MOD` fold lists server rules and creates keyword, spam, keyword preset, mention spam or member profile rules, with a toggle and a two-step delete. The `CHANNELS` fold creates text, voice, category, announcement, stage or forum channels and deletes a channel after a second press. The `SOUNDBOARD` fold lists server sounds, adds one from a small mp3 or ogg file, lists the default sounds and deletes a sound after a second press. The `WELCOME` fold loads and saves the welcome screen text, channels and enabled switch.
+
 Release 1.75.0 adds an **audit log**, **bulk ban**, **prune** and **scheduled events**. The `AUDIT LOG` fold lists recent server actions with an action and user filter. The `MODERATION` fold can bulk ban up to 200 user IDs and count or remove inactive members. The `EVENTS` fold lists, creates, starts, ends, cancels and deletes server events, and shows who is interested.
 
 Release 1.74.0 adds **moderation**, **role management**, **invite upgrades** and **search filters**. The `MODERATION` fold times out, kicks, bans and unbans a user ID, and `load bans` lists banned users with a two-step `unban` button. The `ROLES` fold creates roles, deletes roles after a second press and adds or removes one role on a member. The `INVITE` fold takes role IDs and target user IDs, and `check invite` reads a code or link with member counts. The `SEARCH` fold adds an @everyone filter, an NSFW switch, link host and file name.
@@ -281,13 +283,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, channel edit, role member counts, permission checks and member lookup by ID. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, channel edit, role member counts, permission checks and member lookup by ID. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 880 tests, no dependencies
+npm test        # 906 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -327,6 +329,7 @@ npm run test:round130 # server roles, private archived threads and search filter
 npm run test:round131 # channel edit, role counts, permission checks and member lookup in Chromium
 npm run test:round132 # moderation, role management, invite upgrades and search filters in Chromium
 npm run test:round133 # audit log, bulk ban, prune and scheduled events in Chromium
+npm run test:round134 # auto mod, channels, soundboard and welcome screen in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -375,6 +378,7 @@ Files:
 - `tests/round131.test.js`: channel edit, role member counts, permission checks and member lookup by ID: routes, guards, errors, panel wiring and the built bundle.
 - `tests/round132.test.js`: moderation, role management, invite upgrades and search filters: routes, guards, errors, panel wiring and the built bundle.
 - `tests/round133.test.js`: audit log, bulk ban, prune and scheduled events: routes, guards, errors, panel wiring and the built bundle.
+- `tests/round134.test.js`: auto mod, channels, soundboard and welcome screen: routes, guards, errors, panel wiring and the built bundle.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -416,6 +420,7 @@ Files:
 - `docs/ROUND131.md`: sources and decisions for channel edit, role member counts, permission checks and member lookup by ID.
 - `docs/ROUND132.md`: sources and decisions for moderation, role management, invite upgrades and search filters.
 - `docs/ROUND133.md`: sources and decisions for the audit log, bulk ban, prune and scheduled events.
+- `docs/ROUND134.md`: sources and decisions for auto mod, channels, soundboard and the welcome screen.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -444,6 +449,7 @@ Files:
 - `docs/research/round-1.73.0.md`: sources and notes behind 1.73.0.
 - `docs/research/round-1.74.0.md`: sources and notes behind 1.74.0.
 - `docs/research/round-1.75.0.md`: sources and notes behind 1.75.0.
+- `docs/research/round-1.76.0.md`: sources and notes behind 1.76.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

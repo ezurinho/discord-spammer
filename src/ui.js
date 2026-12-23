@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.75.0';
+  const VERSION = '1.76.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -126,6 +126,23 @@ const DS_UI = (function () {
   let eventTimer = null;
   let eventUsers = [];
   let eventUsersEventId = '';
+  let autoModRules = [];
+  let autoModLoaded = false;
+  let autoModArmed = '';
+  let autoModTimer = null;
+  let channelResult = null;
+  let channelDeleteArmed = '';
+  let channelDeleteTimer = null;
+  let soundList = [];
+  let soundsLoaded = false;
+  let defaultSoundList = [];
+  let defaultSoundsLoaded = false;
+  let soundDeleteArmed = '';
+  let soundDeleteTimer = null;
+  let soundFileData = null;
+  let welcomeScreen = null;
+  let welcomeLoaded = false;
+  let welcomeEnabledTouched = false;
   let webhookList = [];
   let webhooksLoaded = false;
   let webhookDeleteArmed = '';
@@ -7298,6 +7315,1104 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 134: auto moderation rules. List rules, toggle one on or off, delete
+  // one after a second press and create keyword, spam, preset, mention spam or
+  // member profile rules.
+  function paintAutoModHint() {
+    if (!refs.autoModHint) return;
+    const name = field('autoModName') ? field('autoModName').value.trim() : '';
+    const trigger = field('autoModTrigger') ? field('autoModTrigger').value : 'keyword';
+    const action = field('autoModAction') ? field('autoModAction').value : 'block';
+    let hint = 'optional · list or create auto mod rules';
+    if (name) {
+      const short = name.length > 28 ? name.slice(0, 28) + '...' : name;
+      hint = 'creates "' + short + '" · ' + trigger + ' · ' + action;
+    }
+    refs.autoModHint.textContent = hint;
+  }
+
+  function paintAutoMod() {
+    const box = refs.autoModList;
+    if (!box) return;
+    const rows = Array.isArray(autoModRules) ? autoModRules : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row automod-row';
+      item.dataset.ruleId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main automod-main';
+      const name = document.createElement('b');
+      name.textContent = row.name || ('rule ' + row.id);
+      const meta = document.createElement('span');
+      const bits = ['ID ' + row.id, row.triggerName, row.enabled ? 'on' : 'off'];
+      if (row.actionText) bits.push(row.actionText);
+      meta.textContent = bits.join(' · ');
+      const small = document.createElement('small');
+      const extra = [];
+      if (row.triggerText && row.triggerText !== row.triggerName) extra.push(row.triggerText);
+      if (row.exemptRoles.length) extra.push(row.exemptRoles.length + (row.exemptRoles.length === 1 ? ' exempt role' : ' exempt roles'));
+      if (row.exemptChannels.length) extra.push(row.exemptChannels.length + (row.exemptChannels.length === 1 ? ' exempt channel' : ' exempt channels'));
+      small.textContent = extra.length ? extra.join(' · ') : 'no extra filters';
+      main.appendChild(name);
+      main.appendChild(meta);
+      main.appendChild(small);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.dataset.act = 'copyAutoModId';
+      copyButton.dataset.id = row.id;
+      copyButton.textContent = 'copy';
+      copyButton.addEventListener('click', () => copyAutoModId(row.id));
+      actions.appendChild(copyButton);
+      const toggleButton = document.createElement('button');
+      toggleButton.type = 'button';
+      toggleButton.dataset.act = 'toggleAutoMod';
+      toggleButton.dataset.id = row.id;
+      toggleButton.textContent = row.enabled ? 'turn off' : 'turn on';
+      toggleButton.addEventListener('click', () => toggleAutoModRule(row, toggleButton));
+      actions.appendChild(toggleButton);
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.dataset.act = 'deleteAutoMod';
+      deleteButton.dataset.id = row.id;
+      deleteButton.textContent = 'delete';
+      deleteButton.addEventListener('click', () => deleteAutoModRule(row, deleteButton));
+      actions.appendChild(deleteButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  async function copyAutoModId(id) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setNotice('Rule ID copied.');
+    } catch (_) {
+      setNotice('Copy failed. The ID stays in the panel.', 'bad');
+    }
+  }
+
+  function disarmAutoMod(button) {
+    autoModArmed = '';
+    if (autoModTimer) {
+      clearTimeout(autoModTimer);
+      autoModTimer = null;
+    }
+    const target = button || shell.querySelector('[data-act="deleteAutoMod"][data-armed="1"]');
+    if (target) {
+      target.disabled = false;
+      target.textContent = 'delete';
+      delete target.dataset.armed;
+    }
+  }
+
+  async function loadAutoMod() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.autoModNote) refs.autoModNote.textContent = 'Add a token in token mode to load auto mod rules.';
+      setNotice('Add a token in token mode to load auto mod rules.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.autoModNote) refs.autoModNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.autoModNote) refs.autoModNote.textContent = 'Auto mod works in a server channel.';
+      setNotice('Auto mod works in a server channel.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadAutoMod"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const guild = await resolveGuildId('Auto mod works in a server channel.');
+      if (!guild.ok) {
+        if (refs.autoModNote) refs.autoModNote.textContent = guild.error;
+        setNotice(guild.error, 'bad');
+        return;
+      }
+      const result = await API.listAutoModRules({ guildId: guild.guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.autoModNote) refs.autoModNote.textContent = result.error || 'Load auto mod rules failed.';
+        setNotice(result.error || 'Load auto mod rules failed.', 'bad');
+        logEntry('err', 'Load auto mod rules failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      autoModRules = result.rules;
+      autoModLoaded = true;
+      paintAutoMod();
+      if (!autoModRules.length) {
+        if (refs.autoModNote) refs.autoModNote.textContent = 'No auto mod rules found.';
+        setNotice('No auto mod rules found.');
+        return;
+      }
+      if (refs.autoModNote) refs.autoModNote.textContent = autoModRules.length + (autoModRules.length === 1 ? ' rule loaded.' : ' rules loaded.');
+      setNotice('Loaded ' + autoModRules.length + (autoModRules.length === 1 ? ' auto mod rule.' : ' auto mod rules.'));
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · loaded ' + autoModRules.length + (autoModRules.length === 1 ? ' auto mod rule' : ' auto mod rules'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load rules';
+      }
+    }
+  }
+
+  async function createAutoModRule() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.autoModNote) refs.autoModNote.textContent = 'Add a token in token mode to create a rule.';
+      setNotice('Add a token in token mode to create a rule.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.autoModNote) refs.autoModNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.autoModNote) refs.autoModNote.textContent = 'Auto mod works in a server channel.';
+      setNotice('Auto mod works in a server channel.', 'bad');
+      return;
+    }
+    const name = field('autoModName') ? field('autoModName').value.trim() : '';
+    const trigger = field('autoModTrigger') ? field('autoModTrigger').value : 'keyword';
+    const action = field('autoModAction') ? field('autoModAction').value : 'block';
+    const keywords = field('autoModKeywords') ? field('autoModKeywords').value : '';
+    const regex = field('autoModRegex') ? field('autoModRegex').value : '';
+    const allowList = field('autoModAllow') ? field('autoModAllow').value : '';
+    const mentionLimit = field('autoModMention') ? field('autoModMention').value.trim() : '';
+    const preset = field('autoModPreset') ? field('autoModPreset').value : 'profanity';
+    const alertChannelId = field('autoModAlertChannel') ? field('autoModAlertChannel').value.trim() : '';
+    const minutes = field('autoModMinutes') ? field('autoModMinutes').value.trim() : '';
+    const customMessage = field('autoModMessage') ? field('autoModMessage').value.trim() : '';
+    const exemptRoles = field('autoModExemptRoles') ? field('autoModExemptRoles').value : '';
+    const exemptChannels = field('autoModExemptChannels') ? field('autoModExemptChannels').value : '';
+    const enabled = field('autoModEnabled') ? field('autoModEnabled').checked : true;
+    const button = shell.querySelector('[data-act="createAutoMod"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Creating...';
+    }
+    try {
+      const guild = await resolveGuildId('Auto mod works in a server channel.');
+      if (!guild.ok) {
+        if (refs.autoModNote) refs.autoModNote.textContent = guild.error;
+        setNotice(guild.error, 'bad');
+        return;
+      }
+      const result = await API.createAutoModRule({
+        guildId: guild.guildId,
+        name,
+        trigger,
+        action,
+        keywords,
+        regex,
+        allowList,
+        mentionLimit,
+        preset,
+        alertChannelId,
+        minutes,
+        customMessage,
+        exemptRoles,
+        exemptChannels,
+        enabled,
+        token: apiState.token,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        if (refs.autoModNote) refs.autoModNote.textContent = result.error || 'Create rule failed.';
+        setNotice(result.error || 'Create rule failed.', 'bad');
+        logEntry('err', 'Create auto mod rule failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      autoModRules = autoModRules.concat([result.rule]);
+      autoModLoaded = true;
+      paintAutoMod();
+      if (field('autoModName')) field('autoModName').value = '';
+      if (field('autoModKeywords')) field('autoModKeywords').value = '';
+      if (field('autoModRegex')) field('autoModRegex').value = '';
+      if (field('autoModAllow')) field('autoModAllow').value = '';
+      if (field('autoModAlertChannel')) field('autoModAlertChannel').value = '';
+      if (field('autoModMessage')) field('autoModMessage').value = '';
+      if (field('autoModExemptRoles')) field('autoModExemptRoles').value = '';
+      if (field('autoModExemptChannels')) field('autoModExemptChannels').value = '';
+      paintAutoModHint();
+      if (refs.autoModNote) refs.autoModNote.textContent = 'Created rule "' + result.rule.name + '".';
+      setNotice('Created rule "' + result.rule.name + '".');
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · created auto mod rule "' + result.rule.name + '" (' + result.rule.id + ')');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'create rule';
+      }
+    }
+  }
+
+  async function toggleAutoModRule(row, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!row || !row.id || !button || button.disabled) return;
+    button.disabled = true;
+    button.textContent = 'Saving...';
+    try {
+      const guild = await resolveGuildId('Auto mod works in a server channel.');
+      if (!guild.ok) {
+        if (refs.autoModNote) refs.autoModNote.textContent = guild.error;
+        setNotice(guild.error, 'bad');
+        return;
+      }
+      const result = await API.modifyAutoModRule({ guildId: guild.guildId, ruleId: row.id, enabled: !row.enabled, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.autoModNote) refs.autoModNote.textContent = result.error || 'Rule update failed.';
+        setNotice(result.error || 'Rule update failed.', 'bad');
+        logEntry('err', 'Rule update failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const updated = result.rule && result.rule.id ? result.rule : Object.assign({}, row, { enabled: !row.enabled });
+      autoModRules = autoModRules.map((item) => item.id === row.id ? updated : item);
+      paintAutoMod();
+      const verb = updated.enabled ? 'Turned on' : 'Turned off';
+      if (refs.autoModNote) refs.autoModNote.textContent = verb + ' rule "' + (updated.name || row.id) + '".';
+      setNotice(verb + ' rule "' + (updated.name || row.id) + '".');
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · ' + verb.toLowerCase() + ' auto mod rule "' + (updated.name || row.id) + '" (' + row.id + ')');
+    } finally {
+      button.disabled = false;
+      button.textContent = row.enabled ? 'turn off' : 'turn on';
+    }
+  }
+
+  async function deleteAutoModRule(row, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!row || !row.id || !button || button.disabled) return;
+    const key = 'delete:' + row.id;
+    if (autoModArmed === key) {
+      disarmAutoMod(button);
+      button.disabled = true;
+      button.textContent = 'Deleting...';
+      try {
+        const guild = await resolveGuildId('Auto mod works in a server channel.');
+        if (!guild.ok) {
+          if (refs.autoModNote) refs.autoModNote.textContent = guild.error;
+          setNotice(guild.error, 'bad');
+          return;
+        }
+        const result = await API.deleteAutoModRule({ guildId: guild.guildId, ruleId: row.id, token: apiState.token, origin: apiOrigin() });
+        if (!result.ok) {
+          if (refs.autoModNote) refs.autoModNote.textContent = result.error || 'Delete rule failed.';
+          setNotice(result.error || 'Delete rule failed.', 'bad');
+          logEntry('err', 'Delete auto mod rule failed: ' + (result.error || 'unknown error'));
+          return;
+        }
+        autoModRules = autoModRules.filter((item) => item.id !== row.id);
+        paintAutoMod();
+        if (refs.autoModNote) refs.autoModNote.textContent = 'Deleted rule "' + (row.name || row.id) + '".';
+        setNotice('Deleted rule "' + (row.name || row.id) + '".');
+        const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+        logEntry('ok', label + ' · deleted auto mod rule "' + (row.name || row.id) + '" (' + row.id + ')');
+      } finally {
+        button.disabled = false;
+        button.textContent = 'delete';
+      }
+      return;
+    }
+    autoModArmed = key;
+    button.dataset.armed = '1';
+    button.textContent = 'sure?';
+    setNotice('Press delete again to remove rule "' + (row.name || row.id) + '".');
+    if (autoModTimer) clearTimeout(autoModTimer);
+    autoModTimer = setTimeout(() => {
+      if (autoModArmed === key) disarmAutoMod(button);
+    }, 4000);
+  }
+
+  // Round 134: create and delete guild channels.
+  function paintChannelsHint() {
+    if (!refs.channelsHint) return;
+    const name = field('channelNewName') ? field('channelNewName').value.trim() : '';
+    const type = field('channelNewType') ? field('channelNewType').value : 'text';
+    let hint = 'optional · create or delete a channel';
+    if (name) {
+      const short = name.length > 28 ? name.slice(0, 28) + '...' : name;
+      hint = 'creates #' + short + ' · ' + type;
+    }
+    refs.channelsHint.textContent = hint;
+  }
+
+  function paintChannelResult() {
+    const row = refs.channelResult;
+    if (!row) return;
+    const data = channelResult;
+    row.hidden = !data;
+    if (!data) return;
+    if (refs.channelResultName) refs.channelResultName.textContent = '#' + (data.name || data.id);
+    if (refs.channelResultMeta) refs.channelResultMeta.textContent = 'ID ' + data.id + ' · ' + (data.typeName || 'channel');
+  }
+
+  async function copyChannelId() {
+    if (!channelResult || !channelResult.id) return;
+    try {
+      await navigator.clipboard.writeText(channelResult.id);
+      setNotice('Channel ID copied.');
+    } catch (_) {
+      setNotice('Copy failed. The ID stays in the panel.', 'bad');
+    }
+  }
+
+  function disarmChannelDelete(button) {
+    channelDeleteArmed = '';
+    if (channelDeleteTimer) {
+      clearTimeout(channelDeleteTimer);
+      channelDeleteTimer = null;
+    }
+    const target = button || shell.querySelector('[data-act="deleteChannel"][data-armed="1"]');
+    if (target) {
+      target.disabled = false;
+      target.textContent = 'delete channel';
+      delete target.dataset.armed;
+    }
+  }
+
+  async function createChannel() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.channelsNote) refs.channelsNote.textContent = 'Add a token in token mode to create a channel.';
+      setNotice('Add a token in token mode to create a channel.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.channelsNote) refs.channelsNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.channelsNote) refs.channelsNote.textContent = 'Channels work in a server channel.';
+      setNotice('Channels work in a server channel.', 'bad');
+      return;
+    }
+    const name = field('channelNewName') ? field('channelNewName').value.trim() : '';
+    const type = field('channelNewType') ? field('channelNewType').value : 'text';
+    const topic = field('channelNewTopic') ? field('channelNewTopic').value.trim() : '';
+    const parentId = field('channelNewParent') ? field('channelNewParent').value.trim() : '';
+    const slowmode = field('channelNewSlow') ? field('channelNewSlow').value.trim() : '0';
+    const nsfw = field('channelNewNsfw') ? field('channelNewNsfw').checked : false;
+    const userLimit = field('channelNewUserLimit') ? field('channelNewUserLimit').value.trim() : '0';
+    const button = shell.querySelector('[data-act="createChannel"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Creating...';
+    }
+    try {
+      const guild = await resolveGuildId('Channels work in a server channel.');
+      if (!guild.ok) {
+        if (refs.channelsNote) refs.channelsNote.textContent = guild.error;
+        setNotice(guild.error, 'bad');
+        return;
+      }
+      const result = await API.createGuildChannel({
+        guildId: guild.guildId,
+        name,
+        type,
+        topic,
+        parentId,
+        slowmode,
+        nsfw,
+        userLimit,
+        token: apiState.token,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        if (refs.channelsNote) refs.channelsNote.textContent = result.error || 'Create channel failed.';
+        setNotice(result.error || 'Create channel failed.', 'bad');
+        logEntry('err', 'Create channel failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      channelResult = result.channel;
+      paintChannelResult();
+      if (field('channelNewName')) field('channelNewName').value = '';
+      if (field('channelNewTopic')) field('channelNewTopic').value = '';
+      if (field('channelNewParent')) field('channelNewParent').value = '';
+      if (field('channelNewSlow')) field('channelNewSlow').value = '0';
+      if (field('channelNewNsfw')) field('channelNewNsfw').checked = false;
+      if (field('channelNewUserLimit')) field('channelNewUserLimit').value = '0';
+      paintChannelsHint();
+      if (refs.channelsNote) refs.channelsNote.textContent = 'Created #' + result.channel.name + ' (' + result.channel.id + ').';
+      setNotice('Created #' + result.channel.name + '.');
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · created channel #' + result.channel.name + ' (' + result.channel.id + ')');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'create channel';
+      }
+    }
+  }
+
+  async function deleteChannelAction() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const raw = field('channelDeleteId') ? field('channelDeleteId').value.trim() : '';
+    const targetId = raw || API.channelId(apiState.channelId);
+    if (!targetId) {
+      if (refs.channelsNote) refs.channelsNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (!API.channelId(targetId)) {
+      if (refs.channelsNote) refs.channelsNote.textContent = 'Channel ID must be 15 to 22 digits.';
+      setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const reason = field('channelDeleteReason') ? field('channelDeleteReason').value.trim() : '';
+    if (reason.length > 512) {
+      if (refs.channelsNote) refs.channelsNote.textContent = 'Reason must be 512 characters or less.';
+      setNotice('Reason must be 512 characters or less.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="deleteChannel"]');
+    if (!button || button.disabled) return;
+    const key = 'delete:' + targetId;
+    if (channelDeleteArmed !== key) {
+      channelDeleteArmed = key;
+      button.dataset.armed = '1';
+      button.textContent = 'sure?';
+      setNotice('Press delete channel again to remove channel ' + targetId + '.');
+      if (channelDeleteTimer) clearTimeout(channelDeleteTimer);
+      channelDeleteTimer = setTimeout(() => {
+        if (channelDeleteArmed === key) disarmChannelDelete(button);
+      }, 4000);
+      return;
+    }
+    disarmChannelDelete(button);
+    button.disabled = true;
+    button.textContent = 'Deleting...';
+    try {
+      const result = await API.deleteChannel({ channelId: targetId, reason, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.channelsNote) refs.channelsNote.textContent = result.error || 'Delete channel failed.';
+        setNotice(result.error || 'Delete channel failed.', 'bad');
+        logEntry('err', 'Delete channel failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      if (channelResult && channelResult.id === targetId) {
+        channelResult = null;
+        paintChannelResult();
+      }
+      if (field('channelDeleteId')) field('channelDeleteId').value = '';
+      if (field('channelDeleteReason')) field('channelDeleteReason').value = '';
+      if (refs.channelsNote) refs.channelsNote.textContent = 'Deleted channel ' + targetId + '.';
+      setNotice('Deleted channel ' + targetId + '.');
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · deleted channel ' + targetId);
+    } finally {
+      button.disabled = false;
+      button.textContent = 'delete channel';
+      delete button.dataset.armed;
+    }
+  }
+
+  // Round 134: guild soundboard sounds. List sounds, add one from a small mp3
+  // or ogg file, delete one after a second press and list default sounds.
+  function paintSoundboardHint() {
+    if (!refs.soundboardHint) return;
+    const name = field('soundName') ? field('soundName').value.trim() : '';
+    let hint = 'optional · list or add server sounds';
+    if (name) {
+      const short = name.length > 28 ? name.slice(0, 28) + '...' : name;
+      hint = 'adds "' + short + '"';
+    }
+    refs.soundboardHint.textContent = hint;
+  }
+
+  function paintSoundFileNote() {
+    if (!refs.soundFileNote) return;
+    if (!soundFileData) {
+      refs.soundFileNote.textContent = 'Pick an mp3 or ogg file up to 512 KB.';
+      return;
+    }
+    const kb = Math.max(1, Math.round(soundFileData.bytes / 1024));
+    refs.soundFileNote.textContent = soundFileData.name + ' · ' + kb + ' KB ready.';
+  }
+
+  function soundEmojiText(row) {
+    if (row.emojiName) return row.emojiName;
+    if (row.emojiId) return 'emoji ' + row.emojiId;
+    return '';
+  }
+
+  function paintSounds() {
+    const box = refs.soundList;
+    if (!box) return;
+    const rows = Array.isArray(soundList) ? soundList : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row sound-row';
+      item.dataset.soundId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main sound-main';
+      const name = document.createElement('b');
+      const emoji = soundEmojiText(row);
+      name.textContent = (emoji ? emoji + ' ' : '') + (row.name || ('sound ' + row.id));
+      const meta = document.createElement('span');
+      const bits = ['ID ' + row.id, 'volume ' + row.volumePercent + '%', row.available ? 'ready' : 'unavailable'];
+      if (row.userName) bits.push('by @' + row.userName);
+      meta.textContent = bits.join(' · ');
+      const small = document.createElement('small');
+      small.textContent = row.available ? 'can play in voice channels' : 'needs more server boosts';
+      main.appendChild(name);
+      main.appendChild(meta);
+      main.appendChild(small);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.dataset.act = 'copySoundId';
+      copyButton.dataset.id = row.id;
+      copyButton.textContent = 'copy';
+      copyButton.addEventListener('click', () => copySoundId(row.id));
+      actions.appendChild(copyButton);
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.dataset.act = 'deleteSound';
+      deleteButton.dataset.id = row.id;
+      deleteButton.textContent = 'delete';
+      deleteButton.addEventListener('click', () => deleteSoundRow(row, deleteButton));
+      actions.appendChild(deleteButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  function paintDefaultSounds() {
+    const box = refs.defaultSoundList;
+    if (!box) return;
+    const rows = Array.isArray(defaultSoundList) ? defaultSoundList : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row sound-row default-sound-row';
+      item.dataset.soundId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main sound-main';
+      const name = document.createElement('b');
+      const emoji = soundEmojiText(row);
+      name.textContent = (emoji ? emoji + ' ' : '') + (row.name || ('sound ' + row.id));
+      const meta = document.createElement('span');
+      meta.textContent = 'default · volume ' + row.volumePercent + '%';
+      main.appendChild(name);
+      main.appendChild(meta);
+      item.appendChild(main);
+      box.appendChild(item);
+    }
+  }
+
+  async function copySoundId(id) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setNotice('Sound ID copied.');
+    } catch (_) {
+      setNotice('Copy failed. The ID stays in the panel.', 'bad');
+    }
+  }
+
+  function disarmSoundDelete(button) {
+    soundDeleteArmed = '';
+    if (soundDeleteTimer) {
+      clearTimeout(soundDeleteTimer);
+      soundDeleteTimer = null;
+    }
+    const target = button || shell.querySelector('[data-act="deleteSound"][data-armed="1"]');
+    if (target) {
+      target.disabled = false;
+      target.textContent = 'delete';
+      delete target.dataset.armed;
+    }
+  }
+
+  function readSoundFile(file) {
+    if (!file) {
+      soundFileData = null;
+      paintSoundFileNote();
+      return;
+    }
+    const name = String(file.name || 'sound');
+    const lower = name.toLowerCase();
+    const type = String(file.type || '').toLowerCase();
+    const okType = type === 'audio/mpeg' || type === 'audio/mp3' || type === 'audio/ogg' || /\.(mp3|ogg)$/.test(lower);
+    if (!okType) {
+      soundFileData = null;
+      paintSoundFileNote();
+      if (refs.soundFileNote) refs.soundFileNote.textContent = 'Pick an mp3 or ogg file.';
+      setNotice('Pick an mp3 or ogg file.', 'bad');
+      return;
+    }
+    if (file.size > API.SOUND_MAX_BYTES) {
+      soundFileData = null;
+      paintSoundFileNote();
+      if (refs.soundFileNote) refs.soundFileNote.textContent = 'Sound file must be 512 KB or less.';
+      setNotice('Sound file must be 512 KB or less.', 'bad');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      let dataUri = String(reader.result || '');
+      if (!/^data:audio\/(mpeg|mp3|ogg);base64,/.test(dataUri)) {
+        const comma = dataUri.indexOf(',');
+        if (comma === -1) {
+          soundFileData = null;
+          paintSoundFileNote();
+          if (refs.soundFileNote) refs.soundFileNote.textContent = 'Could not read that file.';
+          setNotice('Could not read that file.', 'bad');
+          return;
+        }
+        const mime = /\.ogg$/.test(lower) ? 'audio/ogg' : 'audio/mpeg';
+        dataUri = 'data:' + mime + ';base64,' + dataUri.slice(comma + 1);
+      }
+      soundFileData = { name, bytes: file.size, dataUri };
+      paintSoundFileNote();
+      setNotice('Sound file ready.');
+    };
+    reader.onerror = () => {
+      soundFileData = null;
+      paintSoundFileNote();
+      if (refs.soundFileNote) refs.soundFileNote.textContent = 'Could not read that file.';
+      setNotice('Could not read that file.', 'bad');
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function loadSounds() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Add a token in token mode to load sounds.';
+      setNotice('Add a token in token mode to load sounds.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Soundboard works in a server channel.';
+      setNotice('Soundboard works in a server channel.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadSounds"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const guild = await resolveGuildId('Soundboard works in a server channel.');
+      if (!guild.ok) {
+        if (refs.soundboardNote) refs.soundboardNote.textContent = guild.error;
+        setNotice(guild.error, 'bad');
+        return;
+      }
+      const result = await API.listGuildSoundboardSounds({ guildId: guild.guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.soundboardNote) refs.soundboardNote.textContent = result.error || 'Load sounds failed.';
+        setNotice(result.error || 'Load sounds failed.', 'bad');
+        logEntry('err', 'Load sounds failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      soundList = result.sounds;
+      soundsLoaded = true;
+      paintSounds();
+      if (!soundList.length) {
+        if (refs.soundboardNote) refs.soundboardNote.textContent = 'No sounds found.';
+        setNotice('No sounds found.');
+        return;
+      }
+      if (refs.soundboardNote) refs.soundboardNote.textContent = soundList.length + (soundList.length === 1 ? ' sound loaded.' : ' sounds loaded.');
+      setNotice('Loaded ' + soundList.length + (soundList.length === 1 ? ' sound.' : ' sounds.'));
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · loaded ' + soundList.length + (soundList.length === 1 ? ' sound' : ' sounds'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load sounds';
+      }
+    }
+  }
+
+  async function loadDefaultSounds() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Add a token in token mode to load default sounds.';
+      setNotice('Add a token in token mode to load default sounds.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadDefaultSounds"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.listDefaultSoundboardSounds({ token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.soundboardNote) refs.soundboardNote.textContent = result.error || 'Load default sounds failed.';
+        setNotice(result.error || 'Load default sounds failed.', 'bad');
+        logEntry('err', 'Load default sounds failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      defaultSoundList = result.sounds;
+      defaultSoundsLoaded = true;
+      paintDefaultSounds();
+      if (!defaultSoundList.length) {
+        if (refs.soundboardNote) refs.soundboardNote.textContent = 'No default sounds found.';
+        setNotice('No default sounds found.');
+        return;
+      }
+      if (refs.soundboardNote) refs.soundboardNote.textContent = defaultSoundList.length + (defaultSoundList.length === 1 ? ' default sound loaded.' : ' default sounds loaded.');
+      setNotice('Loaded ' + defaultSoundList.length + (defaultSoundList.length === 1 ? ' default sound.' : ' default sounds.'));
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · loaded ' + defaultSoundList.length + (defaultSoundList.length === 1 ? ' default sound' : ' default sounds'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'default sounds';
+      }
+    }
+  }
+
+  async function addSound() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Add a token in token mode to add a sound.';
+      setNotice('Add a token in token mode to add a sound.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Soundboard works in a server channel.';
+      setNotice('Soundboard works in a server channel.', 'bad');
+      return;
+    }
+    const name = field('soundName') ? field('soundName').value.trim() : '';
+    if (name.length < 2 || name.length > 32) {
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Sound name must be 2 to 32 characters.';
+      setNotice('Sound name must be 2 to 32 characters.', 'bad');
+      return;
+    }
+    if (!soundFileData) {
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Pick an mp3 or ogg file first.';
+      setNotice('Pick an mp3 or ogg file first.', 'bad');
+      return;
+    }
+    const volumeRaw = field('soundVolume') ? field('soundVolume').value.trim() : '100';
+    const volumePercent = volumeRaw === '' ? 100 : Number(volumeRaw);
+    if (!Number.isInteger(volumePercent) || volumePercent < 0 || volumePercent > 100) {
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Volume must be 0 to 100.';
+      setNotice('Volume must be 0 to 100.', 'bad');
+      return;
+    }
+    const emoji = field('soundEmoji') ? field('soundEmoji').value.trim() : '';
+    const button = shell.querySelector('[data-act="addSound"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Adding...';
+    }
+    try {
+      const guild = await resolveGuildId('Soundboard works in a server channel.');
+      if (!guild.ok) {
+        if (refs.soundboardNote) refs.soundboardNote.textContent = guild.error;
+        setNotice(guild.error, 'bad');
+        return;
+      }
+      const result = await API.createGuildSoundboardSound({
+        guildId: guild.guildId,
+        name,
+        sound: soundFileData.dataUri,
+        volume: volumePercent / 100,
+        emoji,
+        token: apiState.token,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        if (refs.soundboardNote) refs.soundboardNote.textContent = result.error || 'Add sound failed.';
+        setNotice(result.error || 'Add sound failed.', 'bad');
+        logEntry('err', 'Add sound failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      soundList = soundList.concat([result.sound]);
+      soundsLoaded = true;
+      paintSounds();
+      if (field('soundName')) field('soundName').value = '';
+      if (field('soundEmoji')) field('soundEmoji').value = '';
+      if (field('soundFile')) field('soundFile').value = '';
+      soundFileData = null;
+      paintSoundboardHint();
+      paintSoundFileNote();
+      if (refs.soundboardNote) refs.soundboardNote.textContent = 'Added sound "' + result.sound.name + '".';
+      setNotice('Added sound "' + result.sound.name + '".');
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · added soundboard sound "' + result.sound.name + '" (' + result.sound.id + ')');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'add sound';
+      }
+    }
+  }
+
+  async function deleteSoundRow(row, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!row || !row.id || !button || button.disabled) return;
+    const key = 'delete:' + row.id;
+    if (soundDeleteArmed === key) {
+      disarmSoundDelete(button);
+      button.disabled = true;
+      button.textContent = 'Deleting...';
+      try {
+        const guild = await resolveGuildId('Soundboard works in a server channel.');
+        if (!guild.ok) {
+          if (refs.soundboardNote) refs.soundboardNote.textContent = guild.error;
+          setNotice(guild.error, 'bad');
+          return;
+        }
+        const result = await API.deleteGuildSoundboardSound({ guildId: guild.guildId, soundId: row.id, token: apiState.token, origin: apiOrigin() });
+        if (!result.ok) {
+          if (refs.soundboardNote) refs.soundboardNote.textContent = result.error || 'Delete sound failed.';
+          setNotice(result.error || 'Delete sound failed.', 'bad');
+          logEntry('err', 'Delete sound failed: ' + (result.error || 'unknown error'));
+          return;
+        }
+        soundList = soundList.filter((item) => item.id !== row.id);
+        paintSounds();
+        if (refs.soundboardNote) refs.soundboardNote.textContent = 'Deleted sound "' + (row.name || row.id) + '".';
+        setNotice('Deleted sound "' + (row.name || row.id) + '".');
+        const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+        logEntry('ok', label + ' · deleted soundboard sound "' + (row.name || row.id) + '" (' + row.id + ')');
+      } finally {
+        button.disabled = false;
+        button.textContent = 'delete';
+      }
+      return;
+    }
+    soundDeleteArmed = key;
+    button.dataset.armed = '1';
+    button.textContent = 'sure?';
+    setNotice('Press delete again to remove sound "' + (row.name || row.id) + '".');
+    if (soundDeleteTimer) clearTimeout(soundDeleteTimer);
+    soundDeleteTimer = setTimeout(() => {
+      if (soundDeleteArmed === key) disarmSoundDelete(button);
+    }, 4000);
+  }
+
+  // Round 134: guild welcome screen. Load the text and channels, then save
+  // them. The enabled switch is sent only when the user flips it because the
+  // GET reply does not say if the welcome screen is on.
+  function paintWelcomeHint() {
+    if (!refs.welcomeHint) return;
+    const desc = field('welcomeDesc') ? field('welcomeDesc').value.trim() : '';
+    const lines = field('welcomeChannels') ? field('welcomeChannels').value.trim() : '';
+    let hint = 'optional · welcome screen text and channels';
+    if (desc || lines) {
+      const count = lines ? lines.split(/\n+/).filter((line) => line.trim()).length : 0;
+      const bits = [];
+      if (desc) bits.push('text ' + desc.length + ' chars');
+      if (count) bits.push(count + (count === 1 ? ' channel' : ' channels'));
+      hint = 'saves welcome screen · ' + bits.join(' · ');
+    }
+    refs.welcomeHint.textContent = hint;
+  }
+
+  async function loadWelcome() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.welcomeNote) refs.welcomeNote.textContent = 'Add a token in token mode to load the welcome screen.';
+      setNotice('Add a token in token mode to load the welcome screen.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.welcomeNote) refs.welcomeNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.welcomeNote) refs.welcomeNote.textContent = 'Welcome screen works in a server channel.';
+      setNotice('Welcome screen works in a server channel.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadWelcome"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const guild = await resolveGuildId('Welcome screen works in a server channel.');
+      if (!guild.ok) {
+        if (refs.welcomeNote) refs.welcomeNote.textContent = guild.error;
+        setNotice(guild.error, 'bad');
+        return;
+      }
+      const result = await API.getGuildWelcomeScreen({ guildId: guild.guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.welcomeNote) refs.welcomeNote.textContent = result.error || 'Load welcome screen failed.';
+        setNotice(result.error || 'Load welcome screen failed.', 'bad');
+        logEntry('err', 'Load welcome screen failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      welcomeScreen = result.screen;
+      welcomeLoaded = true;
+      welcomeEnabledTouched = false;
+      if (field('welcomeDesc')) field('welcomeDesc').value = welcomeScreen.description;
+      if (field('welcomeChannels')) field('welcomeChannels').value = API.welcomeChannelLines(welcomeScreen.channels);
+      if (field('welcomeEnabled')) field('welcomeEnabled').checked = false;
+      paintWelcomeHint();
+      const hasData = Boolean(welcomeScreen.description || welcomeScreen.channels.length);
+      if (refs.welcomeNote) refs.welcomeNote.textContent = hasData ? 'Loaded welcome screen.' : 'No welcome screen set yet.';
+      setNotice(hasData ? 'Loaded welcome screen.' : 'No welcome screen set yet.');
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · loaded welcome screen');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load welcome';
+      }
+    }
+  }
+
+  async function saveWelcome() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.welcomeNote) refs.welcomeNote.textContent = 'Add a token in token mode to save the welcome screen.';
+      setNotice('Add a token in token mode to save the welcome screen.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.welcomeNote) refs.welcomeNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.welcomeNote) refs.welcomeNote.textContent = 'Welcome screen works in a server channel.';
+      setNotice('Welcome screen works in a server channel.', 'bad');
+      return;
+    }
+    const description = field('welcomeDesc') ? field('welcomeDesc').value.trim() : '';
+    if (description.length > API.WELCOME_DESCRIPTION_MAX) {
+      if (refs.welcomeNote) refs.welcomeNote.textContent = 'Description must be 140 characters or less.';
+      setNotice('Description must be 140 characters or less.', 'bad');
+      return;
+    }
+    const lines = field('welcomeChannels') ? field('welcomeChannels').value : '';
+    const parsed = API.parseWelcomeChannelLines(lines);
+    if (!parsed.ok) {
+      if (refs.welcomeNote) refs.welcomeNote.textContent = parsed.error;
+      setNotice(parsed.error, 'bad');
+      return;
+    }
+    const enabledTouched = welcomeEnabledTouched;
+    const enabled = field('welcomeEnabled') ? field('welcomeEnabled').checked : false;
+    const button = shell.querySelector('[data-act="saveWelcome"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const guild = await resolveGuildId('Welcome screen works in a server channel.');
+      if (!guild.ok) {
+        if (refs.welcomeNote) refs.welcomeNote.textContent = guild.error;
+        setNotice(guild.error, 'bad');
+        return;
+      }
+      const options = {
+        guildId: guild.guildId,
+        description,
+        channels: parsed.channels,
+        token: apiState.token,
+        origin: apiOrigin(),
+      };
+      if (enabledTouched) options.enabled = enabled;
+      const result = await API.modifyGuildWelcomeScreen(options);
+      if (!result.ok) {
+        if (refs.welcomeNote) refs.welcomeNote.textContent = result.error || 'Save welcome screen failed.';
+        setNotice(result.error || 'Save welcome screen failed.', 'bad');
+        logEntry('err', 'Save welcome screen failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      welcomeScreen = result.screen;
+      welcomeLoaded = true;
+      welcomeEnabledTouched = false;
+      if (field('welcomeDesc')) field('welcomeDesc').value = welcomeScreen.description;
+      if (field('welcomeChannels')) field('welcomeChannels').value = API.welcomeChannelLines(welcomeScreen.channels);
+      paintWelcomeHint();
+      if (refs.welcomeNote) refs.welcomeNote.textContent = 'Saved welcome screen.';
+      setNotice('Saved welcome screen.');
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · saved welcome screen');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'save welcome';
+      }
+    }
+  }
+
   // Round 128: channel webhook manager. The webhook token is a secret; the
   // panel only uses it to fill the webhook URL field and never logs it.
   function paintWebhooksHint() {
@@ -8362,6 +9477,32 @@ const DS_UI = (function () {
     }
     eventUsers = [];
     eventUsersEventId = '';
+    autoModRules = [];
+    autoModLoaded = false;
+    autoModArmed = '';
+    if (autoModTimer) {
+      clearTimeout(autoModTimer);
+      autoModTimer = null;
+    }
+    channelResult = null;
+    channelDeleteArmed = '';
+    if (channelDeleteTimer) {
+      clearTimeout(channelDeleteTimer);
+      channelDeleteTimer = null;
+    }
+    soundList = [];
+    soundsLoaded = false;
+    defaultSoundList = [];
+    defaultSoundsLoaded = false;
+    soundDeleteArmed = '';
+    if (soundDeleteTimer) {
+      clearTimeout(soundDeleteTimer);
+      soundDeleteTimer = null;
+    }
+    soundFileData = null;
+    welcomeScreen = null;
+    welcomeLoaded = false;
+    welcomeEnabledTouched = false;
     threadEditLoaded = null;
     threadMembers = [];
     threadMembersLoaded = false;
@@ -8410,6 +9551,36 @@ const DS_UI = (function () {
     if (field('eventType')) field('eventType').value = 'voice';
     if (field('eventChannel')) field('eventChannel').value = '';
     if (field('eventLocation')) field('eventLocation').value = '';
+    if (field('autoModName')) field('autoModName').value = '';
+    if (field('autoModTrigger')) field('autoModTrigger').value = 'keyword';
+    if (field('autoModAction')) field('autoModAction').value = 'block';
+    if (field('autoModKeywords')) field('autoModKeywords').value = '';
+    if (field('autoModRegex')) field('autoModRegex').value = '';
+    if (field('autoModAllow')) field('autoModAllow').value = '';
+    if (field('autoModMention')) field('autoModMention').value = '5';
+    if (field('autoModPreset')) field('autoModPreset').value = 'profanity';
+    if (field('autoModAlertChannel')) field('autoModAlertChannel').value = '';
+    if (field('autoModMinutes')) field('autoModMinutes').value = '60';
+    if (field('autoModMessage')) field('autoModMessage').value = '';
+    if (field('autoModExemptRoles')) field('autoModExemptRoles').value = '';
+    if (field('autoModExemptChannels')) field('autoModExemptChannels').value = '';
+    if (field('autoModEnabled')) field('autoModEnabled').checked = true;
+    if (field('channelNewName')) field('channelNewName').value = '';
+    if (field('channelNewType')) field('channelNewType').value = 'text';
+    if (field('channelNewTopic')) field('channelNewTopic').value = '';
+    if (field('channelNewParent')) field('channelNewParent').value = '';
+    if (field('channelNewSlow')) field('channelNewSlow').value = '0';
+    if (field('channelNewNsfw')) field('channelNewNsfw').checked = false;
+    if (field('channelNewUserLimit')) field('channelNewUserLimit').value = '0';
+    if (field('channelDeleteId')) field('channelDeleteId').value = '';
+    if (field('channelDeleteReason')) field('channelDeleteReason').value = '';
+    if (field('soundName')) field('soundName').value = '';
+    if (field('soundFile')) field('soundFile').value = '';
+    if (field('soundVolume')) field('soundVolume').value = '100';
+    if (field('soundEmoji')) field('soundEmoji').value = '';
+    if (field('welcomeDesc')) field('welcomeDesc').value = '';
+    if (field('welcomeChannels')) field('welcomeChannels').value = '';
+    if (field('welcomeEnabled')) field('welcomeEnabled').checked = false;
     if (field('searchEveryone')) field('searchEveryone').value = '';
     if (field('searchNsfw')) field('searchNsfw').checked = false;
     if (field('searchHost')) field('searchHost').value = '';
@@ -8443,6 +9614,15 @@ const DS_UI = (function () {
     paintEventsHint();
     paintEvents();
     paintEventUsers();
+    paintAutoModHint();
+    paintAutoMod();
+    paintChannelsHint();
+    paintChannelResult();
+    paintSoundboardHint();
+    paintSoundFileNote();
+    paintSounds();
+    paintDefaultSounds();
+    paintWelcomeHint();
     paintThreadEditHint();
     paintThreadMembersHint();
     paintThreadMembers();
@@ -8469,6 +9649,10 @@ const DS_UI = (function () {
     if (refs.auditNote) refs.auditNote.textContent = 'Load the server audit log with a saved token.';
     if (refs.eventsNote) refs.eventsNote.textContent = 'Load the server events with a saved token.';
     if (refs.eventUserNote) refs.eventUserNote.textContent = 'Press users on an event to see who is interested.';
+    if (refs.autoModNote) refs.autoModNote.textContent = 'Load the server auto mod rules with a saved token.';
+    if (refs.channelsNote) refs.channelsNote.textContent = 'Create a channel or delete one with a saved token.';
+    if (refs.soundboardNote) refs.soundboardNote.textContent = 'Load the server soundboard sounds with a saved token.';
+    if (refs.welcomeNote) refs.welcomeNote.textContent = 'Load the server welcome screen with a saved token.';
     if (refs.inviteCheckNote) refs.inviteCheckNote.textContent = 'Paste an invite code or link.';
     if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thread to edit it.';
     if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
@@ -9515,6 +10699,15 @@ const DS_UI = (function () {
     paintEventsHint();
     paintEvents();
     paintEventUsers();
+    paintAutoModHint();
+    paintAutoMod();
+    paintChannelsHint();
+    paintChannelResult();
+    paintSoundboardHint();
+    paintSoundFileNote();
+    paintSounds();
+    paintDefaultSounds();
+    paintWelcomeHint();
     paintInviteCheck();
     paintThreadEditHint();
     paintThreadMembersHint();
@@ -9771,6 +10964,15 @@ const DS_UI = (function () {
     paintEventsHint();
     paintEvents();
     paintEventUsers();
+    paintAutoModHint();
+    paintAutoMod();
+    paintChannelsHint();
+    paintChannelResult();
+    paintSoundboardHint();
+    paintSoundFileNote();
+    paintSounds();
+    paintDefaultSounds();
+    paintWelcomeHint();
     paintInviteCheck();
     paintThreadEditHint();
     paintThreadMembersHint();
@@ -11972,6 +13174,18 @@ const DS_UI = (function () {
       || node === field('eventDesc') || node === field('eventStart')
       || node === field('eventEnd') || node === field('eventChannel')
       || node === field('eventLocation')
+      || node === field('autoModName') || node === field('autoModKeywords')
+      || node === field('autoModRegex') || node === field('autoModAllow')
+      || node === field('autoModMention') || node === field('autoModAlertChannel')
+      || node === field('autoModMinutes') || node === field('autoModMessage')
+      || node === field('autoModExemptRoles') || node === field('autoModExemptChannels')
+      || node === field('channelNewName') || node === field('channelNewTopic')
+      || node === field('channelNewParent') || node === field('channelNewSlow')
+      || node === field('channelNewUserLimit') || node === field('channelDeleteId')
+      || node === field('channelDeleteReason') || node === field('soundName')
+      || node === field('soundVolume') || node === field('soundEmoji')
+      || node === field('welcomeDesc') || node === field('welcomeChannels')
+      || node === field('welcomeEnabled')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
       ? node
@@ -12029,6 +13243,26 @@ const DS_UI = (function () {
     }
     if (input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation') {
       paintEventsHint();
+      return;
+    }
+    if (input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction') {
+      paintAutoModHint();
+      return;
+    }
+    if (input.id === 'channelNewName' || input.id === 'channelNewType') {
+      paintChannelsHint();
+      return;
+    }
+    if (input.id === 'soundName') {
+      paintSoundboardHint();
+      return;
+    }
+    if (input.id === 'welcomeDesc' || input.id === 'welcomeChannels') {
+      paintWelcomeHint();
+      return;
+    }
+    if (input.id === 'welcomeEnabled') {
+      welcomeEnabledTouched = true;
       return;
     }
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -12622,6 +13856,49 @@ const DS_UI = (function () {
         field(id).addEventListener('change', paintEventsHint);
       }
     }
+    const loadAutoModButton = shell.querySelector('[data-act="loadAutoMod"]');
+    if (loadAutoModButton) loadAutoModButton.addEventListener('click', loadAutoMod);
+    const createAutoModButton = shell.querySelector('[data-act="createAutoMod"]');
+    if (createAutoModButton) createAutoModButton.addEventListener('click', createAutoModRule);
+    for (const id of ['autoModName', 'autoModTrigger', 'autoModAction']) {
+      if (field(id)) {
+        field(id).addEventListener('input', paintAutoModHint);
+        field(id).addEventListener('change', paintAutoModHint);
+      }
+    }
+    const createChannelButton = shell.querySelector('[data-act="createChannel"]');
+    if (createChannelButton) createChannelButton.addEventListener('click', createChannel);
+    const deleteChannelButton = shell.querySelector('[data-act="deleteChannel"]');
+    if (deleteChannelButton) deleteChannelButton.addEventListener('click', deleteChannelAction);
+    const copyChannelIdButton = shell.querySelector('[data-act="copyChannelId"]');
+    if (copyChannelIdButton) copyChannelIdButton.addEventListener('click', copyChannelId);
+    for (const id of ['channelNewName', 'channelNewType']) {
+      if (field(id)) {
+        field(id).addEventListener('input', paintChannelsHint);
+        field(id).addEventListener('change', paintChannelsHint);
+      }
+    }
+    const loadSoundsButton = shell.querySelector('[data-act="loadSounds"]');
+    if (loadSoundsButton) loadSoundsButton.addEventListener('click', loadSounds);
+    const loadDefaultSoundsButton = shell.querySelector('[data-act="loadDefaultSounds"]');
+    if (loadDefaultSoundsButton) loadDefaultSoundsButton.addEventListener('click', loadDefaultSounds);
+    const addSoundButton = shell.querySelector('[data-act="addSound"]');
+    if (addSoundButton) addSoundButton.addEventListener('click', addSound);
+    if (field('soundFile')) field('soundFile').addEventListener('change', () => {
+      const file = field('soundFile').files && field('soundFile').files[0] ? field('soundFile').files[0] : null;
+      readSoundFile(file);
+    });
+    if (field('soundName')) field('soundName').addEventListener('input', paintSoundboardHint);
+    const loadWelcomeButton = shell.querySelector('[data-act="loadWelcome"]');
+    if (loadWelcomeButton) loadWelcomeButton.addEventListener('click', loadWelcome);
+    const saveWelcomeButton = shell.querySelector('[data-act="saveWelcome"]');
+    if (saveWelcomeButton) saveWelcomeButton.addEventListener('click', saveWelcome);
+    for (const id of ['welcomeDesc', 'welcomeChannels']) {
+      if (field(id)) {
+        field(id).addEventListener('input', paintWelcomeHint);
+        field(id).addEventListener('change', paintWelcomeHint);
+      }
+    }
     const checkInviteButton = shell.querySelector('[data-act="checkInvite"]');
     if (checkInviteButton) checkInviteButton.addEventListener('click', checkInvite);
     const createInviteButton = shell.querySelector('[data-act="createInvite"]');
@@ -12705,13 +13982,13 @@ const DS_UI = (function () {
     for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'permsId', 'memberLookupId']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
-    for (const id of ['roleNewName', 'roleNewColor', 'roleMemberUser', 'roleMemberRole', 'modUserId', 'modReason', 'inviteRoleIds', 'inviteTargetUsers', 'inviteCheckCode', 'searchHost', 'searchFile', 'auditUserId', 'bulkBanIds', 'bulkBanSeconds', 'pruneDays', 'pruneRoles', 'eventName', 'eventDesc', 'eventStart', 'eventEnd', 'eventChannel', 'eventLocation']) {
+    for (const id of ['roleNewName', 'roleNewColor', 'roleMemberUser', 'roleMemberRole', 'modUserId', 'modReason', 'inviteRoleIds', 'inviteTargetUsers', 'inviteCheckCode', 'searchHost', 'searchFile', 'auditUserId', 'bulkBanIds', 'bulkBanSeconds', 'pruneDays', 'pruneRoles', 'eventName', 'eventDesc', 'eventStart', 'eventEnd', 'eventChannel', 'eventLocation', 'autoModName', 'autoModKeywords', 'autoModRegex', 'autoModAllow', 'autoModMention', 'autoModAlertChannel', 'autoModMinutes', 'autoModMessage', 'autoModExemptRoles', 'autoModExemptChannels', 'channelNewName', 'channelNewTopic', 'channelNewParent', 'channelNewSlow', 'channelNewUserLimit', 'channelDeleteId', 'channelDeleteReason', 'soundName', 'soundVolume', 'soundEmoji', 'welcomeDesc', 'welcomeChannels']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -13003,6 +14280,25 @@ const DS_UI = (function () {
       eventList: $('#eventList'),
       eventUserNote: $('#eventUserNote'),
       eventUserList: $('#eventUserList'),
+      autoModBox: $('#autoModBox'),
+      autoModHint: $('#autoModHint'),
+      autoModNote: $('#autoModNote'),
+      autoModList: $('#autoModList'),
+      channelsBox: $('#channelsBox'),
+      channelsHint: $('#channelsHint'),
+      channelsNote: $('#channelsNote'),
+      channelResult: $('#channelResult'),
+      channelResultName: $('#channelResultName'),
+      channelResultMeta: $('#channelResultMeta'),
+      soundboardBox: $('#soundboardBox'),
+      soundboardHint: $('#soundboardHint'),
+      soundboardNote: $('#soundboardNote'),
+      soundList: $('#soundList'),
+      defaultSoundList: $('#defaultSoundList'),
+      soundFileNote: $('#soundFileNote'),
+      welcomeBox: $('#welcomeBox'),
+      welcomeHint: $('#welcomeHint'),
+      welcomeNote: $('#welcomeNote'),
       inviteBox: $('#inviteBox'),
       inviteHint: $('#inviteHint'),
       inviteResult: $('#inviteResult'),
