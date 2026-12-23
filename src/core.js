@@ -123,6 +123,9 @@
     embedImage: '',
     embedThumbnail: '',
     embedAuthor: '',
+    embedAuthorUrl: '',
+    embedAuthorIcon: '',
+    embedFooterIcon: '',
     embedFields: [],
     embedTimestamp: false,
     dryRun: true,
@@ -898,6 +901,9 @@
       embedImage: normalizeText(value.embedImage).slice(0, 2048),
       embedThumbnail: normalizeText(value.embedThumbnail).slice(0, 2048),
       embedAuthor: normalizeText(value.embedAuthor).slice(0, LIMITS.embedAuthorMax + 1),
+      embedAuthorUrl: normalizeText(value.embedAuthorUrl).slice(0, 2048),
+      embedAuthorIcon: normalizeText(value.embedAuthorIcon).slice(0, 2048),
+      embedFooterIcon: normalizeText(value.embedFooterIcon).slice(0, 2048),
       embedFields: normalizeEmbedFields(value.embedFields),
       embedTimestamp: value.embedTimestamp === true,
       dryRun: value.dryRun !== false,
@@ -1057,13 +1063,18 @@
     const image = normalizeText(cfg.embedImage);
     const thumbnail = normalizeText(cfg.embedThumbnail);
     const author = normalizeText(cfg.embedAuthor);
+    const authorUrl = normalizeText(cfg.embedAuthorUrl);
+    const authorIcon = normalizeText(cfg.embedAuthorIcon);
+    const footerIcon = normalizeText(cfg.embedFooterIcon);
     const colorRaw = normalizeText(cfg.embedColor);
     const fields = normalizeEmbedFields(cfg.embedFields);
     const timestampOn = cfg.embedTimestamp === true;
     const fieldCount = fields.length;
-    const active = Boolean(title || url || description || footer || image || thumbnail || author || colorRaw || fieldCount || timestampOn);
+    const active = Boolean(title || url || description || footer || image || thumbnail || author || authorUrl || authorIcon || footerIcon || colorRaw || fieldCount || timestampOn);
     const fail = (error) => ({ active: true, valid: false, embed: null, error, title, color: '', fields: fieldCount, timestamp: timestampOn });
     if (!active) return { active: false, valid: true, embed: null, error: '', title: '', color: '', fields: 0, timestamp: false };
+    if ((authorUrl || authorIcon) && !author) return fail('Add an embed author name first.');
+    if (footerIcon && !footer) return fail('Add an embed footer text first.');
     if (!title && !description && !footer && !author && !image && !thumbnail && !fieldCount) {
       return fail('Add an embed title, description, footer, author, image or field.');
     }
@@ -1085,10 +1096,15 @@
     const total = title.length + description.length + footer.length + author.length + fieldChars;
     if (total > LIMITS.embedTotalMax) return fail('The embed text is over 6000 characters.');
     if (url && !/^https?:\/\//i.test(url)) return fail('Embed URL must start with http:// or https://.');
+    if (authorUrl && !/^https?:\/\//i.test(authorUrl)) return fail('Embed author URL must start with http:// or https://.');
     const imageCheck = embedMediaCheck(image, 'Embed image', files);
     if (!imageCheck.ok) return fail(imageCheck.error);
     const thumbCheck = embedMediaCheck(thumbnail, 'Embed thumbnail', files);
     if (!thumbCheck.ok) return fail(thumbCheck.error);
+    const authorIconCheck = embedMediaCheck(authorIcon, 'Embed author icon', files);
+    if (!authorIconCheck.ok) return fail(authorIconCheck.error);
+    const footerIconCheck = embedMediaCheck(footerIcon, 'Embed footer icon', files);
+    if (!footerIconCheck.ok) return fail(footerIconCheck.error);
     const colorCheck = parseEmbedColor(colorRaw);
     if (!colorCheck.ok) return fail(colorCheck.error);
     const embed = {};
@@ -1096,10 +1112,17 @@
     if (url) embed.url = url;
     if (description) embed.description = description;
     if (colorCheck.color != null) embed.color = colorCheck.color;
-    if (footer) embed.footer = { text: footer };
+    if (footer) {
+      embed.footer = { text: footer };
+      if (footerIconCheck.url) embed.footer.icon_url = footerIconCheck.url;
+    }
     if (imageCheck.url) embed.image = { url: imageCheck.url };
     if (thumbCheck.url) embed.thumbnail = { url: thumbCheck.url };
-    if (author) embed.author = { name: author };
+    if (author) {
+      embed.author = { name: author };
+      if (authorUrl) embed.author.url = authorUrl;
+      if (authorIconCheck.url) embed.author.icon_url = authorIconCheck.url;
+    }
     if (fieldCount) {
       embed.fields = fields.map((item) => {
         const out = { name: item.name, value: item.value };

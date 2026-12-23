@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.59.0 - 2026-12-23
+
+- **Embed author link and icons**: the `EMBED` fold has `AUTHOR URL` and `AUTHOR ICON` fields under the author and footer row, and a `FOOTER ICON` field before the image and thumbnail row. `AUTHOR URL` must start with `http://` or `https://` and links the author name. `AUTHOR ICON` and `FOOTER ICON` take an `http(s)` URL or an `attachment://name` link to a file in the same message. An author URL or icon needs an author name first, and a footer icon needs footer text first. Start stops with a short notice: `Add an embed author name first.`, `Add an embed footer text first.`, `Embed author URL must start with http:// or https://.`, `Embed author icon must start with http://, https:// or attachment://.`, `Embed footer icon must start with http://, https:// or attachment://.`, `Embed author icon needs an attached file named X.` and `Embed footer icon needs an attached file named X.`
+- **Preview and clear**: the preview footer shows the author icon and footer icon as small round images when the URL is `http(s)`. The fold hint adds `· icons` when an icon is on. `clear embed` empties the new fields too, and the fold opens by itself when a saved config has an author link or icon.
+- `src/core.js`: `embedAuthorUrl`, `embedAuthorIcon` and `embedFooterIcon` config fields, checks and the `author` and `footer` objects in `embedFromConfig`; `src/api.js`: the same checks and objects in `cleanEmbed`; `src/ui.js`: form read and fill, preview icons, hint and clear; `src/ui-shell.js`: the three fields, the preview footer wrapper and CSS.
+- `tests/round117.test.js` and `tools/round117-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.59.0.md`; renders `docs/renders/panel-round117-*`.
+- Version 1.59.0.
+
 ## 1.58.0 - 2026-12-23
 
 - **Embed fields**: the `EMBED` fold has a `FIELDS` list under the image row. Each row has a name (max 256 chars), a value (max 1024 chars), an `inline` switch and a `×` remove button. `add field` adds a row up to 25 and the hint reads `N of 25 fields`. Empty rows drop on save. A row with a name but no value, or a value but no name, stops Start with a short notice. The preview shows up to 3 field lines and `+N more`. `core.normalizeEmbedFields` keeps up to 26 rows and one char past each limit. `core.embedFromConfig` and `api.cleanEmbed` check the field count, each name and value, and the 6000 char total. The empty-embed error now reads `Add an embed title, description, footer, author, image or field.`

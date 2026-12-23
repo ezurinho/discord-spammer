@@ -311,7 +311,10 @@
       .replace(/[ \t]+\n/g, '\n')
       .trim();
     const footerText = value.footer && typeof value.footer === 'object' ? clean(value.footer.text) : '';
+    const footerIcon = value.footer && typeof value.footer === 'object' ? clean(value.footer.icon_url) : '';
     const authorName = value.author && typeof value.author === 'object' ? clean(value.author.name) : '';
+    const authorUrl = value.author && typeof value.author === 'object' ? clean(value.author.url) : '';
+    const authorIcon = value.author && typeof value.author === 'object' ? clean(value.author.icon_url) : '';
     const url = clean(value.url);
     const imageUrl = value.image && typeof value.image === 'object' ? clean(value.image.url) : '';
     const thumbUrl = value.thumbnail && typeof value.thumbnail === 'object' ? clean(value.thumbnail.url) : '';
@@ -334,6 +337,8 @@
       if (item.inline === true) field.inline = true;
       return field;
     });
+    if ((authorUrl || authorIcon) && !authorName) throw new Error('Add an embed author name first.');
+    if (footerIcon && !footerText) throw new Error('Add an embed footer text first.');
     if (!title && !description && !footerText && !authorName && !imageUrl && !thumbUrl && !fields.length) {
       throw new Error('Add an embed title, description, footer, author, image or field.');
     }
@@ -346,11 +351,18 @@
       throw new Error('The embed text is over 6000 characters.');
     }
     if (url && !/^https?:\/\//i.test(url)) throw new Error('Embed URL must start with http:// or https://.');
+    if (authorUrl && !/^https?:\/\//i.test(authorUrl)) throw new Error('Embed author URL must start with http:// or https://.');
     if (imageUrl && !/^(https?:\/\/|attachment:\/\/)/i.test(imageUrl)) {
       throw new Error('Embed image must start with http://, https:// or attachment://.');
     }
     if (thumbUrl && !/^(https?:\/\/|attachment:\/\/)/i.test(thumbUrl)) {
       throw new Error('Embed thumbnail must start with http://, https:// or attachment://.');
+    }
+    if (authorIcon && !/^(https?:\/\/|attachment:\/\/)/i.test(authorIcon)) {
+      throw new Error('Embed author icon must start with http://, https:// or attachment://.');
+    }
+    if (footerIcon && !/^(https?:\/\/|attachment:\/\/)/i.test(footerIcon)) {
+      throw new Error('Embed footer icon must start with http://, https:// or attachment://.');
     }
     let color = null;
     if (value.color != null && value.color !== '') {
@@ -367,10 +379,17 @@
     if (url) embed.url = url;
     if (description) embed.description = description;
     if (color != null) embed.color = color;
-    if (footerText) embed.footer = { text: footerText };
+    if (footerText) {
+      embed.footer = { text: footerText };
+      if (footerIcon) embed.footer.icon_url = footerIcon;
+    }
     if (imageUrl) embed.image = { url: imageUrl };
     if (thumbUrl) embed.thumbnail = { url: thumbUrl };
-    if (authorName) embed.author = { name: authorName };
+    if (authorName) {
+      embed.author = { name: authorName };
+      if (authorUrl) embed.author.url = authorUrl;
+      if (authorIcon) embed.author.icon_url = authorIcon;
+    }
     if (fields.length) embed.fields = fields;
     if (timestamp) embed.timestamp = timestamp;
     return embed;

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.58.0';
+  const VERSION = '1.59.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -1448,11 +1448,13 @@ const DS_UI = (function () {
       refs.embedHint.textContent = check.error;
     } else {
       const fieldCount = Number(check.fields) || 0;
+      const iconOn = Boolean((check.embed && check.embed.author && check.embed.author.icon_url) || (check.embed && check.embed.footer && check.embed.footer.icon_url));
       refs.embedHint.textContent = 'embed on'
         + (check.title ? ' · ' + check.title : '')
         + (check.color ? ' · ' + check.color : '')
         + (fieldCount ? ' · ' + fieldCount + (fieldCount === 1 ? ' field' : ' fields') : '')
-        + (check.timestamp ? ' · time' : '');
+        + (check.timestamp ? ' · time' : '')
+        + (iconOn ? ' · icons' : '');
     }
     if (refs.embedBox) refs.embedBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
     const preview = refs.embedPreview;
@@ -1483,6 +1485,19 @@ const DS_UI = (function () {
       if (embed.timestamp) parts.push('time on');
       refs.embedPreviewFooter.textContent = parts.join(' · ');
       refs.embedPreviewFooter.hidden = !parts.length;
+      const authorIcon = embed.author && embed.author.icon_url && /^https?:\/\//i.test(embed.author.icon_url) ? embed.author.icon_url : '';
+      const footerIcon = embed.footer && embed.footer.icon_url && /^https?:\/\//i.test(embed.footer.icon_url) ? embed.footer.icon_url : '';
+      if (refs.embedPreviewAuthorIcon) {
+        refs.embedPreviewAuthorIcon.hidden = !authorIcon;
+        if (authorIcon) refs.embedPreviewAuthorIcon.src = authorIcon;
+        else refs.embedPreviewAuthorIcon.removeAttribute('src');
+      }
+      if (refs.embedPreviewFooterIcon) {
+        refs.embedPreviewFooterIcon.hidden = !footerIcon;
+        if (footerIcon) refs.embedPreviewFooterIcon.src = footerIcon;
+        else refs.embedPreviewFooterIcon.removeAttribute('src');
+      }
+      if (refs.embedPreviewFooterWrap) refs.embedPreviewFooterWrap.hidden = !parts.length && !authorIcon && !footerIcon;
     }
     if (refs.embedColorBar) {
       refs.embedColorBar.style.background = embed.color != null
@@ -1591,7 +1606,7 @@ const DS_UI = (function () {
   }
 
   function clearEmbed() {
-    for (const id of ['embedTitle', 'embedUrl', 'embedDescription', 'embedColor', 'embedFooter', 'embedImage', 'embedThumbnail', 'embedAuthor']) {
+    for (const id of ['embedTitle', 'embedUrl', 'embedDescription', 'embedColor', 'embedFooter', 'embedImage', 'embedThumbnail', 'embedAuthor', 'embedAuthorUrl', 'embedAuthorIcon', 'embedFooterIcon']) {
       const input = field(id);
       if (input) input.value = '';
     }
@@ -2319,6 +2334,9 @@ const DS_UI = (function () {
       embedImage: field('embedImage') ? field('embedImage').value : config.embedImage,
       embedThumbnail: field('embedThumbnail') ? field('embedThumbnail').value : config.embedThumbnail,
       embedAuthor: field('embedAuthor') ? field('embedAuthor').value : config.embedAuthor,
+      embedAuthorUrl: field('embedAuthorUrl') ? field('embedAuthorUrl').value : config.embedAuthorUrl,
+      embedAuthorIcon: field('embedAuthorIcon') ? field('embedAuthorIcon').value : config.embedAuthorIcon,
+      embedFooterIcon: field('embedFooterIcon') ? field('embedFooterIcon').value : config.embedFooterIcon,
       embedFields: readEmbedFields(),
       embedTimestamp: field('embedTimestamp') ? field('embedTimestamp').checked : config.embedTimestamp === true,
       sound: field('sound').checked,
@@ -3162,9 +3180,12 @@ const DS_UI = (function () {
     if (field('embedImage')) field('embedImage').value = config.embedImage || '';
     if (field('embedThumbnail')) field('embedThumbnail').value = config.embedThumbnail || '';
     if (field('embedAuthor')) field('embedAuthor').value = config.embedAuthor || '';
+    if (field('embedAuthorUrl')) field('embedAuthorUrl').value = config.embedAuthorUrl || '';
+    if (field('embedAuthorIcon')) field('embedAuthorIcon').value = config.embedAuthorIcon || '';
+    if (field('embedFooterIcon')) field('embedFooterIcon').value = config.embedFooterIcon || '';
     if (field('embedTimestamp')) field('embedTimestamp').checked = config.embedTimestamp === true;
     paintEmbedFields(config.embedFields || []);
-    if (refs.embedBox) refs.embedBox.open = Boolean(config.embedTitle || config.embedUrl || config.embedDescription || config.embedColor || config.embedFooter || config.embedImage || config.embedThumbnail || config.embedAuthor || (config.embedFields && config.embedFields.length) || config.embedTimestamp);
+    if (refs.embedBox) refs.embedBox.open = Boolean(config.embedTitle || config.embedUrl || config.embedDescription || config.embedColor || config.embedFooter || config.embedImage || config.embedThumbnail || config.embedAuthor || config.embedAuthorUrl || config.embedAuthorIcon || config.embedFooterIcon || (config.embedFields && config.embedFields.length) || config.embedTimestamp);
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -5925,6 +5946,9 @@ const DS_UI = (function () {
       embedPreviewTitle: $('#embedPreviewTitle'),
       embedPreviewDesc: $('#embedPreviewDesc'),
       embedPreviewFooter: $('#embedPreviewFooter'),
+      embedPreviewFooterWrap: $('#embedPreviewFooterWrap'),
+      embedPreviewAuthorIcon: $('#embedPreviewAuthorIcon'),
+      embedPreviewFooterIcon: $('#embedPreviewFooterIcon'),
       embedPreviewFields: $('#embedPreviewFields'),
       embedColorBar: $('#embedColorBar'),
       embedPreviewThumb: $('#embedPreviewThumb'),

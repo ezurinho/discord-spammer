@@ -584,7 +584,12 @@ const DS_UI_SHELL = (function () {
         .embed-preview-body p { grid-area: desc; margin: 0; font-size: 10px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
         .embed-preview-fields { grid-area: fields; font-size: 9px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
         .embed-preview-fields[hidden] { display: none; }
-        .embed-preview-body small { grid-area: footer; font-size: 9px; color: var(--muted); overflow-wrap: anywhere; }
+        .embed-preview-footer { grid-area: footer; display: flex; align-items: center; gap: 4px; min-width: 0; }
+        .embed-preview-footer[hidden] { display: none; }
+        .embed-preview-footer small { font-size: 9px; color: var(--muted); overflow-wrap: anywhere; }
+        .embed-preview-footer small[hidden] { display: none; }
+        .embed-preview-icon { width: 14px; height: 14px; object-fit: cover; border-radius: 3px; flex: none; }
+        .embed-preview-icon[hidden] { display: none; }
         .embed-preview-thumb { grid-area: thumb; align-self: start; width: 44px; height: 44px; object-fit: cover; border-radius: 4px; }
         .embed-preview-thumb[hidden] { display: none; }
         .embed-actions { display: flex; justify-content: flex-end; }
@@ -1578,6 +1583,11 @@ const DS_UI_SHELL = (function () {
                     <label class="field" for="embedFooter">FOOTER <span>max 2048 chars</span><input id="embedFooter" type="text" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="Small text at the bottom"></label>
                   </div>
                   <div class="two">
+                    <label class="field" for="embedAuthorUrl">AUTHOR URL <span>optional · http or https</span><input id="embedAuthorUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com"></label>
+                    <label class="field" for="embedAuthorIcon">AUTHOR ICON <span>http or attachment://name</span><input id="embedAuthorIcon" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
+                  </div>
+                  <label class="field" for="embedFooterIcon">FOOTER ICON <span>http or attachment://name</span><input id="embedFooterIcon" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
+                  <div class="two">
                     <label class="field" for="embedImage">IMAGE <span>http or attachment://name</span><input id="embedImage" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
                     <label class="field" for="embedThumbnail">THUMBNAIL <span>http or attachment://name</span><input id="embedThumbnail" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
                   </div>
@@ -1594,7 +1604,11 @@ const DS_UI_SHELL = (function () {
                       <b id="embedPreviewTitle" hidden></b>
                       <p id="embedPreviewDesc" hidden></p>
                       <div class="embed-preview-fields" id="embedPreviewFields" hidden></div>
-                      <small id="embedPreviewFooter" hidden></small>
+                      <div class="embed-preview-footer" id="embedPreviewFooterWrap" hidden>
+                        <img class="embed-preview-icon" id="embedPreviewAuthorIcon" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" hidden>
+                        <img class="embed-preview-icon" id="embedPreviewFooterIcon" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" hidden>
+                        <small id="embedPreviewFooter" hidden></small>
+                      </div>
                     </div>
                   </div>
                   <div class="embed-actions"><button data-act="clearEmbed" type="button">clear embed</button></div>

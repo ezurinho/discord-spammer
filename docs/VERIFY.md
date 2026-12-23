@@ -865,3 +865,14 @@ Pass: no page errors, the preview shows the card, a bad embed stops Start with a
 7. Reload the page: the embed fields, the time switch, the thread name and the tag IDs come back from storage and the fold opens by itself.
 
 Pass: no page errors, field rows add and remove, the preview shows the fields and time, a bad field stops Start, token sends carry `fields` and `timestamp`, webhook forum posts carry `thread_name` and `applied_tags`, bad tag setups stop Start, and `clear embed` empties every field. Run `node --test tests/round116.test.js` and `node tools/round116-check.js` (needs Playwright).
+
+## 71. Embed author link and icons (1.59.0)
+
+1. Open COMPOSE and open the `EMBED` fold. Fill `TITLE` with `News`, `AUTHOR` with `ezur`, `AUTHOR URL` with `https://example.com/me`, `AUTHOR ICON` with `https://example.com/me.png`, `FOOTER` with `daily note` and `FOOTER ICON` with `https://example.com/foot.png`. The hint adds `· icons` and the preview footer shows both small icons beside the author name and footer text.
+2. Put `ftp://example.com/me` in `AUTHOR URL`: Start stops with `Embed author URL must start with http:// or https://.` Put `ftp://example.com/me.png` in `AUTHOR ICON`: Start stops with `Embed author icon must start with http://, https:// or attachment://.` Put `ftp://example.com/foot.png` in `FOOTER ICON`: Start stops with `Embed footer icon must start with http://, https:// or attachment://.`
+3. Clear `AUTHOR` and keep `AUTHOR URL`: Start stops with `Add an embed author name first.` Clear `FOOTER` and keep `FOOTER ICON`: Start stops with `Add an embed footer text first.` Put `attachment://me.png` in `AUTHOR ICON` with no file named `me.png`: Start stops with `Embed author icon needs an attached file named me.png.`
+4. Turn off dry run and press Start with a token. In DevTools > Network the POST body has `embeds: [{ author: { name, url, icon_url }, footer: { text, icon_url } }]`. The message shows the author name as a link and both icons.
+5. Press `clear embed`: every embed field empties, including the author link and both icons, the preview hides and the notice says `Embed cleared.`
+6. Reload the page: the author link and both icons come back from storage and the fold opens by itself.
+
+Pass: no page errors, the preview shows the icons, bad author URLs and icons stop Start with a clear notice, token sends carry `author.url`, `author.icon_url` and `footer.icon_url`, and `clear embed` empties every field. Run `node --test tests/round117.test.js` and `node tools/round117-check.js` (needs Playwright).

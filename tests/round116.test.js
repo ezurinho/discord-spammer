@@ -295,7 +295,7 @@ test('the panel reads, fills, previews and clears fields and time', () => {
   assert.ok(ui.includes('refs.embedPreviewFields.hidden = !lines.length;'));
   assert.ok(ui.includes("if (embed.timestamp) parts.push('time on');"));
   assert.ok(ui.includes("+ (fieldCount ? ' · ' + fieldCount + (fieldCount === 1 ? ' field' : ' fields') : '')"));
-  assert.ok(ui.includes("+ (check.timestamp ? ' · time' : '');"));
+  assert.ok(ui.includes("+ (check.timestamp ? ' · time' : '')"));
   assert.ok(ui.includes("refs.embedFieldsList = $('#embedFieldsList')") === false);
   assert.ok(ui.includes("embedFieldsList: $('#embedFieldsList'),"));
   assert.ok(ui.includes("embedFieldsHint: $('#embedFieldsHint'),"));
@@ -345,13 +345,13 @@ test('the panel stores webhook forum fields with the webhook and clears them', (
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.58.0', () => {
-  assert.equal(pkg.version, '1.58.0');
-  assert.match(built, /\/\/ @version\s+1.58.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.58.0';"));
-  assert.match(meta, /\/\/ @version\s+1.58.0\b/);
-  assert.match(changelog, /^## 1\.58\.0 /m);
-  assert.match(readme, /1\.58\.0/);
+test('docs, package and built bundle agree on 1.59.0', () => {
+  assert.equal(pkg.version, '1.59.0');
+  assert.match(built, /\/\/ @version\s+1.59.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.59.0';"));
+  assert.match(meta, /\/\/ @version\s+1.59.0\b/);
+  assert.match(changelog, /^## 1\.59\.0 /m);
+  assert.match(readme, /1\.59\.0/);
   assert.ok(verify.includes('## 70. Embed fields, time and webhook forum posts (1.58.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND116.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.58.0.md')));
