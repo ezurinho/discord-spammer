@@ -799,3 +799,16 @@ Pass: no page errors, the picker fills the channel ID, a forum thread starts fro
 9. Open CHECK: the Safety mode row says `Delete after send is on (2 s).` while `DELETE AFTER` is on.
 
 Pass: no page errors, delete sent removes the run messages, delete after removes each message after the delay, a failed delete warns without failing the send, and the filter and archive select work. Run `node --test tests/round111.test.js` and `node tools/round111-check.js` (needs Playwright).
+
+## 66. File attachments (1.54.0)
+
+1. Open COMPOSE and pick one small file in `ATTACHMENTS`. The list shows the file name and size, the hint reads `1 file · N B of 25 MiB` and the `clear files` button shows.
+2. Pick a second file: the list shows both. Press the `×` on one file: it leaves the list and the notice says `Removed <name>.` Press `clear files`: the list empties and the notice says `Attachments cleared.`
+3. Pick 11 files: the notice says `Attach up to 10 files.` and the list does not change. Pick a file over 20 MiB: the notice says `A file is over 20 MiB.`
+4. Keep one file in the list and run a live send on a test channel. The message shows the text and the file. In DevTools > Network the POST has `Content-Type: multipart/form-data; boundary=...`, a `payload_json` part with the message fields and a `files[0]` part with the file name. The token is in the Authorization header, not in the body.
+5. Turn on `no pings`, `silent send`, `no link previews`, a reply ID and TTS with a file: the `payload_json` part carries the same fields as a plain send (`allowed_mentions`, `flags`, `message_reference`, `tts`, `nonce`, `enforce_nonce`).
+6. Check a forum channel and create a thread with a file in the list: the thread create request is multipart, `payload_json` has `name`, `message`, `applied_tags` and `auto_archive_duration`, and `files[0]` has the file.
+7. Look at the preflight card with a file in the list: it says `sends 1 attachment`. Finish a live run: the receipt text has `Attachments: 1 file` and the receipt note says `1 file`.
+8. Reload the page: the attachment list is empty. The file list is never saved in `ds.api.v1` or `ds.config.v1`.
+
+Pass: no page errors, the file list adds and removes files, a bad list is refused, a live send with a file uses multipart with `payload_json` and `files[0]`, and the token never enters the body. Run `node --test tests/round112.test.js` and `node tools/round112-check.js` (needs Playwright).

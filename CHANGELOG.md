@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.54.0 - 2026-12-23
+
+- **File attachments**: COMPOSE has an `ATTACHMENTS` box under the message box. The file input takes multiple files, shows each name and size with a `×` remove button, and has a `clear files` button. The list is held in memory only and is not saved in the config or storage. `api.checkFiles` allows up to 10 files, 20 MiB per file and 25 MiB in total. `core.formatBytes` prints short sizes.
+- **Multipart send**: `api.buildBody` builds the JSON body shared by a plain send and an upload. `api.buildUploadRequest` builds a `FormData` body with `payload_json` and `files[n]`, keeps the token in the Authorization header and leaves the `Content-Type` header to the browser. `api.send` uses the upload request when `files` is a non-empty list and keeps the JSON request when it is empty. `api.createForumThread` uses the same multipart shape when files are selected. `boot.send` passes the frozen file list.
+- **Frozen files**: the run freezes the file list at Start, so adding or removing files during a run cannot change what later sends carry. A bad file list stops Start with a short notice before any request.
+- **Preflight and receipt**: the preflight adds `sends N attachment(s)` when files are selected. The receipt text adds `Attachments: N file(s)` and the receipt note adds `N file(s)`.
+- `src/api.js`: `MAX_FILES`, `MAX_FILE_BYTES`, `MAX_UPLOAD_BYTES`, `checkFiles`, `buildBody`, `buildUploadRequest`, multipart in `send` and `createForumThread`; `src/core.js`: `formatBytes`, preflight and receipt attachment lines; `src/boot.js`: passes `files`; `src/ui.js`: attachment list, add, remove, clear, frozen files, preflight and receipt; `src/ui-shell.js`: attachment box, file input, list, clear button and CSS.
+- `tests/round112.test.js` and `tools/round112-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.54.0.md`; renders `docs/renders/panel-round112-*`.
+- Version 1.54.0.
+
 ## 1.53.0 - 2026-12-23
 
 - **Delete sent messages**: `api.deleteMessage` calls `DELETE /channels/{channel.id}/messages/{message.id}` with the token in the header and a 15 s timeout. Own messages need no extra permission. A 404 with code `10008` counts as already gone. The run loop keeps every live send ID, and the receipt shows a `delete sent · N` button. One click deletes the messages one by one with a 250 ms gap and a 429 wait. A success logs `#general · deleted · text`; a failure logs a warning and stays in the list so the button reads `retry delete · M`. The notice says `Deleted N sent messages.` plus `M already gone.` or `M failed.` when they apply.

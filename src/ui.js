@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.53.0';
+  const VERSION = '1.54.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -69,6 +69,7 @@ const DS_UI = (function () {
   let apiChannel = null;
   let apiUser = null;
   let guildChannelList = [];
+  let attachmentFiles = [];
   let targetInfo = {};
   let runTargets = [];
   // Round 108: frozen run facts for the receipt and the send token, so a live
@@ -1027,6 +1028,71 @@ const DS_UI = (function () {
       : 'Off. Each sent message stays in the channel.';
   }
 
+  // Round 112: attachments. Files live in memory only and go with every send.
+  function paintAttachments() {
+    const list = refs.attachList;
+    if (!list) return;
+    const check = API.checkFiles ? API.checkFiles(attachmentFiles) : { count: attachmentFiles.length, bytes: 0 };
+    const count = check.count || 0;
+    const bytes = check.bytes || 0;
+    if (refs.attachHint) {
+      refs.attachHint.textContent = count
+        ? count + (count === 1 ? ' file' : ' files') + ' · ' + C.formatBytes(bytes) + ' of 25 MiB'
+        : 'optional · up to 10 files · 20 MiB each · 25 MiB total';
+    }
+    const clear = shell ? shell.querySelector('[data-act="clearAttachments"]') : null;
+    if (clear) clear.hidden = !count;
+    list.textContent = '';
+    attachmentFiles.forEach((file, index) => {
+      const item = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'attach-name';
+      name.textContent = file && file.name ? file.name : 'file ' + (index + 1);
+      name.title = name.textContent;
+      const size = document.createElement('span');
+      size.className = 'attach-size';
+      size.textContent = C.formatBytes(file && file.size);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.dataset.attachRemove = String(index);
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove ' + name.textContent);
+      item.appendChild(name);
+      item.appendChild(size);
+      item.appendChild(remove);
+      list.appendChild(item);
+    });
+  }
+
+  function addAttachments(fileList) {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return;
+    const next = attachmentFiles.concat(incoming);
+    const check = API.checkFiles ? API.checkFiles(next) : { ok: true, error: '' };
+    if (!check.ok) {
+      setNotice(check.error, 'bad');
+      return;
+    }
+    attachmentFiles = next;
+    paintAttachments();
+    setNotice('Attached ' + incoming.length + (incoming.length === 1 ? ' file.' : ' files.'));
+  }
+
+  function removeAttachment(index) {
+    const file = attachmentFiles[index];
+    if (!file) return;
+    attachmentFiles = attachmentFiles.filter((_, at) => at !== index);
+    paintAttachments();
+    setNotice('Removed ' + (file.name || 'file') + '.');
+  }
+
+  function clearAttachments() {
+    if (!attachmentFiles.length) return;
+    attachmentFiles = [];
+    paintAttachments();
+    setNotice('Attachments cleared.');
+  }
+
   // When the checked channel has a slowmode above the Legit delay, offer one
   // click to raise the delay (capped at maxLegitDelay). Rage waits on
   // retry_after and gets no button; a channel with no slowmode hides it.
@@ -1308,6 +1374,7 @@ const DS_UI = (function () {
         content: text,
         appliedTags: tagId ? [tagId] : [],
         autoArchiveDuration,
+        files: attachmentFiles.slice(),
         origin: apiOrigin(),
       });
       if (!result.ok) {
@@ -2176,6 +2243,7 @@ const DS_UI = (function () {
     const messages = parsed().messages;
     const slow = apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0;
     const channels = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels).length : 0;
+    const attachments = attachmentFiles.length;
     const key = [
       messages.join('\u0001'),
       config.repeat,
@@ -2194,6 +2262,7 @@ const DS_UI = (function () {
       config.dryRun,
       slow,
       channels,
+      attachments,
       Math.floor(nowMs() / 60000),
     ].join('\u0000');
     if (refs.preflightCard.dataset.preflightKey === key) return;
@@ -2202,6 +2271,7 @@ const DS_UI = (function () {
       now: nowMs(),
       slowmode: slow,
       channels,
+      attachments,
     });
     refs.preflightCard.dataset.state = report.state;
     refs.preflightState.textContent = report.label;
@@ -2478,6 +2548,7 @@ const DS_UI = (function () {
     mode(config.mode);
     paintMode();
     paintTemplates();
+    paintAttachments();
     summary();
   }
 
@@ -2516,6 +2587,7 @@ const DS_UI = (function () {
       + (receipt.channels ? ' · ' + receipt.channels : '')
       + (receipt.errors ? ' · ' + receipt.errors : '')
       + (receipt.deleteAfter ? ' · delete after ' + receipt.deleteAfter + 's' : '')
+      + (receipt.attachments ? ' · ' + receipt.attachments + (receipt.attachments === 1 ? ' file' : ' files') : '')
       + ' · the receipt never includes the token.';
   }
 
@@ -2834,6 +2906,7 @@ const DS_UI = (function () {
       dryRun: meta.dryRun !== undefined ? meta.dryRun : config.dryRun,
       paceMode: meta.paceMode || config.paceMode,
       deleteAfter: meta.deleteAfter !== undefined ? meta.deleteAfter : config.deleteAfter,
+      attachments: meta.attachments ? meta.attachments.length : 0,
       channel: channelText,
       channels: sentByChannel,
       sendTimes: runSendTimes.slice(),
@@ -3098,6 +3171,11 @@ const DS_UI = (function () {
       setNotice('Add at least one message.', 'bad');
       return;
     }
+    const attachCheck = API.checkFiles ? API.checkFiles(attachmentFiles) : { ok: true };
+    if (!attachCheck.ok) {
+      setNotice(attachCheck.error, 'bad');
+      return;
+    }
     queue = built;
     runViaApi = true;
     runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId(runChannelId);
@@ -3106,6 +3184,7 @@ const DS_UI = (function () {
       dryRun: frozen.dryRun,
       paceMode: frozen.paceMode,
       deleteAfter: frozen.deleteAfter,
+      attachments: attachmentFiles.slice(),
       repeat: frozen.repeat,
       maxSends: frozen.maxSends,
       channel: (primary && primary.name ? '#' + primary.name : startLabel)
@@ -3205,6 +3284,7 @@ const DS_UI = (function () {
       : (runTargets.length ? runTargets.slice() : [API.channelId(apiState.channelId)]);
     const names = runMeta ? { ...runMeta.names } : { ...targetInfo };
     const sendToken = runMeta ? runMeta.token : apiState.token;
+    const runFiles = runMeta && Array.isArray(runMeta.attachments) ? runMeta.attachments : attachmentFiles;
     let turn = 0;
     runTurn = 0;
     // One id per run. With the queue index it makes the nonce for each send,
@@ -3392,6 +3472,7 @@ const DS_UI = (function () {
               channelId: sendChannel,
               token: sendToken,
               nonce: C.sendNonce(runId, index),
+              files: runFiles.slice(),
             });
           } catch (error) {
             result = { ok: false, kind: 'other', error: error.message || 'Send failed.' };
@@ -4635,6 +4716,21 @@ const DS_UI = (function () {
         importQueueFile(file);
       });
     }
+    const attachInput = field('attachFiles');
+    if (attachInput) {
+      attachInput.addEventListener('change', (event) => {
+        addAttachments(event.target.files);
+        event.target.value = '';
+      });
+    }
+    if (refs.attachList) {
+      refs.attachList.addEventListener('click', (event) => {
+        const remove = event.target.closest('[data-attach-remove]');
+        if (remove) removeAttachment(Number(remove.dataset.attachRemove));
+      });
+    }
+    const clearAttachButton = shell.querySelector('[data-act="clearAttachments"]');
+    if (clearAttachButton) clearAttachButton.addEventListener('click', clearAttachments);
     const copyReceiptButton = shell.querySelector('[data-act="copyReceipt"]');
     if (copyReceiptButton) copyReceiptButton.addEventListener('click', copyReceipt);
     const dismissButton = shell.querySelector('[data-act="dismissReceipt"]');
@@ -4988,6 +5084,8 @@ const DS_UI = (function () {
       channelPickFilter: $('#channelPickFilter'),
       channelPickHint: $('#channelPickHint'),
       guildChannelPick: $('#guildChannelPick'),
+      attachList: $('#attachList'),
+      attachHint: $('#attachHint'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),

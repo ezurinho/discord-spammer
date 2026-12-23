@@ -528,6 +528,21 @@ const DS_UI_SHELL = (function () {
         .tpl-io { display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end; margin-top: 4px; }
         .tpl-line { margin: 4px 0 0; color: var(--muted); font: 600 9px/1.4 ui-monospace, monospace; }
         @media (prefers-reduced-motion: reduce) { .tpl-tools button, .tpl-io button { transition: none; } }
+        .attach-box { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; padding: 7px 8px; }
+        .attach-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 5px; font-size: 10px; color: var(--muted); }
+        .attach-head span { color: var(--ink); font-weight: 700; letter-spacing: .04em; text-transform: lowercase; }
+        .attach-head small { text-align: right; }
+        .attach-row { display: flex; gap: 6px; align-items: center; }
+        .attach-row input[type="file"] { flex: 1; min-width: 0; font-size: 10px; color: var(--muted); }
+        .attach-row button { flex: 0 0 auto; min-height: 26px; padding: 0 8px; font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+        .attach-row button:hover { color: inherit; background: var(--soft); }
+        .attach-row button[hidden] { display: none; }
+        .attach-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+        .attach-list li { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); font-size: 10px; }
+        .attach-list .attach-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+        .attach-list .attach-size { color: var(--muted); font: 600 9px ui-monospace, monospace; }
+        .attach-list button { flex: 0 0 auto; min-height: 22px; padding: 0 6px; font: inherit; font-size: 9px; color: var(--bad); background: transparent; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
+        .attach-list button:hover { background: var(--card); }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .queue-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 5px; border-bottom: 1px solid var(--line); }
         .queue-head span { color: var(--muted); font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
@@ -1465,6 +1480,14 @@ const DS_UI_SHELL = (function () {
               <label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
               <textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
               <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
+              <div class="attach-box" id="attachBox" aria-labelledby="attachTitle">
+                <div class="attach-head"><span id="attachTitle">ATTACHMENTS</span><small id="attachHint">optional · up to 10 files · 20 MiB each · 25 MiB total</small></div>
+                <div class="attach-row">
+                  <input id="attachFiles" type="file" multiple aria-label="Attach files">
+                  <button data-act="clearAttachments" type="button" hidden>clear files</button>
+                </div>
+                <ul class="attach-list" id="attachList" aria-label="Attached files"></ul>
+              </div>
               <div class="tpl-row">
                 <label class="field" for="templatePick">TEMPLATE <span>optional \u00b7 fills the queue with saved lines</span></label>
                 <div class="tpl-tools">

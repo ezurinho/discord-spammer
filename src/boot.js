@@ -75,6 +75,7 @@
         noEmbeds: config.noEmbeds === true,
         replyTo: config.replyTo || '',
         tts: config.tts === true,
+        files: Array.isArray(api.files) ? api.files : [],
         origin: location.origin,
         dryRun: false,
       });

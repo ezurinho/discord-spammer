@@ -1957,6 +1957,14 @@
     return rest + 's';
   }
 
+  // Round 112: short file size text for the attachment list.
+  function formatBytes(bytes) {
+    const n = Math.max(0, Number(bytes) || 0);
+    if (n < 1024) return Math.round(n) + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
+    return (n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '') + ' MB';
+  }
+
   function cadenceStats(times, limit) {
     const max = Math.max(2, Math.min(24, Number(limit) || 12));
     const clean = (Array.isArray(times) ? times : [])
@@ -2219,6 +2227,7 @@
     const dryRun = data.dryRun !== false;
     const paceMode = data.paceMode === 'rage' ? 'rage' : 'legit';
     const deleteAfter = Math.max(0, Math.round(Number(data.deleteAfter) || 0));
+    const attachments = Math.max(0, Math.round(Number(data.attachments) || 0));
     const channel = normalizeText(data.channel) || 'No channel';
     const reason = normalizeText(data.reason)
       || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
@@ -2241,6 +2250,7 @@
       'Channel: ' + channel,
       'Mode: ' + (dryRun ? 'dry run' : 'live send') + ' · ' + paceMode,
       ...(deleteAfter ? ['Delete after: ' + deleteAfter + ' s'] : []),
+      ...(attachments ? ['Attachments: ' + attachments + (attachments === 1 ? ' file' : ' files')] : []),
       'Sent: ' + sent,
       'Failed: ' + failed,
       'Elapsed: ' + formatDuration(seconds),
@@ -2266,6 +2276,7 @@
       dryRun,
       paceMode,
       deleteAfter,
+      attachments,
       reason,
       channels: channelTally(data.channels),
       pacing: pacing.text,
@@ -2946,6 +2957,8 @@
     const channels = Math.max(0, Math.round(Number(data.channels) || 0));
     if (channels > 1) notes.push('sends rotate over ' + channels + ' channels');
     if (cfg.deleteAfter > 0) notes.push('deletes each message after ' + cfg.deleteAfter + 's');
+    const attachments = Math.max(0, Math.round(Number(data.attachments) || 0));
+    if (attachments > 0) notes.push('sends ' + attachments + (attachments === 1 ? ' attachment' : ' attachments'));
     const ready = board.count > 0 && !invalid;
     const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
     const mode = cfg.dryRun ? 'Dry run' : 'Live send';
@@ -2973,6 +2986,7 @@
       trimmed,
       channels,
       deleteAfter: cfg.deleteAfter,
+      attachments,
       seconds: plan.totalSeconds,
       inWindow,
       nextOpen,
@@ -3072,6 +3086,7 @@
     estimateSeconds,
     finishClock,
     formatDuration,
+    formatBytes,
     formatLog,
     liveRate,
     stormRate,

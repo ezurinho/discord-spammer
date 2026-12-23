@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.54.0 adds **file attachments**. COMPOSE has an `ATTACHMENTS` box under the message box: pick up to 10 files (20 MiB each, 25 MiB in total), see each name and size, remove one with `×` or clear all with `clear files`. A send with files uses `multipart/form-data` with `payload_json` and `files[n]`, keeps the token in the Authorization header and leaves the boundary to the browser. A plain send keeps the JSON body. A forum thread starter can carry files too. The file list stays in memory only and is never saved. The preflight says `sends N attachment(s)` and the receipt says `Attachments: N file(s)`.
+
 Release 1.53.0 adds **delete sent messages**, **delete after send**, **clearer Discord errors**, a **channel filter** and a **forum archive time**. The run receipt has a `delete sent · N` button that removes the messages of the last live run one by one, with a 429 wait and a retry for failures. TIMING has a `DELETE AFTER` field in seconds: after a live send, the panel deletes that message after the delay. A delete failure logs a warning and the send still counts. Common Discord codes such as an archived thread or an unknown message now show one short sentence. The server channel picker has a `filter channels` input, and the forum thread box has an `ARCHIVE AFTER` select.
 
 Release 1.52.0 adds a **server channel list**, a **forum thread starter** and **announcement publish**. After Check channel on a server channel, `List channels` reads the server channels and shows a picker; picking one fills the channel ID and checks it. A forum or media channel now shows a `new forum thread` box: the first queue line becomes the starter message, the thread name defaults to the first line, and forum tags fill a select. A forum that needs a tag asks for one first. On success the new thread ID becomes the channel ID and the first line leaves the queue. TIMING has a `publish announcement` switch: after a live send in an announcement channel, the message is crossposted to the servers that follow it. A publish failure logs a warning and the send still counts as sent.
@@ -42,6 +44,7 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **File attachments**: COMPOSE has an `ATTACHMENTS` box under the message box. The file input takes multiple files and the hint reads `optional · up to 10 files · 20 MiB each · 25 MiB total`. Each file shows its name, its size and a `×` remove button; `clear files` empties the list. `api.checkFiles` allows up to 10 files, 20 MiB per file and 25 MiB in total, and a bad list shows a short notice. The list is held in memory only and is never saved in the config or storage. `api.buildUploadRequest` builds a `FormData` body with `payload_json` and `files[n]`; the request keeps the token in the Authorization header and has no `Content-Type` header, so the browser sets the boundary. `api.send` uses the upload request when `files` is a non-empty list and keeps the JSON request when it is empty. `api.createForumThread` uses the same multipart shape when files are selected. The run freezes the file list at Start. The preflight adds `sends N attachment(s)` and the receipt adds `Attachments: N file(s)`.
 - **Delete sent messages**: the run receipt shows a `delete sent · N` button for a live run with saved message IDs. One click deletes them one by one with a 250 ms gap and a 429 wait. A success logs `#general · deleted · text`; an already gone message logs `#general · already deleted · text`; a failure logs a warning and stays in the list so the button reads `retry delete · M`. The notice says `Deleted N sent messages.` plus `M already gone.` or `M failed.` when they apply.
 - **Delete after send**: TIMING has a `DELETE AFTER` field in seconds (0 = off, 1 to 3600). After a live send, the panel schedules one delete after the delay. A delete failure logs a warning and the send still counts as sent. The preflight adds `deletes each message after Ns`, the receipt text adds `Delete after: N s`, and the doctor safety row adds `Delete after send is on (N s).`
 - **Clear errors**: common Discord codes get one short sentence: `10008` unknown message, `50001` missing access, `50006` empty message, `50007` cannot send to this user, `50013` missing permission, `50034` message over 2000 characters, `50083` archived thread, `160005` locked thread and `160014` cannot forward a message you cannot read. Unknown codes keep the real message from Discord, and `50035` keeps the field detail.
@@ -233,7 +236,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 500 tests, no dependencies
+npm test        # 513 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -250,6 +253,8 @@ npm run test:round106 # start delay, clear queue and preview cache in Chromium
 npm run test:round108 # review fixes, no link previews and Simple mode in Chromium
 npm run test:round109 # target checks, account check, reply and TTS in Chromium
 npm run test:round110 # server channels, forum threads and announcement publish in Chromium
+npm run test:round111 # delete sent, delete after send, clear errors, channel filter and forum archive in Chromium
+npm run test:round112 # file attachments and multipart send in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -284,6 +289,8 @@ Files:
 - `tests/round108.test.js`: review fixes (templates, Next up, pause during check, frozen start and receipt, Rage repeat, scheduled guards, API host, token storage, pending token, timeouts, inline template name, background update tab, dead hold code) and round extras (no link previews, per-channel buckets, Retry-After dates, Simple mode).
 - `tests/round109.test.js`: channel type checks, all-channel check, token account check, reply and TTS body, reply guards and the bucket wait.
 - `tests/round110.test.js`: server channel list, forum thread starter, announcement publish, crosspost config and the panel wiring.
+- `tests/round111.test.js`: delete sent messages, delete after send, friendly errors, channel filter, forum archive time and the panel wiring.
+- `tests/round112.test.js`: file attachments: size checks, multipart body, forum thread files, frozen files, preflight and receipt lines and the panel wiring.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -302,11 +309,15 @@ Files:
 - `docs/ROUND108.md`: sources and decisions for the review fixes and the 1.50.0 extras.
 - `docs/ROUND109.md`: sources and decisions for the target checks, account check, reply and TTS and the bucket wait.
 - `docs/ROUND110.md`: sources and decisions for the server channel list, forum thread starter and announcement publish.
+- `docs/ROUND111.md`: sources and decisions for delete sent, delete after send, clear errors, channel filter and forum archive time.
+- `docs/ROUND112.md`: sources and decisions for file attachments and multipart send.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
 - `docs/research/round-1.51.0.md`: sources and notes behind 1.51.0.
 - `docs/research/round-1.52.0.md`: sources and notes behind 1.52.0.
+- `docs/research/round-1.53.0.md`: sources and notes behind 1.53.0.
+- `docs/research/round-1.54.0.md`: sources and notes behind 1.54.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

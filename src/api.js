@@ -151,16 +151,33 @@
       .slice(0, NONCE_MAX);
   }
 
-  // The token travels in the Authorization header and never in the URL.
-  // options: nonce (safe retry), noPings (allowed_mentions parse []),
-  // silent (SUPPRESS_NOTIFICATIONS flag), noEmbeds (SUPPRESS_EMBEDS flag),
-  // replyTo (message ID for a reply), tts (read the message aloud),
-  // origin (same host as the page).
-  function buildRequest(id, value, content, options) {
-    const cid = channelId(id);
-    if (!cid) throw new Error('Channel ID is not valid.');
-    const secret = token(value);
-    if (!secret) throw new Error('Add a token.');
+  // Round 112: file uploads. Discord allows up to 10 files per message, 20 MiB
+  // per file by default and 25 MiB for the whole request.
+  const MAX_FILES = 10;
+  const MAX_FILE_BYTES = 20 * 1024 * 1024;
+  const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
+  function checkFiles(files) {
+    const list = (Array.isArray(files) ? files : []).filter(Boolean);
+    const count = list.length;
+    let bytes = 0;
+    for (const file of list) {
+      const size = Number(file && file.size);
+      if (!Number.isFinite(size) || size < 0) {
+        return { ok: false, count, bytes, error: 'A file has no size.' };
+      }
+      if (size > MAX_FILE_BYTES) {
+        return { ok: false, count, bytes, error: 'A file is over 20 MiB.' };
+      }
+      bytes += size;
+    }
+    if (count > MAX_FILES) return { ok: false, count, bytes, error: 'Attach up to 10 files.' };
+    if (bytes > MAX_UPLOAD_BYTES) return { ok: false, count, bytes, error: 'Attachments are over 25 MiB in total.' };
+    return { ok: true, count, bytes, error: '' };
+  }
+
+  // The JSON body shared by a plain send and a multipart upload.
+  function buildBody(content, options, cid) {
     const opts = options && typeof options === 'object' ? options : {};
     const body = { content: String(content == null ? '' : content) };
     const nonce = cleanNonce(opts.nonce);
@@ -186,6 +203,21 @@
     if (opts.silent === true) flags |= SILENT_FLAG;
     if (opts.noEmbeds === true) flags |= NO_EMBEDS_FLAG;
     if (flags) body.flags = flags;
+    return body;
+  }
+
+  // The token travels in the Authorization header and never in the URL.
+  // options: nonce (safe retry), noPings (allowed_mentions parse []),
+  // silent (SUPPRESS_NOTIFICATIONS flag), noEmbeds (SUPPRESS_EMBEDS flag),
+  // replyTo (message ID for a reply), tts (read the message aloud),
+  // origin (same host as the page).
+  function buildRequest(id, value, content, options) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const secret = token(value);
+    if (!secret) throw new Error('Add a token.');
+    const opts = options && typeof options === 'object' ? options : {};
+    const body = buildBody(content, opts, cid);
     return {
       url: messageUrl(cid, opts.origin),
       options: {
@@ -195,6 +227,35 @@
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
+      },
+    };
+  }
+
+  // Round 112: multipart upload. The browser sets the boundary, so the
+  // Content-Type header stays out. payload_json carries the same body fields
+  // as a plain send, and files[n] carries each file with its own name.
+  function buildUploadRequest(id, value, content, options, files) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const secret = token(value);
+    if (!secret) throw new Error('Add a token.');
+    if (typeof FormData !== 'function') throw new Error('File upload is not available.');
+    const opts = options && typeof options === 'object' ? options : {};
+    const list = (Array.isArray(files) ? files : []).filter(Boolean);
+    const check = checkFiles(list);
+    if (!check.ok) throw new Error(check.error);
+    const body = buildBody(content, opts, cid);
+    const form = new FormData();
+    form.append('payload_json', JSON.stringify(body));
+    list.forEach((file, index) => {
+      form.append('files[' + index + ']', file, file && file.name ? file.name : 'file' + index);
+    });
+    return {
+      url: messageUrl(cid, opts.origin),
+      options: {
+        method: 'POST',
+        headers: { Authorization: secret },
+        body: form,
       },
     };
   }
@@ -434,9 +495,10 @@
   async function send(options) {
     const opts = options || {};
     if (opts.dryRun) return { ok: true, dry: true, kind: 'dry' };
+    const files = (Array.isArray(opts.files) ? opts.files : []).filter(Boolean);
     let request;
     try {
-      request = buildRequest(opts.channelId, opts.token, opts.content, {
+      const requestOptions = {
         nonce: opts.nonce,
         noPings: opts.noPings,
         silent: opts.silent,
@@ -444,7 +506,10 @@
         replyTo: opts.replyTo,
         tts: opts.tts,
         origin: opts.origin,
-      });
+      };
+      request = files.length
+        ? buildUploadRequest(opts.channelId, opts.token, opts.content, requestOptions, files)
+        : buildRequest(opts.channelId, opts.token, opts.content, requestOptions);
     } catch (error) {
       return { ok: false, kind: 'other', error: error.message };
     }
@@ -667,6 +732,12 @@
     const content = String(opts.content == null ? '' : opts.content);
     if (!content.trim()) return { ok: false, error: 'Add a starter message.' };
     if (content.length > 2000) return { ok: false, error: 'The starter message is over 2000 characters.' };
+    const files = (Array.isArray(opts.files) ? opts.files : []).filter(Boolean);
+    if (files.length) {
+      const check = checkFiles(files);
+      if (!check.ok) return { ok: false, error: check.error };
+      if (typeof FormData !== 'function') return { ok: false, error: 'File upload is not available.' };
+    }
     const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
     if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
     const body = { name, message: { content } };
@@ -681,12 +752,22 @@
     const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
     let timer = null;
     let timedOut = false;
-    const requestOptions = {
-      method: 'POST',
-      headers: { Authorization: secret, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      cache: 'no-store',
-    };
+    let requestOptions;
+    if (files.length) {
+      const form = new FormData();
+      form.append('payload_json', JSON.stringify(body));
+      files.forEach((file, index) => {
+        form.append('files[' + index + ']', file, file && file.name ? file.name : 'file' + index);
+      });
+      requestOptions = { method: 'POST', headers: { Authorization: secret }, body: form, cache: 'no-store' };
+    } else {
+      requestOptions = {
+        method: 'POST',
+        headers: { Authorization: secret, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        cache: 'no-store',
+      };
+    }
     if (controller) requestOptions.signal = controller.signal;
     let response;
     let json = null;
@@ -1075,8 +1156,14 @@
     guildChannelsUrl,
     crosspostUrl,
     deleteMessageUrl,
+    MAX_FILES,
+    MAX_FILE_BYTES,
+    MAX_UPLOAD_BYTES,
+    checkFiles,
     slowmode,
+    buildBody,
     buildRequest,
+    buildUploadRequest,
     cleanNonce,
     errorDetail,
     friendlyError,
