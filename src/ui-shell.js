@@ -543,6 +543,23 @@ const DS_UI_SHELL = (function () {
         .attach-list .attach-size { color: var(--muted); font: 600 9px ui-monospace, monospace; }
         .attach-list button { flex: 0 0 auto; min-height: 22px; padding: 0 6px; font: inherit; font-size: 9px; color: var(--bad); background: transparent; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
         .attach-list button:hover { background: var(--card); }
+        .attach-box.dragging { border-color: var(--accent); background: var(--soft); }
+        .attach-box.dragging .attach-head span { color: var(--accent); }
+        .attach-thumb { width: 26px; height: 26px; flex: 0 0 auto; object-fit: cover; border: 1px solid var(--line); border-radius: 4px; background: var(--card); }
+        .attach-kind { width: 26px; height: 26px; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--muted); font: 700 8px ui-monospace, monospace; letter-spacing: .02em; }
+        .poll-box { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
+        .poll-box summary { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 7px 8px; cursor: pointer; list-style: none; font-size: 10px; color: var(--muted); }
+        .poll-box summary::-webkit-details-marker { display: none; }
+        .poll-box summary span { color: var(--ink); font-weight: 700; letter-spacing: .04em; text-transform: lowercase; }
+        .poll-box summary span::before { content: '▸ '; color: var(--muted); }
+        .poll-box[open] summary span::before { content: '▾ '; }
+        .poll-box summary small { text-align: right; }
+        .poll-box[data-state="on"] summary small { color: var(--accent); }
+        .poll-box[data-state="bad"] summary small { color: var(--bad); }
+        .poll-box summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+        .poll-body { padding: 0 8px 8px; display: grid; gap: 7px; }
+        .poll-body .field { margin-bottom: 0; }
+        .poll-body textarea { min-height: 58px; max-height: 120px; }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .queue-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 5px; border-bottom: 1px solid var(--line); }
         .queue-head span { color: var(--muted); font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
@@ -1480,7 +1497,7 @@ const DS_UI_SHELL = (function () {
               <label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
               <textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
               <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
-              <div class="attach-box" id="attachBox" aria-labelledby="attachTitle">
+              <div class="attach-box" id="attachBox" aria-labelledby="attachTitle" title="Drop files here or paste an image.">
                 <div class="attach-head"><span id="attachTitle">ATTACHMENTS</span><small id="attachHint">optional · up to 10 files · 20 MiB each · 25 MiB total</small></div>
                 <div class="attach-row">
                   <input id="attachFiles" type="file" multiple aria-label="Attach files">
@@ -1488,6 +1505,17 @@ const DS_UI_SHELL = (function () {
                 </div>
                 <ul class="attach-list" id="attachList" aria-label="Attached files"></ul>
               </div>
+              <details class="poll-box" id="pollBox">
+                <summary><span>POLL</span><small id="pollHint">optional · question and 2 to 10 answers</small></summary>
+                <div class="poll-body">
+                  <label class="field" for="pollQuestion">QUESTION <span>max 300 chars</span><input id="pollQuestion" type="text" maxlength="300" autocomplete="off" spellcheck="false" placeholder="Ask a question"></label>
+                  <label class="field" for="pollAnswers">ANSWERS <span>one per line · 2 to 10 · max 55 chars each</span><textarea id="pollAnswers" rows="3" spellcheck="false" placeholder="first answer&#10;second answer"></textarea></label>
+                  <div class="two">
+                    <label class="field" for="pollDuration">OPEN FOR <span>hours · 1 to 768</span><input id="pollDuration" type="number" min="1" max="768" step="1"></label>
+                    <label class="switch"><input id="pollMulti" type="checkbox"><i></i><span><b>multi pick</b><small>Voters can pick more than one answer.</small></span></label>
+                  </div>
+                </div>
+              </details>
               <div class="tpl-row">
                 <label class="field" for="templatePick">TEMPLATE <span>optional \u00b7 fills the queue with saved lines</span></label>
                 <div class="tpl-tools">
@@ -1667,9 +1695,10 @@ const DS_UI_SHELL = (function () {
                 <p class="window-note" id="windowNote">Sends all day. Set both times to hold a run outside the window.</p>
               </div>
               <div class="field-group" data-advanced="1">
-                <div class="group-head"><span>reply &amp; tts</span></div>
+                <div class="group-head"><span>reply, tts &amp; react</span></div>
                 <label class="field" for="replyTo">REPLY TO MESSAGE ID <span>optional · 15 to 22 digits · one channel</span><input id="replyTo" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="message ID"></label>
                 <label class="switch"><input id="tts" type="checkbox"><i></i><span><b>tts</b><small>Discord reads the message aloud. Needs the TTS permission.</small></span></label>
+                <label class="field" for="reactWith">REACT WITH <span>emoji · optional · unicode or name:id</span><input id="reactWith" type="text" autocomplete="off" spellcheck="false" placeholder="🔥"></label>
               </div>
               <div class="field-group">
                 <div class="group-head"><span>switches</span></div>

@@ -366,7 +366,7 @@ test('boot.send passes replyTo and tts from the frozen config', () => {
 test('the panel wires the reply and tts fields and blocks a reply with rotation', () => {
   assert.ok(shell.includes('id="replyTo"'));
   assert.ok(shell.includes('id="tts"'));
-  assert.ok(shell.includes('<span>reply &amp; tts</span>'));
+  assert.ok(shell.includes('<span>reply, tts &amp; react</span>'));
   assert.ok(ui.includes("replyTo: field('replyTo') ? field('replyTo').value : config.replyTo,"));
   assert.ok(ui.includes("tts: field('tts') ? field('tts').checked : config.tts === true,"));
   assert.ok(ui.includes("if (field('replyTo')) field('replyTo').value = config.replyTo || '';"));
@@ -433,13 +433,13 @@ test('the panel feeds the doctor the account and channel facts', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.54.0', () => {
-  assert.equal(pkg.version, '1.54.0');
-  assert.match(built, /\/\/ @version\s+1.54.0\b/);
-  assert.match(meta, /\/\/ @version\s+1.54.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.54.0';"));
-  assert.match(changelog, /^## 1\.54\.0 /m);
-  assert.match(readme, /1\.54\.0/);
+test('docs, package and built bundle agree on 1.55.0', () => {
+  assert.equal(pkg.version, '1.55.0');
+  assert.match(built, /\/\/ @version\s+1.55.0\b/);
+  assert.match(meta, /\/\/ @version\s+1.55.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.55.0';"));
+  assert.match(changelog, /^## 1\.55\.0 /m);
+  assert.match(readme, /1\.55\.0/);
   assert.ok(verify.includes('## 63. Target and account checks, reply and TTS (1.51.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND109.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.51.0.md')));
@@ -468,7 +468,7 @@ test('the built bundle carries the round 109 changes', () => {
     'data-act="checkToken"',
     'id="replyTo"',
     'id="tts"',
-    'reply &amp; tts',
+    'reply, tts &amp; react',
     'key: \'tokenAccount\'',
     'blocked channel type',
   ]) {

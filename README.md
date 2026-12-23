@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.55.0 adds **polls**, **reactions after send** and a better **attachment box**. COMPOSE has a `POLL` fold: question, answers (one per line, 2 to 10), open time in hours and a `multi pick` switch. A poll goes in the JSON body and in `payload_json` when files are selected. Advanced TIMING has a `REACT WITH` field: after each live send the panel adds that emoji reaction to the message. A reaction failure logs a warning and the send still counts. Drop files anywhere on the panel or paste an image from the clipboard to attach them; images show a small thumbnail and other files show a short kind badge.
+
 Release 1.54.0 adds **file attachments**. COMPOSE has an `ATTACHMENTS` box under the message box: pick up to 10 files (20 MiB each, 25 MiB in total), see each name and size, remove one with `×` or clear all with `clear files`. A send with files uses `multipart/form-data` with `payload_json` and `files[n]`, keeps the token in the Authorization header and leaves the boundary to the browser. A plain send keeps the JSON body. A forum thread starter can carry files too. The file list stays in memory only and is never saved. The preflight says `sends N attachment(s)` and the receipt says `Attachments: N file(s)`.
 
 Release 1.53.0 adds **delete sent messages**, **delete after send**, **clearer Discord errors**, a **channel filter** and a **forum archive time**. The run receipt has a `delete sent · N` button that removes the messages of the last live run one by one, with a 429 wait and a retry for failures. TIMING has a `DELETE AFTER` field in seconds: after a live send, the panel deletes that message after the delay. A delete failure logs a warning and the send still counts. Common Discord codes such as an archived thread or an unknown message now show one short sentence. The server channel picker has a `filter channels` input, and the forum thread box has an `ARCHIVE AFTER` select.
@@ -44,6 +46,9 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Polls**: COMPOSE has a `POLL` fold under `ATTACHMENTS`. It has a question (max 300 chars), answers (one per line, 2 to 10, max 55 chars each), an open time in hours (1 to 768, default 24) and a `multi pick` switch. Empty fields mean no poll. `core.pollFromConfig` builds the request object and `api.cleanPoll` checks the same limits. `api.buildBody` adds `poll` to the JSON body and to `payload_json` in a multipart upload. The run freezes the poll at Start. The preflight adds `sends a poll with N answers` or `poll: <error>`. The receipt text adds `Poll: N answers` and the receipt note adds `· poll N answers`. A forum thread starter blocks while a poll is on and says `Polls are not supported in forum starters.`
+- **Reactions after send**: Advanced TIMING has a `REACT WITH` field in the `reply, tts & react` group. It takes a unicode emoji or a custom `name:id` emoji. `api.reactionUrl` builds `/channels/{channel.id}/messages/{message.id}/reactions/{emoji}/@me` with the emoji URL encoded, and `api.addReaction` sends a PUT with the token in the header. After a live send the panel adds the reaction; a success logs `#general · reacted 🔥 · text`, a failure logs a warning and the send still counts. Code `10014` shows `Unknown emoji. Check the emoji name.` The preflight adds `adds reaction 🔥`.
+- **Attachment UX**: drop files anywhere on the panel to attach them, paste an image from the clipboard while the panel has focus, see a small thumbnail for images and a short kind badge (`TXT`, `PDF`, `ZIP`, `FILE`) for other files. Object URLs are revoked when the list repaints and on page hide.
 - **File attachments**: COMPOSE has an `ATTACHMENTS` box under the message box. The file input takes multiple files and the hint reads `optional · up to 10 files · 20 MiB each · 25 MiB total`. Each file shows its name, its size and a `×` remove button; `clear files` empties the list. `api.checkFiles` allows up to 10 files, 20 MiB per file and 25 MiB in total, and a bad list shows a short notice. The list is held in memory only and is never saved in the config or storage. `api.buildUploadRequest` builds a `FormData` body with `payload_json` and `files[n]`; the request keeps the token in the Authorization header and has no `Content-Type` header, so the browser sets the boundary. `api.send` uses the upload request when `files` is a non-empty list and keeps the JSON request when it is empty. `api.createForumThread` uses the same multipart shape when files are selected. The run freezes the file list at Start. The preflight adds `sends N attachment(s)` and the receipt adds `Attachments: N file(s)`.
 - **Delete sent messages**: the run receipt shows a `delete sent · N` button for a live run with saved message IDs. One click deletes them one by one with a 250 ms gap and a 429 wait. A success logs `#general · deleted · text`; an already gone message logs `#general · already deleted · text`; a failure logs a warning and stays in the list so the button reads `retry delete · M`. The notice says `Deleted N sent messages.` plus `M already gone.` or `M failed.` when they apply.
 - **Delete after send**: TIMING has a `DELETE AFTER` field in seconds (0 = off, 1 to 3600). After a live send, the panel schedules one delete after the delay. A delete failure logs a warning and the send still counts as sent. The preflight adds `deletes each message after Ns`, the receipt text adds `Delete after: N s`, and the doctor safety row adds `Delete after send is on (N s).`
@@ -55,7 +60,7 @@ Dry run is on by default and returns on every page load. Live mode is never save
 - **Announcement publish**: TIMING has a `publish announcement` switch (off by default). After a live send in an announcement channel, the message is crossposted to the servers that follow it. A publish failure logs a warning and the send still counts as sent.
 - **Channel type checks**: Check channel, Start, readiness and the doctor block channels that cannot take messages (direct messages, forum, media, voice, category, stage, directory). A forum or media channel asks for a thread ID. The ready line names the channel type and the NSFW flag. Check channel checks every rotation channel.
 - **Token account check**: the `Check token` button calls `GET /users/@me` and shows `Account @name · ID 123` (plus `· bot` for a bot token). A 401 says `Token expired or invalid.` The doctor adds a `Token account` row. The token never shows in the line, the notice, the log or the doctor.
-- **Reply and TTS**: Advanced has a `reply & tts` group. `reply to message` takes a message ID of 15 to 22 digits and sends a reply with `fail_if_not_exists: false`. `TTS` sends the message as text-to-speech. A reply needs one channel. With `no pings` on, a reply does not ping the author. Both are off by default.
+- **Reply and TTS**: Advanced has a `reply, tts & react` group. `reply to message` takes a message ID of 15 to 22 digits and sends a reply with `fail_if_not_exists: false`. `TTS` sends the message as text-to-speech. A reply needs one channel. With `no pings` on, a reply does not ping the author. Both are off by default.
 - **Bucket wait before the 429**: in Legit mode, when the last reply says `X-RateLimit-Remaining: 0`, the next send waits until the reset plus 100 ms and logs `bucket empty · wait Ns`. Rage keeps its no-wait rule.
 - **Review fixes**: edited lines win over an active template on every edit path; Next up reads the real queue slot, rotation turn and channel; Pause during the channel check holds until Resume; Start freezes the config, token, channel and targets before any network wait; the receipt reads the frozen run facts; Rage with a repeat count sends the whole repeat; scheduled runs are guarded everywhere; the API follows the page host (discord.com, ptb, canary); the token lives in Tampermonkey storage when available and never in ds.api.v1; a different header token waits as pending for Detect again; timeouts cover the body read and the channel check; the template name is an inline field; Install opens a background tab with GM_openInTab; the dead holdHidden/shouldHold code is gone.
 - **No link previews**: TIMING has a `no link previews` switch (off by default). It adds the `SUPPRESS_EMBEDS` flag (4), so links stay as text and Discord adds no embed card. With `silent send` on, the flags combine to 4100.
@@ -236,7 +241,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 513 tests, no dependencies
+npm test        # 529 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -255,6 +260,7 @@ npm run test:round109 # target checks, account check, reply and TTS in Chromium
 npm run test:round110 # server channels, forum threads and announcement publish in Chromium
 npm run test:round111 # delete sent, delete after send, clear errors, channel filter and forum archive in Chromium
 npm run test:round112 # file attachments and multipart send in Chromium
+npm run test:round113 # polls, reactions and attachment UX in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -291,6 +297,7 @@ Files:
 - `tests/round110.test.js`: server channel list, forum thread starter, announcement publish, crosspost config and the panel wiring.
 - `tests/round111.test.js`: delete sent messages, delete after send, friendly errors, channel filter, forum archive time and the panel wiring.
 - `tests/round112.test.js`: file attachments: size checks, multipart body, forum thread files, frozen files, preflight and receipt lines and the panel wiring.
+- `tests/round113.test.js`: polls: limits, request body, multipart payload, preflight and receipt lines, forum block; reactions: URL encoding, PUT and errors; attachment drag, paste, thumbnails and kind badges.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -311,6 +318,7 @@ Files:
 - `docs/ROUND110.md`: sources and decisions for the server channel list, forum thread starter and announcement publish.
 - `docs/ROUND111.md`: sources and decisions for delete sent, delete after send, clear errors, channel filter and forum archive time.
 - `docs/ROUND112.md`: sources and decisions for file attachments and multipart send.
+- `docs/ROUND113.md`: sources and decisions for polls, reactions and attachment UX.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -318,6 +326,7 @@ Files:
 - `docs/research/round-1.52.0.md`: sources and notes behind 1.52.0.
 - `docs/research/round-1.53.0.md`: sources and notes behind 1.53.0.
 - `docs/research/round-1.54.0.md`: sources and notes behind 1.54.0.
+- `docs/research/round-1.55.0.md`: sources and notes behind 1.55.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

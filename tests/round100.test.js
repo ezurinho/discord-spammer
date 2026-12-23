@@ -43,11 +43,11 @@ test('the run monitor wires the finish clock into running and paused ETA text', 
   assert.ok(ui.includes("' to finish' + (clock ? ' · ' + clock : '')"), 'paused ETA appends the clock');
 });
 
-test('docs, package and built bundle agree on 1.54.0', () => {
+test('docs, package and built bundle agree on 1.55.0', () => {
   const built = fs.readFileSync(path.join(root, 'discord-spammer.user.js'), 'utf8');
-  assert.equal(pkg.version, '1.54.0');
-  assert.match(built, /\/\/ @version\s+1.54.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.54.0';"));
+  assert.equal(pkg.version, '1.55.0');
+  assert.match(built, /\/\/ @version\s+1.55.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.55.0';"));
   assert.match(changelog, /^## 1\.50\.0 /m);
   assert.match(readme, /1\.50\.0/);
   assert.ok(built.includes('function finishClock(seconds, nowMs)'));

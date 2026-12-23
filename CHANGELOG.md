@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.55.0 - 2026-12-23
+
+- **Polls**: COMPOSE has a `POLL` fold under `ATTACHMENTS`. It has a question (max 300 chars), answers (one per line, 2 to 10, max 55 chars each), an open time in hours (1 to 768, default 24) and a `multi pick` switch. Empty fields mean no poll. `core.pollFromConfig` builds the request object and `api.cleanPoll` checks the same limits. `api.buildBody` adds `poll` to the JSON body and to `payload_json` in a multipart upload. The run freezes the poll at Start. The preflight adds `sends a poll with N answers` or `poll: <error>`. The receipt text adds `Poll: N answers` and the receipt note adds `· poll N answers`. A forum thread starter blocks while a poll is on and says `Polls are not supported in forum starters.`
+- **Reactions after send**: Advanced TIMING has a `REACT WITH` field in the `reply, tts & react` group. It takes a unicode emoji or a custom `name:id` emoji. `api.reactionUrl` builds `/channels/{channel.id}/messages/{message.id}/reactions/{emoji}/@me` with the emoji URL encoded, and `api.addReaction` sends a PUT with the token in the header. After a live send the panel adds the reaction; a success logs `#general · reacted 🔥 · text`, a failure logs a warning and the send still counts. Code `10014` shows `Unknown emoji. Check the emoji name.` The preflight adds `adds reaction 🔥`.
+- **Attachment UX**: drop files anywhere on the panel to attach them, paste an image from the clipboard while the panel has focus, see a small thumbnail for images and a short kind badge (`TXT`, `PDF`, `ZIP`, `FILE`) for other files. Object URLs are revoked when the list repaints and on page hide.
+- `src/api.js`: `POLL_QUESTION_MAX`, `POLL_ANSWER_MAX`, `POLL_ANSWERS_MAX`, `POLL_DURATION_MAX`, `cleanPoll`, `reactionUrl`, `addReaction`, poll in `buildBody` and `send`, `10014` friendly error; `src/core.js`: poll and reaction config fields, `normalizePollAnswers`, `pollFromConfig`, preflight and receipt lines; `src/boot.js`: passes `poll`; `src/ui.js`: poll fold, poll painter, frozen poll, reaction after send, drag and drop, paste image, thumbnails and kind badges; `src/ui-shell.js`: poll box, react field, attachment and poll CSS.
+- `tests/round113.test.js` and `tools/round113-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.55.0.md`; renders `docs/renders/panel-round113-*`.
+- Version 1.55.0.
+
 ## 1.54.0 - 2026-12-23
 
 - **File attachments**: COMPOSE has an `ATTACHMENTS` box under the message box. The file input takes multiple files, shows each name and size with a `×` remove button, and has a `clear files` button. The list is held in memory only and is not saved in the config or storage. `api.checkFiles` allows up to 10 files, 20 MiB per file and 25 MiB in total. `core.formatBytes` prints short sizes.

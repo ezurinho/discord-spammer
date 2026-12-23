@@ -812,3 +812,17 @@ Pass: no page errors, delete sent removes the run messages, delete after removes
 8. Reload the page: the attachment list is empty. The file list is never saved in `ds.api.v1` or `ds.config.v1`.
 
 Pass: no page errors, the file list adds and removes files, a bad list is refused, a live send with a file uses multipart with `payload_json` and `files[0]`, and the token never enters the body. Run `node --test tests/round112.test.js` and `node tools/round112-check.js` (needs Playwright).
+
+## 67. Polls, reactions and attachment UX (1.55.0)
+
+1. Open COMPOSE and open the `POLL` fold. Fill `QUESTION` with `Best color?` and `ANSWERS` with two lines `green` and `blue`. The fold hint reads `poll on · 2 answers · 24 h` and the preflight adds `sends a poll with 2 answers`.
+2. Run a live send on a test channel. The message shows a poll with the question and two answers. In DevTools > Network the POST body has `poll.question.text`, `poll.answers[0].poll_media.text`, `poll.duration: 24`, `poll.allow_multiselect: false` and `poll.layout_type: 1`.
+3. Keep a file in `ATTACHMENTS` with the poll on: the POST is multipart and the `payload_json` part carries the same `poll` object.
+4. Clear the question but keep two answers: the fold hint reads `Add a poll question.` and Start stops with that notice. Add 11 answers: the hint reads `Use up to 10 answers.` Add an answer over 55 chars: the hint reads `An answer is over 55 characters.`
+5. Check a forum channel with a poll on and press `create thread`: the notice says `Polls are not supported in forum starters.` and no request is made.
+6. Open TIMING in Advanced and type `🔥` in `REACT WITH`. Run a live send: the message gets a 🔥 reaction from you and the log says `#general · reacted 🔥 · text`. Type `nope` and run again: the log says `#general · reaction failed: Unknown emoji. Check the emoji name.` and the send still counts as sent.
+7. Drag a file from Explorer onto the panel: the attachment box highlights and the file joins the list. Copy an image and press Ctrl+V while the panel has focus: the image joins the list. Text paste in the message box still pastes text.
+8. Add a PNG and a TXT file: the PNG shows a small thumbnail and the TXT shows a `TXT` badge. Remove or clear the files: the thumbnails leave the list.
+9. Finish a live run with a poll: the receipt text has `Poll: 2 answers` and the receipt note says `poll 2 answers`.
+
+Pass: no page errors, a poll sends in JSON and multipart, a bad poll stops Start, a forum starter blocks a poll, a reaction is added after send and a failure only warns, and drag, paste and thumbnails work. Run `node --test tests/round113.test.js` and `node tools/round113-check.js` (needs Playwright).

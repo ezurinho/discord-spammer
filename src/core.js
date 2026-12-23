@@ -29,6 +29,11 @@
     maxVars: 20,
     maxVarName: 24,
     maxVarValue: 200,
+    pollQuestionMax: 300,
+    pollAnswerMax: 55,
+    pollAnswersMax: 10,
+    pollDurationMax: 768,
+    reactWithMax: 64,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -94,6 +99,13 @@
     crosspost: false,
     // Delete each sent message after this many seconds. 0 is off.
     deleteAfter: 0,
+    // React with this emoji after each live send. Empty is off.
+    reactWith: '',
+    // Poll attached to each message. Empty question and answers = off.
+    pollQuestion: '',
+    pollAnswers: [],
+    pollDuration: 24,
+    pollMulti: false,
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -852,6 +864,11 @@
       tts: value.tts === true,
       crosspost: value.crosspost === true,
       deleteAfter: trimNumber(value.deleteAfter, 0, LIMITS.deleteAfterMax, DEFAULTS.deleteAfter),
+      reactWith: normalizeText(value.reactWith).slice(0, LIMITS.reactWithMax),
+      pollQuestion: normalizeText(value.pollQuestion).slice(0, LIMITS.pollQuestionMax),
+      pollAnswers: normalizePollAnswers(value.pollAnswers),
+      pollDuration: trimNumber(value.pollDuration, 1, LIMITS.pollDurationMax, DEFAULTS.pollDuration),
+      pollMulti: value.pollMulti === true,
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
@@ -880,6 +897,57 @@
       .replace(/\r?\n/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
+  }
+
+  // Round 113: poll answers are one per line in the panel and a short list in
+  // the config. Empty lines drop, the list keeps up to 20 so a list over 10
+  // can still show its error, and each answer keeps up to 100 chars so a
+  // too-long answer can still show its error.
+  function normalizePollAnswers(value) {
+    const list = Array.isArray(value) ? value : String(value == null ? '' : value).split(/\r?\n/);
+    const out = [];
+    for (const item of list) {
+      const text = normalizeText(item).slice(0, 100);
+      if (text) out.push(text);
+      if (out.length >= LIMITS.pollAnswersMax * 2) break;
+    }
+    return out;
+  }
+
+  // Round 113: build the poll request object from the saved config. Empty
+  // fields mean no poll. A filled poll must have a question, 2 to 10 answers,
+  // a question up to 300 chars and answers up to 55 chars.
+  function pollFromConfig(raw) {
+    const cfg = raw && typeof raw === 'object' ? raw : {};
+    const question = normalizeText(cfg.pollQuestion);
+    const answers = normalizePollAnswers(cfg.pollAnswers);
+    const active = Boolean(question || answers.length);
+    if (!active) return { active: false, valid: true, poll: null, error: '', answers: 0 };
+    if (!question) return { active: true, valid: false, poll: null, error: 'Add a poll question.', answers: answers.length };
+    if (question.length > LIMITS.pollQuestionMax) {
+      return { active: true, valid: false, poll: null, error: 'The poll question is over 300 characters.', answers: answers.length };
+    }
+    if (answers.length < 2) return { active: true, valid: false, poll: null, error: 'Add at least 2 answers.', answers: answers.length };
+    if (answers.length > LIMITS.pollAnswersMax) {
+      return { active: true, valid: false, poll: null, error: 'Use up to 10 answers.', answers: answers.length };
+    }
+    if (answers.some((answer) => answer.length > LIMITS.pollAnswerMax)) {
+      return { active: true, valid: false, poll: null, error: 'An answer is over 55 characters.', answers: answers.length };
+    }
+    const duration = trimNumber(cfg.pollDuration, 1, LIMITS.pollDurationMax, DEFAULTS.pollDuration);
+    return {
+      active: true,
+      valid: true,
+      error: '',
+      answers: answers.length,
+      poll: {
+        question: { text: question },
+        answers: answers.map((text) => ({ poll_media: { text } })),
+        duration,
+        allow_multiselect: cfg.pollMulti === true,
+        layout_type: 1,
+      },
+    };
   }
 
   // Custom template variables: one `name=value` per line. Names are simple
@@ -2228,6 +2296,7 @@
     const paceMode = data.paceMode === 'rage' ? 'rage' : 'legit';
     const deleteAfter = Math.max(0, Math.round(Number(data.deleteAfter) || 0));
     const attachments = Math.max(0, Math.round(Number(data.attachments) || 0));
+    const pollAnswers = Math.max(0, Math.round(Number(data.pollAnswers) || 0));
     const channel = normalizeText(data.channel) || 'No channel';
     const reason = normalizeText(data.reason)
       || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
@@ -2251,6 +2320,7 @@
       'Mode: ' + (dryRun ? 'dry run' : 'live send') + ' · ' + paceMode,
       ...(deleteAfter ? ['Delete after: ' + deleteAfter + ' s'] : []),
       ...(attachments ? ['Attachments: ' + attachments + (attachments === 1 ? ' file' : ' files')] : []),
+      ...(pollAnswers ? ['Poll: ' + pollAnswers + (pollAnswers === 1 ? ' answer' : ' answers')] : []),
       'Sent: ' + sent,
       'Failed: ' + failed,
       'Elapsed: ' + formatDuration(seconds),
@@ -2277,6 +2347,7 @@
       paceMode,
       deleteAfter,
       attachments,
+      pollAnswers,
       reason,
       channels: channelTally(data.channels),
       pacing: pacing.text,
@@ -2957,8 +3028,16 @@
     const channels = Math.max(0, Math.round(Number(data.channels) || 0));
     if (channels > 1) notes.push('sends rotate over ' + channels + ' channels');
     if (cfg.deleteAfter > 0) notes.push('deletes each message after ' + cfg.deleteAfter + 's');
+    if (cfg.reactWith) notes.push('adds reaction ' + cfg.reactWith);
     const attachments = Math.max(0, Math.round(Number(data.attachments) || 0));
     if (attachments > 0) notes.push('sends ' + attachments + (attachments === 1 ? ' attachment' : ' attachments'));
+    const poll = data.poll && typeof data.poll === 'object' ? data.poll : null;
+    const pollError = normalizeText(data.pollError);
+    if (pollError) notes.push('poll: ' + pollError);
+    else if (poll) {
+      const pollAnswers = Array.isArray(poll.answers) ? poll.answers.length : 0;
+      notes.push('sends a poll with ' + pollAnswers + (pollAnswers === 1 ? ' answer' : ' answers'));
+    }
     const ready = board.count > 0 && !invalid;
     const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
     const mode = cfg.dryRun ? 'Dry run' : 'Live send';
@@ -2986,7 +3065,11 @@
       trimmed,
       channels,
       deleteAfter: cfg.deleteAfter,
+      reactWith: cfg.reactWith,
       attachments,
+      poll: Boolean(poll),
+      pollAnswers: poll && Array.isArray(poll.answers) ? poll.answers.length : 0,
+      pollError,
       seconds: plan.totalSeconds,
       inWindow,
       nextOpen,
@@ -3061,6 +3144,8 @@
     stripMassMentions,
     massMentionCount,
     normalizeText,
+    normalizePollAnswers,
+    pollFromConfig,
     cleanVariableName,
     parseVariables,
     normalizeVariables,

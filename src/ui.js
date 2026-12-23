@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.54.0';
+  const VERSION = '1.55.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -70,6 +70,7 @@ const DS_UI = (function () {
   let apiUser = null;
   let guildChannelList = [];
   let attachmentFiles = [];
+  let attachUrls = [];
   let targetInfo = {};
   let runTargets = [];
   // Round 108: frozen run facts for the receipt and the send token, so a live
@@ -1029,9 +1030,27 @@ const DS_UI = (function () {
   }
 
   // Round 112: attachments. Files live in memory only and go with every send.
+  // Round 113: image thumbnails and short file kind badges.
+  function revokeAttachUrls() {
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      for (const url of attachUrls) {
+        try { URL.revokeObjectURL(url); } catch (_) { /* Already gone. */ }
+      }
+    }
+    attachUrls = [];
+  }
+
+  function fileKind(name) {
+    const raw = String(name == null ? '' : name);
+    const dot = raw.lastIndexOf('.');
+    const ext = dot > 0 ? raw.slice(dot + 1).replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase() : '';
+    return ext || 'FILE';
+  }
+
   function paintAttachments() {
     const list = refs.attachList;
     if (!list) return;
+    revokeAttachUrls();
     const check = API.checkFiles ? API.checkFiles(attachmentFiles) : { count: attachmentFiles.length, bytes: 0 };
     const count = check.count || 0;
     const bytes = check.bytes || 0;
@@ -1045,9 +1064,26 @@ const DS_UI = (function () {
     list.textContent = '';
     attachmentFiles.forEach((file, index) => {
       const item = document.createElement('li');
+      const label = file && file.name ? file.name : 'file ' + (index + 1);
+      const image = file && typeof file.type === 'string' && file.type.indexOf('image/') === 0
+        && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function';
+      if (image) {
+        const thumb = document.createElement('img');
+        thumb.className = 'attach-thumb';
+        thumb.alt = '';
+        thumb.src = URL.createObjectURL(file);
+        attachUrls.push(thumb.src);
+        item.appendChild(thumb);
+      } else {
+        const kind = document.createElement('span');
+        kind.className = 'attach-kind';
+        kind.textContent = fileKind(label);
+        kind.setAttribute('aria-hidden', 'true');
+        item.appendChild(kind);
+      }
       const name = document.createElement('span');
       name.className = 'attach-name';
-      name.textContent = file && file.name ? file.name : 'file ' + (index + 1);
+      name.textContent = label;
       name.title = name.textContent;
       const size = document.createElement('span');
       size.className = 'attach-size';
@@ -1091,6 +1127,21 @@ const DS_UI = (function () {
     attachmentFiles = [];
     paintAttachments();
     setNotice('Attachments cleared.');
+  }
+
+  // Round 113: the poll summary line and state. Empty fields mean no poll.
+  function paintPoll() {
+    if (!refs.pollHint) return;
+    const check = C.pollFromConfig ? C.pollFromConfig(config) : { active: false, valid: true, error: '', answers: 0 };
+    if (!check.active) {
+      refs.pollHint.textContent = 'optional · question and 2 to 10 answers';
+    } else if (!check.valid) {
+      refs.pollHint.textContent = check.error;
+    } else {
+      refs.pollHint.textContent = 'poll on · ' + check.answers + (check.answers === 1 ? ' answer' : ' answers')
+        + ' · ' + (config.pollDuration || 24) + ' h';
+    }
+    if (refs.pollBox) refs.pollBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
   }
 
   // When the checked channel has a slowmode above the Legit delay, offer one
@@ -1328,6 +1379,11 @@ const DS_UI = (function () {
       return;
     }
     const candidate = readForm();
+    const pollCheck = C.pollFromConfig ? C.pollFromConfig(candidate) : { active: false, valid: true, error: '' };
+    if (pollCheck.active) {
+      setNotice(pollCheck.valid ? 'Polls are not supported in forum starters.' : pollCheck.error, 'bad');
+      return;
+    }
     const first = board.items[0].text;
     const text = C.renderMessage(first, {
       index: 0,
@@ -1737,6 +1793,7 @@ const DS_UI = (function () {
       autoPauseEvery: field('autoPauseEvery').value,
       stopAfter: field('stopAfter').value,
       deleteAfter: field('deleteAfter') ? field('deleteAfter').value : config.deleteAfter,
+      pollDuration: field('pollDuration') ? field('pollDuration').value : config.pollDuration,
     };
     const messages = parsed().messages;
     const next = C.normalizeConfig({
@@ -1753,7 +1810,11 @@ const DS_UI = (function () {
       noEmbeds: field('noEmbeds').checked,
       replyTo: field('replyTo') ? field('replyTo').value : config.replyTo,
       tts: field('tts') ? field('tts').checked : config.tts === true,
+      reactWith: field('reactWith') ? field('reactWith').value : config.reactWith,
       crosspost: field('crosspost') ? field('crosspost').checked : config.crosspost === true,
+      pollQuestion: field('pollQuestion') ? field('pollQuestion').value : config.pollQuestion,
+      pollAnswers: field('pollAnswers') ? field('pollAnswers').value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : config.pollAnswers,
+      pollMulti: field('pollMulti') ? field('pollMulti').checked : config.pollMulti === true,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -1834,6 +1895,7 @@ const DS_UI = (function () {
     paintMode();
     paintBoard();
     paintReadiness();
+    paintPoll();
     paintPreflight();
   }
 
@@ -2244,6 +2306,8 @@ const DS_UI = (function () {
     const slow = apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0;
     const channels = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels).length : 0;
     const attachments = attachmentFiles.length;
+    const pollCheck = C.pollFromConfig ? C.pollFromConfig(config) : { active: false, valid: true, poll: null, error: '', answers: 0 };
+    const pollKey = pollCheck.active ? (pollCheck.valid ? 'poll:' + pollCheck.answers : 'pollbad:' + pollCheck.error) : '';
     const key = [
       messages.join('\u0001'),
       config.repeat,
@@ -2263,6 +2327,9 @@ const DS_UI = (function () {
       slow,
       channels,
       attachments,
+      config.deleteAfter,
+      config.reactWith,
+      pollKey,
       Math.floor(nowMs() / 60000),
     ].join('\u0000');
     if (refs.preflightCard.dataset.preflightKey === key) return;
@@ -2272,6 +2339,8 @@ const DS_UI = (function () {
       slowmode: slow,
       channels,
       attachments,
+      poll: pollCheck.poll,
+      pollError: pollCheck.active && !pollCheck.valid ? pollCheck.error : '',
     });
     refs.preflightCard.dataset.state = report.state;
     refs.preflightState.textContent = report.label;
@@ -2542,13 +2611,20 @@ const DS_UI = (function () {
     field('noEmbeds').checked = config.noEmbeds === true;
     if (field('replyTo')) field('replyTo').value = config.replyTo || '';
     if (field('tts')) field('tts').checked = config.tts === true;
+    if (field('reactWith')) field('reactWith').value = config.reactWith || '';
     if (field('crosspost')) field('crosspost').checked = config.crosspost === true;
+    if (field('pollQuestion')) field('pollQuestion').value = config.pollQuestion || '';
+    if (field('pollAnswers')) field('pollAnswers').value = (config.pollAnswers || []).join('\n');
+    if (field('pollDuration')) field('pollDuration').value = String(config.pollDuration || 24);
+    if (field('pollMulti')) field('pollMulti').checked = config.pollMulti === true;
+    if (refs.pollBox) refs.pollBox.open = Boolean(config.pollQuestion || (config.pollAnswers && config.pollAnswers.length));
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
     paintMode();
     paintTemplates();
     paintAttachments();
+    paintPoll();
     summary();
   }
 
@@ -2588,6 +2664,7 @@ const DS_UI = (function () {
       + (receipt.errors ? ' · ' + receipt.errors : '')
       + (receipt.deleteAfter ? ' · delete after ' + receipt.deleteAfter + 's' : '')
       + (receipt.attachments ? ' · ' + receipt.attachments + (receipt.attachments === 1 ? ' file' : ' files') : '')
+      + (receipt.pollAnswers ? ' · poll ' + receipt.pollAnswers + (receipt.pollAnswers === 1 ? ' answer' : ' answers') : '')
       + ' · the receipt never includes the token.';
   }
 
@@ -2907,6 +2984,7 @@ const DS_UI = (function () {
       paceMode: meta.paceMode || config.paceMode,
       deleteAfter: meta.deleteAfter !== undefined ? meta.deleteAfter : config.deleteAfter,
       attachments: meta.attachments ? meta.attachments.length : 0,
+      pollAnswers: meta.pollAnswers || 0,
       channel: channelText,
       channels: sentByChannel,
       sendTimes: runSendTimes.slice(),
@@ -3077,6 +3155,16 @@ const DS_UI = (function () {
     // Freeze every run input at Start. A form edit or a channel edit during
     // the network check must not change what this run sends or its receipt.
     const frozen = C.snapshotConfig(candidate);
+    const attachCheck = API.checkFiles ? API.checkFiles(attachmentFiles) : { ok: true };
+    if (!attachCheck.ok) {
+      setNotice(attachCheck.error, 'bad');
+      return;
+    }
+    const pollCheck = C.pollFromConfig ? C.pollFromConfig(frozen) : { active: false, valid: true, poll: null, error: '', answers: 0 };
+    if (pollCheck.active && !pollCheck.valid) {
+      setNotice(pollCheck.error, 'bad');
+      return;
+    }
     const runToken = apiState.token;
     const runChannelId = apiState.channelId;
     const startLabel = channelLabel;
@@ -3171,11 +3259,6 @@ const DS_UI = (function () {
       setNotice('Add at least one message.', 'bad');
       return;
     }
-    const attachCheck = API.checkFiles ? API.checkFiles(attachmentFiles) : { ok: true };
-    if (!attachCheck.ok) {
-      setNotice(attachCheck.error, 'bad');
-      return;
-    }
     queue = built;
     runViaApi = true;
     runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId(runChannelId);
@@ -3185,6 +3268,8 @@ const DS_UI = (function () {
       paceMode: frozen.paceMode,
       deleteAfter: frozen.deleteAfter,
       attachments: attachmentFiles.slice(),
+      poll: pollCheck.poll,
+      pollAnswers: pollCheck.poll ? pollCheck.answers : 0,
       repeat: frozen.repeat,
       maxSends: frozen.maxSends,
       channel: (primary && primary.name ? '#' + primary.name : startLabel)
@@ -3285,6 +3370,7 @@ const DS_UI = (function () {
     const names = runMeta ? { ...runMeta.names } : { ...targetInfo };
     const sendToken = runMeta ? runMeta.token : apiState.token;
     const runFiles = runMeta && Array.isArray(runMeta.attachments) ? runMeta.attachments : attachmentFiles;
+    const runPoll = runMeta && runMeta.poll ? runMeta.poll : null;
     let turn = 0;
     runTurn = 0;
     // One id per run. With the queue index it makes the nonce for each send,
@@ -3472,6 +3558,7 @@ const DS_UI = (function () {
               channelId: sendChannel,
               token: sendToken,
               nonce: C.sendNonce(runId, index),
+              poll: runPoll,
               files: runFiles.slice(),
             });
           } catch (error) {
@@ -3540,6 +3627,23 @@ const DS_UI = (function () {
               } else {
                 logEntry('warn', sendLabel + ' · publish failed: ' + posted.error);
               }
+            }
+          }
+          // Round 113: react after send. A reaction failure is a warning; the
+          // send still counts.
+          if (!result.dry && cfg.reactWith && result.id) {
+            const reacted = await API.addReaction({
+              channelId: sendChannel,
+              messageId: result.id,
+              token: sendToken,
+              emoji: cfg.reactWith,
+              origin: apiOrigin(),
+            });
+            if (id !== token) return;
+            if (reacted.ok) {
+              logEntry('ok', sendLabel + ' · reacted ' + cfg.reactWith + ' · ' + text);
+            } else {
+              logEntry('warn', sendLabel + ' · reaction failed: ' + reacted.error);
             }
           }
           // Round 111: keep the message ID for delete sent and delete after.
@@ -4524,9 +4628,17 @@ const DS_UI = (function () {
   }
 
   function pasteAtWindow(event) {
-    const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
-    if (!input) return;
+    const path = event.composedPath ? event.composedPath() : [];
+    const input = panelFieldFrom(path);
     const raw = event.clipboardData ? event.clipboardData.getData('text') : '';
+    const files = event.clipboardData && event.clipboardData.files ? Array.from(event.clipboardData.files) : [];
+    if (files.length && path.indexOf(shell) >= 0 && (!raw || !input)) {
+      event.preventDefault();
+      event.stopPropagation();
+      addAttachments(files);
+      return;
+    }
+    if (!input) return;
     event.stopPropagation();
     if (!raw) return;
     event.preventDefault();
@@ -4731,6 +4843,24 @@ const DS_UI = (function () {
     }
     const clearAttachButton = shell.querySelector('[data-act="clearAttachments"]');
     if (clearAttachButton) clearAttachButton.addEventListener('click', clearAttachments);
+    const attachBox = shell.querySelector('#attachBox');
+    const hasFiles = (event) => Boolean(event.dataTransfer && Array.from(event.dataTransfer.types || []).indexOf('Files') >= 0);
+    shell.addEventListener('dragover', (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      if (attachBox) attachBox.classList.add('dragging');
+    });
+    shell.addEventListener('dragleave', (event) => {
+      if (attachBox && !shell.contains(event.relatedTarget)) attachBox.classList.remove('dragging');
+    });
+    shell.addEventListener('drop', (event) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (attachBox) attachBox.classList.remove('dragging');
+      addAttachments(event.dataTransfer.files);
+    });
+    window.addEventListener('pagehide', revokeAttachUrls);
     const copyReceiptButton = shell.querySelector('[data-act="copyReceipt"]');
     if (copyReceiptButton) copyReceiptButton.addEventListener('click', copyReceipt);
     const dismissButton = shell.querySelector('[data-act="dismissReceipt"]');
@@ -5086,6 +5216,8 @@ const DS_UI = (function () {
       guildChannelPick: $('#guildChannelPick'),
       attachList: $('#attachList'),
       attachHint: $('#attachHint'),
+      pollBox: $('#pollBox'),
+      pollHint: $('#pollHint'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),

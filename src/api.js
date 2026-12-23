@@ -136,6 +136,18 @@
     return baseFor(origin) + '/channels/' + cid + '/messages/' + mid;
   }
 
+  // Round 113: add a reaction to a sent message. The emoji is URL encoded;
+  // a custom emoji uses the name:id form.
+  function reactionUrl(id, messageIdValue, emojiValue, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const mid = messageId(messageIdValue);
+    if (!mid) throw new Error('Message ID is not valid.');
+    const emoji = clean(emojiValue);
+    if (!emoji) throw new Error('Add an emoji.');
+    return baseFor(origin) + '/channels/' + cid + '/messages/' + mid + '/reactions/' + encodeURIComponent(emoji) + '/@me';
+  }
+
   // A nonce is a short id for one send. Discord keeps it for a few minutes
   // and returns the first message when the same nonce arrives again, so a
   // retry after a timeout cannot post the message twice. Max 25 characters.
@@ -176,6 +188,47 @@
     return { ok: true, count, bytes, error: '' };
   }
 
+  // Round 113: poll limits from the Discord docs. A poll has a question
+  // (300 chars), 2 to 10 answers (55 chars each) and a duration in hours
+  // (1 to 768, default 24).
+  const POLL_QUESTION_MAX = 300;
+  const POLL_ANSWER_MAX = 55;
+  const POLL_ANSWERS_MAX = 10;
+  const POLL_DURATION_MAX = 768;
+
+  function cleanPoll(value) {
+    if (!value || typeof value !== 'object') return null;
+    const question = value.question && typeof value.question === 'object' ? clean(value.question.text) : '';
+    const rawAnswers = Array.isArray(value.answers) ? value.answers : [];
+    if (!question && !rawAnswers.length) return null;
+    if (!question) throw new Error('Add a poll question.');
+    if (question.length > POLL_QUESTION_MAX) throw new Error('The poll question is over 300 characters.');
+    if (rawAnswers.length < 2) throw new Error('Add at least 2 answers.');
+    if (rawAnswers.length > POLL_ANSWERS_MAX) throw new Error('Use up to 10 answers.');
+    const answers = rawAnswers.map((answer) => {
+      const text = answer && typeof answer === 'object' && answer.poll_media && typeof answer.poll_media === 'object'
+        ? clean(answer.poll_media.text)
+        : clean(answer);
+      if (!text) throw new Error('An answer is empty.');
+      if (text.length > POLL_ANSWER_MAX) throw new Error('An answer is over 55 characters.');
+      return { poll_media: { text } };
+    });
+    const rawDuration = value.duration;
+    const duration = rawDuration === undefined || rawDuration === null || rawDuration === ''
+      ? 24
+      : Math.round(Number(rawDuration));
+    if (!Number.isFinite(duration) || duration < 1 || duration > POLL_DURATION_MAX) {
+      throw new Error('Poll duration must be 1 to 768 hours.');
+    }
+    return {
+      question: { text: question },
+      answers,
+      duration,
+      allow_multiselect: value.allow_multiselect === true,
+      layout_type: 1,
+    };
+  }
+
   // The JSON body shared by a plain send and a multipart upload.
   function buildBody(content, options, cid) {
     const opts = options && typeof options === 'object' ? options : {};
@@ -203,6 +256,8 @@
     if (opts.silent === true) flags |= SILENT_FLAG;
     if (opts.noEmbeds === true) flags |= NO_EMBEDS_FLAG;
     if (flags) body.flags = flags;
+    const poll = cleanPoll(opts.poll);
+    if (poll) body.poll = poll;
     return body;
   }
 
@@ -377,6 +432,7 @@
     50083: 'Thread is archived. Send to an open thread.',
     160005: 'Thread is locked.',
     160014: 'You cannot forward a message you cannot read.',
+    10014: 'Unknown emoji. Check the emoji name.',
   };
 
   function friendlyError(json) {
@@ -505,6 +561,7 @@
         noEmbeds: opts.noEmbeds,
         replyTo: opts.replyTo,
         tts: opts.tts,
+        poll: opts.poll,
         origin: opts.origin,
       };
       request = files.length
@@ -1090,6 +1147,60 @@
     return { ok: true, id: mid };
   }
 
+  // Round 113: add one reaction to a sent message. A 204 is a success. The
+  // token stays in the header and the emoji is URL encoded in the path.
+  async function addReaction(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = reactionUrl(opts.channelId, opts.messageId, opts.emoji, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'PUT', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    return classify(response.status, json, response.headers);
+  }
+
   // A live run must know the channel type. A checked channel is reused; an
   // unchecked one is read once before the first send.
   async function verifyChannel(options) {
@@ -1156,6 +1267,12 @@
     guildChannelsUrl,
     crosspostUrl,
     deleteMessageUrl,
+    reactionUrl,
+    POLL_QUESTION_MAX,
+    POLL_ANSWER_MAX,
+    POLL_ANSWERS_MAX,
+    POLL_DURATION_MAX,
+    cleanPoll,
     MAX_FILES,
     MAX_FILE_BYTES,
     MAX_UPLOAD_BYTES,
@@ -1180,6 +1297,7 @@
     guildChannels,
     crosspostMessage,
     deleteMessage,
+    addReaction,
     verifyChannel,
     runKeyFor,
     runKeyAllows,
