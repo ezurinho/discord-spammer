@@ -625,6 +625,23 @@ const DS_UI_SHELL = (function () {
         .button-row [data-button-field="url"] { grid-column: 1 / -1; }
         .buttons-preview { display: flex; flex-wrap: wrap; gap: 5px; }
         .buttons-preview span { display: inline-flex; align-items: center; min-height: 24px; max-width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--soft); color: var(--ink); font-size: 10px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .theme-preview { display: flex; align-items: center; justify-content: center; min-height: 44px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+        .theme-preview[hidden] { display: none; }
+        .theme-preview span { font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
+        .theme-preview[data-base="2"] span { color: #111; text-shadow: none; }
+        .tag-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+        .tag-row button { font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+        .tag-row button:hover { color: var(--ink); border-color: var(--muted); }
+        .tag-row button:disabled { opacity: .6; cursor: default; }
+        .tag-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .tag-note { font-size: 9px; color: var(--muted); }
+        .tag-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+        .tag-chips[hidden] { display: none; }
+        .tag-chip { font: inherit; font-size: 9px; color: var(--muted); background: var(--soft); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; cursor: pointer; }
+        .tag-chip:hover { color: var(--ink); border-color: var(--muted); }
+        .tag-chip[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--card); }
+        .tag-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .forward-box { margin: 8px 0 0; }
         .embed-time { margin: 0; }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .queue-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 5px; border-bottom: 1px solid var(--line); }
@@ -1650,6 +1667,24 @@ const DS_UI_SHELL = (function () {
                   <div class="buttons-preview" id="buttonsPreview" hidden aria-label="Button preview"></div>
                 </div>
               </details>
+              <details class="embed-box" id="themeBox">
+                <summary><span>THEME</span><small id="themeHint">optional · share a client theme</small></summary>
+                <div class="embed-body">
+                  <label class="field" for="themeColors">COLORS <span>1 to 5 hex colors · comma separated</span><input id="themeColors" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="#5865F2, #7258F2, #9858F2"></label>
+                  <div class="two">
+                    <label class="field" for="themeAngle">ANGLE <span>0 to 360</span><input id="themeAngle" type="number" min="0" max="360" step="1" value="0"></label>
+                    <label class="field" for="themeMix">BASE MIX <span>0 to 100</span><input id="themeMix" type="number" min="0" max="100" step="1" value="58"></label>
+                  </div>
+                  <label class="field" for="themeBase">BASE THEME<select id="themeBase" aria-label="Theme base">
+                    <option value="1">dark</option>
+                    <option value="2">light</option>
+                    <option value="3">darker</option>
+                    <option value="4">midnight</option>
+                  </select></label>
+                  <div class="theme-preview" id="themePreview" hidden aria-label="Theme preview"><span>theme preview</span></div>
+                  <div class="embed-actions"><button data-act="clearTheme" type="button">clear theme</button></div>
+                </div>
+              </details>
               <div class="tpl-row">
                 <label class="field" for="templatePick">TEMPLATE <span>optional \u00b7 fills the queue with saved lines</span></label>
                 <div class="tpl-tools">
@@ -1782,6 +1817,11 @@ const DS_UI_SHELL = (function () {
                     <label class="field" for="webhookThreadName">THREAD NAME <span>optional · forum webhook</span><input id="webhookThreadName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="New post title"></label>
                     <label class="field" for="webhookTags">TAG IDS <span>optional · up to 5</span><input id="webhookTags" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                   </div>
+                  <div class="tag-row">
+                    <button data-act="loadWebhookTags" type="button">load tags</button>
+                    <span class="tag-note" id="webhookTagNote">Load the forum tags with a saved token.</span>
+                  </div>
+                  <div class="tag-chips" id="webhookTagChips" role="group" aria-label="Forum tags" hidden></div>
                   <p class="api-note" id="webhookThreadNote">A forum webhook with a thread name starts a new post. Tag IDs come from the forum channel.</p>
                 </div>
                 <div class="api-actions">
@@ -1807,6 +1847,15 @@ const DS_UI_SHELL = (function () {
                   </select></label>
                   <button data-act="createThread" type="button">create thread</button>
                 </div>
+                <details class="embed-box forward-box" id="forwardBox" data-token-only>
+                  <summary><span>FORWARD A MESSAGE</span><small id="forwardHint">optional · send one forward to the target channel</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="forwardMessage">MESSAGE ID <span>15 to 22 digits</span><input id="forwardMessage" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <label class="field" for="forwardChannel">FROM CHANNEL ID <span>optional · empty = target channel</span><input id="forwardChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="embed-actions"><button data-act="forwardMessage" type="button">forward message</button></div>
+                    <p class="api-note" id="forwardNote">Sends one forward to the target channel. The source message must be readable. Token mode only.</p>
+                  </div>
+                </details>
                 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
               </section>
             </section>

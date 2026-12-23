@@ -897,3 +897,17 @@ Pass: no page errors, alt text rides in `attachments`, link buttons ride in `com
 5. Reload the page: the sticker IDs come back from storage. Files and spoiler switches stay in memory only.
 
 Pass: no page errors, spoiler files upload with the `SPOILER_` prefix, stickers ride in `sticker_ids`, webhook mode blocks stickers, bad sticker IDs stop Start, and the format buttons wrap the selected text. Run `node --test tests/round119.test.js` and `node tools/round119-check.js` (needs Playwright).
+
+## 74. Shared client theme, message forward and webhook tag picker (1.62.0)
+
+1. Open COMPOSE and open the `THEME` fold under `BUTTONS`. Fill `COLORS` with `#5865F2, #7258F2`, `ANGLE` with `90`, `BASE MIX` with `58` and `BASE THEME` with `dark`. The hint reads `theme on · 2 colors · angle 90° · mix 58 · dark` and the preview shows a blue-purple gradient.
+2. Put `nope` in `COLORS`: the hint says `Theme color 1 must be a hex color.` and Start stops with that notice. Put six colors: the hint says `Use up to 5 theme colors.` Put `400` in `ANGLE`: the hint says `Theme angle must be 0 to 360.`
+3. Turn off dry run and press Start with a token. In DevTools > Network the POST body has `shared_client_theme: { colors, gradient_angle, base_mix, base_theme }`. The message shows the shared theme. The preflight says `shares a theme with 2 colors` and the receipt text has `Theme: 2 colors` and the note says `theme`.
+4. Switch to `WEBHOOK` with a theme on: Start stops with `Themes need token mode.` On a forum or media channel with a theme on, press `create thread`: the notice says `Themes are not supported in forum starters.`
+5. Press `clear theme`: every theme field empties, the preview hides and the notice says `Theme cleared.` Reload the page: the theme fields come back from storage and the fold opens by itself.
+6. In token mode, open `FORWARD A MESSAGE` in the API box. Fill `MESSAGE ID` with a message ID from another channel and `FROM CHANNEL ID` with that channel ID. Press `forward message`: the message is forwarded to the target channel and the notice says `Forwarded message <id>.` In DevTools > Network the POST body has only `message_reference: { type: 1, message_id, channel_id }`.
+7. Leave `FROM CHANNEL ID` empty and press `forward message`: the body uses the target channel ID. Put `abc` in `MESSAGE ID`: the notice says `Forward message ID must be 15 to 22 digits.` Put `abc` in `FROM CHANNEL ID`: the notice says `From channel ID must be 15 to 22 digits.`
+8. Switch to `WEBHOOK` with a forum webhook URL and a saved token. Press `load tags`: the forum tags show as chips under `TAG IDS`. Click a chip: its ID joins `TAG IDS` and the chip lights up. Click it again: the ID leaves. Add five tags and click a sixth: the notice says `Use up to 5 tag IDs.`
+9. Clear the token and press `load tags`: the note says `Add a token in token mode to load tags.` Use a webhook in a text channel: the note says `This webhook is not in a forum or media channel.`
+
+Pass: no page errors, the theme preview shows the gradient, a bad theme stops Start, token sends carry `shared_client_theme`, webhook mode and forum starters block themes, the forward tool sends only a message reference, and the webhook tag picker loads and toggles tags. Run `node --test tests/round120.test.js` and `node tools/round120-check.js` (needs Playwright).

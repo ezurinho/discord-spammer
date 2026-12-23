@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.62.0 - 2026-12-23
+
+- **Shared client theme**: COMPOSE has a `THEME` fold under `BUTTONS`. `COLORS` takes 1 to 5 hex colors, comma or space separated, with or without a leading `#`. `ANGLE` is 0 to 360, `BASE MIX` is 0 to 100 and `BASE THEME` is dark, light, darker or midnight. The fold shows a gradient preview and a hint like `theme on · 2 colors · angle 0° · mix 58 · dark`. Empty colors mean no theme and `clear theme` empties every field. `core.parseThemeColors` and `core.sharedThemeFromConfig` check the form side; `api.cleanSharedTheme` checks the request side. Token sends carry `shared_client_theme`. Webhook mode blocks themes with `Themes need token mode.` Forum starters block themes with `Themes are not supported in forum starters.` The preflight adds `shares a theme with N colors` or `theme: <error>`. The receipt adds `Theme: N colors` and the note adds `· theme`.
+- **Message forward**: the API box has a `FORWARD A MESSAGE` fold in token mode. `MESSAGE ID` is 15 to 22 digits and `FROM CHANNEL ID` is optional; empty means the target channel. `forward message` sends one request with only `message_reference: { type: 1, message_id, channel_id }`. The fold hint names the message and source channel, or the first bad field. The log says `#general · forwarded message <id> · <new id>`. `api.forwardBody` and `api.forwardMessage` hold the request side.
+- **Webhook tag picker**: the webhook box has a `load tags` button under `TAG IDS`. It reads the webhook channel with the saved token and shows the forum tags as chips. Click a chip to add or remove its ID, up to 5. Without a saved token the note says `Add a token in token mode to load tags.` A webhook outside a forum or media channel says so.
+- `src/core.js`: theme limits, `parseThemeColors`, `sharedThemeFromConfig`, preflight notes and receipt line; `src/api.js`: `cleanSharedTheme`, `shared_client_theme` in `buildBody`, webhook and forum theme guards, `forwardBody`, `forwardMessage`; `src/boot.js`: passes `theme`; `src/ui.js`: theme fold, forward tool, webhook tag picker, checks, run loop and preflight; `src/ui-shell.js`: theme fold, forward box, tag picker and CSS.
+- `tests/round120.test.js` and `tools/round120-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.62.0.md`; renders `docs/renders/panel-round120-*`.
+- Version 1.62.0.
+
 ## 1.61.0 - 2026-12-23
 
 - **Attachment spoilers**: each row in the `ATTACHMENTS` list has a `spoiler` checkbox. When it is on, the upload name gets the `SPOILER_` prefix once. The prefix works in API v9 and in token, webhook and forum sends. The attachment hint adds `N spoiler(s)` and the preflight adds `marks N file(s) as spoiler`. The spoiler list is frozen at Start with the files.

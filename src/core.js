@@ -45,6 +45,10 @@
     linkButtonsMax: 5,
     linkButtonLabelMax: 80,
     linkButtonUrlMax: 512,
+    themeColorsMax: 5,
+    themeAngleMax: 360,
+    themeMixMax: 100,
+    themeBaseMax: 4,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -133,6 +137,11 @@
     embedTimestamp: false,
     linkButtons: [],
     stickerIds: '',
+    // Shared client theme. Empty colors = off.
+    themeColors: '',
+    themeAngle: '0',
+    themeMix: '58',
+    themeBase: '1',
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -913,6 +922,10 @@
       embedTimestamp: value.embedTimestamp === true,
       linkButtons: normalizeLinkButtons(value.linkButtons),
       stickerIds: normalizeText(value.stickerIds).slice(0, 200),
+      themeColors: normalizeText(value.themeColors).slice(0, 80),
+      themeAngle: normalizeText(value.themeAngle).slice(0, 8) || DEFAULTS.themeAngle,
+      themeMix: normalizeText(value.themeMix).slice(0, 8) || DEFAULTS.themeMix,
+      themeBase: normalizeText(value.themeBase).slice(0, 4) || DEFAULTS.themeBase,
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
@@ -1200,6 +1213,50 @@
       if (!/^https?:\/\//i.test(item.url)) return fail('Button ' + n + ' URL must start with http:// or https://.');
     }
     return { active: true, valid: true, buttons: buttons.map((item) => ({ label: item.label, url: item.url })), error: '', count };
+  }
+
+  // Round 120: shared client theme. Colors are 1 to 5 hex values, with or
+  // without a leading #. Short #rgb values grow to #rrggbb. The theme is on
+  // only when at least one color is set.
+  function parseThemeColors(value) {
+    const parts = parseTagIds(value);
+    const colors = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      const raw = String(parts[i]).replace(/^#/, '');
+      if (!/^[0-9a-f]{3}$|^[0-9a-f]{6}$/i.test(raw)) {
+        return { ok: false, colors: [], error: 'Theme color ' + (i + 1) + ' must be a hex color.' };
+      }
+      const hex = raw.length === 3 ? raw.split('').map((char) => char + char).join('') : raw;
+      colors.push(hex.toUpperCase());
+    }
+    return { ok: true, colors, error: '' };
+  }
+
+  function sharedThemeFromConfig(raw) {
+    const cfg = raw && typeof raw === 'object' ? raw : {};
+    const colorsRaw = normalizeText(cfg.themeColors);
+    const angleRaw = normalizeText(cfg.themeAngle);
+    const mixRaw = normalizeText(cfg.themeMix);
+    const baseRaw = normalizeText(cfg.themeBase);
+    const active = parseTagIds(colorsRaw).length > 0;
+    const fail = (error) => ({ active: true, valid: false, theme: null, error, colors: [], count: 0 });
+    if (!active) return { active: false, valid: true, theme: null, error: '', colors: [], count: 0 };
+    const parsed = parseThemeColors(colorsRaw);
+    if (!parsed.ok) return fail(parsed.error);
+    if (parsed.colors.length > LIMITS.themeColorsMax) return fail('Use up to 5 theme colors.');
+    const angle = angleRaw === '' ? 0 : Number(angleRaw);
+    if (!Number.isInteger(angle) || angle < 0 || angle > LIMITS.themeAngleMax) return fail('Theme angle must be 0 to 360.');
+    const mix = mixRaw === '' ? 58 : Number(mixRaw);
+    if (!Number.isInteger(mix) || mix < 0 || mix > LIMITS.themeMixMax) return fail('Theme base mix must be 0 to 100.');
+    const base = baseRaw === '' ? 1 : Number(baseRaw);
+    if (!Number.isInteger(base) || base < 0 || base > LIMITS.themeBaseMax) return fail('Theme base must be dark, light, darker or midnight.');
+    const theme = {
+      colors: parsed.colors,
+      gradient_angle: angle,
+      base_mix: mix,
+      base_theme: base,
+    };
+    return { active: true, valid: true, theme, error: '', colors: parsed.colors, count: parsed.colors.length };
   }
 
   // Custom template variables: one `name=value` per line. Names are simple
@@ -2553,6 +2610,8 @@
     const embed = Boolean(data.embed) || Boolean(embedTitle);
     const buttons = Math.max(0, Math.round(Number(data.buttons) || 0));
     const stickers = Math.max(0, Math.round(Number(data.stickers) || 0));
+    const themeColors = Math.max(0, Math.round(Number(data.themeColors) || 0));
+    const theme = themeColors > 0 || Boolean(data.theme);
     const channel = normalizeText(data.channel) || 'No channel';
     const reason = normalizeText(data.reason)
       || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
@@ -2580,6 +2639,7 @@
       ...(embed ? ['Embed: ' + (embedTitle || '1')] : []),
       ...(buttons ? ['Buttons: ' + buttons + (buttons === 1 ? ' link button' : ' link buttons')] : []),
       ...(stickers ? ['Stickers: ' + stickers + (stickers === 1 ? ' sticker' : ' stickers')] : []),
+      ...(theme ? ['Theme: ' + themeColors + (themeColors === 1 ? ' color' : ' colors')] : []),
       'Sent: ' + sent,
       'Failed: ' + failed,
       'Elapsed: ' + formatDuration(seconds),
@@ -2611,6 +2671,8 @@
       embedTitle,
       buttons,
       stickers,
+      theme,
+      themeColors,
       reason,
       channels: channelTally(data.channels),
       pacing: pacing.text,
@@ -3322,6 +3384,13 @@
     const stickersError = normalizeText(data.stickersError);
     if (stickersError) notes.push('stickers: ' + stickersError);
     else if (stickers.length) notes.push('sends ' + stickers.length + (stickers.length === 1 ? ' sticker' : ' stickers'));
+    const theme = data.theme && typeof data.theme === 'object' ? data.theme : null;
+    const themeError = normalizeText(data.themeError);
+    if (themeError) notes.push('theme: ' + themeError);
+    else if (theme) {
+      const themeColors = Array.isArray(theme.colors) ? theme.colors.length : 0;
+      notes.push('shares a theme with ' + themeColors + (themeColors === 1 ? ' color' : ' colors'));
+    }
     const ready = board.count > 0 && !invalid;
     const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
     const mode = cfg.dryRun ? 'Dry run' : 'Live send';
@@ -3364,6 +3433,9 @@
       buttonsError,
       stickers: stickers.length,
       stickersError,
+      theme: Boolean(theme),
+      themeColors: theme && Array.isArray(theme.colors) ? theme.colors.length : 0,
+      themeError,
       seconds: plan.totalSeconds,
       inWindow,
       nextOpen,
@@ -3448,6 +3520,8 @@
     stickerIdsFromConfig,
     embedFromConfig,
     linkButtonsFromConfig,
+    parseThemeColors,
+    sharedThemeFromConfig,
     cleanVariableName,
     parseVariables,
     normalizeVariables,

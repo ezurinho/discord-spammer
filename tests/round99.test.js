@@ -70,9 +70,9 @@ test('the receipt error breakdown carries the captcha label', () => {
   assert.equal(core.errorTally({ captcha: 2, '429': 1 }), 'errors: captcha ×2 · 429 ×1');
 });
 
-test('docs, package and built version agree on 1.61.0', () => {
-  assert.equal(pkg.version, '1.61.0');
+test('docs, package and built version agree on 1.62.0', () => {
+  assert.equal(pkg.version, '1.62.0');
   assert.match(changelog, /^## 1\.43\.0 - 2026-12-21$/m);
-  assert.ok(ui.includes("const VERSION = '1.61.0';"));
+  assert.ok(ui.includes("const VERSION = '1.62.0';"));
   assert.ok(readme.includes('Release 1.43.0 adds a **captcha guard**'));
 });

@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.62.0 adds a **shared client theme**, a **message forward tool** and a **webhook tag picker**. The `THEME` fold takes 1 to 5 hex colors, an angle, a base mix and a base theme, and shows a gradient preview. Token sends carry `shared_client_theme`; webhook mode and forum starters block themes with a clear notice. The API box has a `FORWARD A MESSAGE` fold that sends one forward with only a `message_reference` of type 1. The webhook box has a `load tags` button that reads the forum tags with the saved token and shows them as clickable chips.
+
 Release 1.61.0 adds **attachment spoilers**, **sticker IDs** and a **format bar**. Each row in the `ATTACHMENTS` list has a `spoiler` checkbox: the upload name gets the `SPOILER_` prefix once. The `STICKERS` field takes up to 3 sticker IDs for token sends and forum starters; webhook mode blocks stickers with a clear notice. A small format bar above the message box wraps the selected text in bold, italic, code, spoiler, quote or a link, and Ctrl+B and Ctrl+I work too.
 
 Release 1.60.0 adds **attachment alt text** and **link buttons**. Each row in the `ATTACHMENTS` list has an `alt text` input (max 1024 chars) that rides in the `attachments` array of the multipart body. The `BUTTONS` fold under `EMBED` holds up to 5 link buttons: each row has a label (max 80 chars) and an `http(s)` URL (max 512 chars). The fold shows a small chip preview, the preflight names the buttons, and webhook sends add `with_components=true`. `clear buttons` empties the list.
@@ -58,6 +60,9 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Shared client theme**: COMPOSE has a `THEME` fold under `BUTTONS`. `COLORS` takes 1 to 5 hex colors, comma or space separated, with or without a leading `#`. `ANGLE` is 0 to 360, `BASE MIX` is 0 to 100 and `BASE THEME` is dark, light, darker or midnight. The fold shows a gradient preview and a hint like `theme on · 2 colors · angle 0° · mix 58 · dark`. Empty colors mean no theme and `clear theme` empties every field. `core.parseThemeColors` and `core.sharedThemeFromConfig` check the form side; `api.cleanSharedTheme` checks the request side. Token sends carry `shared_client_theme`. Webhook mode blocks themes with `Themes need token mode.` Forum starters block themes with `Themes are not supported in forum starters.` The preflight adds `shares a theme with N colors` or `theme: <error>`. The receipt adds `Theme: N colors` and the note adds `· theme`.
+- **Message forward**: the API box has a `FORWARD A MESSAGE` fold in token mode. `MESSAGE ID` is 15 to 22 digits and `FROM CHANNEL ID` is optional; empty means the target channel. `forward message` sends one request with only `message_reference: { type: 1, message_id, channel_id }`. The fold hint names the message and source channel, or the first bad field. The log says `#general · forwarded message <id> · <new id>`. `api.forwardBody` and `api.forwardMessage` hold the request side.
+- **Webhook tag picker**: the webhook box has a `load tags` button under `TAG IDS`. It reads the webhook channel with the saved token and shows the forum tags as chips. Click a chip to add or remove its ID, up to 5. Without a saved token the note says `Add a token in token mode to load tags.` A webhook outside a forum or media channel says so.
 - **Embed fields and time**: the `EMBED` fold has a `FIELDS` list under the image row. Each row has a name (max 256 chars), a value (max 1024 chars), an `inline` switch and a `×` remove button. `add field` adds a row up to 25 and the hint reads `N of 25 fields`. Empty rows drop on save. A row with a name but no value, or a value but no name, stops Start with a short notice. The preview shows up to 3 field lines and `+N more`. `core.normalizeEmbedFields` keeps up to 26 rows and one char past each limit; `core.embedFromConfig` and `api.cleanEmbed` check the field count, each name and value, and the 6000 char total. An `add time` switch adds the run start time as an ISO8601 timestamp; the preview footer line adds `time on` and the hint adds `· time`. `api.cleanEmbed` checks the timestamp shape.
 - **Webhook forum posts**: the webhook box has `THREAD NAME` (max 100 chars) and `TAG IDS` (comma or space separated, up to 5) fields under `AVATAR URL`. `api.sendWebhook` adds `thread_name` and `applied_tags` to the JSON body and to `payload_json` in a multipart send. Start blocks a bad setup before any request: `Use a thread ID in the URL or a thread name, not both.`, `Tag IDs need a thread name.`, `Use up to 5 tag IDs.` and `Tag IDs must be 15 to 22 digits.` The thread name and tags live in the webhook store with the URL and are frozen at Start. The preflight adds `starts a forum post: <name>` and `applies N tag(s)`.
 - **Rich embeds**: COMPOSE has an `EMBED` fold under `POLL`. It has fields for `TITLE` (max 256 chars), `COLOR` (hex like `#63d69b`), `LINK` (http or https), `TEXT` (max 4096 chars), `AUTHOR` (max 256 chars), `FOOTER` (max 2048 chars), `IMAGE` and `THUMBNAIL` (http(s) or `attachment://name`). Empty fields mean no embed. A color alone is not enough: the card needs a title, text, footer, author or image. `core.parseEmbedColor` reads `#rgb` and `#rrggbb`; `core.embedFromConfig` builds the embed object and checks the Discord limits (title 256, description 4096, footer 2048, author 256 and 6000 chars in total); `api.cleanEmbed` checks the same limits on the request side. `api.buildBody` adds `embeds: [embed]` to token sends, multipart uploads, webhook sends and forum thread starters. The fold shows a small card preview with a color bar, title, text, author, footer and thumbnail, and `clear embed` empties every field. The run freezes the embed at Start. The preflight adds `sends an embed` or `embed: <error>`, and the receipt adds `Embed: <title or 1>` and `· embed`.
@@ -256,7 +261,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 652 tests, no dependencies
+npm test        # 673 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -282,6 +287,7 @@ npm run test:round116 # embed fields, time and webhook forum posts in Chromium
 npm run test:round117 # embed author link and icons in Chromium
 npm run test:round118 # attachment alt text and link buttons in Chromium
 npm run test:round119 # attachment spoilers, sticker IDs and format bar in Chromium
+npm run test:round120 # shared client theme, message forward and webhook tag picker in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -352,6 +358,7 @@ Files:
 - `docs/ROUND117.md`: sources and decisions for the embed author link and icons.
 - `docs/ROUND118.md`: sources and decisions for attachment alt text and link buttons.
 - `docs/ROUND119.md`: sources and decisions for attachment spoilers, sticker IDs and the format bar.
+- `docs/ROUND120.md`: sources and decisions for the shared client theme, message forward and webhook tag picker.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -366,6 +373,7 @@ Files:
 - `docs/research/round-1.59.0.md`: sources and notes behind 1.59.0.
 - `docs/research/round-1.60.0.md`: sources and notes behind 1.60.0.
 - `docs/research/round-1.61.0.md`: sources and notes behind 1.61.0.
+- `docs/research/round-1.62.0.md`: sources and notes behind 1.62.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

@@ -108,7 +108,7 @@ test('runReceipt adds the stickers line', () => {
     dryRun: false,
     stickers: 2,
     channel: '#general',
-    version: '1.61.0',
+    version: '1.62.0',
   });
   assert.equal(receipt.stickers, 2);
   assert.match(receipt.text, /Stickers: 2 stickers/);
@@ -260,13 +260,13 @@ test('the panel wires spoilers and stickers into form, preflight, start and send
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.61.0', () => {
-  assert.equal(pkg.version, '1.61.0');
-  assert.match(built, /\/\/ @version\s+1.61.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.61.0';"));
-  assert.match(meta, /\/\/ @version\s+1.61.0\b/);
-  assert.match(changelog, /^## 1\.61\.0 /m);
-  assert.match(readme, /1\.61\.0/);
+test('docs, package and built bundle agree on 1.62.0', () => {
+  assert.equal(pkg.version, '1.62.0');
+  assert.match(built, /\/\/ @version\s+1.62.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.62.0';"));
+  assert.match(meta, /\/\/ @version\s+1.62.0\b/);
+  assert.match(changelog, /^## 1\.62\.0 /m);
+  assert.match(readme, /1\.62\.0/);
   assert.ok(verify.includes('## 73. Attachment spoilers, sticker IDs and format bar (1.61.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND119.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.61.0.md')));

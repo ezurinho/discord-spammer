@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.61.0';
+  const VERSION = '1.62.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -70,6 +70,7 @@ const DS_UI = (function () {
   let apiChannel = null;
   let apiUser = null;
   let webhookInfo = null;
+  let webhookTagList = [];
   let guildChannelList = [];
   let attachmentFiles = [];
   let attachmentAlts = [];
@@ -1262,6 +1263,7 @@ const DS_UI = (function () {
         node.textContent = 'Not checked. Press Check webhook to read its name.';
         node.className = 'api-name';
       }
+      paintWebhookTags();
       paintPreview();
       return;
     }
@@ -1505,6 +1507,236 @@ const DS_UI = (function () {
         refs.buttonsPreview.appendChild(chip);
       }
     }
+  }
+
+  // Round 120: shared client theme summary and gradient preview.
+  function paintTheme() {
+    if (!refs.themeHint) return;
+    const raw = {
+      themeColors: field('themeColors') ? field('themeColors').value : config.themeColors,
+      themeAngle: field('themeAngle') ? field('themeAngle').value : config.themeAngle,
+      themeMix: field('themeMix') ? field('themeMix').value : config.themeMix,
+      themeBase: field('themeBase') ? field('themeBase').value : config.themeBase,
+    };
+    const check = C.sharedThemeFromConfig ? C.sharedThemeFromConfig(raw) : { active: false, valid: true, theme: null, error: '', colors: [], count: 0 };
+    const baseNames = { 0: 'unset', 1: 'dark', 2: 'light', 3: 'darker', 4: 'midnight' };
+    if (!check.active) {
+      refs.themeHint.textContent = 'optional · share a client theme';
+    } else if (!check.valid) {
+      refs.themeHint.textContent = check.error;
+    } else {
+      const theme = check.theme;
+      refs.themeHint.textContent = 'theme on · ' + check.count + (check.count === 1 ? ' color' : ' colors')
+        + ' · angle ' + theme.gradient_angle + '°'
+        + ' · mix ' + theme.base_mix
+        + ' · ' + (baseNames[theme.base_theme] || 'dark');
+    }
+    if (refs.themeBox) refs.themeBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
+    const preview = refs.themePreview;
+    if (!preview) return;
+    preview.hidden = !check.active || !check.valid;
+    if (!check.active || !check.valid) return;
+    const theme = check.theme;
+    preview.style.background = 'linear-gradient(' + theme.gradient_angle + 'deg, ' + theme.colors.map((color) => '#' + color).join(', ') + ')';
+    preview.dataset.base = String(theme.base_theme);
+  }
+
+  // Round 120: one-shot forward hint. The forward sends only a message
+  // reference to the target channel, so it is not part of the queue run.
+  function paintForwardHint() {
+    if (!refs.forwardHint) return;
+    const messageRaw = field('forwardMessage') ? field('forwardMessage').value.trim() : '';
+    const channelRaw = field('forwardChannel') ? field('forwardChannel').value.trim() : '';
+    const messageOk = !messageRaw || Boolean(C.messageId(messageRaw));
+    const channelOk = !channelRaw || Boolean(API.channelId(channelRaw));
+    let text = 'optional · send one forward to the target channel';
+    let state = 'off';
+    if (messageRaw || channelRaw) {
+      if (!messageOk) {
+        text = 'message ID must be 15 to 22 digits';
+        state = 'bad';
+      } else if (!channelOk) {
+        text = 'from channel ID must be 15 to 22 digits';
+        state = 'bad';
+      } else if (!messageRaw) {
+        text = 'add a message ID to forward';
+        state = 'bad';
+      } else {
+        text = 'forwards message ' + messageRaw + (channelRaw ? ' from channel ' + channelRaw : ' from the target channel');
+        state = 'on';
+      }
+    }
+    refs.forwardHint.textContent = text;
+    if (refs.forwardBox) refs.forwardBox.dataset.state = state;
+  }
+
+  // Round 120: forum tag picker for webhook posts. A webhook read does not
+  // return the tag list, so the picker reads the webhook channel with the
+  // saved token and shows the tags as chips.
+  function paintWebhookTags() {
+    const box = refs.webhookTagChips;
+    if (!box) return;
+    const tags = Array.isArray(webhookTagList) ? webhookTagList : [];
+    box.hidden = !tags.length;
+    box.textContent = '';
+    if (!tags.length) return;
+    const selected = C.parseTagIds ? C.parseTagIds(apiState.webhookTags) : [];
+    for (const tag of tags) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tag-chip';
+      button.dataset.webhookTag = tag.id;
+      button.textContent = tag.name || tag.id;
+      button.title = 'Tag ID ' + tag.id;
+      button.setAttribute('aria-pressed', String(selected.includes(tag.id)));
+      button.addEventListener('click', () => toggleWebhookTag(tag.id));
+      box.appendChild(button);
+    }
+    if (refs.webhookTagNote) {
+      refs.webhookTagNote.textContent = tags.length + (tags.length === 1 ? ' tag' : ' tags') + ' loaded · ' + selected.length + ' picked';
+    }
+  }
+
+  function toggleWebhookTag(id) {
+    const input = field('webhookTags');
+    if (!input) return;
+    const ids = C.parseTagIds ? C.parseTagIds(input.value) : [];
+    const at = ids.indexOf(id);
+    if (at >= 0) ids.splice(at, 1);
+    else if (ids.length >= 5) {
+      setNotice('Use up to 5 tag IDs.', 'bad');
+      return;
+    } else ids.push(id);
+    input.value = ids.join(', ');
+    readApiFields();
+    saveApi();
+    paintWebhookTags();
+    paintPreflight();
+    setNotice(at >= 0 ? 'Tag removed.' : 'Tag added.');
+  }
+
+  async function loadWebhookTags() {
+    readApiFields();
+    saveApi();
+    if (!API.parseWebhookUrl(apiState.webhookUrl)) {
+      setNotice('Webhook URL is not valid.', 'bad');
+      return;
+    }
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.webhookTagNote) refs.webhookTagNote.textContent = 'Add a token in token mode to load tags.';
+      setNotice('Add a token in token mode to load tags.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadWebhookTags"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const info = await API.webhookInfo({ webhookUrl: apiState.webhookUrl, origin: apiOrigin() });
+      if (!info.ok) {
+        if (refs.webhookTagNote) refs.webhookTagNote.textContent = info.error || 'Webhook check failed.';
+        setNotice(info.error || 'Webhook check failed.', 'bad');
+        return;
+      }
+      webhookInfo = info;
+      if (!info.channelId) {
+        if (refs.webhookTagNote) refs.webhookTagNote.textContent = 'Discord did not return a channel for this webhook.';
+        setNotice('Discord did not return a channel for this webhook.', 'bad');
+        return;
+      }
+      const channel = await API.channelInfo({ channelId: info.channelId, token: apiState.token, origin: apiOrigin() });
+      if (!channel.ok) {
+        if (refs.webhookTagNote) refs.webhookTagNote.textContent = channel.error || 'Channel check failed.';
+        setNotice(channel.error || 'Channel check failed.', 'bad');
+        return;
+      }
+      if (channel.type !== 15 && channel.type !== 16) {
+        if (refs.webhookTagNote) refs.webhookTagNote.textContent = 'This webhook is not in a forum or media channel.';
+        setNotice('This webhook is not in a forum or media channel.', 'bad');
+        return;
+      }
+      const tags = Array.isArray(channel.availableTags) ? channel.availableTags : [];
+      webhookTagList = tags;
+      if (!tags.length) {
+        if (refs.webhookTagNote) refs.webhookTagNote.textContent = 'This forum has no tags.';
+        setNotice('This forum has no tags.', 'bad');
+        paintWebhookTags();
+        return;
+      }
+      paintWebhookTags();
+      paintApi();
+      setNotice('Loaded ' + tags.length + (tags.length === 1 ? ' tag.' : ' tags.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load tags';
+      }
+    }
+  }
+
+  // Round 120: forward one message to the target channel. A forward carries
+  // only a message_reference with type 1. Token mode only.
+  async function forwardMessage() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const messageRaw = field('forwardMessage') ? field('forwardMessage').value.trim() : '';
+    const channelRaw = field('forwardChannel') ? field('forwardChannel').value.trim() : '';
+    if (!C.messageId(messageRaw)) {
+      setNotice('Forward message ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    if (channelRaw && !API.channelId(channelRaw)) {
+      setNotice('From channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="forwardMessage"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Forwarding...';
+    }
+    try {
+      const result = await API.forwardMessage({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        messageId: messageRaw,
+        fromChannelId: channelRaw,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Forward failed.', 'bad');
+        logEntry('err', 'Forward failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · forwarded message ' + messageRaw + (result.id ? ' · ' + result.id : ''));
+      setNotice('Forwarded message ' + messageRaw + '.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'forward message';
+      }
+    }
+  }
+
+  function clearTheme() {
+    if (field('themeColors')) field('themeColors').value = '';
+    if (field('themeAngle')) field('themeAngle').value = '0';
+    if (field('themeMix')) field('themeMix').value = '58';
+    if (field('themeBase')) field('themeBase').value = '1';
+    commitForm();
+    setNotice('Theme cleared.');
   }
 
   // Round 115: the embed summary line, state and small preview card. Round
@@ -2019,6 +2251,11 @@ const DS_UI = (function () {
       setNotice(pollCheck.valid ? 'Polls are not supported in forum starters.' : pollCheck.error, 'bad');
       return;
     }
+    const themeCheck = C.sharedThemeFromConfig ? C.sharedThemeFromConfig(candidate) : { active: false, valid: true, error: '' };
+    if (themeCheck.active) {
+      setNotice(themeCheck.valid ? 'Themes are not supported in forum starters.' : themeCheck.error, 'bad');
+      return;
+    }
     const embedCheck = C.embedFromConfig ? C.embedFromConfig(candidate, { files: attachmentFiles.map((file) => (file && file.name ? file.name : '')) }) : { active: false, valid: true, embed: null, error: '' };
     if (embedCheck.active && !embedCheck.valid) {
       setNotice(embedCheck.error, 'bad');
@@ -2147,6 +2384,7 @@ const DS_UI = (function () {
     clearWebhook();
     detectedToken = null;
     webhookInfo = null;
+    webhookTagList = [];
     apiState = {
       mode: apiState.mode === 'webhook' ? 'webhook' : 'token',
       channelId: '',
@@ -2173,6 +2411,10 @@ const DS_UI = (function () {
     if (field('webhookAvatar')) field('webhookAvatar').value = '';
     if (field('webhookThreadName')) field('webhookThreadName').value = '';
     if (field('webhookTags')) field('webhookTags').value = '';
+    if (field('forwardMessage')) field('forwardMessage').value = '';
+    if (field('forwardChannel')) field('forwardChannel').value = '';
+    paintForwardHint();
+    paintWebhookTags();
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
     if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
     if (refs.channelPickFilter) refs.channelPickFilter.value = '';
@@ -2518,6 +2760,10 @@ const DS_UI = (function () {
       embedTimestamp: field('embedTimestamp') ? field('embedTimestamp').checked : config.embedTimestamp === true,
       linkButtons: readLinkButtons(),
       stickerIds: field('stickerIds') ? field('stickerIds').value : config.stickerIds,
+      themeColors: field('themeColors') ? field('themeColors').value : config.themeColors,
+      themeAngle: field('themeAngle') ? field('themeAngle').value : config.themeAngle,
+      themeMix: field('themeMix') ? field('themeMix').value : config.themeMix,
+      themeBase: field('themeBase') ? field('themeBase').value : config.themeBase,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -3035,6 +3281,8 @@ const DS_UI = (function () {
     const buttonsKey = buttonsCheck.active ? (buttonsCheck.valid ? 'buttons:' + buttonsCheck.count : 'buttonsbad:' + buttonsCheck.error) : '';
     const stickerCheck = C.stickerIdsFromConfig ? C.stickerIdsFromConfig(config) : { active: false, valid: true, ids: [], error: '', count: 0 };
     const stickerKey = stickerCheck.active ? (stickerCheck.valid ? 'stickers:' + stickerCheck.count : 'stickersbad:' + stickerCheck.error) : '';
+    const themeCheck = C.sharedThemeFromConfig ? C.sharedThemeFromConfig(config) : { active: false, valid: true, theme: null, error: '', colors: [], count: 0 };
+    const themeKey = themeCheck.active ? (themeCheck.valid ? 'theme:' + themeCheck.count + ':' + themeCheck.theme.gradient_angle + ':' + themeCheck.theme.base_mix + ':' + themeCheck.theme.base_theme : 'themebad:' + themeCheck.error) : '';
     const alts = attachmentAlts.filter((text) => String(text == null ? '' : text).trim()).length;
     const spoilers = attachmentSpoilers.filter(Boolean).length;
     const webhookThreadName = webhook ? apiState.webhookThreadName || '' : '';
@@ -3066,6 +3314,7 @@ const DS_UI = (function () {
       embedKey,
       buttonsKey,
       stickerKey,
+      themeKey,
       webhookThreadName,
       webhookTags,
       webhook ? 'webhook' : 'token',
@@ -3088,6 +3337,8 @@ const DS_UI = (function () {
       buttonsError: buttonsCheck.active && !buttonsCheck.valid ? buttonsCheck.error : '',
       stickers: stickerCheck.ids,
       stickersError: stickerCheck.active && !stickerCheck.valid ? stickerCheck.error : '',
+      theme: themeCheck.theme,
+      themeError: themeCheck.active && !themeCheck.valid ? themeCheck.error : '',
       webhook,
       webhookThreadName,
       webhookTags,
@@ -3180,6 +3431,8 @@ const DS_UI = (function () {
     paintBudget();
     paintNextUp();
     paintPreview();
+    paintTheme();
+    paintForwardHint();
     paintUndo();
     if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
     paintWindowNote();
@@ -3385,6 +3638,11 @@ const DS_UI = (function () {
     paintLinkButtons(config.linkButtons || []);
     if (refs.buttonsBox) refs.buttonsBox.open = Boolean(config.linkButtons && config.linkButtons.length);
     if (field('stickerIds')) field('stickerIds').value = config.stickerIds || '';
+    if (field('themeColors')) field('themeColors').value = config.themeColors || '';
+    if (field('themeAngle')) field('themeAngle').value = String(config.themeAngle == null ? 0 : config.themeAngle);
+    if (field('themeMix')) field('themeMix').value = String(config.themeMix == null ? 58 : config.themeMix);
+    if (field('themeBase')) field('themeBase').value = String(config.themeBase == null ? 1 : config.themeBase);
+    if (refs.themeBox) refs.themeBox.open = Boolean(config.themeColors);
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -3394,6 +3652,9 @@ const DS_UI = (function () {
     paintPoll();
     paintEmbed();
     paintLinkButtonsHint();
+    paintTheme();
+    paintForwardHint();
+    paintWebhookTags();
     summary();
   }
 
@@ -3435,6 +3696,7 @@ const DS_UI = (function () {
       + (receipt.attachments ? ' · ' + receipt.attachments + (receipt.attachments === 1 ? ' file' : ' files') : '')
       + (receipt.pollAnswers ? ' · poll ' + receipt.pollAnswers + (receipt.pollAnswers === 1 ? ' answer' : ' answers') : '')
       + (receipt.embed ? ' · embed' : '')
+      + (receipt.theme ? ' · theme' : '')
       + ' · the receipt never includes the token.';
   }
 
@@ -3772,6 +4034,8 @@ const DS_UI = (function () {
       embedTitle: meta.embedTitle || '',
       buttons: meta.buttons ? meta.buttons.length : 0,
       stickers: meta.stickers ? meta.stickers.length : 0,
+      theme: Boolean(meta.theme),
+      themeColors: meta.themeColors || 0,
       channel: channelText,
       channels: sentByChannel,
       sendTimes: runSendTimes.slice(),
@@ -4017,6 +4281,15 @@ const DS_UI = (function () {
       setNotice('Stickers need token mode.', 'bad');
       return;
     }
+    const themeCheck = C.sharedThemeFromConfig ? C.sharedThemeFromConfig(frozen) : { active: false, valid: true, theme: null, error: '', colors: [], count: 0 };
+    if (themeCheck.active && !themeCheck.valid) {
+      setNotice(themeCheck.error, 'bad');
+      return;
+    }
+    if (webhook && themeCheck.active) {
+      setNotice('Themes need token mode.', 'bad');
+      return;
+    }
     const runToken = apiState.token;
     const runChannelId = apiState.channelId;
     const runWebhookUrl = apiState.webhookUrl;
@@ -4157,6 +4430,8 @@ const DS_UI = (function () {
       embed: embedCheck.embed,
       buttons: buttonsCheck.buttons,
       stickers: stickerCheck.ids,
+      theme: themeCheck.theme,
+      themeColors: themeCheck.count,
       embedTitle: embedCheck.title,
       embedColor: embedCheck.color,
       repeat: frozen.repeat,
@@ -4277,6 +4552,7 @@ const DS_UI = (function () {
     const runEmbed = runMeta && runMeta.embed ? runMeta.embed : null;
     const runButtons = runMeta && Array.isArray(runMeta.buttons) ? runMeta.buttons : [];
     const runStickers = runMeta && Array.isArray(runMeta.stickers) ? runMeta.stickers : [];
+    const runTheme = runMeta && runMeta.theme ? runMeta.theme : null;
     const runFileAlts = runMeta && Array.isArray(runMeta.fileAlts) ? runMeta.fileAlts : [];
     const runFileSpoilers = runMeta && Array.isArray(runMeta.fileSpoilers) ? runMeta.fileSpoilers : [];
     let turn = 0;
@@ -4470,6 +4746,7 @@ const DS_UI = (function () {
               embed: runEmbed,
               components: runButtons.slice(),
               stickerIds: runStickers.slice(),
+              theme: runTheme,
               files: runFiles.slice(),
               fileAlts: runFileAlts.slice(),
               fileSpoilers: runFileSpoilers.slice(),
@@ -5521,6 +5798,7 @@ const DS_UI = (function () {
       || node === field('apiToken') || node === field('apiWebhook')
       || node === field('webhookName') || node === field('webhookAvatar')
       || node === field('webhookThreadName') || node === field('webhookTags')
+      || node === field('forwardMessage') || node === field('forwardChannel')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
       ? node
@@ -5532,6 +5810,10 @@ const DS_UI = (function () {
       paintChannelPicker();
       return;
     }
+    if (input.id === 'forwardMessage' || input.id === 'forwardChannel') {
+      paintForwardHint();
+      return;
+    }
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
       readApiFields();
       if (input.id !== 'apiExtra') apiChannel = null;
@@ -5541,7 +5823,11 @@ const DS_UI = (function () {
     }
     if (input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags') {
       readApiFields();
-      if (input.id === 'apiWebhook') webhookInfo = null;
+      if (input.id === 'apiWebhook') {
+        webhookInfo = null;
+        webhookTagList = [];
+        paintWebhookTags();
+      }
       paintApi();
       paintReadiness();
       paintPreflight();
@@ -5599,7 +5885,7 @@ const DS_UI = (function () {
   }
 
   function writePaste(input, raw) {
-    const kind = input.id === 'apiChannel'
+    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel'
       ? 'channel'
       : input.id === 'apiExtra'
         ? 'channels'
@@ -5991,6 +6277,16 @@ const DS_UI = (function () {
     if (field('webhookAvatar')) field('webhookAvatar').addEventListener('change', saveApi);
     if (field('webhookThreadName')) field('webhookThreadName').addEventListener('change', saveApi);
     if (field('webhookTags')) field('webhookTags').addEventListener('change', saveApi);
+    const loadTagsButton = shell.querySelector('[data-act="loadWebhookTags"]');
+    if (loadTagsButton) loadTagsButton.addEventListener('click', loadWebhookTags);
+    const forwardButton = shell.querySelector('[data-act="forwardMessage"]');
+    if (forwardButton) forwardButton.addEventListener('click', forwardMessage);
+    for (const id of ['forwardMessage', 'forwardChannel']) {
+      if (field(id)) field(id).addEventListener('input', paintForwardHint);
+    }
+    if (field('themeBase')) field('themeBase').addEventListener('change', commitForm);
+    const clearThemeButton = shell.querySelector('[data-act="clearTheme"]');
+    if (clearThemeButton) clearThemeButton.addEventListener('click', clearTheme);
     shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
     const listChannelsButton = shell.querySelector('[data-act="listChannels"]');
     if (listChannelsButton) listChannelsButton.addEventListener('click', listChannels);
@@ -6011,10 +6307,13 @@ const DS_UI = (function () {
     for (const id of ['apiChannel', 'apiExtra', 'apiToken', 'apiWebhook', 'webhookName', 'webhookAvatar', 'webhookThreadName', 'webhookTags', 'messages', 'variables']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
+    for (const id of ['forwardMessage', 'forwardChannel']) {
+      if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+    }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -6254,6 +6553,11 @@ const DS_UI = (function () {
       buttonsCount: $('#buttonsCount'),
       buttonsList: $('#buttonsList'),
       buttonsPreview: $('#buttonsPreview'),
+      themeBox: $('#themeBox'),
+      themeHint: $('#themeHint'),
+      themePreview: $('#themePreview'),
+      forwardBox: $('#forwardBox'),
+      forwardHint: $('#forwardHint'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),
@@ -6335,6 +6639,8 @@ const DS_UI = (function () {
       webhookAvatar: $('#webhookAvatar'),
       webhookThreadName: $('#webhookThreadName'),
       webhookTags: $('#webhookTags'),
+      webhookTagChips: $('#webhookTagChips'),
+      webhookTagNote: $('#webhookTagNote'),
       checkWebhook: $('[data-act="checkWebhook"]'),
       showWebhook: $('[data-act="showWebhook"]'),
       presetGrid: $('#presetGrid'),

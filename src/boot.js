@@ -107,6 +107,7 @@
         embed: api.embed || null,
         components: Array.isArray(api.components) ? api.components : [],
         stickerIds: Array.isArray(api.stickerIds) ? api.stickerIds : [],
+        theme: api.theme || null,
         files: Array.isArray(api.files) ? api.files : [],
         fileAlts: Array.isArray(api.fileAlts) ? api.fileAlts : [],
         fileSpoilers: Array.isArray(api.fileSpoilers) ? api.fileSpoilers : [],

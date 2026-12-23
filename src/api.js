@@ -245,6 +245,10 @@
   const BUTTON_LABEL_MAX = 80;
   const BUTTON_URL_MAX = 512;
   const STICKERS_MAX = 3;
+  const THEME_COLORS_MAX = 5;
+  const THEME_ANGLE_MAX = 360;
+  const THEME_MIX_MAX = 100;
+  const THEME_BASE_MAX = 4;
 
   // Round 119: a spoiler file keeps the legacy SPOILER_ name prefix, which
   // works in API v9. The prefix is added once, never twice.
@@ -326,6 +330,31 @@
       return { type: 2, style: 5, label: item.label, url: item.url };
     });
     return [{ type: 1, components: buttons }];
+  }
+
+  // Round 120: shared client theme. Colors are 1 to 5 hex values, with or
+  // without a leading #. Short #rgb values grow to #rrggbb. The theme is on
+  // only when at least one color is set.
+  function cleanSharedTheme(value) {
+    if (value == null) return null;
+    if (typeof value !== 'object' || Array.isArray(value)) throw new Error('Theme is not valid.');
+    const rawColors = Array.isArray(value.colors) ? value.colors : [];
+    const colors = [];
+    for (let i = 0; i < rawColors.length; i += 1) {
+      const raw = clean(rawColors[i]).replace(/^#/, '');
+      if (!/^[0-9a-f]{3}$|^[0-9a-f]{6}$/i.test(raw)) throw new Error('Theme color ' + (i + 1) + ' must be a hex color.');
+      const hex = raw.length === 3 ? raw.split('').map((char) => char + char).join('') : raw;
+      colors.push(hex.toUpperCase());
+    }
+    if (!colors.length) throw new Error('Add at least one theme color.');
+    if (colors.length > THEME_COLORS_MAX) throw new Error('Use up to 5 theme colors.');
+    const angle = Number(value.gradient_angle);
+    if (!Number.isInteger(angle) || angle < 0 || angle > THEME_ANGLE_MAX) throw new Error('Theme angle must be 0 to 360.');
+    const mix = Number(value.base_mix);
+    if (!Number.isInteger(mix) || mix < 0 || mix > THEME_MIX_MAX) throw new Error('Theme base mix must be 0 to 100.');
+    const base = value.base_theme == null || value.base_theme === '' ? 1 : Number(value.base_theme);
+    if (!Number.isInteger(base) || base < 0 || base > THEME_BASE_MAX) throw new Error('Theme base must be dark, light, darker or midnight.');
+    return { colors, gradient_angle: angle, base_mix: mix, base_theme: base };
   }
 
   function checkFiles(files) {
@@ -521,6 +550,8 @@
     if (components) body.components = components;
     const stickers = cleanStickerIds(opts.stickerIds);
     if (stickers) body.sticker_ids = stickers;
+    const theme = cleanSharedTheme(opts.theme);
+    if (theme) body.shared_client_theme = theme;
     return body;
   }
 
@@ -831,6 +862,7 @@
         embed: opts.embed,
         components: opts.components,
         stickerIds: opts.stickerIds,
+        theme: opts.theme,
         fileAlts: opts.fileAlts,
         fileSpoilers: opts.fileSpoilers,
         origin: opts.origin,
@@ -975,6 +1007,7 @@
   async function sendWebhook(options) {
     const opts = options || {};
     if (opts.dryRun) return { ok: true, dry: true, kind: 'dry' };
+    if (opts.theme) return { ok: false, kind: 'other', error: 'Themes need token mode.' };
     let url;
     try {
       url = webhookExecuteUrl(opts.webhookUrl, {
@@ -1338,6 +1371,7 @@
     if (!secret) return { ok: false, error: 'Add a token.' };
     const name = clean(opts.name).slice(0, 100);
     if (!name) return { ok: false, error: 'Add a thread name.' };
+    if (opts.theme) return { ok: false, error: 'Themes are not supported in forum starters.' };
     const content = String(opts.content == null ? '' : opts.content);
     if (!content.trim()) return { ok: false, error: 'Add a starter message.' };
     if (content.length > 2000) return { ok: false, error: 'The starter message is over 2000 characters.' };
@@ -1770,6 +1804,77 @@
     return classify(response.status, json, response.headers);
   }
 
+  // Round 120: forward one message to the target channel. A forward carries
+  // only a message_reference with type 1, the source message ID and the
+  // source channel ID. Extra content is not allowed on a forward.
+  function forwardBody(messageIdValue, fromChannelIdValue) {
+    const message = messageId(messageIdValue);
+    if (!message) throw new Error('Forward message ID must be 15 to 22 digits.');
+    const from = channelId(fromChannelIdValue);
+    if (!from) throw new Error('From channel ID must be 15 to 22 digits.');
+    return { message_reference: { type: 1, message_id: message, channel_id: from } };
+  }
+
+  async function forwardMessage(options) {
+    const opts = options || {};
+    const target = channelId(opts.channelId);
+    if (!target) return { ok: false, error: 'Channel ID is not valid.' };
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const from = opts.fromChannelId ? channelId(opts.fromChannelId) : target;
+    let body;
+    try {
+      body = forwardBody(opts.messageId, from);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = {
+      method: 'POST',
+      headers: { Authorization: secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+    };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(messageUrl(target, opts.origin), requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    return classify(response.status, json, response.headers);
+  }
+
   // A live run must know the channel type. A checked channel is reused; an
   // unchecked one is read once before the first send.
   async function verifyChannel(options) {
@@ -1865,6 +1970,11 @@
     BUTTON_LABEL_MAX,
     BUTTON_URL_MAX,
     STICKERS_MAX,
+    THEME_COLORS_MAX,
+    THEME_ANGLE_MAX,
+    THEME_MIX_MAX,
+    THEME_BASE_MAX,
+    cleanSharedTheme,
     uploadName,
     cleanStickerIds,
     checkFileAlts,
@@ -1894,6 +2004,8 @@
     crosspostMessage,
     deleteMessage,
     addReaction,
+    forwardBody,
+    forwardMessage,
     verifyChannel,
     runKeyFor,
     runKeyAllows,
