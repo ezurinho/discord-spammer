@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.69.0';
+  const VERSION = '1.70.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -90,6 +90,18 @@ const DS_UI = (function () {
   let reactionTimer = null;
   let reactionUserArmed = '';
   let reactionUserTimer = null;
+  let searchResults = [];
+  let searchOffset = 0;
+  let searchTotal = 0;
+  let searchThreads = {};
+  let searchLast = null;
+  let searchLoaded = false;
+  let archivedThreads = [];
+  let archivedLoaded = false;
+  let webhookList = [];
+  let webhooksLoaded = false;
+  let webhookDeleteArmed = '';
+  let webhookDeleteTimer = null;
   let inviteList = [];
   let invitesLoaded = false;
   let inviteResult = null;
@@ -3179,6 +3191,13 @@ const DS_UI = (function () {
         leaveButton.addEventListener('click', () => leaveThread(row, leaveButton));
         actions.appendChild(leaveButton);
       }
+      const archiveButton = document.createElement('button');
+      archiveButton.type = 'button';
+      archiveButton.dataset.act = 'archiveThread';
+      archiveButton.dataset.id = row.id;
+      archiveButton.textContent = 'archive';
+      archiveButton.addEventListener('click', () => archiveThreadRow(row, archiveButton));
+      actions.appendChild(archiveButton);
       item.appendChild(main);
       item.appendChild(actions);
       box.appendChild(item);
@@ -3290,6 +3309,187 @@ const DS_UI = (function () {
       if (button && button.isConnected) {
         button.disabled = false;
         button.textContent = 'leave';
+      }
+    }
+  }
+
+  // Round 128: archive an active thread, list archived threads and unarchive
+  // one. PATCH /channels/{id} with { archived: true | false }.
+  async function archiveThreadRow(row, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Archiving...';
+    }
+    try {
+      const result = await API.setThreadArchived({ channelId: row.id, token: apiState.token, archived: true, origin: apiOrigin() });
+      if (!result.ok) {
+        setNotice(result.error || 'Archive failed.', 'bad');
+        logEntry('err', 'Archive thread failed: ' + (result.error || 'unknown error'));
+        if (button && button.isConnected) {
+          button.disabled = false;
+          button.textContent = 'archive';
+        }
+        return;
+      }
+      threadList = threadList.filter((item) => item.id !== row.id);
+      paintThreads();
+      if (refs.threadListNote) {
+        refs.threadListNote.textContent = threadList.length
+          ? threadList.length + (threadList.length === 1 ? ' thread loaded.' : ' threads loaded.')
+          : 'No active threads.';
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · archived thread #' + (row.name || row.id) + ' (' + row.id + ')');
+      setNotice('Archived thread #' + (row.name || row.id) + '.');
+    } catch (error) {
+      setNotice('Archive failed.', 'bad');
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'archive';
+      }
+    }
+  }
+
+  async function unarchiveThreadRow(row, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Unarchiving...';
+    }
+    try {
+      const result = await API.setThreadArchived({ channelId: row.id, token: apiState.token, archived: false, origin: apiOrigin() });
+      if (!result.ok) {
+        setNotice(result.error || 'Unarchive failed.', 'bad');
+        logEntry('err', 'Unarchive thread failed: ' + (result.error || 'unknown error'));
+        if (button && button.isConnected) {
+          button.disabled = false;
+          button.textContent = 'unarchive';
+        }
+        return;
+      }
+      archivedThreads = archivedThreads.filter((item) => item.id !== row.id);
+      paintArchivedThreads();
+      if (refs.archivedNote) {
+        refs.archivedNote.textContent = archivedThreads.length
+          ? archivedThreads.length + (archivedThreads.length === 1 ? ' archived thread loaded.' : ' archived threads loaded.')
+          : 'No archived threads.';
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · unarchived thread #' + (row.name || row.id) + ' (' + row.id + ')');
+      setNotice('Unarchived thread #' + (row.name || row.id) + '.');
+    } catch (error) {
+      setNotice('Unarchive failed.', 'bad');
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'unarchive';
+      }
+    }
+  }
+
+  function paintArchivedThreads() {
+    const box = refs.archivedList;
+    if (!box) return;
+    const rows = Array.isArray(archivedThreads) ? archivedThreads : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row thread-row archived-row';
+      item.dataset.archivedId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main thread-main';
+      const name = document.createElement('b');
+      name.textContent = '#' + (row.name || row.id);
+      const meta = document.createElement('span');
+      const date = row.archiveTimestamp && row.archiveTimestamp.length >= 10 ? ' · archived ' + row.archiveTimestamp.slice(0, 10) : '';
+      meta.textContent = 'ID ' + row.id + date;
+      const small = document.createElement('small');
+      small.textContent = (row.messageCount || 0) + (row.messageCount === 1 ? ' message' : ' messages') + (row.locked ? ' · locked' : '');
+      main.appendChild(name);
+      main.appendChild(meta);
+      main.appendChild(small);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const useButton = document.createElement('button');
+      useButton.type = 'button';
+      useButton.dataset.act = 'useThread';
+      useButton.dataset.id = row.id;
+      useButton.textContent = 'use';
+      useButton.addEventListener('click', () => useThread(row));
+      const unarchiveButton = document.createElement('button');
+      unarchiveButton.type = 'button';
+      unarchiveButton.dataset.act = 'unarchiveThread';
+      unarchiveButton.dataset.id = row.id;
+      unarchiveButton.textContent = 'unarchive';
+      unarchiveButton.addEventListener('click', () => unarchiveThreadRow(row, unarchiveButton));
+      actions.appendChild(useButton);
+      actions.appendChild(unarchiveButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  async function loadArchivedThreads() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.archivedNote) refs.archivedNote.textContent = 'Add a token in token mode to load archived threads.';
+      setNotice('Add a token in token mode to load archived threads.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.archivedNote) refs.archivedNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadArchivedThreads"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.guildArchivedThreads({ channelId: apiState.channelId, token: apiState.token, limit: 25, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.archivedNote) refs.archivedNote.textContent = result.error || 'Load archived failed.';
+        setNotice(result.error || 'Load archived failed.', 'bad');
+        logEntry('err', 'Load archived failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const fallbackGuild = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+      archivedThreads = result.threads.map((row) => ({ ...row, guildId: row.guildId || fallbackGuild }));
+      archivedLoaded = true;
+      paintArchivedThreads();
+      if (!archivedThreads.length) {
+        if (refs.archivedNote) refs.archivedNote.textContent = 'No archived threads.';
+        setNotice('No archived threads.');
+        return;
+      }
+      if (refs.archivedNote) {
+        refs.archivedNote.textContent = archivedThreads.length + (archivedThreads.length === 1 ? ' archived thread loaded.' : ' archived threads loaded.');
+      }
+      setNotice('Loaded ' + archivedThreads.length + (archivedThreads.length === 1 ? ' archived thread.' : ' archived threads.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load archived';
       }
     }
   }
@@ -3536,6 +3736,297 @@ const DS_UI = (function () {
       if (button) {
         button.disabled = false;
         button.textContent = 'start empty thread';
+      }
+    }
+  }
+
+  // Round 128: message search. The route is guild-wide; the panel keeps the
+  // search in the target channel unless whole server is on.
+  function paintSearchHint() {
+    if (!refs.searchHint) return;
+    const text = field('searchText') ? field('searchText').value.trim() : '';
+    const author = field('searchAuthor') ? field('searchAuthor').value.trim() : '';
+    const has = field('searchHas') ? field('searchHas').value : '';
+    const sort = field('searchSort') ? field('searchSort').value : 'newest';
+    const whole = field('searchWhole') ? field('searchWhole').checked : false;
+    let hint = 'optional · find messages in this channel';
+    let state = 'off';
+    if (author && !C.messageId(author)) {
+      hint = 'author ID must be 15 to 22 digits';
+      state = 'bad';
+    } else if (text.length > 1024) {
+      hint = 'search text is over 1024 chars';
+      state = 'bad';
+    } else if (!text) {
+      if (author || has || whole || sort !== 'newest') {
+        hint = 'add search text';
+        state = 'bad';
+      }
+    } else {
+      const short = text.length > 28 ? text.slice(0, 28) + '...' : text;
+      hint = 'searches "' + short + '" ' + (whole ? 'in the whole server' : 'in this channel');
+      if (has) hint += ' · has ' + has;
+      if (sort !== 'newest') hint += ' · ' + sort;
+      state = 'on';
+    }
+    refs.searchHint.textContent = hint;
+    if (refs.searchBox) refs.searchBox.dataset.state = state;
+  }
+
+  function searchForm() {
+    const text = field('searchText') ? field('searchText').value.trim() : '';
+    const author = field('searchAuthor') ? field('searchAuthor').value.trim() : '';
+    const has = field('searchHas') ? field('searchHas').value : '';
+    const sort = field('searchSort') ? field('searchSort').value : 'newest';
+    const whole = field('searchWhole') ? field('searchWhole').checked : false;
+    if (!text) return { error: 'Add search text.' };
+    if (text.length > 1024) return { error: 'Search text is over 1024 characters.' };
+    if (author && !C.messageId(author)) return { error: 'Author ID must be 15 to 22 digits.' };
+    return { text, author, has, sort, whole };
+  }
+
+  async function searchContext() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return null;
+    }
+    const channelRaw = API.channelId(apiState.channelId);
+    if (!channelRaw) {
+      setNotice('Add a channel ID first.', 'bad');
+      return null;
+    }
+    let guildId = apiChannel && apiChannel.id === channelRaw ? apiChannel.guildId : '';
+    if (!guildId) {
+      const channel = await API.channelInfo({ channelId: channelRaw, token: apiState.token, origin: apiOrigin() });
+      if (!channel.ok) {
+        setNotice(channel.error || 'Channel check failed.', 'bad');
+        return null;
+      }
+      apiChannel = channel;
+      targetInfo[channel.id] = channel;
+      guildId = channel.guildId || '';
+      paintApi();
+    }
+    if (!guildId) {
+      setNotice('Search works in a server channel.', 'bad');
+      return null;
+    }
+    return { channelId: channelRaw, guildId, token: apiState.token };
+  }
+
+  function searchChannelLabel(row) {
+    const targetId = searchLast ? searchLast.channelId : '';
+    if (row.channelId && row.channelId === targetId) return '#' + (searchLast.targetName || targetId);
+    if (row.channelId && searchThreads[row.channelId]) return '#' + searchThreads[row.channelId];
+    return row.channelId ? 'channel ' + row.channelId : 'channel';
+  }
+
+  function paintSearch() {
+    const box = refs.searchList;
+    if (!box) return;
+    const rows = Array.isArray(searchResults) ? searchResults : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row search-row';
+      item.dataset.searchId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main search-main';
+      const who = document.createElement('b');
+      who.textContent = (row.author ? '@' + row.author : 'message') + ' · ' + searchChannelLabel(row);
+      const text = document.createElement('span');
+      text.textContent = row.content || '(no text)';
+      const meta = document.createElement('small');
+      const when = row.timestamp && row.timestamp.length >= 16 ? ' · ' + row.timestamp.slice(0, 16).replace('T', ' ') : '';
+      meta.textContent = 'ID ' + row.id + when;
+      main.appendChild(who);
+      main.appendChild(text);
+      main.appendChild(meta);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      if (searchLast && row.channelId === searchLast.channelId) {
+        const editButton = document.createElement('button');
+        editButton.type = 'button';
+        editButton.dataset.act = 'searchEdit';
+        editButton.dataset.id = row.id;
+        editButton.textContent = 'edit';
+        editButton.addEventListener('click', () => recentEdit(row.id));
+        actions.appendChild(editButton);
+      }
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.dataset.act = 'copySearchId';
+      copyButton.dataset.id = row.id;
+      copyButton.textContent = 'copy';
+      copyButton.addEventListener('click', () => copyMessageId(row.id));
+      actions.appendChild(copyButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  async function copyMessageId(id) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setNotice('Message ID copied.');
+    } catch (_) {
+      try {
+        const area = document.createElement('textarea');
+        area.value = id;
+        area.className = 'sr-only';
+        shell.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+        setNotice('Message ID copied.');
+      } catch (_) {
+        setNotice('Copy failed. The ID stays in the panel.', 'bad');
+      }
+    }
+  }
+
+  async function searchMessages() {
+    const form = searchForm();
+    if (form.error) {
+      setNotice(form.error, 'bad');
+      return;
+    }
+    const ctx = await searchContext();
+    if (!ctx) return;
+    const button = shell.querySelector('[data-act="searchMessages"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Searching...';
+    }
+    try {
+      const result = await API.searchGuildMessages({
+        guildId: ctx.guildId,
+        token: ctx.token,
+        content: form.text,
+        channelId: form.whole ? '' : ctx.channelId,
+        authorId: form.author,
+        has: form.has,
+        sort: form.sort,
+        offset: 0,
+        limit: 25,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        if (refs.searchNote) refs.searchNote.textContent = result.error || 'Search failed.';
+        setNotice(result.error || 'Search failed.', 'bad');
+        logEntry('err', 'Search failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      searchLast = {
+        guildId: ctx.guildId,
+        channelId: ctx.channelId,
+        targetName: apiChannel && apiChannel.name ? apiChannel.name : '',
+        content: form.text,
+        authorId: form.author,
+        has: form.has,
+        sort: form.sort,
+        whole: form.whole,
+      };
+      searchResults = result.messages;
+      searchOffset = 0;
+      searchTotal = result.total;
+      searchThreads = {};
+      for (const thread of result.threads || []) searchThreads[thread.id] = thread.name;
+      searchLoaded = true;
+      paintSearch();
+      if (!searchResults.length) {
+        if (refs.searchNote) refs.searchNote.textContent = 'No messages found.';
+        setNotice('No messages found.');
+        return;
+      }
+      if (refs.searchNote) {
+        refs.searchNote.textContent = searchResults.length + (searchResults.length === 1 ? ' result' : ' results')
+          + (searchTotal ? ' · ' + searchTotal + ' total' : '') + '.';
+      }
+      setNotice('Found ' + searchResults.length + (searchResults.length === 1 ? ' message.' : ' messages.'));
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + ctx.channelId;
+      logEntry('ok', label + ' · searched "' + form.text.slice(0, 60) + '" · ' + searchResults.length + (searchResults.length === 1 ? ' result' : ' results'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'search messages';
+      }
+    }
+  }
+
+  async function searchMore() {
+    if (!searchLast) {
+      setNotice('Search messages first.');
+      return;
+    }
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const nextOffset = searchOffset + 25;
+    if (nextOffset > 9975) {
+      setNotice('Search offset is too high.');
+      return;
+    }
+    const button = shell.querySelector('[data-act="searchMore"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.searchGuildMessages({
+        guildId: searchLast.guildId,
+        token: apiState.token,
+        content: searchLast.content,
+        channelId: searchLast.whole ? '' : searchLast.channelId,
+        authorId: searchLast.authorId,
+        has: searchLast.has,
+        sort: searchLast.sort,
+        offset: nextOffset,
+        limit: 25,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        if (refs.searchNote) refs.searchNote.textContent = result.error || 'Search failed.';
+        setNotice(result.error || 'Search failed.', 'bad');
+        logEntry('err', 'Search failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const known = new Set(searchResults.map((row) => row.id));
+      const fresh = result.messages.filter((row) => !known.has(row.id));
+      searchResults = searchResults.concat(fresh);
+      searchOffset = nextOffset;
+      searchTotal = result.total || searchTotal;
+      for (const thread of result.threads || []) searchThreads[thread.id] = thread.name;
+      paintSearch();
+      if (!fresh.length) {
+        if (refs.searchNote) {
+          refs.searchNote.textContent = searchResults.length + (searchResults.length === 1 ? ' result' : ' results') + ' · no more results.';
+        }
+        setNotice('No more results.');
+        return;
+      }
+      if (refs.searchNote) {
+        refs.searchNote.textContent = searchResults.length + (searchResults.length === 1 ? ' result' : ' results')
+          + (searchTotal ? ' · ' + searchTotal + ' total' : '') + '.';
+      }
+      setNotice('Added ' + fresh.length + (fresh.length === 1 ? ' more message.' : ' more messages.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'more results';
       }
     }
   }
@@ -3793,6 +4284,288 @@ const DS_UI = (function () {
     button.textContent = 'sure?';
     setNotice('Press revoke again to delete invite ' + code + '.');
     inviteDeleteTimer = setTimeout(() => { disarmInviteDelete(button); }, 4000);
+  }
+
+  // Round 128: channel webhook manager. The webhook token is a secret; the
+  // panel only uses it to fill the webhook URL field and never logs it.
+  function paintWebhooksHint() {
+    if (!refs.webhooksHint) return;
+    const name = field('webhookNewName') ? field('webhookNewName').value.trim() : '';
+    let hint = 'optional · create or list channel webhooks';
+    let state = 'off';
+    if (name) {
+      if (name.length > 80) {
+        hint = 'webhook name is over 80 characters';
+        state = 'bad';
+      } else if (/clyde|discord/i.test(name)) {
+        hint = 'name cannot contain clyde or discord';
+        state = 'bad';
+      } else {
+        hint = 'creates webhook "' + (name.length > 28 ? name.slice(0, 28) + '...' : name) + '"';
+        state = 'on';
+      }
+    }
+    refs.webhooksHint.textContent = hint;
+    if (refs.webhooksBox) refs.webhooksBox.dataset.state = state;
+  }
+
+  function paintWebhooks() {
+    const box = refs.webhookList;
+    if (!box) return;
+    const rows = Array.isArray(webhookList) ? webhookList : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row webhook-row';
+      item.dataset.webhookId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main webhook-main';
+      const name = document.createElement('b');
+      name.textContent = row.name || 'webhook';
+      const meta = document.createElement('span');
+      meta.textContent = 'ID ' + row.id + ' · type ' + row.type;
+      const small = document.createElement('small');
+      small.textContent = (row.channelId ? 'channel ' + row.channelId + ' · ' : '') + (row.url ? 'token ready · use fills the webhook URL' : 'no token in the reply');
+      main.appendChild(name);
+      main.appendChild(meta);
+      main.appendChild(small);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const useButton = document.createElement('button');
+      useButton.type = 'button';
+      useButton.dataset.act = 'useWebhook';
+      useButton.dataset.id = row.id;
+      useButton.textContent = 'use';
+      useButton.disabled = !row.url;
+      if (row.url) useButton.addEventListener('click', () => useWebhook(row));
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.dataset.act = 'deleteWebhook';
+      deleteButton.dataset.id = row.id;
+      deleteButton.textContent = 'delete';
+      deleteButton.addEventListener('click', () => armWebhookDelete(row, deleteButton));
+      actions.appendChild(useButton);
+      actions.appendChild(deleteButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  function useWebhook(row) {
+    if (!row || !row.url) {
+      setNotice('This webhook has no token.', 'bad');
+      return;
+    }
+    if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') {
+      setNotice('Stop the run before changing the send mode.', 'bad');
+      return;
+    }
+    const input = field('apiWebhook');
+    if (!input) return;
+    input.value = row.url;
+    readApiFields();
+    apiState.mode = 'webhook';
+    webhookInfo = { ok: true, id: row.id, name: row.name, channelId: row.channelId, guildId: row.guildId, type: row.type };
+    saveApi();
+    paintApiMode();
+    paintApi();
+    paintReadiness();
+    paintPreflight();
+    paint();
+    setNotice('Webhook "' + row.name + '" is the send webhook. Webhook mode is on.');
+    logEntry('ok', 'Webhook "' + row.name + '" set as the send webhook.');
+  }
+
+  function disarmWebhookDelete(button) {
+    webhookDeleteArmed = '';
+    if (webhookDeleteTimer) {
+      clearTimeout(webhookDeleteTimer);
+      webhookDeleteTimer = null;
+    }
+    const target = button || shell.querySelector('[data-act="deleteWebhook"][data-armed="1"]');
+    if (target) {
+      target.disabled = false;
+      target.textContent = 'delete';
+      delete target.dataset.armed;
+    }
+  }
+
+  function armWebhookDelete(row, button) {
+    if (!button || button.disabled) return;
+    if (webhookDeleteArmed === row.id) {
+      disarmWebhookDelete(button);
+      deleteWebhookRow(row, button);
+      return;
+    }
+    disarmWebhookDelete();
+    webhookDeleteArmed = row.id;
+    button.dataset.armed = '1';
+    button.textContent = 'sure?';
+    setNotice('Press delete again to remove webhook "' + (row.name || row.id) + '".');
+    webhookDeleteTimer = setTimeout(() => { disarmWebhookDelete(button); }, 4000);
+  }
+
+  async function deleteWebhookRow(row, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Deleting...';
+    }
+    try {
+      const result = await API.deleteWebhook({ webhookId: row.id, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        setNotice(result.error || 'Delete webhook failed.', 'bad');
+        logEntry('err', 'Delete webhook failed: ' + (result.error || 'unknown error'));
+        if (button && button.isConnected) {
+          button.disabled = false;
+          button.textContent = 'delete';
+        }
+        return;
+      }
+      webhookList = webhookList.filter((item) => item.id !== row.id);
+      paintWebhooks();
+      if (refs.webhooksNote) {
+        refs.webhooksNote.textContent = webhookList.length
+          ? webhookList.length + (webhookList.length === 1 ? ' webhook loaded.' : ' webhooks loaded.')
+          : 'No channel webhooks.';
+      }
+      const current = API.parseWebhookUrl(apiState.webhookUrl);
+      let cleared = false;
+      if (current && current.id === row.id) {
+        if (field('apiWebhook')) field('apiWebhook').value = '';
+        apiState.webhookUrl = '';
+        webhookInfo = null;
+        saveApi();
+        paintApi();
+        cleared = true;
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · deleted webhook ' + row.id + ' · ' + (row.name || 'webhook'));
+      setNotice(result.already
+        ? 'Webhook was already gone.'
+        : (cleared ? 'Deleted webhook "' + (row.name || row.id) + '". The saved webhook URL was cleared.' : 'Deleted webhook "' + (row.name || row.id) + '".'));
+    } catch (error) {
+      setNotice('Delete webhook failed.', 'bad');
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'delete';
+      }
+    }
+  }
+
+  async function createWebhook() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const name = field('webhookNewName') ? field('webhookNewName').value.trim() : '';
+    if (!name) {
+      setNotice('Add a webhook name.', 'bad');
+      return;
+    }
+    if (name.length > 80) {
+      setNotice('Webhook name must be 1 to 80 characters.', 'bad');
+      return;
+    }
+    if (/clyde|discord/i.test(name)) {
+      setNotice('Webhook name cannot contain clyde or discord.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="createWebhook"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Creating...';
+    }
+    try {
+      const result = await API.createWebhook({ channelId: apiState.channelId, token: apiState.token, name, origin: apiOrigin() });
+      if (!result.ok) {
+        setNotice(result.error || 'Create webhook failed.', 'bad');
+        logEntry('err', 'Create webhook failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      if (webhooksLoaded) {
+        webhookList = webhookList.filter((row) => row.id !== result.webhook.id);
+        webhookList.unshift(result.webhook);
+        paintWebhooks();
+        if (refs.webhooksNote) {
+          refs.webhooksNote.textContent = webhookList.length + (webhookList.length === 1 ? ' webhook loaded.' : ' webhooks loaded.');
+        }
+      }
+      if (field('webhookNewName')) field('webhookNewName').value = '';
+      paintWebhooksHint();
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · created webhook ' + result.webhook.id + ' · ' + result.webhook.name);
+      setNotice('Created webhook "' + result.webhook.name + '".');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'create webhook';
+      }
+    }
+  }
+
+  async function loadWebhooks() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.webhooksNote) refs.webhooksNote.textContent = 'Add a token in token mode to load webhooks.';
+      setNotice('Add a token in token mode to load webhooks.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.webhooksNote) refs.webhooksNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadWebhooks"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.listWebhooks({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.webhooksNote) refs.webhooksNote.textContent = result.error || 'Load webhooks failed.';
+        setNotice(result.error || 'Load webhooks failed.', 'bad');
+        logEntry('err', 'Load webhooks failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      webhookList = result.webhooks;
+      webhooksLoaded = true;
+      disarmWebhookDelete();
+      paintWebhooks();
+      if (!webhookList.length) {
+        if (refs.webhooksNote) refs.webhooksNote.textContent = 'No channel webhooks.';
+        setNotice('No channel webhooks.');
+        return;
+      }
+      if (refs.webhooksNote) refs.webhooksNote.textContent = webhookList.length + (webhookList.length === 1 ? ' webhook loaded.' : ' webhooks loaded.');
+      setNotice('Loaded ' + webhookList.length + (webhookList.length === 1 ? ' webhook.' : ' webhooks.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load webhooks';
+      }
+    }
   }
 
   function clearTheme() {
@@ -4506,6 +5279,17 @@ const DS_UI = (function () {
     if (field('reactMessageId')) field('reactMessageId').value = '';
     if (field('reactEmoji')) field('reactEmoji').value = '';
     for (const quick of shell.querySelectorAll('[data-act="quickEmoji"]')) quick.setAttribute('aria-pressed', 'false');
+    searchResults = [];
+    searchOffset = 0;
+    searchTotal = 0;
+    searchThreads = {};
+    searchLast = null;
+    searchLoaded = false;
+    if (field('searchText')) field('searchText').value = '';
+    if (field('searchAuthor')) field('searchAuthor').value = '';
+    if (field('searchHas')) field('searchHas').value = '';
+    if (field('searchSort')) field('searchSort').value = 'newest';
+    if (field('searchWhole')) field('searchWhole').checked = false;
     inviteList = [];
     invitesLoaded = false;
     inviteResult = null;
@@ -4515,24 +5299,38 @@ const DS_UI = (function () {
     if (field('inviteTemporary')) field('inviteTemporary').checked = false;
     if (field('inviteUnique')) field('inviteUnique').checked = false;
     threadList = [];
+    archivedThreads = [];
+    archivedLoaded = false;
+    webhookList = [];
+    webhooksLoaded = false;
+    disarmWebhookDelete();
+    if (field('webhookNewName')) field('webhookNewName').value = '';
     paintForwardHint();
     paintEditHint();
     paintReactionHint();
+    paintSearchHint();
     paintPinHint();
     paintPins();
     paintStickers();
     paintEmojis();
     paintRecent();
+    paintSearch();
     paintThreadToolHint();
     paintThreads();
+    paintArchivedThreads();
     paintInviteResult();
     paintInvites();
+    paintWebhooksHint();
+    paintWebhooks();
     if (refs.pinNote) refs.pinNote.textContent = 'Load the pins with a saved token.';
     if (refs.stickerNote) refs.stickerNote.textContent = 'Load the server stickers with a saved token.';
     if (refs.emojiNote) refs.emojiNote.textContent = 'Load the server emojis with a saved token.';
     if (refs.recentNote) refs.recentNote.textContent = 'Load the last messages with a saved token.';
     if (refs.inviteNote) refs.inviteNote.textContent = 'Load the channel invites with a saved token.';
     if (refs.threadListNote) refs.threadListNote.textContent = 'Load the active threads with a saved token.';
+    if (refs.searchNote) refs.searchNote.textContent = 'Search the target channel with a saved token.';
+    if (refs.archivedNote) refs.archivedNote.textContent = 'Load the archived threads with a saved token.';
+    if (refs.webhooksNote) refs.webhooksNote.textContent = 'Load the channel webhooks with a saved token.';
     paintWebhookTags();
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
     if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
@@ -5556,12 +6354,16 @@ const DS_UI = (function () {
     paintForwardHint();
     paintEditHint();
     paintReactionHint();
+    paintSearchHint();
     paintPinHint();
     paintStickers();
     paintEmojis();
     paintThreadToolHint();
+    paintArchivedThreads();
     paintInviteResult();
     paintInvites();
+    paintWebhooksHint();
+    paintWebhooks();
     paintUndo();
     if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
     paintWindowNote();
@@ -5786,15 +6588,20 @@ const DS_UI = (function () {
     paintForwardHint();
     paintEditHint();
     paintReactionHint();
+    paintSearchHint();
     paintPinHint();
     paintPins();
     paintStickers();
     paintEmojis();
     paintRecent();
+    paintSearch();
     paintThreadToolHint();
     paintThreads();
+    paintArchivedThreads();
     paintInviteResult();
     paintInvites();
+    paintWebhooksHint();
+    paintWebhooks();
     paintWebhookTags();
     summary();
   }
@@ -7968,6 +8775,8 @@ const DS_UI = (function () {
       || node === field('editMessageId') || node === field('editText')
       || node === field('editThreadId') || node === field('pinMessageId')
       || node === field('reactMessageId') || node === field('reactEmoji')
+      || node === field('searchText') || node === field('searchAuthor')
+      || node === field('webhookNewName')
       || node === field('threadFromMessage') || node === field('threadFromName')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
@@ -7994,6 +8803,14 @@ const DS_UI = (function () {
     }
     if (input.id === 'reactMessageId' || input.id === 'reactEmoji') {
       paintReactionHint();
+      return;
+    }
+    if (input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchHas' || input.id === 'searchSort' || input.id === 'searchWhole') {
+      paintSearchHint();
+      return;
+    }
+    if (input.id === 'webhookNewName') {
+      paintWebhooksHint();
       return;
     }
     if (input.id === 'threadFromMessage' || input.id === 'threadFromName') {
@@ -8071,7 +8888,7 @@ const DS_UI = (function () {
   }
 
   function writePaste(input, raw) {
-    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'threadFromMessage'
+    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'searchAuthor' || input.id === 'threadFromMessage'
       ? 'channel'
       : input.id === 'apiExtra'
         ? 'channels'
@@ -8514,18 +9331,35 @@ const DS_UI = (function () {
     if (pickAllRecentButton) pickAllRecentButton.addEventListener('click', pickAllRecent);
     const bulkDeleteButton = shell.querySelector('[data-act="bulkDelete"]');
     if (bulkDeleteButton) bulkDeleteButton.addEventListener('click', bulkDeletePicked);
+    const searchMessagesButton = shell.querySelector('[data-act="searchMessages"]');
+    if (searchMessagesButton) searchMessagesButton.addEventListener('click', searchMessages);
+    const searchMoreButton = shell.querySelector('[data-act="searchMore"]');
+    if (searchMoreButton) searchMoreButton.addEventListener('click', searchMore);
+    for (const id of ['searchText', 'searchAuthor', 'searchHas', 'searchSort', 'searchWhole']) {
+      if (field(id)) {
+        field(id).addEventListener('input', paintSearchHint);
+        field(id).addEventListener('change', paintSearchHint);
+      }
+    }
     const createInviteButton = shell.querySelector('[data-act="createInvite"]');
     if (createInviteButton) createInviteButton.addEventListener('click', createInvite);
     const loadInvitesButton = shell.querySelector('[data-act="loadInvites"]');
     if (loadInvitesButton) loadInvitesButton.addEventListener('click', loadInvites);
     const copyInviteButton = shell.querySelector('[data-act="copyInvite"]');
     if (copyInviteButton) copyInviteButton.addEventListener('click', () => { if (inviteResult) copyInviteLink(inviteResult.url); });
+    const createWebhookButton = shell.querySelector('[data-act="createWebhook"]');
+    if (createWebhookButton) createWebhookButton.addEventListener('click', createWebhook);
+    const loadWebhooksButton = shell.querySelector('[data-act="loadWebhooks"]');
+    if (loadWebhooksButton) loadWebhooksButton.addEventListener('click', loadWebhooks);
+    if (field('webhookNewName')) field('webhookNewName').addEventListener('input', paintWebhooksHint);
     const startThreadButton = shell.querySelector('[data-act="startThreadFromMessage"]');
     if (startThreadButton) startThreadButton.addEventListener('click', startThreadFromMessage);
     const startEmptyThreadButton = shell.querySelector('[data-act="startEmptyThread"]');
     if (startEmptyThreadButton) startEmptyThreadButton.addEventListener('click', startEmptyThread);
     const loadThreadsButton = shell.querySelector('[data-act="loadThreads"]');
     if (loadThreadsButton) loadThreadsButton.addEventListener('click', loadThreads);
+    const loadArchivedThreadsButton = shell.querySelector('[data-act="loadArchivedThreads"]');
+    if (loadArchivedThreadsButton) loadArchivedThreadsButton.addEventListener('click', loadArchivedThreads);
     for (const id of ['threadFromMessage', 'threadFromName']) {
       if (field(id)) field(id).addEventListener('input', paintThreadToolHint);
     }
@@ -8562,13 +9396,16 @@ const DS_UI = (function () {
     for (const id of ['reactMessageId', 'reactEmoji']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
+    for (const id of ['searchText', 'searchAuthor', 'webhookNewName']) {
+      if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+    }
     for (const id of ['threadFromMessage', 'threadFromName']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -8828,6 +9665,10 @@ const DS_UI = (function () {
       recentNote: $('#recentNote'),
       recentBulkRow: $('#recentBulkRow'),
       recentPickNote: $('#recentPickNote'),
+      searchBox: $('#searchBox'),
+      searchHint: $('#searchHint'),
+      searchList: $('#searchList'),
+      searchNote: $('#searchNote'),
       inviteBox: $('#inviteBox'),
       inviteHint: $('#inviteHint'),
       inviteResult: $('#inviteResult'),
@@ -8835,10 +9676,16 @@ const DS_UI = (function () {
       inviteMeta: $('#inviteMeta'),
       inviteNote: $('#inviteNote'),
       inviteList: $('#inviteList'),
+      webhooksBox: $('#webhooksBox'),
+      webhooksHint: $('#webhooksHint'),
+      webhookList: $('#webhookList'),
+      webhooksNote: $('#webhooksNote'),
       threadToolBox: $('#threadToolBox'),
       threadToolHint: $('#threadToolHint'),
       threadList: $('#threadList'),
       threadListNote: $('#threadListNote'),
+      archivedList: $('#archivedList'),
+      archivedNote: $('#archivedNote'),
       stickerChips: $('#stickerChips'),
       stickerNote: $('#stickerNote'),
       emojiHint: $('#emojiHint'),

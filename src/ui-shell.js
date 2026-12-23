@@ -1964,6 +1964,41 @@ const DS_UI_SHELL = (function () {
                     <p class="api-note" id="recentHelp">Reads the last messages in the target channel. load older adds the next older page. edit fills the edit message ID; reply fills the reply field in TIMING. Pick rows to delete them in one call. Token mode only.</p>
                   </div>
                 </details>
+                <details class="embed-box forward-box" id="searchBox" data-token-only>
+                  <summary><span>SEARCH</span><small id="searchHint">optional · find messages in this channel</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="searchText">SEARCH TEXT <span>max 1024 chars</span><input id="searchText" type="text" autocomplete="off" spellcheck="false" placeholder="words to find"></label>
+                    <div class="two">
+                      <label class="field" for="searchAuthor">AUTHOR ID <span>optional</span><input id="searchAuthor" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="searchHas">HAS<select id="searchHas" aria-label="Search filter">
+                        <option value="">anything</option>
+                        <option value="file">file</option>
+                        <option value="image">image</option>
+                        <option value="link">link</option>
+                        <option value="embed">embed</option>
+                        <option value="poll">poll</option>
+                        <option value="sticker">sticker</option>
+                      </select></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="searchSort">SORT<select id="searchSort" aria-label="Search sort">
+                        <option value="newest" selected>newest first</option>
+                        <option value="oldest">oldest first</option>
+                        <option value="relevance">relevance</option>
+                      </select></label>
+                      <label class="switch"><input id="searchWhole" type="checkbox"><i></i><span><b>whole server</b><small>Search every channel in the server.</small></span></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="searchMessages" type="button">search messages</button>
+                      <button data-act="searchMore" type="button">more results</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="searchNote">Search the target channel with a saved token.</span>
+                    </div>
+                    <div class="pin-list search-list" id="searchList" role="group" aria-label="Search results" hidden></div>
+                    <p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
+                  </div>
+                </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>
                   <summary><span>INVITE</span><small id="inviteHint">optional · create or list channel invites</small></summary>
                   <div class="embed-body">
@@ -1993,6 +2028,21 @@ const DS_UI_SHELL = (function () {
                     <p class="api-note" id="inviteHelp">Create a channel invite or list the existing invites. copy puts the link on the clipboard; revoke deletes it. Token mode only.</p>
                   </div>
                 </details>
+                <details class="embed-box forward-box" id="webhooksBox" data-token-only>
+                  <summary><span>WEBHOOKS</span><small id="webhooksHint">optional · create or list channel webhooks</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="webhookNewName">WEBHOOK NAME <span>1–80 chars</span><input id="webhookNewName" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="My webhook"></label>
+                    <div class="embed-actions">
+                      <button data-act="createWebhook" type="button">create webhook</button>
+                      <button data-act="loadWebhooks" type="button">load webhooks</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="webhooksNote">Load the channel webhooks with a saved token.</span>
+                    </div>
+                    <div class="pin-list webhook-list" id="webhookList" role="group" aria-label="Channel webhooks" hidden></div>
+                    <p class="api-note" id="webhooksHelp">Creates or lists the webhooks in the target channel. use fills the webhook URL and turns on webhook mode; delete removes the webhook after a second press. Needs Manage Webhooks. Token mode only.</p>
+                  </div>
+                </details>
                 <details class="embed-box forward-box" id="threadToolBox" data-token-only>
                   <summary><span>THREADS</span><small id="threadToolHint">optional · start or pick a thread</small></summary>
                   <div class="embed-body">
@@ -2014,7 +2064,12 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="threadListNote">Load the active threads with a saved token.</span>
                     </div>
                     <div class="pin-list thread-list" id="threadList" role="group" aria-label="Active threads" hidden></div>
-                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. Token mode only.</p>
+                    <div class="tag-row">
+                      <button data-act="loadArchivedThreads" type="button">load archived</button>
+                      <span class="tag-note" id="archivedNote">Load the archived threads with a saved token.</span>
+                    </div>
+                    <div class="pin-list thread-list" id="archivedList" role="group" aria-label="Archived threads" hidden></div>
+                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. Token mode only.</p>
                   </div>
                 </details>
                 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>

@@ -1078,6 +1078,279 @@
     };
   }
 
+  // Round 128: manage channel webhooks with the saved token. The webhook
+  // token is a secret; the panel only uses it to fill the webhook URL field.
+  function channelWebhooksUrl(id, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/webhooks';
+  }
+
+  function webhookUrl(id, origin) {
+    const wid = snowflake(id);
+    if (!wid) throw new Error('Webhook ID is not valid.');
+    return baseFor(origin) + '/webhooks/' + wid;
+  }
+
+  function webhookFromJson(json, origin) {
+    const item = json && typeof json === 'object' ? json : {};
+    const id = snowflake(item.id);
+    if (!id) return null;
+    const tokenValue = clean(item.token);
+    return {
+      id,
+      name: clean(item.name) || 'webhook',
+      channelId: clean(item.channel_id),
+      guildId: clean(item.guild_id),
+      type: Number(item.type) || 1,
+      token: tokenValue,
+      url: tokenValue ? baseFor(origin) + '/webhooks/' + id + '/' + tokenValue : '',
+      avatar: clean(item.avatar),
+      applicationId: clean(item.application_id),
+    };
+  }
+
+  async function listWebhooks(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = channelWebhooksUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read channel webhooks.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const raw = Array.isArray(json) ? json : [];
+    const webhooks = [];
+    for (const item of raw) {
+      const row = webhookFromJson(item, opts.origin);
+      if (row) webhooks.push(row);
+    }
+    return { ok: true, webhooks, count: webhooks.length };
+  }
+
+  async function createWebhook(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = channelWebhooksUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const name = clean(opts.name);
+    if (!name) return { ok: false, error: 'Add a webhook name.' };
+    if (name.length > 80) return { ok: false, error: 'Webhook name must be 1 to 80 characters.' };
+    if (/clyde|discord/i.test(name)) return { ok: false, error: 'Webhook name cannot contain clyde or discord.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = {
+      method: 'POST',
+      headers: { Authorization: secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+      cache: 'no-store',
+    };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to create a webhook.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const webhook = webhookFromJson(json, opts.origin);
+    if (!webhook) return { ok: false, error: 'Discord did not return a webhook.' };
+    return { ok: true, webhook, id: webhook.id, name: webhook.name, url: webhook.url };
+  }
+
+  async function deleteWebhook(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = webhookUrl(opts.webhookId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'DELETE', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to delete that webhook.' };
+    if (response.status === 404) {
+      if (Number(json && json.code) === 10015) return { ok: true, already: true, id: snowflake(opts.webhookId) };
+      return { ok: false, status: 404, error: 'Webhook not found.' };
+    }
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    return { ok: true, id: snowflake(opts.webhookId) };
+  }
+
   // Round 114: execute a webhook. The webhook URL holds the secret token, so
   // it is never logged or returned. wait=true returns the message object with
   // its id, so delete sent and delete after can use it.
@@ -2407,6 +2680,161 @@
     return { ok: true, messages, count: messages.length };
   }
 
+  // Round 128: search messages in one server. The route is guild-wide; the
+  // panel sends channel_id to keep the search in the target channel unless
+  // the whole server is asked for. The response nests messages in arrays.
+  function guildSearchUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/messages/search';
+  }
+
+  const SEARCH_HAS = ['file', 'image', 'link', 'embed', 'poll', 'sticker'];
+  const SEARCH_SORTS = ['newest', 'oldest', 'relevance'];
+
+  async function searchGuildMessages(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildSearchUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const content = clean(opts.content);
+    if (!content) return { ok: false, error: 'Add search text.' };
+    if (content.length > 1024) return { ok: false, error: 'Search text is over 1024 characters.' };
+    const limit = Math.max(1, Math.min(25, Math.round(Number(opts.limit) || 25)));
+    const offsetRaw = opts.offset == null || opts.offset === '' ? 0 : Number(opts.offset);
+    if (!Number.isFinite(offsetRaw) || Math.round(offsetRaw) !== offsetRaw || offsetRaw < 0 || offsetRaw > 9975) {
+      return { ok: false, error: 'Search offset must be 0 to 9975.' };
+    }
+    const offset = offsetRaw;
+    const query = ['content=' + encodeURIComponent(content), 'limit=' + limit, 'offset=' + offset];
+    if (opts.channelId != null && String(opts.channelId).trim() !== '') {
+      const cid = channelId(opts.channelId);
+      if (!cid) return { ok: false, error: 'Channel ID is not valid.' };
+      query.push('channel_id=' + cid);
+    }
+    if (opts.authorId != null && String(opts.authorId).trim() !== '') {
+      const aid = snowflake(opts.authorId);
+      if (!aid) return { ok: false, error: 'Author ID is not valid.' };
+      query.push('author_id=' + aid);
+    }
+    const has = clean(opts.has);
+    if (has) {
+      if (!SEARCH_HAS.includes(has)) return { ok: false, error: 'Search filter is not valid.' };
+      query.push('has=' + has);
+    }
+    const sort = clean(opts.sort) || 'newest';
+    if (!SEARCH_SORTS.includes(sort)) return { ok: false, error: 'Search sort is not valid.' };
+    if (sort === 'newest') query.push('sort_by=timestamp', 'sort_order=desc');
+    else if (sort === 'oldest') query.push('sort_by=timestamp', 'sort_order=asc');
+    else query.push('sort_by=relevance');
+    url += '?' + query.join('&');
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to search that server.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Server not found.' };
+    if (response.status === 202) {
+      const wait = Math.max(1, Math.ceil(retryAfter(json, response.headers)));
+      return {
+        ok: false,
+        status: 202,
+        indexing: true,
+        retryAfter: wait,
+        error: 'Search index is not ready. Try again in ' + wait + ' s.',
+      };
+    }
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const groups = Array.isArray(json && json.messages) ? json.messages : [];
+    const messages = [];
+    const seen = new Set();
+    for (const group of groups) {
+      const items = Array.isArray(group) ? group : [group];
+      for (const item of items) {
+        const id = messageId(item && item.id);
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const author = item && item.author ? clean(item.author.global_name || item.author.username) : '';
+        const text = clean(item && item.content).replace(/\s+/g, ' ').slice(0, 140);
+        messages.push({
+          id,
+          channelId: clean(item && item.channel_id),
+          author,
+          content: text,
+          timestamp: item && item.timestamp ? String(item.timestamp) : '',
+        });
+      }
+    }
+    const threads = [];
+    for (const item of Array.isArray(json && json.threads) ? json.threads : []) {
+      const id = messageId(item && item.id);
+      if (!id) continue;
+      threads.push({ id, name: clean(item.name) || id });
+    }
+    const total = Math.max(0, Math.round(Number(json && json.total_results) || 0));
+    return { ok: true, messages, count: messages.length, total, offset, limit, threads };
+  }
+
   // Round 125: read one message by ID for the edit tool. Keeps the raw text
   // so a load followed by edit does not change spaces or line breaks.
   async function getMessage(options) {
@@ -3076,6 +3504,210 @@
     return classify(response.status, json, response.headers);
   }
 
+  // Round 128: list public archived threads in a channel and archive or
+  // unarchive one thread with PATCH /channels/{id}.
+  function archivedThreadsUrl(id, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/threads/archived/public';
+  }
+
+  function modifyChannelUrl(id, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid;
+  }
+
+  async function guildArchivedThreads(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = archivedThreadsUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const limit = Math.max(1, Math.min(100, Math.round(Number(opts.limit) || 25)));
+    const query = ['limit=' + limit];
+    const before = clean(opts.before);
+    if (before) query.push('before=' + encodeURIComponent(before));
+    url += '?' + query.join('&');
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read that channel.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const rawThreads = Array.isArray(json && json.threads) ? json.threads : [];
+    const members = Array.isArray(json && json.members) ? json.members : [];
+    const joinedIds = new Set(members.map((item) => clean(item && item.thread_id)).filter(Boolean));
+    const threads = [];
+    for (const item of rawThreads) {
+      const id = messageId(item && item.id);
+      if (!id) continue;
+      const meta = item && item.thread_metadata ? item.thread_metadata : {};
+      threads.push({
+        id,
+        name: clean(item.name) || id,
+        parentId: clean(item.parent_id),
+        guildId: clean(item.guild_id),
+        type: Number(item.type) || 11,
+        messageCount: Math.max(0, Math.round(Number(item.message_count) || 0)),
+        memberCount: Math.max(0, Math.round(Number(item.member_count) || 0)),
+        archived: meta.archived !== false,
+        locked: Boolean(meta.locked === true),
+        autoArchive: Math.round(Number(meta.auto_archive_duration) || 0),
+        archiveTimestamp: clean(meta.archive_timestamp),
+        joined: joinedIds.has(id),
+      });
+    }
+    return { ok: true, threads, count: threads.length, hasMore: Boolean(json && json.has_more) };
+  }
+
+  async function setThreadArchived(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = modifyChannelUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    if (opts.archived !== true && opts.archived !== false) {
+      return { ok: false, error: 'Archived must be true or false.' };
+    }
+    const archived = opts.archived === true;
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = {
+      method: 'PATCH',
+      headers: { Authorization: secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived }),
+      cache: 'no-store',
+    };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to archive or unarchive that thread.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Thread not found. Check the thread ID.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    return {
+      ok: true,
+      id: messageId(json && json.id) || channelId(opts.channelId),
+      archived,
+      name: clean(json && json.name),
+    };
+  }
+
   // Round 126: bulk delete messages with POST /messages/bulk-delete.
   async function bulkDelete(options) {
     const opts = options || {};
@@ -3635,6 +4267,11 @@
     pinUrl,
     pinsUrl,
     messagesUrl,
+    guildSearchUrl,
+    archivedThreadsUrl,
+    modifyChannelUrl,
+    channelWebhooksUrl,
+    webhookUrl,
     guildStickersUrl,
     guildEmojisUrl,
     channelInvitesUrl,
@@ -3697,6 +4334,9 @@
     retryDelayMs,
     send,
     webhookInfo,
+    listWebhooks,
+    createWebhook,
+    deleteWebhook,
     sendWebhook,
     deleteWebhookMessage,
     channelInfo,
@@ -3717,12 +4357,15 @@
     unpinMessage,
     listPins,
     listMessages,
+    searchGuildMessages,
     getMessage,
     guildStickers,
     guildEmojis,
     startThreadFromMessage,
     startThread,
     guildActiveThreads,
+    guildArchivedThreads,
+    setThreadArchived,
     joinThread,
     leaveThread,
     bulkDelete,

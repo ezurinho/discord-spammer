@@ -341,13 +341,13 @@ test('the panel wires thread from message, active threads and join', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.69.0', () => {
-  assert.equal(pkg.version, '1.69.0');
-  assert.match(built, /\/\/ @version\s+1.69.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.69.0';"));
-  assert.match(meta, /\/\/ @version\s+1.69.0\b/);
-  assert.match(changelog, /^## 1\.69\.0 /m);
-  assert.match(readme, /1\.69\.0/);
+test('docs, package and built bundle agree on 1.70.0', () => {
+  assert.equal(pkg.version, '1.70.0');
+  assert.match(built, /\/\/ @version\s+1.70.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.70.0';"));
+  assert.match(meta, /\/\/ @version\s+1.70.0\b/);
+  assert.match(changelog, /^## 1\.70\.0 /m);
+  assert.match(readme, /1\.70\.0/);
   assert.ok(verify.includes('## 78. Thread from message, active threads and join thread (1.66.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND124.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.66.0.md')));
