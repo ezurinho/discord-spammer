@@ -631,6 +631,7 @@ const DS_UI_SHELL = (function () {
         .theme-preview span { font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
         .theme-preview[data-base="2"] span { color: #111; text-shadow: none; }
         .tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+        .tag-row[hidden] { display: none; }
         .tag-row button { font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
         .tag-row button:hover { color: var(--ink); border-color: var(--muted); }
         .tag-row button:disabled { opacity: .6; cursor: default; }
@@ -655,6 +656,8 @@ const DS_UI_SHELL = (function () {
         .pin-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         .pin-row button[data-armed="1"] { color: var(--bad); border-color: var(--bad); }
         .pin-row button:disabled { opacity: .6; cursor: default; }
+        .pin-row[hidden] { display: none; }
+        .recent-pick { flex: 0 0 auto; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
         .recent-actions { display: flex; gap: 4px; flex: 0 0 auto; }
         .embed-time { margin: 0; }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
@@ -1924,7 +1927,40 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="recentNote">Load the last messages with a saved token.</span>
                     </div>
                     <div class="pin-list recent-list" id="recentList" role="group" aria-label="Recent messages" hidden></div>
-                    <p class="api-note" id="recentHelp">Reads the last messages in the target channel. edit fills the edit message ID; reply fills the reply field in TIMING. Token mode only.</p>
+                    <div class="tag-row" id="recentBulkRow" hidden>
+                      <button data-act="bulkDelete" type="button">delete picked</button>
+                      <span class="tag-note" id="recentPickNote">Pick 2 or more messages.</span>
+                    </div>
+                    <p class="api-note" id="recentHelp">Reads the last messages in the target channel. edit fills the edit message ID; reply fills the reply field in TIMING. Pick rows to delete them in one call. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="inviteBox" data-token-only>
+                  <summary><span>INVITE</span><small id="inviteHint">optional · create or list channel invites</small></summary>
+                  <div class="embed-body">
+                    <div class="two">
+                      <label class="field" for="inviteMaxAge">MAX AGE<select id="inviteMaxAge" aria-label="Invite max age">
+                        <option value="3600">1 hour</option>
+                        <option value="86400" selected>1 day</option>
+                        <option value="604800">7 days</option>
+                        <option value="0">never</option>
+                      </select></label>
+                      <label class="field" for="inviteMaxUses">MAX USES <span>0 = no limit</span><input id="inviteMaxUses" type="number" min="0" max="100" step="1" value="0"></label>
+                    </div>
+                    <div class="two">
+                      <label class="switch"><input id="inviteTemporary" type="checkbox"><i></i><span><b>temporary</b><small>Only grants temporary membership.</small></span></label>
+                      <label class="switch"><input id="inviteUnique" type="checkbox"><i></i><span><b>unique</b><small>Always makes a new invite code.</small></span></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="createInvite" type="button">create invite</button></div>
+                    <div class="pin-row invite-row" id="inviteResult" hidden>
+                      <div class="pin-main invite-main"><b id="inviteLink"></b><span id="inviteMeta"></span></div>
+                      <div class="recent-actions"><button data-act="copyInvite" type="button">copy</button></div>
+                    </div>
+                    <div class="tag-row">
+                      <button data-act="loadInvites" type="button">load invites</button>
+                      <span class="tag-note" id="inviteNote">Load the channel invites with a saved token.</span>
+                    </div>
+                    <div class="pin-list invite-list" id="inviteList" role="group" aria-label="Channel invites" hidden></div>
+                    <p class="api-note" id="inviteHelp">Create a channel invite or list the existing invites. copy puts the link on the clipboard; revoke deletes it. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="threadToolBox" data-token-only>

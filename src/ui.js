@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.67.0';
+  const VERSION = '1.68.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -79,6 +79,14 @@ const DS_UI = (function () {
   let recentLoaded = false;
   let recentDeleteArmed = '';
   let recentDeleteTimer = null;
+  let recentPicked = [];
+  let recentBulkArmed = false;
+  let recentBulkTimer = null;
+  let inviteList = [];
+  let invitesLoaded = false;
+  let inviteResult = null;
+  let inviteDeleteArmed = '';
+  let inviteDeleteTimer = null;
   let threadList = [];
   let guildChannelList = [];
   let attachmentFiles = [];
@@ -2302,11 +2310,27 @@ const DS_UI = (function () {
     const rows = Array.isArray(recentMessages) ? recentMessages : [];
     box.hidden = !rows.length;
     box.textContent = '';
+    paintRecentBulk();
     if (!rows.length) return;
     for (const row of rows) {
       const item = document.createElement('div');
       item.className = 'pin-row recent-row';
       item.dataset.recentId = row.id;
+      const pick = document.createElement('input');
+      pick.type = 'checkbox';
+      pick.className = 'recent-pick';
+      pick.dataset.recentPick = row.id;
+      pick.checked = recentPicked.includes(row.id);
+      pick.setAttribute('aria-label', 'Pick message ' + row.id);
+      pick.addEventListener('change', () => {
+        if (pick.checked) {
+          if (!recentPicked.includes(row.id)) recentPicked.push(row.id);
+        } else {
+          recentPicked = recentPicked.filter((pickId) => pickId !== row.id);
+        }
+        resetRecentBulkArm();
+        paintRecentBulk();
+      });
       const main = document.createElement('div');
       main.className = 'pin-main recent-main';
       const who = document.createElement('b');
@@ -2342,6 +2366,7 @@ const DS_UI = (function () {
       actions.appendChild(editButton);
       actions.appendChild(replyButton);
       actions.appendChild(deleteButton);
+      item.appendChild(pick);
       item.appendChild(main);
       item.appendChild(actions);
       box.appendChild(item);
@@ -2427,6 +2452,8 @@ const DS_UI = (function () {
         return;
       }
       recentMessages = recentMessages.filter((row) => row.id !== id);
+      recentPicked = recentPicked.filter((pickId) => pickId !== id);
+      resetRecentBulkArm();
       recentLoaded = true;
       paintRecent();
       if (refs.recentNote) {
@@ -2479,6 +2506,8 @@ const DS_UI = (function () {
         return;
       }
       recentMessages = result.messages;
+      recentPicked = [];
+      resetRecentBulkArm();
       recentLoaded = true;
       paintRecent();
       if (!recentMessages.length) {
@@ -2492,6 +2521,108 @@ const DS_UI = (function () {
       if (button) {
         button.disabled = false;
         button.textContent = 'load recent';
+      }
+    }
+  }
+
+  // Round 126: pick recent messages and delete them in one bulk call.
+  function resetRecentBulkArm() {
+    recentBulkArmed = false;
+    if (recentBulkTimer) {
+      clearTimeout(recentBulkTimer);
+      recentBulkTimer = null;
+    }
+    const button = shell.querySelector('[data-act="bulkDelete"]');
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'delete picked';
+      delete button.dataset.armed;
+    }
+  }
+
+  function paintRecentBulk() {
+    const row = refs.recentBulkRow;
+    const rows = Array.isArray(recentMessages) ? recentMessages : [];
+    const button = shell.querySelector('[data-act="bulkDelete"]');
+    if (!row) return;
+    row.hidden = !rows.length;
+    if (!rows.length) return;
+    if (refs.recentPickNote) {
+      refs.recentPickNote.textContent = recentPicked.length
+        ? recentPicked.length + (recentPicked.length === 1 ? ' message picked' : ' messages picked')
+        : 'Pick 2 or more messages.';
+    }
+    if (button && !recentBulkArmed && !button.disabled) button.textContent = 'delete picked';
+  }
+
+  async function bulkDeletePicked() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const ids = recentPicked.filter((id) => recentMessages.some((row) => row.id === id));
+    if (ids.length < 2) {
+      setNotice('Pick at least 2 messages to delete.', 'bad');
+      return;
+    }
+    if (ids.length > 100) {
+      setNotice('Delete up to 100 messages at once.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="bulkDelete"]');
+    if (button && button.disabled) return;
+    if (!recentBulkArmed) {
+      resetRecentBulkArm();
+      recentBulkArmed = true;
+      if (button) {
+        button.textContent = 'sure?';
+        button.dataset.armed = '1';
+      }
+      setNotice('Press delete picked again to remove ' + ids.length + ' messages.');
+      recentBulkTimer = setTimeout(() => { resetRecentBulkArm(); }, 4000);
+      return;
+    }
+    resetRecentBulkArm();
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Deleting...';
+    }
+    const count = ids.length;
+    try {
+      const result = await API.bulkDelete({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        messageIds: ids,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Bulk delete failed.', 'bad');
+        logEntry('err', 'Bulk delete failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      recentMessages = recentMessages.filter((row) => !ids.includes(row.id));
+      recentPicked = [];
+      recentLoaded = true;
+      paintRecent();
+      if (refs.recentNote) {
+        refs.recentNote.textContent = recentMessages.length
+          ? recentMessages.length + (recentMessages.length === 1 ? ' message loaded.' : ' messages loaded.')
+          : 'No recent messages.';
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · deleted ' + count + ' messages');
+      setNotice('Deleted ' + count + ' messages.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'delete picked';
       }
     }
   }
@@ -2938,6 +3069,261 @@ const DS_UI = (function () {
         button.textContent = 'start empty thread';
       }
     }
+  }
+
+  // Round 126: channel invites. Create one invite, list the channel invites,
+  // copy a link and revoke an invite after a second press.
+  function inviteMetaText(invite) {
+    if (!invite) return '';
+    const age = invite.maxAge === 0
+      ? 'never expires'
+      : invite.maxAge === 3600
+        ? '1 hour'
+        : invite.maxAge === 86400
+          ? '1 day'
+          : invite.maxAge === 604800
+            ? '7 days'
+            : invite.maxAge + ' s';
+    const uses = invite.maxUses === 0 ? 'no use limit' : invite.uses + ' of ' + invite.maxUses + ' uses';
+    return age + ' · ' + uses + (invite.temporary ? ' · temporary' : '');
+  }
+
+  function paintInviteResult() {
+    const box = refs.inviteResult;
+    if (!box) return;
+    box.hidden = !inviteResult;
+    if (!inviteResult) {
+      if (refs.inviteLink) refs.inviteLink.textContent = '';
+      if (refs.inviteMeta) refs.inviteMeta.textContent = '';
+      return;
+    }
+    if (refs.inviteLink) refs.inviteLink.textContent = 'discord.gg/' + inviteResult.code;
+    if (refs.inviteMeta) refs.inviteMeta.textContent = inviteMetaText(inviteResult);
+  }
+
+  function paintInvites() {
+    const box = refs.inviteList;
+    if (!box) return;
+    const rows = Array.isArray(inviteList) ? inviteList : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const invite of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row invite-row';
+      item.dataset.inviteCode = invite.code;
+      const main = document.createElement('div');
+      main.className = 'pin-main invite-main';
+      const code = document.createElement('b');
+      code.textContent = 'discord.gg/' + invite.code;
+      const meta = document.createElement('span');
+      meta.textContent = inviteMetaText(invite);
+      main.appendChild(code);
+      main.appendChild(meta);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.dataset.act = 'copyInviteRow';
+      copyButton.dataset.code = invite.code;
+      copyButton.textContent = 'copy';
+      copyButton.addEventListener('click', () => copyInviteLink(invite.url));
+      const revokeButton = document.createElement('button');
+      revokeButton.type = 'button';
+      revokeButton.dataset.act = 'revokeInvite';
+      revokeButton.dataset.code = invite.code;
+      revokeButton.textContent = 'revoke';
+      revokeButton.addEventListener('click', () => revokeInvite(invite.code, revokeButton));
+      actions.appendChild(copyButton);
+      actions.appendChild(revokeButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  async function copyInviteLink(text) {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice('Invite link copied.');
+    } catch (_) {
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.className = 'sr-only';
+        shell.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+        setNotice('Invite link copied.');
+      } catch (_) {
+        setNotice('Copy failed. The link stays in the panel.', 'bad');
+      }
+    }
+  }
+
+  function disarmInviteDelete(button) {
+    inviteDeleteArmed = '';
+    if (inviteDeleteTimer) {
+      clearTimeout(inviteDeleteTimer);
+      inviteDeleteTimer = null;
+    }
+    const target = button || shell.querySelector('[data-act="revokeInvite"][data-armed="1"]');
+    if (target) {
+      target.disabled = false;
+      target.textContent = 'revoke';
+      delete target.dataset.armed;
+    }
+  }
+
+  async function createInvite() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="createInvite"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Creating...';
+    }
+    try {
+      const maxAge = field('inviteMaxAge') ? field('inviteMaxAge').value : '86400';
+      const maxUses = field('inviteMaxUses') ? field('inviteMaxUses').value : '0';
+      const temporary = field('inviteTemporary') ? field('inviteTemporary').checked : false;
+      const unique = field('inviteUnique') ? field('inviteUnique').checked : false;
+      const result = await API.createInvite({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        maxAge,
+        maxUses,
+        temporary,
+        unique,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Create invite failed.', 'bad');
+        logEntry('err', 'Create invite failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      inviteResult = result.invite;
+      paintInviteResult();
+      if (invitesLoaded && !inviteList.some((row) => row.code === result.code)) {
+        inviteList = [result.invite].concat(inviteList);
+        paintInvites();
+        if (refs.inviteNote) refs.inviteNote.textContent = inviteList.length + (inviteList.length === 1 ? ' invite loaded.' : ' invites loaded.');
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · created invite ' + result.code);
+      setNotice('Created invite ' + result.code + '.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'create invite';
+      }
+    }
+  }
+
+  async function loadInvites() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.inviteNote) refs.inviteNote.textContent = 'Add a token in token mode to load invites.';
+      setNotice('Add a token in token mode to load invites.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.inviteNote) refs.inviteNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadInvites"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.listInvites({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.inviteNote) refs.inviteNote.textContent = result.error || 'Load invites failed.';
+        setNotice(result.error || 'Load invites failed.', 'bad');
+        logEntry('err', 'Load invites failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      inviteList = result.invites;
+      invitesLoaded = true;
+      paintInvites();
+      if (!inviteList.length) {
+        if (refs.inviteNote) refs.inviteNote.textContent = 'No channel invites.';
+        setNotice('No channel invites.');
+        return;
+      }
+      if (refs.inviteNote) refs.inviteNote.textContent = inviteList.length + (inviteList.length === 1 ? ' invite loaded.' : ' invites loaded.');
+      setNotice('Loaded ' + inviteList.length + (inviteList.length === 1 ? ' invite.' : ' invites.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load invites';
+      }
+    }
+  }
+
+  async function revokeInvite(code, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!button || button.disabled) return;
+    if (inviteDeleteArmed === code) {
+      disarmInviteDelete(button);
+      button.disabled = true;
+      button.textContent = 'Revoking...';
+      try {
+        const result = await API.deleteInvite({ code, token: apiState.token, origin: apiOrigin() });
+        if (!result.ok) {
+          setNotice(result.error || 'Revoke failed.', 'bad');
+          logEntry('err', 'Revoke invite failed: ' + (result.error || 'unknown error'));
+          return;
+        }
+        inviteList = inviteList.filter((row) => row.code !== code);
+        if (inviteResult && inviteResult.code === code) {
+          inviteResult = null;
+          paintInviteResult();
+        }
+        paintInvites();
+        const remaining = inviteList.length;
+        if (refs.inviteNote) refs.inviteNote.textContent = remaining ? remaining + (remaining === 1 ? ' invite loaded.' : ' invites loaded.') : 'No channel invites.';
+        const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+        logEntry('ok', label + ' · revoked invite ' + code);
+        setNotice(result.already ? 'Invite was already gone.' : 'Revoked invite ' + code + '.');
+      } catch (error) {
+        setNotice('Revoke failed.', 'bad');
+      } finally {
+        if (button.isConnected) {
+          button.disabled = false;
+          button.textContent = 'revoke';
+        }
+      }
+      return;
+    }
+    disarmInviteDelete();
+    inviteDeleteArmed = code;
+    button.dataset.armed = '1';
+    button.textContent = 'sure?';
+    setNotice('Press revoke again to delete invite ' + code + '.');
+    inviteDeleteTimer = setTimeout(() => { disarmInviteDelete(button); }, 4000);
   }
 
   function clearTheme() {
@@ -3641,6 +4027,16 @@ const DS_UI = (function () {
       clearTimeout(recentDeleteTimer);
       recentDeleteTimer = null;
     }
+    recentPicked = [];
+    resetRecentBulkArm();
+    inviteList = [];
+    invitesLoaded = false;
+    inviteResult = null;
+    disarmInviteDelete();
+    if (field('inviteMaxAge')) field('inviteMaxAge').value = '86400';
+    if (field('inviteMaxUses')) field('inviteMaxUses').value = '0';
+    if (field('inviteTemporary')) field('inviteTemporary').checked = false;
+    if (field('inviteUnique')) field('inviteUnique').checked = false;
     threadList = [];
     paintForwardHint();
     paintEditHint();
@@ -3651,10 +4047,13 @@ const DS_UI = (function () {
     paintRecent();
     paintThreadToolHint();
     paintThreads();
+    paintInviteResult();
+    paintInvites();
     if (refs.pinNote) refs.pinNote.textContent = 'Load the pins with a saved token.';
     if (refs.stickerNote) refs.stickerNote.textContent = 'Load the server stickers with a saved token.';
     if (refs.emojiNote) refs.emojiNote.textContent = 'Load the server emojis with a saved token.';
     if (refs.recentNote) refs.recentNote.textContent = 'Load the last messages with a saved token.';
+    if (refs.inviteNote) refs.inviteNote.textContent = 'Load the channel invites with a saved token.';
     if (refs.threadListNote) refs.threadListNote.textContent = 'Load the active threads with a saved token.';
     paintWebhookTags();
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
@@ -4682,6 +5081,8 @@ const DS_UI = (function () {
     paintStickers();
     paintEmojis();
     paintThreadToolHint();
+    paintInviteResult();
+    paintInvites();
     paintUndo();
     if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
     paintWindowNote();
@@ -4912,6 +5313,8 @@ const DS_UI = (function () {
     paintRecent();
     paintThreadToolHint();
     paintThreads();
+    paintInviteResult();
+    paintInvites();
     paintWebhookTags();
     summary();
   }
@@ -7604,6 +8007,14 @@ const DS_UI = (function () {
     if (loadEmojisButton) loadEmojisButton.addEventListener('click', loadEmojis);
     const loadRecentButton = shell.querySelector('[data-act="loadRecent"]');
     if (loadRecentButton) loadRecentButton.addEventListener('click', loadRecent);
+    const bulkDeleteButton = shell.querySelector('[data-act="bulkDelete"]');
+    if (bulkDeleteButton) bulkDeleteButton.addEventListener('click', bulkDeletePicked);
+    const createInviteButton = shell.querySelector('[data-act="createInvite"]');
+    if (createInviteButton) createInviteButton.addEventListener('click', createInvite);
+    const loadInvitesButton = shell.querySelector('[data-act="loadInvites"]');
+    if (loadInvitesButton) loadInvitesButton.addEventListener('click', loadInvites);
+    const copyInviteButton = shell.querySelector('[data-act="copyInvite"]');
+    if (copyInviteButton) copyInviteButton.addEventListener('click', () => { if (inviteResult) copyInviteLink(inviteResult.url); });
     const startThreadButton = shell.querySelector('[data-act="startThreadFromMessage"]');
     if (startThreadButton) startThreadButton.addEventListener('click', startThreadFromMessage);
     const startEmptyThreadButton = shell.querySelector('[data-act="startEmptyThread"]');
@@ -7649,7 +8060,7 @@ const DS_UI = (function () {
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -7903,6 +8314,15 @@ const DS_UI = (function () {
       recentBox: $('#recentBox'),
       recentList: $('#recentList'),
       recentNote: $('#recentNote'),
+      recentBulkRow: $('#recentBulkRow'),
+      recentPickNote: $('#recentPickNote'),
+      inviteBox: $('#inviteBox'),
+      inviteHint: $('#inviteHint'),
+      inviteResult: $('#inviteResult'),
+      inviteLink: $('#inviteLink'),
+      inviteMeta: $('#inviteMeta'),
+      inviteNote: $('#inviteNote'),
+      inviteList: $('#inviteList'),
       threadToolBox: $('#threadToolBox'),
       threadToolHint: $('#threadToolHint'),
       threadList: $('#threadList'),

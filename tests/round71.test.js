@@ -176,10 +176,10 @@ test('the panel wires the window-aware ETA, the minute repaint and the jitter fi
   assert.ok(core.sendSchedule && core.clockText && core.jitterDelay);
 });
 
-test('docs, package and built bundle agree on 1.67.0', () => {
-  assert.equal(pkg.version, '1.67.0');
-  assert.match(built, /\/\/ @version\s+1.67.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.67.0';"));
+test('docs, package and built bundle agree on 1.68.0', () => {
+  assert.equal(pkg.version, '1.68.0');
+  assert.match(built, /\/\/ @version\s+1.68.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.68.0';"));
   assert.ok(pkg.scripts['test:round71'] === 'node tools/round71-check.js');
   const changelog = fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8');
   assert.match(changelog, /^## 1.42.0\b/m);

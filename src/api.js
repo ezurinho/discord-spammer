@@ -205,6 +205,13 @@
     return baseFor(origin) + '/channels/' + cid + '/messages/' + mid;
   }
 
+  // Round 126: delete 2 to 100 messages in one call.
+  function bulkDeleteUrl(id, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/messages/bulk-delete';
+  }
+
   // Round 121: pin one message with the current endpoint. The old
   // /channels/{id}/pins/{id} route is deprecated.
   function pinUrl(id, messageIdValue, origin) {
@@ -2064,6 +2071,44 @@
     return baseFor(origin) + '/channels/' + cid + '/messages';
   }
 
+  // Round 126: channel invite routes and invite code checks.
+  function channelInvitesUrl(id, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/invites';
+  }
+
+  function inviteCode(value) {
+    const code = clean(value);
+    return /^[A-Za-z0-9_-]{2,64}$/.test(code) ? code : '';
+  }
+
+  function inviteUrl(codeValue, origin) {
+    const code = inviteCode(codeValue);
+    if (!code) throw new Error('Invite code is not valid.');
+    return baseFor(origin) + '/invites/' + code;
+  }
+
+  function inviteFromJson(json, fallbackChannelId) {
+    const code = inviteCode(json && json.code);
+    if (!code) return null;
+    const chan = clean(json && json.channel && json.channel.id) || channelId(fallbackChannelId);
+    const uses = Math.max(0, Math.round(Number(json && json.uses) || 0));
+    const maxUses = Math.max(0, Math.round(Number(json && json.max_uses) || 0));
+    const maxAge = Math.max(0, Math.round(Number(json && json.max_age) || 0));
+    return {
+      code,
+      url: 'https://discord.gg/' + code,
+      channelId: chan,
+      uses,
+      maxUses,
+      maxAge,
+      temporary: Boolean(json && json.temporary === true),
+      createdAt: clean(json && json.created_at),
+      expiresAt: clean(json && json.expires_at),
+    };
+  }
+
   async function listMessages(options) {
     const opts = options || {};
     let url;
@@ -2830,6 +2875,333 @@
     return classify(response.status, json, response.headers);
   }
 
+  // Round 126: bulk delete messages with POST /messages/bulk-delete.
+  async function bulkDelete(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = bulkDeleteUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const raw = Array.isArray(opts.messageIds)
+      ? opts.messageIds
+      : String(opts.messageIds == null ? '' : opts.messageIds).split(/[\s,]+/);
+    const ids = [];
+    for (const item of raw) {
+      if (String(item == null ? '' : item).trim() === '') continue;
+      const mid = messageId(item);
+      if (!mid) return { ok: false, error: 'Message IDs must be 15 to 22 digits.' };
+      if (!ids.includes(mid)) ids.push(mid);
+    }
+    if (ids.length < 2) return { ok: false, error: 'Pick at least 2 messages to delete.' };
+    if (ids.length > 100) return { ok: false, error: 'Delete up to 100 messages at once.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = {
+      method: 'POST',
+      headers: { Authorization: secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: ids }),
+      cache: 'no-store',
+    };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) {
+      return { ok: false, status: 403, error: friendlyError(json) || 'No permission to delete messages.' };
+    }
+    if (response.status === 404) {
+      return { ok: false, status: 404, error: friendlyError(json) || 'Channel not found. Check the channel ID.' };
+    }
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      return classify(response.status, json, response.headers);
+    }
+    return { ok: true, count: ids.length, ids };
+  }
+
+  // Round 126: create, list and revoke channel invites.
+  async function createInvite(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = channelInvitesUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const maxAge = opts.maxAge == null || opts.maxAge === '' ? 86400 : Number(opts.maxAge);
+    if (!Number.isInteger(maxAge) || maxAge < 0 || maxAge > 604800) {
+      return { ok: false, error: 'Invite max age must be between 0 and 604800.' };
+    }
+    const maxUses = opts.maxUses == null || opts.maxUses === '' ? 0 : Number(opts.maxUses);
+    if (!Number.isInteger(maxUses) || maxUses < 0 || maxUses > 100) {
+      return { ok: false, error: 'Invite max uses must be between 0 and 100.' };
+    }
+    const body = {
+      max_age: maxAge,
+      max_uses: maxUses,
+      temporary: opts.temporary === true,
+      unique: opts.unique === true,
+    };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = {
+      method: 'POST',
+      headers: { Authorization: secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+    };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      return classify(response.status, json, response.headers);
+    }
+    const invite = inviteFromJson(json, opts.channelId);
+    if (!invite) return { ok: false, status: response.status, error: 'Discord did not return an invite code.' };
+    return { ok: true, invite, code: invite.code, url: invite.url };
+  }
+
+  async function listInvites(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = channelInvitesUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read channel invites.' };
+    if (response.status === 404) {
+      const friendly = friendlyError(json);
+      const code = Number(json && json.code) || 0;
+      return {
+        ok: false,
+        status: 404,
+        error: friendly || (code === 10003 ? 'Channel not found. Check the channel ID.' : 'Channel invites not found.'),
+      };
+    }
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const raw = Array.isArray(json) ? json : [];
+    const invites = [];
+    for (const item of raw) {
+      const invite = inviteFromJson(item, opts.channelId);
+      if (invite) invites.push(invite);
+    }
+    return { ok: true, invites, count: invites.length };
+  }
+
+  async function deleteInvite(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = inviteUrl(opts.code, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'DELETE', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) {
+      return { ok: false, status: 403, error: friendlyError(json) || 'No permission to delete that invite.' };
+    }
+    if (response.status === 404) {
+      if (Number(json && json.code) === 10006) return { ok: true, already: true, code: inviteCode(opts.code) };
+      return { ok: false, status: 404, error: friendlyError(json) || 'Invite not found.' };
+    }
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      return classify(response.status, json, response.headers);
+    }
+    return { ok: true, code: inviteCode(opts.code) };
+  }
+
   // Round 121: edit one message. The body carries the new text and, when no
   // pings is on, allowed_mentions parse [].
   function editBody(content, options) {
@@ -3064,6 +3436,9 @@
     messagesUrl,
     guildStickersUrl,
     guildEmojisUrl,
+    channelInvitesUrl,
+    inviteUrl,
+    bulkDeleteUrl,
     getMessageUrl,
     threadFromMessageUrl,
     activeThreadsUrl,
@@ -3140,6 +3515,10 @@
     guildActiveThreads,
     joinThread,
     leaveThread,
+    bulkDelete,
+    createInvite,
+    listInvites,
+    deleteInvite,
     editBody,
     editMessage,
     editWebhookMessage,

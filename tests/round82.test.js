@@ -65,7 +65,7 @@ test('the panel ships the mode toggle, the gap line and the wiring', () => {
   assert.ok(ui.includes('function toggleUiMode()'));
   assert.ok(ui.includes("shell.dataset.uiMode = value;"));
   assert.ok(ui.includes('C.gapRange(config).text'));
-  assert.match(built, /@version\s+1.67.0/);
+  assert.match(built, /@version\s+1.68.0/);
   assert.ok(built.includes('data-act="uiMode"'));
   assert.ok(built.includes('id="gapRange"'));
 });

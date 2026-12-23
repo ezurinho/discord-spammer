@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.68.0 - 2026-12-23
+
+- **Bulk delete recent messages**: each row in RECENT MESSAGES has a checkbox. The row under the list says `Pick 2 or more messages.` or `N messages picked`. `delete picked` says `Pick at least 2 messages to delete.` with fewer than 2 picks. The first press turns it into `sure?` for 4 seconds; the second sends `POST /channels/{channel.id}/messages/bulk-delete` with `{ messages: [...] }` and removes the rows on success. The notice says `Deleted N messages.` and the log says `#<channel> · deleted N messages`. A 400 shows the real reason from Discord. `api.bulkDeleteUrl` and `api.bulkDelete` hold the request side.
+- **Channel invites**: the API box has an `INVITE` fold in token mode. `MAX AGE` (1 hour, 1 day, 7 days, never), `MAX USES` (0 to 100), `temporary` and `unique` feed `create invite`, which sends `POST /channels/{channel.id}/invites`. The result row shows `discord.gg/<code>`, the age and uses line and a `copy` button. `load invites` reads `GET /channels/{channel.id}/invites` and shows rows with `copy` and `revoke`. `revoke` needs a second press inside 4 seconds and sends `DELETE /invites/{code}`. A missing invite says `Invite was already gone.` `clear saved` resets the tool and its options. `api.channelInvitesUrl`, `api.inviteUrl`, `api.createInvite`, `api.listInvites` and `api.deleteInvite` hold the request side.
+- `src/api.js`: `channelInvitesUrl`, `inviteUrl`, `createInvite`, `listInvites`, `deleteInvite`, `bulkDeleteUrl`, `bulkDelete`; `src/ui.js`: recent checkboxes, bulk delete loop, invite form, result, list, copy, revoke and clear; `src/ui-shell.js`: invite fold, invite CSS, bulk row and CSS.
+- `tests/round126.test.js` and `tools/round126-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.68.0.md`; renders `docs/renders/panel-round126-*`.
+- Version 1.68.0.
+
 ## 1.67.0 - 2026-12-23
 
 - **Server emoji picker**: COMPOSE has an `EMOJIS` fold in token mode. `load emojis` reads the channel to find its server, then calls `GET /guilds/{guild.id}/emojis` with the saved token. Each emoji shows as a chip `:name:`; unavailable emojis are skipped. Click a chip to insert `<:name:id>` or `<a:name:id>` into the message box at the cursor and the notice says `Emoji :<name>: added.` The hint says `optional · add a server emoji`, then `N emojis · click to add`. The note says `N emojis loaded.`, `This server has no emojis.` or `Add a token in token mode to load emojis.` `api.guildEmojisUrl` and `api.guildEmojis` hold the request side.
