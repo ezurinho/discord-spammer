@@ -653,6 +653,8 @@ const DS_UI_SHELL = (function () {
         .pin-row button { flex: 0 0 auto; min-height: 24px; padding: 0 7px; font: inherit; font-size: 9px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
         .pin-row button:hover { color: inherit; background: var(--card); }
         .pin-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .pin-row button[data-armed="1"] { color: var(--bad); border-color: var(--bad); }
+        .recent-actions { display: flex; gap: 4px; flex: 0 0 auto; }
         .embed-time { margin: 0; }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .queue-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 5px; border-bottom: 1px solid var(--line); }
@@ -1608,6 +1610,11 @@ const DS_UI_SHELL = (function () {
                 <ul class="attach-list" id="attachList" aria-label="Attached files"></ul>
               </div>
               <label class="field" for="stickerIds">STICKERS <span>optional · up to 3 sticker IDs</span><input id="stickerIds" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="123456789012345678, 223456789012345678"></label>
+              <div class="tag-row sticker-row">
+                <button data-act="loadStickers" type="button">load stickers</button>
+                <span class="tag-note" id="stickerNote">Load the server stickers with a saved token.</span>
+              </div>
+              <div class="tag-chips" id="stickerChips" role="group" aria-label="Server stickers" hidden></div>
               <details class="poll-box" id="pollBox">
                 <summary><span>POLL</span><small id="pollHint">optional · question and 2 to 10 answers</small></summary>
                 <div class="poll-body">
@@ -1894,6 +1901,17 @@ const DS_UI_SHELL = (function () {
                     </div>
                     <div class="pin-list" id="pinList" role="group" aria-label="Pinned messages" hidden></div>
                     <p class="api-note" id="pinHelp">Pin or unpin one message, or load the pins in the target channel. Needs the Pin Messages permission. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="recentBox" data-token-only>
+                  <summary><span>RECENT MESSAGES</span><small id="recentHint">optional · pick a message ID</small></summary>
+                  <div class="embed-body">
+                    <div class="tag-row">
+                      <button data-act="loadRecent" type="button">load recent</button>
+                      <span class="tag-note" id="recentNote">Load the last messages with a saved token.</span>
+                    </div>
+                    <div class="pin-list recent-list" id="recentList" role="group" aria-label="Recent messages" hidden></div>
+                    <p class="api-note" id="recentHelp">Reads the last messages in the target channel. edit fills the edit message ID; reply fills the reply field in TIMING. Token mode only.</p>
                   </div>
                 </details>
                 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>

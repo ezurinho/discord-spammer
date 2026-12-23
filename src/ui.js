@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.64.0';
+  const VERSION = '1.65.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -73,6 +73,11 @@ const DS_UI = (function () {
   let webhookTagList = [];
   let pinList = [];
   let pinsLoaded = false;
+  let stickerList = [];
+  let recentMessages = [];
+  let recentLoaded = false;
+  let recentDeleteArmed = '';
+  let recentDeleteTimer = null;
   let guildChannelList = [];
   let attachmentFiles = [];
   let attachmentAlts = [];
@@ -1679,6 +1684,104 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 123: server sticker picker. It reads the channel to find its server,
+  // then lists the guild stickers and shows them as chips. Click a chip to add
+  // or remove its ID. Up to 3 stickers.
+  function paintStickers() {
+    const box = refs.stickerChips;
+    if (!box) return;
+    const stickers = Array.isArray(stickerList) ? stickerList : [];
+    box.hidden = !stickers.length;
+    box.textContent = '';
+    if (!stickers.length) return;
+    const input = field('stickerIds');
+    const selected = C.parseStickerIds ? C.parseStickerIds(input ? input.value : '') : [];
+    for (const sticker of stickers) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tag-chip';
+      button.dataset.stickerId = sticker.id;
+      button.textContent = sticker.name || sticker.id;
+      button.title = 'Sticker ID ' + sticker.id + (sticker.description ? ' · ' + sticker.description : '');
+      button.setAttribute('aria-pressed', String(selected.includes(sticker.id)));
+      button.addEventListener('click', () => toggleSticker(sticker.id));
+      box.appendChild(button);
+    }
+    if (refs.stickerNote) {
+      refs.stickerNote.textContent = stickers.length + (stickers.length === 1 ? ' sticker' : ' stickers') + ' loaded · ' + selected.length + ' picked';
+    }
+  }
+
+  function toggleSticker(id) {
+    const input = field('stickerIds');
+    if (!input) return;
+    const ids = C.parseStickerIds ? C.parseStickerIds(input.value) : [];
+    const at = ids.indexOf(id);
+    if (at >= 0) ids.splice(at, 1);
+    else if (ids.length >= 3) {
+      setNotice('Use up to 3 sticker IDs.', 'bad');
+      return;
+    } else ids.push(id);
+    input.value = ids.join(', ');
+    commitForm();
+    paintStickers();
+    setNotice(at >= 0 ? 'Sticker removed.' : 'Sticker added.');
+  }
+
+  async function loadStickers() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.stickerNote) refs.stickerNote.textContent = 'Add a token in token mode to load stickers.';
+      setNotice('Add a token in token mode to load stickers.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.stickerNote) refs.stickerNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadStickers"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+      if (!channel.ok) {
+        if (refs.stickerNote) refs.stickerNote.textContent = channel.error || 'Channel check failed.';
+        setNotice(channel.error || 'Channel check failed.', 'bad');
+        return;
+      }
+      if (!channel.guildId) {
+        if (refs.stickerNote) refs.stickerNote.textContent = 'This channel is not in a server.';
+        setNotice('This channel is not in a server.', 'bad');
+        return;
+      }
+      const result = await API.guildStickers({ guildId: channel.guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.stickerNote) refs.stickerNote.textContent = result.error || 'Load stickers failed.';
+        setNotice(result.error || 'Load stickers failed.', 'bad');
+        return;
+      }
+      stickerList = result.stickers;
+      if (!stickerList.length) {
+        paintStickers();
+        if (refs.stickerNote) refs.stickerNote.textContent = 'This server has no stickers.';
+        setNotice('This server has no stickers.', 'bad');
+        return;
+      }
+      paintStickers();
+      setNotice('Loaded ' + stickerList.length + (stickerList.length === 1 ? ' sticker.' : ' stickers.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load stickers';
+      }
+    }
+  }
+
   // Round 120: forward one message to the target channel. A forward carries
   // only a message_reference with type 1. Token mode only.
   async function forwardMessage() {
@@ -2034,6 +2137,209 @@ const DS_UI = (function () {
       if (button) {
         button.disabled = false;
         button.textContent = 'load pins';
+      }
+    }
+  }
+
+  // Round 123: recent messages picker. It reads the last messages in the
+  // target channel. Rows can fill the edit or reply ID, or delete a message
+  // after a second press.
+  function paintRecent() {
+    const box = refs.recentList;
+    if (!box) return;
+    const rows = Array.isArray(recentMessages) ? recentMessages : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row recent-row';
+      item.dataset.recentId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main recent-main';
+      const who = document.createElement('b');
+      who.textContent = row.author ? '@' + row.author : 'message';
+      const text = document.createElement('span');
+      text.textContent = row.content || '(no text)';
+      const meta = document.createElement('small');
+      const when = row.timestamp && row.timestamp.length >= 16 ? ' · ' + row.timestamp.slice(0, 16).replace('T', ' ') : '';
+      meta.textContent = 'ID ' + row.id + when;
+      main.appendChild(who);
+      main.appendChild(text);
+      main.appendChild(meta);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const editButton = document.createElement('button');
+      editButton.type = 'button';
+      editButton.dataset.act = 'recentEdit';
+      editButton.dataset.id = row.id;
+      editButton.textContent = 'edit';
+      editButton.addEventListener('click', () => recentEdit(row.id));
+      const replyButton = document.createElement('button');
+      replyButton.type = 'button';
+      replyButton.dataset.act = 'recentReply';
+      replyButton.dataset.id = row.id;
+      replyButton.textContent = 'reply';
+      replyButton.addEventListener('click', () => recentReply(row.id));
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.dataset.act = 'recentDelete';
+      deleteButton.dataset.id = row.id;
+      deleteButton.textContent = 'delete';
+      deleteButton.addEventListener('click', () => armRecentDelete(row.id, deleteButton));
+      actions.appendChild(editButton);
+      actions.appendChild(replyButton);
+      actions.appendChild(deleteButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  function recentEdit(id) {
+    const input = field('editMessageId');
+    if (input) input.value = id;
+    if (refs.editBox) refs.editBox.open = true;
+    paintEditHint();
+    setNotice('Edit target filled.');
+  }
+
+  function recentReply(id) {
+    const input = field('replyTo');
+    if (!input) return;
+    input.value = id;
+    commitForm();
+    setNotice('Reply target filled in TIMING.');
+  }
+
+  function armRecentDelete(id, button) {
+    if (!button || button.disabled) return;
+    if (recentDeleteArmed === id) {
+      recentDeleteArmed = '';
+      if (recentDeleteTimer) {
+        clearTimeout(recentDeleteTimer);
+        recentDeleteTimer = null;
+      }
+      deleteRecent(id, button);
+      return;
+    }
+    if (recentDeleteArmed) {
+      const old = shell.querySelector('[data-act="recentDelete"][data-id="' + recentDeleteArmed + '"]');
+      if (old) {
+        old.textContent = 'delete';
+        delete old.dataset.armed;
+      }
+    }
+    recentDeleteArmed = id;
+    if (recentDeleteTimer) clearTimeout(recentDeleteTimer);
+    button.dataset.armed = '1';
+    button.textContent = 'sure?';
+    setNotice('Press delete again to remove message ' + id + '.');
+    recentDeleteTimer = setTimeout(() => {
+      recentDeleteArmed = '';
+      recentDeleteTimer = null;
+      if (button && button.isConnected) {
+        button.textContent = 'delete';
+        delete button.dataset.armed;
+      }
+    }, 4000);
+  }
+
+  async function deleteRecent(id, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Deleting...';
+    }
+    try {
+      const result = await API.deleteMessage({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        messageId: id,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Delete failed.', 'bad');
+        logEntry('err', 'Delete failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      recentMessages = recentMessages.filter((row) => row.id !== id);
+      recentLoaded = true;
+      paintRecent();
+      if (refs.recentNote) {
+        refs.recentNote.textContent = recentMessages.length
+          ? recentMessages.length + (recentMessages.length === 1 ? ' message loaded.' : ' messages loaded.')
+          : 'No recent messages.';
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · deleted message ' + id);
+      setNotice(result.already ? 'Message was already gone.' : 'Deleted message ' + id + '.');
+    } finally {
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'delete';
+        delete button.dataset.armed;
+      }
+    }
+  }
+
+  async function loadRecent() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.recentNote) refs.recentNote.textContent = 'Add a token in token mode to load recent messages.';
+      setNotice('Add a token in token mode to load recent messages.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.recentNote) refs.recentNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadRecent"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.listMessages({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        limit: 10,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        if (refs.recentNote) refs.recentNote.textContent = result.error || 'Load recent failed.';
+        setNotice(result.error || 'Load recent failed.', 'bad');
+        logEntry('err', 'Load recent failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      recentMessages = result.messages;
+      recentLoaded = true;
+      paintRecent();
+      if (!recentMessages.length) {
+        if (refs.recentNote) refs.recentNote.textContent = 'No recent messages.';
+        setNotice('No recent messages.');
+        return;
+      }
+      if (refs.recentNote) refs.recentNote.textContent = recentMessages.length + (recentMessages.length === 1 ? ' message loaded.' : ' messages loaded.');
+      setNotice('Loaded ' + recentMessages.length + (recentMessages.length === 1 ? ' message.' : ' messages.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load recent';
       }
     }
   }
@@ -2727,11 +3033,23 @@ const DS_UI = (function () {
     if (field('editText')) field('editText').value = '';
     if (field('editThreadId')) field('editThreadId').value = '';
     if (field('pinMessageId')) field('pinMessageId').value = '';
+    stickerList = [];
+    recentMessages = [];
+    recentLoaded = false;
+    recentDeleteArmed = '';
+    if (recentDeleteTimer) {
+      clearTimeout(recentDeleteTimer);
+      recentDeleteTimer = null;
+    }
     paintForwardHint();
     paintEditHint();
     paintPinHint();
     paintPins();
+    paintStickers();
+    paintRecent();
     if (refs.pinNote) refs.pinNote.textContent = 'Load the pins with a saved token.';
+    if (refs.stickerNote) refs.stickerNote.textContent = 'Load the server stickers with a saved token.';
+    if (refs.recentNote) refs.recentNote.textContent = 'Load the last messages with a saved token.';
     paintWebhookTags();
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
     if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
@@ -3755,6 +4073,7 @@ const DS_UI = (function () {
     paintForwardHint();
     paintEditHint();
     paintPinHint();
+    paintStickers();
     paintUndo();
     if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
     paintWindowNote();
@@ -3980,6 +4299,8 @@ const DS_UI = (function () {
     paintEditHint();
     paintPinHint();
     paintPins();
+    paintStickers();
+    paintRecent();
     paintWebhookTags();
     summary();
   }
@@ -6659,6 +6980,10 @@ const DS_UI = (function () {
     const loadPinsButton = shell.querySelector('[data-act="loadPins"]');
     if (loadPinsButton) loadPinsButton.addEventListener('click', loadPins);
     if (field('pinMessageId')) field('pinMessageId').addEventListener('input', paintPinHint);
+    const loadStickersButton = shell.querySelector('[data-act="loadStickers"]');
+    if (loadStickersButton) loadStickersButton.addEventListener('click', loadStickers);
+    const loadRecentButton = shell.querySelector('[data-act="loadRecent"]');
+    if (loadRecentButton) loadRecentButton.addEventListener('click', loadRecent);
     if (field('themeBase')) field('themeBase').addEventListener('change', commitForm);
     const clearThemeButton = shell.querySelector('[data-act="clearTheme"]');
     if (clearThemeButton) clearThemeButton.addEventListener('click', clearTheme);
@@ -6943,6 +7268,11 @@ const DS_UI = (function () {
       pinHint: $('#pinHint'),
       pinList: $('#pinList'),
       pinNote: $('#pinNote'),
+      recentBox: $('#recentBox'),
+      recentList: $('#recentList'),
+      recentNote: $('#recentNote'),
+      stickerChips: $('#stickerChips'),
+      stickerNote: $('#stickerNote'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),

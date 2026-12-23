@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.65.0 adds a **server sticker picker**, a **recent messages picker** and a **two-step delete**. The STICKERS field has a `load stickers` button that reads the server stickers with the saved token and shows them as chips; click a chip to add or remove its ID, up to 3. The API box has a `RECENT MESSAGES` fold that lists the last messages in the target channel and lets you fill the edit ID, fill the reply ID or delete a message with two presses.
+
 Release 1.64.0 adds a **pins manager**, **webhook edit** and a **use last sent** button. The API box has a `PINS` fold: pin or unpin one message by ID, or press `load pins` to see the channel pins with an `unpin` button on each row. The `EDIT A MESSAGE` fold now works in webhook mode too, with an optional `THREAD ID` for thread messages. A `use last sent` button fills the edit message ID from the last sent message in the current mode.
 
 Release 1.63.0 adds **pin after send**, an **edit message tool** and **`is_spoiler` metadata**. TIMING has a `pin message` switch: after each live token send the panel pins the message with the current pin route, and a pin failure only logs a warning. The API box has an `EDIT A MESSAGE` fold that patches one sent message with optional `allowed_mentions` when `no pings` is on. Spoiler files now send `is_spoiler: true` in the attachments metadata next to the `SPOILER_` upload name.
@@ -265,7 +267,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 702 tests, no dependencies
+npm test        # 712 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -294,6 +296,7 @@ npm run test:round119 # attachment spoilers, sticker IDs and format bar in Chrom
 npm run test:round120 # shared client theme, message forward and webhook tag picker in Chromium
 npm run test:round121 # pin after send, edit message and is_spoiler metadata in Chromium
 npm run test:round122 # pins manager, webhook edit and use last sent in Chromium
+npm run test:round123 # server sticker picker, recent messages picker and delete message in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -367,6 +370,7 @@ Files:
 - `docs/ROUND120.md`: sources and decisions for the shared client theme, message forward and webhook tag picker.
 - `docs/ROUND121.md`: sources and decisions for pin after send, the edit message tool and `is_spoiler` metadata.
 - `docs/ROUND122.md`: sources and decisions for the pins manager, webhook edit and `use last sent`.
+- `docs/ROUND123.md`: sources and decisions for the server sticker picker, recent messages picker and delete message.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -384,6 +388,7 @@ Files:
 - `docs/research/round-1.62.0.md`: sources and notes behind 1.62.0.
 - `docs/research/round-1.63.0.md`: sources and notes behind 1.63.0.
 - `docs/research/round-1.64.0.md`: sources and notes behind 1.64.0.
+- `docs/research/round-1.65.0.md`: sources and notes behind 1.65.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

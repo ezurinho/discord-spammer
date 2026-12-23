@@ -939,3 +939,17 @@ Pass: no page errors, upload metadata carries `is_spoiler: true` next to the leg
 9. Reload the page: the edit and pin fields stay empty and the webhook mode comes back if it was saved. Press `Clear saved`: the pin field, edit fields and pin note reset, and the note says `Load the pins with a saved token.`
 
 Pass: no page errors, the pins manager pins, lists and unpins with the current route, webhook edit patches with the webhook token and optional thread ID, `no pings` adds `allowed_mentions`, `use last sent` fills the last message ID, and the fields stay in memory only. Run `node --test tests/round122.test.js` and `node tools/round122-check.js` (needs Playwright).
+
+## 77. Server sticker picker, recent messages picker and delete message (1.65.0)
+
+1. Open COMPOSE with a token and a server channel. Under STICKERS press `load stickers`: in DevTools > Network the panel reads the channel and then `GET /guilds/<server>/stickers`. The server stickers show as chips and the note says `N stickers loaded · 0 picked`. The notice says `Loaded N stickers.`
+2. Click one chip: its ID joins `STICKERS`, the chip lights up, the note says `1 picked` and the notice says `Sticker added.` Click it again: the ID leaves and the notice says `Sticker removed.` Add three chips and click a fourth: the notice says `Use up to 3 sticker IDs.` The value stays at three IDs.
+3. Clear the token and press `load stickers`: the note says `Add a token in token mode to load stickers.` Use a direct message channel: `This channel is not in a server.` A server with no stickers says `This server has no stickers.`
+4. In the API box open `RECENT MESSAGES` and press `load recent`: in DevTools > Network the request is `GET /channels/<channel>/messages?limit=10` with the token. The last messages show as rows with author, short text, ID, time and `edit`, `reply` and `delete` buttons. The note says `10 messages loaded.` and the notice says `Loaded 10 messages.`
+5. Press `edit` on a row: `MESSAGE ID` in `EDIT A MESSAGE` fills with that ID, the fold opens and the notice says `Edit target filled.`
+6. Press `reply` on a row: `REPLY TO MESSAGE ID` in TIMING fills with that ID and the notice says `Reply target filled in TIMING.`
+7. Press `delete` on a row once: the button changes to `sure?`, the notice says `Press delete again to remove message <id>.` and no request goes out. Do nothing for 4 seconds: the button returns to `delete.` Press it twice inside 4 seconds: in DevTools > Network the request is `DELETE /channels/<channel>/messages/<id>` with the token. The row leaves the list, the notice says `Deleted message <id>.` and the log says `deleted message <id>.`
+8. Delete the last row or load a channel with no messages: the note and notice say `No recent messages.`
+9. Reload the page: the sticker chips and recent rows are gone and both notes are back to their first text. Press `Clear saved`: both notes reset, and pressing `load stickers` or `load recent` says to add a token in token mode.
+
+Pass: no page errors, the sticker picker loads server stickers and toggles up to 3 IDs, the recent list loads and fills the edit or reply ID, delete needs a second press and removes the row, and the lists stay in memory only. Run `node --test tests/round123.test.js` and `node tools/round123-check.js` (needs Playwright).

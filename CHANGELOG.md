@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.65.0 - 2026-12-23
+
+- **Server sticker picker**: the STICKERS field has a `load stickers` button and note. It reads the channel to find its server, then calls `GET /guilds/{id}/stickers` with the saved token. Stickers show as chips; click a chip to add or remove its ID, up to 3. A fourth click says `Use up to 3 sticker IDs.` The note says `N stickers loaded · M picked`. A direct message says `This channel is not in a server.` An empty server says `This server has no stickers.` `api.guildStickersUrl` and `api.guildStickers` hold the request side.
+- **Recent messages picker**: the API box has a `RECENT MESSAGES` fold in token mode. `load recent` calls `GET /channels/{id}/messages?limit=10` and shows rows with author, short text, ID, time and `edit`, `reply` and `delete` buttons. `edit` fills the edit message ID and opens the edit fold. `reply` fills the reply field in TIMING. `delete` needs two presses inside 4 seconds; the first press shows `sure?`, the second sends `DELETE /channels/{id}/messages/{id}` and removes the row. `api.messagesUrl` and `api.listMessages` hold the request side.
+- `src/api.js`: `messagesUrl`, `listMessages`, `guildStickersUrl`, `guildStickers`; `src/ui.js`: sticker chips, recent list, edit/reply fill, two-step delete, listeners and clear; `src/ui-shell.js`: sticker row and chips, recent fold and CSS.
+- `tests/round123.test.js` and `tools/round123-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.65.0.md`; renders `docs/renders/panel-round123-*`.
+- Version 1.65.0.
+
 ## 1.64.0 - 2026-12-23
 
 - **Pins manager**: the API box has a `PINS` fold in token mode. Fill `MESSAGE ID` and press `pin message` or `unpin message` to hit the current `PUT` or `DELETE /channels/{id}/messages/pins/{message}` route. `load pins` reads `GET /channels/{id}/messages/pins` and shows each pin with author, text, ID, pinned date and an `unpin` button. The note says `Load the pins with a saved token.`, then `N pins loaded.` or `No pins in this channel.` Bad IDs stop before any request. The pin field stays in memory only and `clear saved` resets the list and note. `api.pinsUrl`, `api.listPins` and `api.unpinMessage` hold the request side.

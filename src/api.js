@@ -2047,6 +2047,199 @@
     return { ok: true, pins, count: pins.length, hasMore: Boolean(json && json.has_more) };
   }
 
+  // Round 123: read recent channel messages for the message picker. The
+  // endpoint returns newest first. Limit is 1 to 100.
+  function messagesUrl(id, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/messages';
+  }
+
+  async function listMessages(options) {
+    const opts = options || {};
+    let url;
+    try {
+      const cid = channelId(opts.channelId);
+      if (!cid) throw new Error('Channel ID is not valid.');
+      const limit = Math.max(1, Math.min(100, Math.round(Number(opts.limit) || 25)));
+      const query = ['limit=' + limit];
+      for (const key of ['around', 'before', 'after']) {
+        if (opts[key] == null || String(opts[key]).trim() === '') continue;
+        const mid = messageId(opts[key]);
+        if (!mid) throw new Error('Message ID is not valid.');
+        query.push(key + '=' + mid);
+      }
+      url = messagesUrl(cid, opts.origin) + '?' + query.join('&');
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission in that channel.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const raw = Array.isArray(json) ? json : [];
+    const messages = [];
+    for (const item of raw) {
+      const id = messageId(item && item.id);
+      if (!id) continue;
+      const author = item && item.author ? clean(item.author.global_name || item.author.username) : '';
+      const content = clean(item && item.content).replace(/\s+/g, ' ').slice(0, 120);
+      messages.push({
+        id,
+        author,
+        content,
+        timestamp: item && item.timestamp ? String(item.timestamp) : '',
+      });
+    }
+    return { ok: true, messages, count: messages.length };
+  }
+
+  // Round 123: read the guild sticker list for the sticker picker.
+  function guildStickersUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/stickers';
+  }
+
+  async function guildStickers(options) {
+    const opts = options || {};
+    const gid = snowflake(opts.guildId);
+    if (!gid) return { ok: false, error: 'Guild ID is not valid.' };
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(guildStickersUrl(gid, opts.origin), requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read that server.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Server not found.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const raw = Array.isArray(json) ? json : [];
+    const stickers = [];
+    for (const item of raw) {
+      const id = messageId(item && item.id);
+      if (!id) continue;
+      stickers.push({
+        id,
+        name: clean(item.name),
+        description: clean(item.description),
+        tags: clean(item.tags),
+      });
+    }
+    return { ok: true, stickers, count: stickers.length };
+  }
+
   // Round 121: edit one message. The body carries the new text and, when no
   // pings is on, allowed_mentions parse [].
   function editBody(content, options) {
@@ -2278,6 +2471,8 @@
     deleteMessageUrl,
     pinUrl,
     pinsUrl,
+    messagesUrl,
+    guildStickersUrl,
     editMessageUrl,
     reactionUrl,
     POLL_QUESTION_MAX,
@@ -2341,6 +2536,8 @@
     pinMessage,
     unpinMessage,
     listPins,
+    listMessages,
+    guildStickers,
     editBody,
     editMessage,
     editWebhookMessage,
