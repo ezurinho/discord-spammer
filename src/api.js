@@ -6122,6 +6122,498 @@
     return id ? 'channel ' + id : 'no channel';
   }
 
+  // Round 133: audit log, bulk ban, prune and scheduled events.
+  function snowflakeTime(value) {
+    const id = snowflake(value);
+    if (!id) return '';
+    try {
+      const ms = Number((BigInt(id) >> 22n) + 1420070400000n);
+      if (!Number.isFinite(ms) || ms <= 0) return '';
+      return new Date(ms).toISOString();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  const AUDIT_ACTIONS = {
+    1: 'Server updated',
+    10: 'Channel created',
+    11: 'Channel updated',
+    12: 'Channel deleted',
+    13: 'Channel permission added',
+    14: 'Channel permission updated',
+    15: 'Channel permission deleted',
+    16: 'Channels reordered',
+    20: 'Member kicked',
+    21: 'Members pruned',
+    22: 'Member banned',
+    23: 'Member unbanned',
+    24: 'Member updated',
+    25: 'Member role updated',
+    26: 'Member moved',
+    27: 'Member disconnected',
+    28: 'Bot added',
+    30: 'Role created',
+    31: 'Role updated',
+    32: 'Role deleted',
+    33: 'Roles reordered',
+    40: 'Invite created',
+    41: 'Invite updated',
+    42: 'Invite deleted',
+    50: 'Webhook created',
+    51: 'Webhook updated',
+    52: 'Webhook deleted',
+    60: 'Emoji created',
+    61: 'Emoji updated',
+    62: 'Emoji deleted',
+    72: 'Message deleted',
+    73: 'Messages bulk deleted',
+    74: 'Message pinned',
+    75: 'Message unpinned',
+    80: 'App added',
+    81: 'App updated',
+    82: 'App removed',
+    83: 'Stage started',
+    84: 'Stage updated',
+    85: 'Stage ended',
+    90: 'Sticker created',
+    91: 'Sticker updated',
+    92: 'Sticker deleted',
+    100: 'Event created',
+    101: 'Event updated',
+    102: 'Event deleted',
+    110: 'Thread created',
+    111: 'Thread updated',
+    112: 'Thread deleted',
+    121: 'Command permissions updated',
+    130: 'Sound created',
+    131: 'Sound updated',
+    132: 'Sound deleted',
+    140: 'Auto mod rule created',
+    141: 'Auto mod rule updated',
+    142: 'Auto mod rule deleted',
+    143: 'Auto mod blocked a message',
+    144: 'Auto mod flagged a message',
+    145: 'Auto mod timed out a member',
+    146: 'Auto mod quarantined a member',
+    150: 'Monetization request created',
+    151: 'Monetization terms accepted',
+    163: 'Onboarding prompt created',
+    164: 'Onboarding prompt updated',
+    165: 'Onboarding prompt deleted',
+    166: 'Onboarding created',
+    167: 'Onboarding updated',
+    190: 'Server guide created',
+    191: 'Server guide updated',
+    192: 'Voice status set',
+    193: 'Voice status deleted',
+  };
+
+  function auditActionName(type) {
+    const n = Number(type);
+    if (!Number.isInteger(n)) return 'Action';
+    return AUDIT_ACTIONS[n] || ('Action ' + n);
+  }
+
+  function guildAuditLogUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/audit-logs';
+  }
+
+  async function listAuditLog(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildAuditLogUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const limitRaw = opts.limit == null || opts.limit === '' ? 25 : Number(opts.limit);
+    if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 100) {
+      return { ok: false, error: 'Audit limit must be 1 to 100.' };
+    }
+    const params = ['limit=' + limitRaw];
+    const actionRaw = opts.actionType == null || opts.actionType === '' ? '' : String(opts.actionType).trim();
+    if (actionRaw) {
+      if (!/^\d+$/.test(actionRaw)) return { ok: false, error: 'Action filter is not valid.' };
+      params.push('action_type=' + actionRaw);
+    }
+    const userRaw = clean(opts.userId);
+    if (userRaw) {
+      const uid = snowflake(userRaw);
+      if (!uid) return { ok: false, error: 'User ID must be 15 to 22 digits.' };
+      params.push('user_id=' + uid);
+    }
+    url += '?' + params.join('&');
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read the audit log.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const json = result.json || {};
+    const raw = Array.isArray(json.audit_log_entries) ? json.audit_log_entries : [];
+    const users = {};
+    for (const user of Array.isArray(json.users) ? json.users : []) {
+      const id = messageId(user && user.id);
+      if (!id) continue;
+      const username = clean(user.username);
+      const globalName = clean(user.global_name);
+      users[id] = { username, name: globalName || username || ('user ' + id) };
+    }
+    const entries = [];
+    for (const item of raw) {
+      const id = messageId(item && item.id);
+      if (!id) continue;
+      const actionType = Number(item.action_type);
+      const userId = messageId(item.user_id);
+      const who = userId && users[userId] ? users[userId] : null;
+      const extra = item && item.options && typeof item.options === 'object' ? item.options : {};
+      entries.push({
+        id,
+        actionType: Number.isInteger(actionType) ? actionType : 0,
+        action: auditActionName(actionType),
+        userId,
+        userName: who ? who.name : (userId ? 'user ' + userId : ''),
+        targetId: clean(item.target_id),
+        reason: clean(item.reason),
+        time: snowflakeTime(id),
+        changes: Array.isArray(item.changes) ? item.changes.length : 0,
+        count: clean(extra.count),
+        channelId: messageId(extra.channel_id),
+        membersRemoved: clean(extra.members_removed),
+        deleteMemberDays: clean(extra.delete_member_days),
+      });
+    }
+    return { ok: true, entries, count: entries.length };
+  }
+
+  function guildBulkBanUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/bulk-ban';
+  }
+
+  async function bulkBanMembers(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildBulkBanUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const parsed = parseIdList(opts.userIds, 200);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error === 'max' ? 'Add up to 200 user IDs.' : 'User IDs must be 15 to 22 digits, separated by commas.' };
+    }
+    if (!parsed.ids.length) return { ok: false, error: 'Add at least one user ID.' };
+    const secondsRaw = opts.deleteMessageSeconds == null || opts.deleteMessageSeconds === '' ? 0 : Number(opts.deleteMessageSeconds);
+    if (!Number.isInteger(secondsRaw) || secondsRaw < 0 || secondsRaw > 604800) {
+      return { ok: false, error: 'Delete seconds must be 0 to 604800.' };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const body = { user_ids: parsed.ids };
+    if (secondsRaw > 0) body.delete_message_seconds = secondsRaw;
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'POST', url, body, headers, {
+      403: 'No permission to bulk ban users.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const json = result.json || {};
+    const banned = (Array.isArray(json.banned_users) ? json.banned_users : []).map((id) => snowflake(id)).filter(Boolean);
+    const failed = (Array.isArray(json.failed_users) ? json.failed_users : []).map((id) => snowflake(id)).filter(Boolean);
+    return { ok: true, banned, failed, bannedCount: banned.length, failedCount: failed.length };
+  }
+
+  function guildPruneUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/prune';
+  }
+
+  function pruneDays(value) {
+    const raw = value == null || value === '' ? 7 : Number(value);
+    if (!Number.isInteger(raw) || raw < 1 || raw > 30) return { ok: false, error: 'Prune days must be 1 to 30.' };
+    return { ok: true, days: raw };
+  }
+
+  async function countGuildPrune(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildPruneUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const days = pruneDays(opts.days);
+    if (!days.ok) return { ok: false, error: days.error };
+    const roles = parseIdList(opts.includeRoles, 100);
+    if (!roles.ok) {
+      return { ok: false, error: roles.error === 'max' ? 'Add up to 100 role IDs.' : 'Role IDs must be 15 to 22 digits, separated by commas.' };
+    }
+    const params = ['days=' + days.days];
+    if (roles.ids.length) params.push('include_roles=' + roles.ids.join(','));
+    url += '?' + params.join('&');
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to count prune.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const pruned = result.json && typeof result.json.pruned === 'number' ? result.json.pruned : 0;
+    return { ok: true, pruned, days: days.days };
+  }
+
+  async function beginGuildPrune(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildPruneUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const days = pruneDays(opts.days);
+    if (!days.ok) return { ok: false, error: days.error };
+    const roles = parseIdList(opts.includeRoles, 100);
+    if (!roles.ok) {
+      return { ok: false, error: roles.error === 'max' ? 'Add up to 100 role IDs.' : 'Role IDs must be 15 to 22 digits, separated by commas.' };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const body = { days: days.days, compute_prune_count: true };
+    if (roles.ids.length) body.include_roles = roles.ids;
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'POST', url, body, headers, {
+      403: 'No permission to prune members.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const pruned = result.json && typeof result.json.pruned === 'number' ? result.json.pruned : null;
+    return { ok: true, pruned, days: days.days };
+  }
+
+  const EVENT_STATUS_NAMES = { 1: 'scheduled', 2: 'active', 3: 'completed', 4: 'canceled' };
+  const EVENT_ENTITY_NAMES = { 1: 'stage', 2: 'voice', 3: 'external' };
+  const EVENT_ENTITY_TYPES = { stage: 1, voice: 2, external: 3 };
+
+  function guildScheduledEventsUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/scheduled-events';
+  }
+
+  function guildScheduledEventUrl(guildIdValue, eventIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const eid = snowflake(eventIdValue);
+    if (!eid) throw new Error('Event ID is not valid.');
+    return guildScheduledEventsUrl(gid, origin) + '/' + eid;
+  }
+
+  function guildScheduledEventUsersUrl(guildIdValue, eventIdValue, origin) {
+    return guildScheduledEventUrl(guildIdValue, eventIdValue, origin) + '/users';
+  }
+
+  function eventTime(value, label) {
+    const raw = clean(value);
+    if (!raw) return { ok: true, iso: '' };
+    const ms = Date.parse(raw);
+    if (!Number.isFinite(ms)) return { ok: false, error: label + ' is not valid.' };
+    return { ok: true, iso: new Date(ms).toISOString() };
+  }
+
+  function scheduledEventFromJson(json) {
+    const item = json && typeof json === 'object' ? json : {};
+    const id = messageId(item.id);
+    const status = Number(item.status);
+    const entityType = Number(item.entity_type);
+    const metadata = item.entity_metadata && typeof item.entity_metadata === 'object' ? item.entity_metadata : {};
+    const creator = item.creator && typeof item.creator === 'object' ? item.creator : {};
+    const creatorName = clean(creator.global_name) || clean(creator.username) || '';
+    return {
+      id,
+      guildId: messageId(item.guild_id),
+      channelId: messageId(item.channel_id),
+      name: clean(item.name),
+      description: clean(item.description),
+      start: clean(item.scheduled_start_time),
+      end: clean(item.scheduled_end_time),
+      status: Number.isInteger(status) ? status : 0,
+      statusName: EVENT_STATUS_NAMES[status] || 'unknown',
+      entityType: Number.isInteger(entityType) ? entityType : 0,
+      entityName: EVENT_ENTITY_NAMES[entityType] || 'unknown',
+      location: clean(metadata.location),
+      userCount: typeof item.user_count === 'number' ? item.user_count : null,
+      creatorId: messageId(item.creator_id) || messageId(creator.id),
+      creatorName,
+    };
+  }
+
+  async function listGuildScheduledEvents(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildScheduledEventsUrl(opts.guildId, opts.origin) + '?with_user_count=true';
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read events.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const events = raw.map(scheduledEventFromJson).filter((event) => event.id);
+    return { ok: true, events, count: events.length };
+  }
+
+  async function createGuildScheduledEvent(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildScheduledEventsUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const name = clean(opts.name);
+    if (!name) return { ok: false, error: 'Add an event name.' };
+    if (name.length > 100) return { ok: false, error: 'Event name must be 1 to 100 characters.' };
+    const description = clean(opts.description);
+    if (description.length > 1000) return { ok: false, error: 'Description must be 1000 characters or less.' };
+    const startRaw = clean(opts.start);
+    if (!startRaw) return { ok: false, error: 'Add a start time.' };
+    const start = eventTime(startRaw, 'Start time');
+    if (!start.ok) return { ok: false, error: start.error };
+    const kind = clean(opts.entityType).toLowerCase() || 'voice';
+    const entityType = EVENT_ENTITY_TYPES[kind];
+    if (!entityType) return { ok: false, error: 'Event type must be voice, stage or external.' };
+    const endRaw = clean(opts.end);
+    let endIso = '';
+    if (endRaw) {
+      const end = eventTime(endRaw, 'End time');
+      if (!end.ok) return { ok: false, error: end.error };
+      if (Date.parse(end.iso) <= Date.parse(start.iso)) return { ok: false, error: 'End time must be after the start time.' };
+      endIso = end.iso;
+    }
+    const body = {
+      name,
+      privacy_level: 2,
+      scheduled_start_time: start.iso,
+      entity_type: entityType,
+    };
+    if (description) body.description = description;
+    if (entityType === 3) {
+      if (!endIso) return { ok: false, error: 'Add an end time.' };
+      const location = clean(opts.location);
+      if (!location) return { ok: false, error: 'Add a location.' };
+      if (location.length > 100) return { ok: false, error: 'Location must be 1 to 100 characters.' };
+      body.scheduled_end_time = endIso;
+      body.channel_id = null;
+      body.entity_metadata = { location };
+    } else {
+      const channelRaw = clean(opts.channelId);
+      if (!channelRaw) return { ok: false, error: 'Add a channel ID.' };
+      const channel = snowflake(channelRaw);
+      if (!channel) return { ok: false, error: 'Channel ID is not valid.' };
+      body.channel_id = channel;
+      if (endIso) body.scheduled_end_time = endIso;
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'POST', url, body, headers, {
+      403: 'No permission to create events.',
+      404: 'Server or channel not found.',
+    });
+    if (!result.ok) return result;
+    const event = scheduledEventFromJson(result.json);
+    if (!event.id) return { ok: false, error: 'Discord did not return an event ID.' };
+    return { ok: true, event };
+  }
+
+  async function modifyGuildScheduledEventStatus(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildScheduledEventUrl(opts.guildId, opts.eventId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const map = { start: 2, end: 3, cancel: 4 };
+    const status = typeof opts.status === 'number' ? opts.status : map[clean(opts.status).toLowerCase()];
+    if (!status || [2, 3, 4].indexOf(status) === -1) return { ok: false, error: 'Event status is not valid.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, { status }, headers, {
+      403: 'No permission to edit that event.',
+      404: 'Event not found. Check the event ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, event: scheduledEventFromJson(result.json) };
+  }
+
+  async function deleteGuildScheduledEvent(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildScheduledEventUrl(opts.guildId, opts.eventId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to delete that event.',
+      404: 'Event not found. Check the event ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: snowflake(opts.eventId) };
+  }
+
+  async function listGuildScheduledEventUsers(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildScheduledEventUsersUrl(opts.guildId, opts.eventId, opts.origin) + '?limit=100&with_member=true';
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read event users.',
+      404: 'Event not found. Check the event ID.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const users = [];
+    for (const item of raw) {
+      const user = item && item.user ? item.user : {};
+      const id = messageId(user.id);
+      if (!id) continue;
+      const username = clean(user.username);
+      const globalName = clean(user.global_name);
+      users.push({
+        id,
+        name: globalName || username || ('user ' + id),
+        username,
+        bot: Boolean(user.bot),
+      });
+    }
+    return { ok: true, users, count: users.length };
+  }
+
   return {
     BASE,
     baseFor,
@@ -6293,6 +6785,25 @@
     inviteCodeFromInput,
     parseIdList,
     inviteInfo,
+    snowflakeTime,
+    AUDIT_ACTIONS,
+    auditActionName,
+    guildAuditLogUrl,
+    listAuditLog,
+    guildBulkBanUrl,
+    bulkBanMembers,
+    guildPruneUrl,
+    countGuildPrune,
+    beginGuildPrune,
+    guildScheduledEventsUrl,
+    guildScheduledEventUrl,
+    guildScheduledEventUsersUrl,
+    scheduledEventFromJson,
+    listGuildScheduledEvents,
+    createGuildScheduledEvent,
+    modifyGuildScheduledEventStatus,
+    deleteGuildScheduledEvent,
+    listGuildScheduledEventUsers,
     createInvite,
     listInvites,
     deleteInvite,

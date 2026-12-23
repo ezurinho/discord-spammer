@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.74.0
+// @version      1.75.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.74.0
+* Discord Spammer 1.75.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -10661,6 +10661,476 @@ const name = clean(opts.name);
 if (name) return '#' + name;
 return id ? 'channel ' + id : 'no channel';
 }
+// Round 133: audit log, bulk ban, prune and scheduled events.
+function snowflakeTime(value) {
+const id = snowflake(value);
+if (!id) return '';
+try {
+const ms = Number((BigInt(id) >> 22n) + 1420070400000n);
+if (!Number.isFinite(ms) || ms <= 0) return '';
+return new Date(ms).toISOString();
+} catch (_) {
+return '';
+}
+}
+const AUDIT_ACTIONS = {
+1: 'Server updated',
+10: 'Channel created',
+11: 'Channel updated',
+12: 'Channel deleted',
+13: 'Channel permission added',
+14: 'Channel permission updated',
+15: 'Channel permission deleted',
+16: 'Channels reordered',
+20: 'Member kicked',
+21: 'Members pruned',
+22: 'Member banned',
+23: 'Member unbanned',
+24: 'Member updated',
+25: 'Member role updated',
+26: 'Member moved',
+27: 'Member disconnected',
+28: 'Bot added',
+30: 'Role created',
+31: 'Role updated',
+32: 'Role deleted',
+33: 'Roles reordered',
+40: 'Invite created',
+41: 'Invite updated',
+42: 'Invite deleted',
+50: 'Webhook created',
+51: 'Webhook updated',
+52: 'Webhook deleted',
+60: 'Emoji created',
+61: 'Emoji updated',
+62: 'Emoji deleted',
+72: 'Message deleted',
+73: 'Messages bulk deleted',
+74: 'Message pinned',
+75: 'Message unpinned',
+80: 'App added',
+81: 'App updated',
+82: 'App removed',
+83: 'Stage started',
+84: 'Stage updated',
+85: 'Stage ended',
+90: 'Sticker created',
+91: 'Sticker updated',
+92: 'Sticker deleted',
+100: 'Event created',
+101: 'Event updated',
+102: 'Event deleted',
+110: 'Thread created',
+111: 'Thread updated',
+112: 'Thread deleted',
+121: 'Command permissions updated',
+130: 'Sound created',
+131: 'Sound updated',
+132: 'Sound deleted',
+140: 'Auto mod rule created',
+141: 'Auto mod rule updated',
+142: 'Auto mod rule deleted',
+143: 'Auto mod blocked a message',
+144: 'Auto mod flagged a message',
+145: 'Auto mod timed out a member',
+146: 'Auto mod quarantined a member',
+150: 'Monetization request created',
+151: 'Monetization terms accepted',
+163: 'Onboarding prompt created',
+164: 'Onboarding prompt updated',
+165: 'Onboarding prompt deleted',
+166: 'Onboarding created',
+167: 'Onboarding updated',
+190: 'Server guide created',
+191: 'Server guide updated',
+192: 'Voice status set',
+193: 'Voice status deleted',
+};
+function auditActionName(type) {
+const n = Number(type);
+if (!Number.isInteger(n)) return 'Action';
+return AUDIT_ACTIONS[n] || ('Action ' + n);
+}
+function guildAuditLogUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/audit-logs';
+}
+async function listAuditLog(options) {
+const opts = options || {};
+let url;
+try {
+url = guildAuditLogUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const limitRaw = opts.limit == null || opts.limit === '' ? 25 : Number(opts.limit);
+if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 100) {
+return { ok: false, error: 'Audit limit must be 1 to 100.' };
+}
+const params = ['limit=' + limitRaw];
+const actionRaw = opts.actionType == null || opts.actionType === '' ? '' : String(opts.actionType).trim();
+if (actionRaw) {
+if (!/^\d+$/.test(actionRaw)) return { ok: false, error: 'Action filter is not valid.' };
+params.push('action_type=' + actionRaw);
+}
+const userRaw = clean(opts.userId);
+if (userRaw) {
+const uid = snowflake(userRaw);
+if (!uid) return { ok: false, error: 'User ID must be 15 to 22 digits.' };
+params.push('user_id=' + uid);
+}
+url += '?' + params.join('&');
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read the audit log.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const json = result.json || {};
+const raw = Array.isArray(json.audit_log_entries) ? json.audit_log_entries : [];
+const users = {};
+for (const user of Array.isArray(json.users) ? json.users : []) {
+const id = messageId(user && user.id);
+if (!id) continue;
+const username = clean(user.username);
+const globalName = clean(user.global_name);
+users[id] = { username, name: globalName || username || ('user ' + id) };
+}
+const entries = [];
+for (const item of raw) {
+const id = messageId(item && item.id);
+if (!id) continue;
+const actionType = Number(item.action_type);
+const userId = messageId(item.user_id);
+const who = userId && users[userId] ? users[userId] : null;
+const extra = item && item.options && typeof item.options === 'object' ? item.options : {};
+entries.push({
+id,
+actionType: Number.isInteger(actionType) ? actionType : 0,
+action: auditActionName(actionType),
+userId,
+userName: who ? who.name : (userId ? 'user ' + userId : ''),
+targetId: clean(item.target_id),
+reason: clean(item.reason),
+time: snowflakeTime(id),
+changes: Array.isArray(item.changes) ? item.changes.length : 0,
+count: clean(extra.count),
+channelId: messageId(extra.channel_id),
+membersRemoved: clean(extra.members_removed),
+deleteMemberDays: clean(extra.delete_member_days),
+});
+}
+return { ok: true, entries, count: entries.length };
+}
+function guildBulkBanUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/bulk-ban';
+}
+async function bulkBanMembers(options) {
+const opts = options || {};
+let url;
+try {
+url = guildBulkBanUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const parsed = parseIdList(opts.userIds, 200);
+if (!parsed.ok) {
+return { ok: false, error: parsed.error === 'max' ? 'Add up to 200 user IDs.' : 'User IDs must be 15 to 22 digits, separated by commas.' };
+}
+if (!parsed.ids.length) return { ok: false, error: 'Add at least one user ID.' };
+const secondsRaw = opts.deleteMessageSeconds == null || opts.deleteMessageSeconds === '' ? 0 : Number(opts.deleteMessageSeconds);
+if (!Number.isInteger(secondsRaw) || secondsRaw < 0 || secondsRaw > 604800) {
+return { ok: false, error: 'Delete seconds must be 0 to 604800.' };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const body = { user_ids: parsed.ids };
+if (secondsRaw > 0) body.delete_message_seconds = secondsRaw;
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'POST', url, body, headers, {
+403: 'No permission to bulk ban users.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const json = result.json || {};
+const banned = (Array.isArray(json.banned_users) ? json.banned_users : []).map((id) => snowflake(id)).filter(Boolean);
+const failed = (Array.isArray(json.failed_users) ? json.failed_users : []).map((id) => snowflake(id)).filter(Boolean);
+return { ok: true, banned, failed, bannedCount: banned.length, failedCount: failed.length };
+}
+function guildPruneUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/prune';
+}
+function pruneDays(value) {
+const raw = value == null || value === '' ? 7 : Number(value);
+if (!Number.isInteger(raw) || raw < 1 || raw > 30) return { ok: false, error: 'Prune days must be 1 to 30.' };
+return { ok: true, days: raw };
+}
+async function countGuildPrune(options) {
+const opts = options || {};
+let url;
+try {
+url = guildPruneUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const days = pruneDays(opts.days);
+if (!days.ok) return { ok: false, error: days.error };
+const roles = parseIdList(opts.includeRoles, 100);
+if (!roles.ok) {
+return { ok: false, error: roles.error === 'max' ? 'Add up to 100 role IDs.' : 'Role IDs must be 15 to 22 digits, separated by commas.' };
+}
+const params = ['days=' + days.days];
+if (roles.ids.length) params.push('include_roles=' + roles.ids.join(','));
+url += '?' + params.join('&');
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to count prune.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const pruned = result.json && typeof result.json.pruned === 'number' ? result.json.pruned : 0;
+return { ok: true, pruned, days: days.days };
+}
+async function beginGuildPrune(options) {
+const opts = options || {};
+let url;
+try {
+url = guildPruneUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const days = pruneDays(opts.days);
+if (!days.ok) return { ok: false, error: days.error };
+const roles = parseIdList(opts.includeRoles, 100);
+if (!roles.ok) {
+return { ok: false, error: roles.error === 'max' ? 'Add up to 100 role IDs.' : 'Role IDs must be 15 to 22 digits, separated by commas.' };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const body = { days: days.days, compute_prune_count: true };
+if (roles.ids.length) body.include_roles = roles.ids;
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'POST', url, body, headers, {
+403: 'No permission to prune members.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const pruned = result.json && typeof result.json.pruned === 'number' ? result.json.pruned : null;
+return { ok: true, pruned, days: days.days };
+}
+const EVENT_STATUS_NAMES = { 1: 'scheduled', 2: 'active', 3: 'completed', 4: 'canceled' };
+const EVENT_ENTITY_NAMES = { 1: 'stage', 2: 'voice', 3: 'external' };
+const EVENT_ENTITY_TYPES = { stage: 1, voice: 2, external: 3 };
+function guildScheduledEventsUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/scheduled-events';
+}
+function guildScheduledEventUrl(guildIdValue, eventIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const eid = snowflake(eventIdValue);
+if (!eid) throw new Error('Event ID is not valid.');
+return guildScheduledEventsUrl(gid, origin) + '/' + eid;
+}
+function guildScheduledEventUsersUrl(guildIdValue, eventIdValue, origin) {
+return guildScheduledEventUrl(guildIdValue, eventIdValue, origin) + '/users';
+}
+function eventTime(value, label) {
+const raw = clean(value);
+if (!raw) return { ok: true, iso: '' };
+const ms = Date.parse(raw);
+if (!Number.isFinite(ms)) return { ok: false, error: label + ' is not valid.' };
+return { ok: true, iso: new Date(ms).toISOString() };
+}
+function scheduledEventFromJson(json) {
+const item = json && typeof json === 'object' ? json : {};
+const id = messageId(item.id);
+const status = Number(item.status);
+const entityType = Number(item.entity_type);
+const metadata = item.entity_metadata && typeof item.entity_metadata === 'object' ? item.entity_metadata : {};
+const creator = item.creator && typeof item.creator === 'object' ? item.creator : {};
+const creatorName = clean(creator.global_name) || clean(creator.username) || '';
+return {
+id,
+guildId: messageId(item.guild_id),
+channelId: messageId(item.channel_id),
+name: clean(item.name),
+description: clean(item.description),
+start: clean(item.scheduled_start_time),
+end: clean(item.scheduled_end_time),
+status: Number.isInteger(status) ? status : 0,
+statusName: EVENT_STATUS_NAMES[status] || 'unknown',
+entityType: Number.isInteger(entityType) ? entityType : 0,
+entityName: EVENT_ENTITY_NAMES[entityType] || 'unknown',
+location: clean(metadata.location),
+userCount: typeof item.user_count === 'number' ? item.user_count : null,
+creatorId: messageId(item.creator_id) || messageId(creator.id),
+creatorName,
+};
+}
+async function listGuildScheduledEvents(options) {
+const opts = options || {};
+let url;
+try {
+url = guildScheduledEventsUrl(opts.guildId, opts.origin) + '?with_user_count=true';
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read events.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const events = raw.map(scheduledEventFromJson).filter((event) => event.id);
+return { ok: true, events, count: events.length };
+}
+async function createGuildScheduledEvent(options) {
+const opts = options || {};
+let url;
+try {
+url = guildScheduledEventsUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const name = clean(opts.name);
+if (!name) return { ok: false, error: 'Add an event name.' };
+if (name.length > 100) return { ok: false, error: 'Event name must be 1 to 100 characters.' };
+const description = clean(opts.description);
+if (description.length > 1000) return { ok: false, error: 'Description must be 1000 characters or less.' };
+const startRaw = clean(opts.start);
+if (!startRaw) return { ok: false, error: 'Add a start time.' };
+const start = eventTime(startRaw, 'Start time');
+if (!start.ok) return { ok: false, error: start.error };
+const kind = clean(opts.entityType).toLowerCase() || 'voice';
+const entityType = EVENT_ENTITY_TYPES[kind];
+if (!entityType) return { ok: false, error: 'Event type must be voice, stage or external.' };
+const endRaw = clean(opts.end);
+let endIso = '';
+if (endRaw) {
+const end = eventTime(endRaw, 'End time');
+if (!end.ok) return { ok: false, error: end.error };
+if (Date.parse(end.iso) <= Date.parse(start.iso)) return { ok: false, error: 'End time must be after the start time.' };
+endIso = end.iso;
+}
+const body = {
+name,
+privacy_level: 2,
+scheduled_start_time: start.iso,
+entity_type: entityType,
+};
+if (description) body.description = description;
+if (entityType === 3) {
+if (!endIso) return { ok: false, error: 'Add an end time.' };
+const location = clean(opts.location);
+if (!location) return { ok: false, error: 'Add a location.' };
+if (location.length > 100) return { ok: false, error: 'Location must be 1 to 100 characters.' };
+body.scheduled_end_time = endIso;
+body.channel_id = null;
+body.entity_metadata = { location };
+} else {
+const channelRaw = clean(opts.channelId);
+if (!channelRaw) return { ok: false, error: 'Add a channel ID.' };
+const channel = snowflake(channelRaw);
+if (!channel) return { ok: false, error: 'Channel ID is not valid.' };
+body.channel_id = channel;
+if (endIso) body.scheduled_end_time = endIso;
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'POST', url, body, headers, {
+403: 'No permission to create events.',
+404: 'Server or channel not found.',
+});
+if (!result.ok) return result;
+const event = scheduledEventFromJson(result.json);
+if (!event.id) return { ok: false, error: 'Discord did not return an event ID.' };
+return { ok: true, event };
+}
+async function modifyGuildScheduledEventStatus(options) {
+const opts = options || {};
+let url;
+try {
+url = guildScheduledEventUrl(opts.guildId, opts.eventId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const map = { start: 2, end: 3, cancel: 4 };
+const status = typeof opts.status === 'number' ? opts.status : map[clean(opts.status).toLowerCase()];
+if (!status || [2, 3, 4].indexOf(status) === -1) return { ok: false, error: 'Event status is not valid.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, { status }, headers, {
+403: 'No permission to edit that event.',
+404: 'Event not found. Check the event ID.',
+});
+if (!result.ok) return result;
+return { ok: true, event: scheduledEventFromJson(result.json) };
+}
+async function deleteGuildScheduledEvent(options) {
+const opts = options || {};
+let url;
+try {
+url = guildScheduledEventUrl(opts.guildId, opts.eventId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+403: 'No permission to delete that event.',
+404: 'Event not found. Check the event ID.',
+});
+if (!result.ok) return result;
+return { ok: true, id: snowflake(opts.eventId) };
+}
+async function listGuildScheduledEventUsers(options) {
+const opts = options || {};
+let url;
+try {
+url = guildScheduledEventUsersUrl(opts.guildId, opts.eventId, opts.origin) + '?limit=100&with_member=true';
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read event users.',
+404: 'Event not found. Check the event ID.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const users = [];
+for (const item of raw) {
+const user = item && item.user ? item.user : {};
+const id = messageId(user.id);
+if (!id) continue;
+const username = clean(user.username);
+const globalName = clean(user.global_name);
+users.push({
+id,
+name: globalName || username || ('user ' + id),
+username,
+bot: Boolean(user.bot),
+});
+}
+return { ok: true, users, count: users.length };
+}
 return {
 BASE,
 baseFor,
@@ -10832,6 +11302,25 @@ bulkDelete,
 inviteCodeFromInput,
 parseIdList,
 inviteInfo,
+snowflakeTime,
+AUDIT_ACTIONS,
+auditActionName,
+guildAuditLogUrl,
+listAuditLog,
+guildBulkBanUrl,
+bulkBanMembers,
+guildPruneUrl,
+countGuildPrune,
+beginGuildPrune,
+guildScheduledEventsUrl,
+guildScheduledEventUrl,
+guildScheduledEventUsersUrl,
+scheduledEventFromJson,
+listGuildScheduledEvents,
+createGuildScheduledEvent,
+modifyGuildScheduledEventStatus,
+deleteGuildScheduledEvent,
+listGuildScheduledEventUsers,
 createInvite,
 listInvites,
 deleteInvite,
@@ -11539,7 +12028,101 @@ return `
 <span class="tag-note" id="modNote">Pick an action and a user ID.</span>
 </div>
 <div class="pin-list ban-list" id="banList" role="group" aria-label="Server bans" hidden></div>
-<p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. Needs the right permissions. Token mode only.</p>
+<div class="group-head"><span>bulk ban</span></div>
+<label class="field" for="bulkBanIds">USER IDS <span>comma separated · up to 200</span><input id="bulkBanIds" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678, 223456789012345678"></label>
+<div class="two">
+<label class="field" for="bulkBanSeconds">DELETE MESSAGES (S) <span>0–604800</span><input id="bulkBanSeconds" type="number" min="0" max="604800" step="1" value="0"></label>
+</div>
+<div class="embed-actions"><button data-act="bulkBan" type="button">bulk ban</button></div>
+<div class="group-head"><span>prune inactive members</span></div>
+<div class="two">
+<label class="field" for="pruneDays">DAYS <span>1–30</span><input id="pruneDays" type="number" min="1" max="30" step="1" value="7"></label>
+<label class="field" for="pruneRoles">INCLUDE ROLE IDS <span>optional · comma separated</span><input id="pruneRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="embed-actions">
+<button data-act="countPrune" type="button">count prune</button>
+<button data-act="runPrune" type="button">run prune</button>
+</div>
+<p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. bulk ban bans up to 200 user IDs after a second press; prune counts or removes inactive members. Needs the right permissions. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="auditBox" data-token-only>
+<summary><span>AUDIT LOG</span><small id="auditHint">optional · see who did what</small></summary>
+<div class="embed-body">
+<label class="field" for="auditAction">ACTION<select id="auditAction" aria-label="Audit action filter">
+<option value="">all actions</option>
+<option value="20">member kicked</option>
+<option value="22">member banned</option>
+<option value="23">member unbanned</option>
+<option value="24">member updated</option>
+<option value="25">member role updated</option>
+<option value="21">members pruned</option>
+<option value="30">role created</option>
+<option value="31">role updated</option>
+<option value="32">role deleted</option>
+<option value="10">channel created</option>
+<option value="11">channel updated</option>
+<option value="12">channel deleted</option>
+<option value="72">message deleted</option>
+<option value="73">messages bulk deleted</option>
+<option value="74">message pinned</option>
+<option value="75">message unpinned</option>
+<option value="40">invite created</option>
+<option value="42">invite deleted</option>
+<option value="50">webhook created</option>
+<option value="52">webhook deleted</option>
+<option value="60">emoji created</option>
+<option value="62">emoji deleted</option>
+<option value="100">event created</option>
+<option value="101">event updated</option>
+<option value="102">event deleted</option>
+<option value="140">auto mod rule created</option>
+<option value="141">auto mod rule updated</option>
+<option value="142">auto mod rule deleted</option>
+<option value="145">auto mod timed out a member</option>
+</select></label>
+<label class="field" for="auditUserId">USER ID <span>optional · 15 to 22 digits</span><input id="auditUserId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions"><button data-act="loadAuditLog" type="button">load audit log</button></div>
+<div class="tag-row">
+<span class="tag-note" id="auditNote">Load the server audit log with a saved token.</span>
+</div>
+<div class="pin-list audit-list" id="auditList" role="group" aria-label="Audit log" hidden></div>
+<p class="api-note" id="auditHelp">Shows the last 25 server audit log entries. Pick an action or a user ID to narrow the list. copy copies the target ID or the entry ID. Needs View Audit Log. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="eventsBox" data-token-only>
+<summary><span>EVENTS</span><small id="eventsHint">optional · list or create server events</small></summary>
+<div class="embed-body">
+<div class="embed-actions">
+<button data-act="loadEvents" type="button">load events</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="eventsNote">Load the server events with a saved token.</span>
+</div>
+<div class="pin-list event-list" id="eventList" role="group" aria-label="Server events" hidden></div>
+<div class="group-head"><span>create event</span></div>
+<label class="field" for="eventName">EVENT NAME <span>1–100 chars</span><input id="eventName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Game night"></label>
+<label class="field" for="eventDesc">DESCRIPTION <span>optional · 0–1000 chars</span><textarea id="eventDesc" rows="2" maxlength="1000" spellcheck="false" placeholder="What is the event about?"></textarea></label>
+<div class="two">
+<label class="field" for="eventStart">START TIME <span>ISO or date</span><input id="eventStart" type="text" autocomplete="off" spellcheck="false" placeholder="2026-12-31T18:00:00Z"></label>
+<label class="field" for="eventEnd">END TIME <span>required for external</span><input id="eventEnd" type="text" autocomplete="off" spellcheck="false" placeholder="2026-12-31T20:00:00Z"></label>
+</div>
+<div class="two">
+<label class="field" for="eventType">TYPE<select id="eventType" aria-label="Event type">
+<option value="voice" selected>voice</option>
+<option value="stage">stage</option>
+<option value="external">external</option>
+</select></label>
+<label class="field" for="eventChannel">CHANNEL ID <span>voice or stage</span><input id="eventChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<label class="field" for="eventLocation">LOCATION <span>external only · 1–100 chars</span><input id="eventLocation" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Park or address"></label>
+<div class="embed-actions"><button data-act="createEvent" type="button">create event</button></div>
+<div class="group-head"><span>event users</span></div>
+<div class="tag-row">
+<span class="tag-note" id="eventUserNote">Press users on an event to see who is interested.</span>
+</div>
+<div class="pin-list event-user-list" id="eventUserList" role="group" aria-label="Event users" hidden></div>
+<p class="api-note" id="eventsHelp">Lists the server events and creates a voice, stage or external event. start, end, cancel and delete change one event; end, cancel and delete need a second press. users lists who is interested. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="inviteBox" data-token-only>
@@ -11810,7 +12393,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.74.0';
+const VERSION = '1.75.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -11916,6 +12499,19 @@ let banTimer = null;
 let roleDeleteArmed = '';
 let roleDeleteTimer = null;
 let inviteCheck = null;
+let auditEntries = [];
+let auditLoaded = false;
+let bulkBanArmed = '';
+let bulkBanTimer = null;
+let pruneArmed = '';
+let pruneTimer = null;
+let pruneCount = null;
+let eventList = [];
+let eventsLoaded = false;
+let eventArmed = '';
+let eventTimer = null;
+let eventUsers = [];
+let eventUsersEventId = '';
 let webhookList = [];
 let webhooksLoaded = false;
 let webhookDeleteArmed = '';
@@ -17996,6 +18592,878 @@ button.textContent = 'check invite';
 }
 }
 }
+// Round 133: server audit log. List recent entries with an optional action
+// and user filter. copy copies the target ID or the entry ID.
+function paintAuditHint() {
+if (!refs.auditHint) return;
+const action = field('auditAction') ? field('auditAction').value : '';
+const userId = field('auditUserId') ? field('auditUserId').value.trim() : '';
+let hint = 'optional · see who did what';
+if (userId && !C.messageId(userId)) {
+hint = 'user ID must be 15 to 22 digits';
+} else {
+const parts = [];
+if (action) parts.push('action: ' + API.auditActionName(action).toLowerCase());
+if (userId) parts.push('user ' + userId);
+if (parts.length) hint = parts.join(' · ');
+}
+refs.auditHint.textContent = hint;
+}
+function paintAudit() {
+const box = refs.auditList;
+if (!box) return;
+const rows = Array.isArray(auditEntries) ? auditEntries : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row audit-row';
+item.dataset.auditId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main audit-main';
+const what = document.createElement('b');
+what.textContent = row.action || 'Action';
+const meta = document.createElement('span');
+const bits = [];
+if (row.userName) bits.push('by @' + row.userName);
+if (row.targetId) bits.push('target ' + row.targetId);
+if (row.count) bits.push('count ' + row.count);
+meta.textContent = bits.length ? bits.join(' · ') : 'ID ' + row.id;
+const small = document.createElement('small');
+const when = row.time && row.time.length >= 16 ? row.time.slice(0, 16).replace('T', ' ') : '';
+const extra = [];
+if (when) extra.push(when);
+if (row.reason) extra.push('reason: ' + row.reason);
+if (row.changes) extra.push(row.changes + (row.changes === 1 ? ' change' : ' changes'));
+small.textContent = extra.length ? extra.join(' · ') : 'no reason';
+main.appendChild(what);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copyButton = document.createElement('button');
+copyButton.type = 'button';
+copyButton.dataset.act = 'copyAuditTarget';
+copyButton.dataset.id = row.targetId || row.id;
+copyButton.textContent = 'copy';
+copyButton.addEventListener('click', () => copyAuditTarget(row));
+actions.appendChild(copyButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyAuditTarget(row) {
+const value = row && (row.targetId || row.id);
+if (!value) return;
+const okNotice = row.targetId ? 'Target ID copied.' : 'Entry ID copied.';
+try {
+await navigator.clipboard.writeText(value);
+setNotice(okNotice);
+} catch (_) {
+try {
+const area = document.createElement('textarea');
+area.value = value;
+area.className = 'sr-only';
+shell.appendChild(area);
+area.select();
+document.execCommand('copy');
+area.remove();
+setNotice(okNotice);
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+}
+async function loadAuditLog() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.auditNote) refs.auditNote.textContent = 'Add a token in token mode to load the audit log.';
+setNotice('Add a token in token mode to load the audit log.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.auditNote) refs.auditNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.auditNote) refs.auditNote.textContent = 'Audit log works in a server channel.';
+setNotice('Audit log works in a server channel.', 'bad');
+return;
+}
+const actionType = field('auditAction') ? field('auditAction').value : '';
+const userId = field('auditUserId') ? field('auditUserId').value.trim() : '';
+if (userId && !C.messageId(userId)) {
+if (refs.auditNote) refs.auditNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadAuditLog"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const guild = await resolveGuildId('Audit log works in a server channel.');
+if (!guild.ok) {
+if (refs.auditNote) refs.auditNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.listAuditLog({ guildId: guild.guildId, token: apiState.token, actionType, userId, limit: 25, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.auditNote) refs.auditNote.textContent = result.error || 'Audit log failed.';
+setNotice(result.error || 'Audit log failed.', 'bad');
+logEntry('err', 'Audit log failed: ' + (result.error || 'unknown error'));
+return;
+}
+auditEntries = result.entries;
+auditLoaded = true;
+paintAudit();
+if (!auditEntries.length) {
+if (refs.auditNote) refs.auditNote.textContent = 'No audit entries found.';
+setNotice('No audit entries found.');
+return;
+}
+if (refs.auditNote) refs.auditNote.textContent = auditEntries.length + (auditEntries.length === 1 ? ' audit entry loaded.' : ' audit entries loaded.');
+setNotice('Loaded ' + auditEntries.length + (auditEntries.length === 1 ? ' audit entry.' : ' audit entries.'));
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · loaded ' + auditEntries.length + (auditEntries.length === 1 ? ' audit entry' : ' audit entries'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load audit log';
+}
+}
+}
+// Round 133: bulk ban and prune inactive members in the MODERATION fold.
+function disarmBulkBan(button) {
+bulkBanArmed = '';
+if (bulkBanTimer) {
+clearTimeout(bulkBanTimer);
+bulkBanTimer = null;
+}
+const target = button || shell.querySelector('[data-act="bulkBan"][data-armed="1"]');
+if (target) {
+target.disabled = false;
+target.textContent = 'bulk ban';
+delete target.dataset.armed;
+}
+}
+async function bulkBanUsers() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.modNote) refs.modNote.textContent = 'Add a token in token mode to run moderation.';
+setNotice('Add a token in token mode to run moderation.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.modNote) refs.modNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.modNote) refs.modNote.textContent = 'Moderation works in a server channel.';
+setNotice('Moderation works in a server channel.', 'bad');
+return;
+}
+const raw = field('bulkBanIds') ? field('bulkBanIds').value.trim() : '';
+const parsed = API.parseIdList(raw, 200);
+if (!parsed.ok) {
+const message = parsed.error === 'max' ? 'Add up to 200 user IDs.' : 'User IDs must be 15 to 22 digits, separated by commas.';
+if (refs.modNote) refs.modNote.textContent = message;
+setNotice(message, 'bad');
+return;
+}
+if (!parsed.ids.length) {
+if (refs.modNote) refs.modNote.textContent = 'Add at least one user ID.';
+setNotice('Add at least one user ID.', 'bad');
+return;
+}
+const secondsRaw = field('bulkBanSeconds') ? field('bulkBanSeconds').value.trim() : '';
+const seconds = secondsRaw === '' ? 0 : Number(secondsRaw);
+if (!Number.isInteger(seconds) || seconds < 0 || seconds > 604800) {
+if (refs.modNote) refs.modNote.textContent = 'Delete seconds must be 0 to 604800.';
+setNotice('Delete seconds must be 0 to 604800.', 'bad');
+return;
+}
+const reason = field('modReason') ? field('modReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.modNote) refs.modNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="bulkBan"]');
+if (button && button.disabled) return;
+const key = parsed.ids.join(',') + ':' + seconds;
+if (bulkBanArmed !== key) {
+bulkBanArmed = key;
+if (button) {
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+}
+setNotice('Press bulk ban again to ban ' + parsed.ids.length + (parsed.ids.length === 1 ? ' user.' : ' users.'));
+if (bulkBanTimer) clearTimeout(bulkBanTimer);
+bulkBanTimer = setTimeout(() => {
+if (bulkBanArmed === key) disarmBulkBan(button);
+}, 4000);
+return;
+}
+disarmBulkBan(button);
+if (button) {
+button.disabled = true;
+button.textContent = 'Banning...';
+}
+try {
+const guild = await resolveGuildId('Moderation works in a server channel.');
+if (!guild.ok) {
+if (refs.modNote) refs.modNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.bulkBanMembers({ guildId: guild.guildId, userIds: parsed.ids, deleteMessageSeconds: seconds, reason, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.modNote) refs.modNote.textContent = result.error || 'Bulk ban failed.';
+setNotice(result.error || 'Bulk ban failed.', 'bad');
+logEntry('err', 'Bulk ban failed: ' + (result.error || 'unknown error'));
+return;
+}
+const bannedText = result.bannedCount + (result.bannedCount === 1 ? ' user' : ' users');
+const failedText = result.failedCount ? ' Failed: ' + result.failedCount + '.' : '';
+if (refs.modNote) refs.modNote.textContent = 'Banned ' + bannedText + '.' + failedText;
+setNotice('Banned ' + bannedText + '.' + failedText);
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · bulk banned ' + bannedText + (result.failedCount ? ' · failed ' + result.failedCount : ''));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'bulk ban';
+delete button.dataset.armed;
+}
+}
+}
+function disarmPrune(button) {
+pruneArmed = '';
+if (pruneTimer) {
+clearTimeout(pruneTimer);
+pruneTimer = null;
+}
+const target = button || shell.querySelector('[data-act="runPrune"][data-armed="1"]');
+if (target) {
+target.disabled = false;
+target.textContent = 'run prune';
+delete target.dataset.armed;
+}
+}
+function pruneForm() {
+const daysRaw = field('pruneDays') ? field('pruneDays').value.trim() : '';
+const days = daysRaw === '' ? 7 : Number(daysRaw);
+if (!Number.isInteger(days) || days < 1 || days > 30) return { error: 'Prune days must be 1 to 30.' };
+const rolesRaw = field('pruneRoles') ? field('pruneRoles').value.trim() : '';
+const roles = API.parseIdList(rolesRaw, 100);
+if (!roles.ok) return { error: roles.error === 'max' ? 'Add up to 100 role IDs.' : 'Role IDs must be 15 to 22 digits, separated by commas.' };
+return { days, roles: roles.ids };
+}
+async function countPrune() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.modNote) refs.modNote.textContent = 'Add a token in token mode to run moderation.';
+setNotice('Add a token in token mode to run moderation.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.modNote) refs.modNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.modNote) refs.modNote.textContent = 'Moderation works in a server channel.';
+setNotice('Moderation works in a server channel.', 'bad');
+return;
+}
+const form = pruneForm();
+if (form.error) {
+if (refs.modNote) refs.modNote.textContent = form.error;
+setNotice(form.error, 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="countPrune"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Counting...';
+}
+try {
+const guild = await resolveGuildId('Moderation works in a server channel.');
+if (!guild.ok) {
+if (refs.modNote) refs.modNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.countGuildPrune({ guildId: guild.guildId, days: form.days, includeRoles: form.roles, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.modNote) refs.modNote.textContent = result.error || 'Prune count failed.';
+setNotice(result.error || 'Prune count failed.', 'bad');
+logEntry('err', 'Prune count failed: ' + (result.error || 'unknown error'));
+return;
+}
+pruneCount = result.pruned;
+const text = result.pruned === 0 ? 'No members would be removed.' : result.pruned + (result.pruned === 1 ? ' member would be removed.' : ' members would be removed.');
+if (refs.modNote) refs.modNote.textContent = text;
+setNotice(text);
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · prune count: ' + result.pruned + ' after ' + form.days + ' days');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'count prune';
+}
+}
+}
+async function runPrune() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.modNote) refs.modNote.textContent = 'Add a token in token mode to run moderation.';
+setNotice('Add a token in token mode to run moderation.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.modNote) refs.modNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.modNote) refs.modNote.textContent = 'Moderation works in a server channel.';
+setNotice('Moderation works in a server channel.', 'bad');
+return;
+}
+const form = pruneForm();
+if (form.error) {
+if (refs.modNote) refs.modNote.textContent = form.error;
+setNotice(form.error, 'bad');
+return;
+}
+const reason = field('modReason') ? field('modReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.modNote) refs.modNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="runPrune"]');
+if (button && button.disabled) return;
+const key = form.days + ':' + form.roles.join(',');
+if (pruneArmed !== key) {
+pruneArmed = key;
+if (button) {
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+}
+setNotice('Press run prune again to remove inactive members.');
+if (pruneTimer) clearTimeout(pruneTimer);
+pruneTimer = setTimeout(() => {
+if (pruneArmed === key) disarmPrune(button);
+}, 4000);
+return;
+}
+disarmPrune(button);
+if (button) {
+button.disabled = true;
+button.textContent = 'Pruning...';
+}
+try {
+const guild = await resolveGuildId('Moderation works in a server channel.');
+if (!guild.ok) {
+if (refs.modNote) refs.modNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.beginGuildPrune({ guildId: guild.guildId, days: form.days, includeRoles: form.roles, reason, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.modNote) refs.modNote.textContent = result.error || 'Prune failed.';
+setNotice(result.error || 'Prune failed.', 'bad');
+logEntry('err', 'Prune failed: ' + (result.error || 'unknown error'));
+return;
+}
+pruneCount = result.pruned;
+const text = result.pruned == null ? 'Prune started.' : (result.pruned === 0 ? 'No members were removed.' : 'Pruned ' + result.pruned + (result.pruned === 1 ? ' member.' : ' members.'));
+if (refs.modNote) refs.modNote.textContent = text;
+setNotice(text);
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · pruned ' + (result.pruned == null ? 'members' : result.pruned + (result.pruned === 1 ? ' member' : ' members')) + ' after ' + form.days + ' days');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'run prune';
+delete button.dataset.armed;
+}
+}
+}
+// Round 133: server scheduled events. List, create, start, end, cancel,
+// delete and list interested users.
+function paintEventsHint() {
+if (!refs.eventsHint) return;
+const name = field('eventName') ? field('eventName').value.trim() : '';
+const type = field('eventType') ? field('eventType').value : 'voice';
+const location = field('eventLocation') ? field('eventLocation').value.trim() : '';
+const start = field('eventStart') ? field('eventStart').value.trim() : '';
+let hint = 'optional · list or create server events';
+if (name) {
+const short = name.length > 28 ? name.slice(0, 28) + '...' : name;
+hint = 'creates "' + short + '" · ' + type + (type === 'external' && location ? ' at ' + location : '');
+} else if (start) {
+hint = 'start ' + start;
+}
+refs.eventsHint.textContent = hint;
+}
+function paintEvents() {
+const box = refs.eventList;
+if (!box) return;
+const rows = Array.isArray(eventList) ? eventList : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row event-row';
+item.dataset.eventId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main event-main';
+const name = document.createElement('b');
+name.textContent = row.name || ('event ' + row.id);
+const meta = document.createElement('span');
+meta.textContent = 'ID ' + row.id + ' · ' + row.entityName + ' · ' + row.statusName;
+const small = document.createElement('small');
+const bits = [];
+const start = row.start && row.start.length >= 16 ? row.start.slice(0, 16).replace('T', ' ') : '';
+if (start) bits.push('starts ' + start);
+if (row.end && row.end.length >= 16) {
+const end = row.end.slice(0, 16).replace('T', ' ');
+bits.push('ends ' + (start && end.slice(0, 10) === start.slice(0, 10) ? end.slice(11) : end));
+}
+if (row.userCount != null) bits.push(row.userCount + ' interested');
+if (row.location) bits.push('at ' + row.location);
+else if (row.channelId) bits.push('channel ' + row.channelId);
+small.textContent = bits.length ? bits.join(' · ') : 'no time set';
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copyButton = document.createElement('button');
+copyButton.type = 'button';
+copyButton.dataset.act = 'copyEventId';
+copyButton.dataset.id = row.id;
+copyButton.textContent = 'copy';
+copyButton.addEventListener('click', () => copyEventId(row.id));
+actions.appendChild(copyButton);
+const usersButton = document.createElement('button');
+usersButton.type = 'button';
+usersButton.dataset.act = 'eventUsers';
+usersButton.dataset.id = row.id;
+usersButton.textContent = 'users';
+usersButton.addEventListener('click', () => loadEventUsers(row));
+actions.appendChild(usersButton);
+if (row.status === 1) {
+const startButton = document.createElement('button');
+startButton.type = 'button';
+startButton.dataset.act = 'startEvent';
+startButton.dataset.id = row.id;
+startButton.textContent = 'start';
+startButton.addEventListener('click', () => eventStatus(row, 'start', startButton));
+actions.appendChild(startButton);
+const cancelButton = document.createElement('button');
+cancelButton.type = 'button';
+cancelButton.dataset.act = 'cancelEvent';
+cancelButton.dataset.id = row.id;
+cancelButton.textContent = 'cancel';
+cancelButton.addEventListener('click', () => eventStatus(row, 'cancel', cancelButton));
+actions.appendChild(cancelButton);
+}
+if (row.status === 2) {
+const endButton = document.createElement('button');
+endButton.type = 'button';
+endButton.dataset.act = 'endEvent';
+endButton.dataset.id = row.id;
+endButton.textContent = 'end';
+endButton.addEventListener('click', () => eventStatus(row, 'end', endButton));
+actions.appendChild(endButton);
+}
+const deleteButton = document.createElement('button');
+deleteButton.type = 'button';
+deleteButton.dataset.act = 'deleteEvent';
+deleteButton.dataset.id = row.id;
+deleteButton.textContent = 'delete';
+deleteButton.addEventListener('click', () => deleteEventRow(row, deleteButton));
+actions.appendChild(deleteButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyEventId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('Event ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+async function copyEventUserId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('User ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+function disarmEvent(button) {
+eventArmed = '';
+if (eventTimer) {
+clearTimeout(eventTimer);
+eventTimer = null;
+}
+const target = button || shell.querySelector('[data-armed="1"][data-act$="Event"]');
+if (target) {
+target.disabled = false;
+if (target.dataset.act === 'cancelEvent') target.textContent = 'cancel';
+else if (target.dataset.act === 'endEvent') target.textContent = 'end';
+else if (target.dataset.act === 'deleteEvent') target.textContent = 'delete';
+delete target.dataset.armed;
+}
+}
+async function loadEvents() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.eventsNote) refs.eventsNote.textContent = 'Add a token in token mode to load events.';
+setNotice('Add a token in token mode to load events.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.eventsNote) refs.eventsNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.eventsNote) refs.eventsNote.textContent = 'Events work in a server channel.';
+setNotice('Events work in a server channel.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadEvents"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const guild = await resolveGuildId('Events work in a server channel.');
+if (!guild.ok) {
+if (refs.eventsNote) refs.eventsNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.listGuildScheduledEvents({ guildId: guild.guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.eventsNote) refs.eventsNote.textContent = result.error || 'Load events failed.';
+setNotice(result.error || 'Load events failed.', 'bad');
+logEntry('err', 'Load events failed: ' + (result.error || 'unknown error'));
+return;
+}
+eventList = result.events;
+eventsLoaded = true;
+paintEvents();
+if (!eventList.length) {
+if (refs.eventsNote) refs.eventsNote.textContent = 'No events found.';
+setNotice('No events found.');
+return;
+}
+if (refs.eventsNote) refs.eventsNote.textContent = eventList.length + (eventList.length === 1 ? ' event loaded.' : ' events loaded.');
+setNotice('Loaded ' + eventList.length + (eventList.length === 1 ? ' event.' : ' events.'));
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · loaded ' + eventList.length + (eventList.length === 1 ? ' event' : ' events'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load events';
+}
+}
+}
+async function createEvent() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.eventsNote) refs.eventsNote.textContent = 'Add a token in token mode to create an event.';
+setNotice('Add a token in token mode to create an event.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.eventsNote) refs.eventsNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.eventsNote) refs.eventsNote.textContent = 'Events work in a server channel.';
+setNotice('Events work in a server channel.', 'bad');
+return;
+}
+const name = field('eventName') ? field('eventName').value.trim() : '';
+const description = field('eventDesc') ? field('eventDesc').value.trim() : '';
+const start = field('eventStart') ? field('eventStart').value.trim() : '';
+const end = field('eventEnd') ? field('eventEnd').value.trim() : '';
+const entityType = field('eventType') ? field('eventType').value : 'voice';
+const channelId = field('eventChannel') ? field('eventChannel').value.trim() : '';
+const location = field('eventLocation') ? field('eventLocation').value.trim() : '';
+const button = shell.querySelector('[data-act="createEvent"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Creating...';
+}
+try {
+const guild = await resolveGuildId('Events work in a server channel.');
+if (!guild.ok) {
+if (refs.eventsNote) refs.eventsNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.createGuildScheduledEvent({
+guildId: guild.guildId,
+name,
+description,
+start,
+end,
+entityType,
+channelId,
+location,
+token: apiState.token,
+origin: apiOrigin(),
+});
+if (!result.ok) {
+if (refs.eventsNote) refs.eventsNote.textContent = result.error || 'Create event failed.';
+setNotice(result.error || 'Create event failed.', 'bad');
+logEntry('err', 'Create event failed: ' + (result.error || 'unknown error'));
+return;
+}
+eventList = eventList.concat([result.event]);
+eventsLoaded = true;
+paintEvents();
+if (field('eventName')) field('eventName').value = '';
+if (field('eventDesc')) field('eventDesc').value = '';
+if (field('eventStart')) field('eventStart').value = '';
+if (field('eventEnd')) field('eventEnd').value = '';
+if (field('eventChannel')) field('eventChannel').value = '';
+if (field('eventLocation')) field('eventLocation').value = '';
+paintEventsHint();
+if (refs.eventsNote) refs.eventsNote.textContent = 'Created event "' + result.event.name + '".';
+setNotice('Created event "' + result.event.name + '".');
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · created event "' + result.event.name + '" (' + result.event.id + ')');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'create event';
+}
+}
+}
+async function eventStatus(row, status, button) {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+if (!row || !row.id || !button || button.disabled) return;
+const needsConfirm = status === 'end' || status === 'cancel';
+const key = status + ':' + row.id;
+if (needsConfirm && eventArmed !== key) {
+eventArmed = key;
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+setNotice('Press ' + status + ' again to ' + status + ' event "' + (row.name || row.id) + '".');
+if (eventTimer) clearTimeout(eventTimer);
+eventTimer = setTimeout(() => {
+if (eventArmed === key) disarmEvent(button);
+}, 4000);
+return;
+}
+if (needsConfirm) disarmEvent(button);
+button.disabled = true;
+button.textContent = status === 'start' ? 'Starting...' : status === 'end' ? 'Ending...' : 'Canceling...';
+try {
+const guild = await resolveGuildId('Events work in a server channel.');
+if (!guild.ok) {
+if (refs.eventsNote) refs.eventsNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.modifyGuildScheduledEventStatus({ guildId: guild.guildId, eventId: row.id, status, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.eventsNote) refs.eventsNote.textContent = result.error || 'Event update failed.';
+setNotice(result.error || 'Event update failed.', 'bad');
+logEntry('err', 'Event update failed: ' + (result.error || 'unknown error'));
+return;
+}
+const updated = result.event && result.event.id ? result.event : Object.assign({}, row, { status: status === 'start' ? 2 : status === 'end' ? 3 : 4, statusName: status === 'start' ? 'active' : status === 'end' ? 'completed' : 'canceled' });
+eventList = eventList.map((item) => item.id === row.id ? updated : item);
+paintEvents();
+const verb = status === 'start' ? 'Started' : status === 'end' ? 'Ended' : 'Canceled';
+const label = updated.name || row.name || row.id;
+if (refs.eventsNote) refs.eventsNote.textContent = verb + ' event "' + label + '".';
+setNotice(verb + ' event "' + label + '".');
+const channelLabel = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', channelLabel + ' · ' + verb.toLowerCase() + ' event "' + label + '" (' + row.id + ')');
+} finally {
+button.disabled = false;
+button.textContent = status === 'start' ? 'start' : status === 'end' ? 'end' : 'cancel';
+delete button.dataset.armed;
+}
+}
+async function deleteEventRow(row, button) {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+if (!row || !row.id || !button || button.disabled) return;
+const key = 'delete:' + row.id;
+if (eventArmed === key) {
+disarmEvent(button);
+button.disabled = true;
+button.textContent = 'Deleting...';
+try {
+const guild = await resolveGuildId('Events work in a server channel.');
+if (!guild.ok) {
+if (refs.eventsNote) refs.eventsNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.deleteGuildScheduledEvent({ guildId: guild.guildId, eventId: row.id, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.eventsNote) refs.eventsNote.textContent = result.error || 'Delete event failed.';
+setNotice(result.error || 'Delete event failed.', 'bad');
+logEntry('err', 'Delete event failed: ' + (result.error || 'unknown error'));
+return;
+}
+eventList = eventList.filter((item) => item.id !== row.id);
+if (eventUsersEventId === row.id) {
+eventUsers = [];
+eventUsersEventId = '';
+paintEventUsers();
+if (refs.eventUserNote) refs.eventUserNote.textContent = 'Press users on an event to see who is interested.';
+}
+paintEvents();
+if (refs.eventsNote) refs.eventsNote.textContent = 'Deleted event "' + (row.name || row.id) + '".';
+setNotice('Deleted event "' + (row.name || row.id) + '".');
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · deleted event "' + (row.name || row.id) + '" (' + row.id + ')');
+} finally {
+button.disabled = false;
+button.textContent = 'delete';
+}
+return;
+}
+eventArmed = key;
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+setNotice('Press delete again to remove event "' + (row.name || row.id) + '".');
+if (eventTimer) clearTimeout(eventTimer);
+eventTimer = setTimeout(() => {
+if (eventArmed === key) disarmEvent(button);
+}, 4000);
+}
+function paintEventUsers() {
+const box = refs.eventUserList;
+if (!box) return;
+const rows = Array.isArray(eventUsers) ? eventUsers : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row event-user-row';
+item.dataset.userId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main event-user-main';
+const who = document.createElement('b');
+who.textContent = '@' + (row.name || row.username || row.id);
+const meta = document.createElement('span');
+meta.textContent = 'ID ' + row.id + (row.username && row.username !== row.name ? ' · @' + row.username : '') + (row.bot ? ' · bot' : '');
+main.appendChild(who);
+main.appendChild(meta);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copyButton = document.createElement('button');
+copyButton.type = 'button';
+copyButton.dataset.act = 'copyEventUserId';
+copyButton.dataset.id = row.id;
+copyButton.textContent = 'copy';
+copyButton.addEventListener('click', () => copyEventUserId(row.id));
+actions.appendChild(copyButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function loadEventUsers(row) {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+if (!row || !row.id) return;
+const button = shell.querySelector('[data-act="eventUsers"][data-id="' + row.id + '"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const guild = await resolveGuildId('Events work in a server channel.');
+if (!guild.ok) {
+if (refs.eventUserNote) refs.eventUserNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.listGuildScheduledEventUsers({ guildId: guild.guildId, eventId: row.id, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.eventUserNote) refs.eventUserNote.textContent = result.error || 'Load event users failed.';
+setNotice(result.error || 'Load event users failed.', 'bad');
+logEntry('err', 'Load event users failed: ' + (result.error || 'unknown error'));
+return;
+}
+eventUsers = result.users;
+eventUsersEventId = row.id;
+paintEventUsers();
+if (!eventUsers.length) {
+if (refs.eventUserNote) refs.eventUserNote.textContent = 'No users interested.';
+setNotice('No users interested.');
+return;
+}
+if (refs.eventUserNote) refs.eventUserNote.textContent = eventUsers.length + (eventUsers.length === 1 ? ' user interested in "' : ' users interested in "') + (row.name || row.id) + '".';
+setNotice('Loaded ' + eventUsers.length + (eventUsers.length === 1 ? ' event user.' : ' event users.'));
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · loaded ' + eventUsers.length + (eventUsers.length === 1 ? ' event user' : ' event users'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'users';
+}
+}
+}
 // Round 128: channel webhook manager. The webhook token is a secret; the
 // panel only uses it to fill the webhook URL field and never logs it.
 function paintWebhooksHint() {
@@ -19010,6 +20478,28 @@ clearTimeout(roleDeleteTimer);
 roleDeleteTimer = null;
 }
 inviteCheck = null;
+auditEntries = [];
+auditLoaded = false;
+bulkBanArmed = '';
+if (bulkBanTimer) {
+clearTimeout(bulkBanTimer);
+bulkBanTimer = null;
+}
+pruneArmed = '';
+if (pruneTimer) {
+clearTimeout(pruneTimer);
+pruneTimer = null;
+}
+pruneCount = null;
+eventList = [];
+eventsLoaded = false;
+eventArmed = '';
+if (eventTimer) {
+clearTimeout(eventTimer);
+eventTimer = null;
+}
+eventUsers = [];
+eventUsersEventId = '';
 threadEditLoaded = null;
 threadMembers = [];
 threadMembersLoaded = false;
@@ -19045,6 +20535,19 @@ if (field('modReason')) field('modReason').value = '';
 if (field('inviteRoleIds')) field('inviteRoleIds').value = '';
 if (field('inviteTargetUsers')) field('inviteTargetUsers').value = '';
 if (field('inviteCheckCode')) field('inviteCheckCode').value = '';
+if (field('auditAction')) field('auditAction').value = '';
+if (field('auditUserId')) field('auditUserId').value = '';
+if (field('bulkBanIds')) field('bulkBanIds').value = '';
+if (field('bulkBanSeconds')) field('bulkBanSeconds').value = '0';
+if (field('pruneDays')) field('pruneDays').value = '7';
+if (field('pruneRoles')) field('pruneRoles').value = '';
+if (field('eventName')) field('eventName').value = '';
+if (field('eventDesc')) field('eventDesc').value = '';
+if (field('eventStart')) field('eventStart').value = '';
+if (field('eventEnd')) field('eventEnd').value = '';
+if (field('eventType')) field('eventType').value = 'voice';
+if (field('eventChannel')) field('eventChannel').value = '';
+if (field('eventLocation')) field('eventLocation').value = '';
 if (field('searchEveryone')) field('searchEveryone').value = '';
 if (field('searchNsfw')) field('searchNsfw').checked = false;
 if (field('searchHost')) field('searchHost').value = '';
@@ -19073,6 +20576,11 @@ paintPermissionsHint();
 paintPermissions();
 paintModHint();
 paintBans();
+paintAuditHint();
+paintAudit();
+paintEventsHint();
+paintEvents();
+paintEventUsers();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -19096,6 +20604,9 @@ if (refs.rolesNote) refs.rolesNote.textContent = 'Load the server roles with a s
 if (refs.channelEditNote) refs.channelEditNote.textContent = 'Load the target channel to edit it.';
 if (refs.permsNote) refs.permsNote.textContent = 'Check a member or role with a saved token.';
 if (refs.modNote) refs.modNote.textContent = 'Pick an action and a user ID.';
+if (refs.auditNote) refs.auditNote.textContent = 'Load the server audit log with a saved token.';
+if (refs.eventsNote) refs.eventsNote.textContent = 'Load the server events with a saved token.';
+if (refs.eventUserNote) refs.eventUserNote.textContent = 'Press users on an event to see who is interested.';
 if (refs.inviteCheckNote) refs.inviteCheckNote.textContent = 'Paste an invite code or link.';
 if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thread to edit it.';
 if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
@@ -20093,6 +21604,11 @@ paintPermissionsHint();
 paintPermissions();
 paintModHint();
 paintBans();
+paintAuditHint();
+paintAudit();
+paintEventsHint();
+paintEvents();
+paintEventUsers();
 paintInviteCheck();
 paintThreadEditHint();
 paintThreadMembersHint();
@@ -20334,6 +21850,11 @@ paintPermissionsHint();
 paintPermissions();
 paintModHint();
 paintBans();
+paintAuditHint();
+paintAudit();
+paintEventsHint();
+paintEvents();
+paintEventUsers();
 paintInviteCheck();
 paintThreadEditHint();
 paintThreadMembersHint();
@@ -22452,6 +23973,12 @@ return node === field('apiChannel') || node === field('apiExtra')
 || node === field('inviteRoleIds') || node === field('inviteTargetUsers')
 || node === field('inviteCheckCode') || node === field('searchHost')
 || node === field('searchFile')
+|| node === field('auditUserId') || node === field('bulkBanIds')
+|| node === field('bulkBanSeconds') || node === field('pruneDays')
+|| node === field('pruneRoles') || node === field('eventName')
+|| node === field('eventDesc') || node === field('eventStart')
+|| node === field('eventEnd') || node === field('eventChannel')
+|| node === field('eventLocation')
 || node === field('messages')
 || node === field('variables') || node === field('channelPickFilter')
 ? node
@@ -22500,6 +24027,14 @@ return;
 }
 if (input.id === 'modAction' || input.id === 'modUserId' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds') {
 paintModHint();
+return;
+}
+if (input.id === 'auditAction' || input.id === 'auditUserId') {
+paintAuditHint();
+return;
+}
+if (input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation') {
+paintEventsHint();
 return;
 }
 if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -23060,6 +24595,30 @@ field(id).addEventListener('input', paintModHint);
 field(id).addEventListener('change', paintModHint);
 }
 }
+const bulkBanButton = shell.querySelector('[data-act="bulkBan"]');
+if (bulkBanButton) bulkBanButton.addEventListener('click', bulkBanUsers);
+const countPruneButton = shell.querySelector('[data-act="countPrune"]');
+if (countPruneButton) countPruneButton.addEventListener('click', countPrune);
+const runPruneButton = shell.querySelector('[data-act="runPrune"]');
+if (runPruneButton) runPruneButton.addEventListener('click', runPrune);
+const loadAuditLogButton = shell.querySelector('[data-act="loadAuditLog"]');
+if (loadAuditLogButton) loadAuditLogButton.addEventListener('click', loadAuditLog);
+for (const id of ['auditAction', 'auditUserId']) {
+if (field(id)) {
+field(id).addEventListener('input', paintAuditHint);
+field(id).addEventListener('change', paintAuditHint);
+}
+}
+const loadEventsButton = shell.querySelector('[data-act="loadEvents"]');
+if (loadEventsButton) loadEventsButton.addEventListener('click', loadEvents);
+const createEventButton = shell.querySelector('[data-act="createEvent"]');
+if (createEventButton) createEventButton.addEventListener('click', createEvent);
+for (const id of ['eventName', 'eventDesc', 'eventStart', 'eventEnd', 'eventType', 'eventChannel', 'eventLocation']) {
+if (field(id)) {
+field(id).addEventListener('input', paintEventsHint);
+field(id).addEventListener('change', paintEventsHint);
+}
+}
 const checkInviteButton = shell.querySelector('[data-act="checkInvite"]');
 if (checkInviteButton) checkInviteButton.addEventListener('click', checkInvite);
 const createInviteButton = shell.querySelector('[data-act="createInvite"]');
@@ -23143,13 +24702,13 @@ if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'permsId', 'memberLookupId']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
-for (const id of ['roleNewName', 'roleNewColor', 'roleMemberUser', 'roleMemberRole', 'modUserId', 'modReason', 'inviteRoleIds', 'inviteTargetUsers', 'inviteCheckCode', 'searchHost', 'searchFile']) {
+for (const id of ['roleNewName', 'roleNewColor', 'roleMemberUser', 'roleMemberRole', 'modUserId', 'modReason', 'inviteRoleIds', 'inviteTargetUsers', 'inviteCheckCode', 'searchHost', 'searchFile', 'auditUserId', 'bulkBanIds', 'bulkBanSeconds', 'pruneDays', 'pruneRoles', 'eventName', 'eventDesc', 'eventStart', 'eventEnd', 'eventChannel', 'eventLocation']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -23421,6 +24980,16 @@ modBox: $('#modBox'),
 modHint: $('#modHint'),
 modNote: $('#modNote'),
 banList: $('#banList'),
+auditBox: $('#auditBox'),
+auditHint: $('#auditHint'),
+auditNote: $('#auditNote'),
+auditList: $('#auditList'),
+eventsBox: $('#eventsBox'),
+eventsHint: $('#eventsHint'),
+eventsNote: $('#eventsNote'),
+eventList: $('#eventList'),
+eventUserNote: $('#eventUserNote'),
+eventUserList: $('#eventUserList'),
 inviteBox: $('#inviteBox'),
 inviteHint: $('#inviteHint'),
 inviteResult: $('#inviteResult'),

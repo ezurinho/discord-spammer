@@ -2134,7 +2134,101 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="modNote">Pick an action and a user ID.</span>
                     </div>
                     <div class="pin-list ban-list" id="banList" role="group" aria-label="Server bans" hidden></div>
-                    <p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. Needs the right permissions. Token mode only.</p>
+                    <div class="group-head"><span>bulk ban</span></div>
+                    <label class="field" for="bulkBanIds">USER IDS <span>comma separated · up to 200</span><input id="bulkBanIds" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678, 223456789012345678"></label>
+                    <div class="two">
+                      <label class="field" for="bulkBanSeconds">DELETE MESSAGES (S) <span>0–604800</span><input id="bulkBanSeconds" type="number" min="0" max="604800" step="1" value="0"></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="bulkBan" type="button">bulk ban</button></div>
+                    <div class="group-head"><span>prune inactive members</span></div>
+                    <div class="two">
+                      <label class="field" for="pruneDays">DAYS <span>1–30</span><input id="pruneDays" type="number" min="1" max="30" step="1" value="7"></label>
+                      <label class="field" for="pruneRoles">INCLUDE ROLE IDS <span>optional · comma separated</span><input id="pruneRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="countPrune" type="button">count prune</button>
+                      <button data-act="runPrune" type="button">run prune</button>
+                    </div>
+                    <p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. bulk ban bans up to 200 user IDs after a second press; prune counts or removes inactive members. Needs the right permissions. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="auditBox" data-token-only>
+                  <summary><span>AUDIT LOG</span><small id="auditHint">optional · see who did what</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="auditAction">ACTION<select id="auditAction" aria-label="Audit action filter">
+                        <option value="">all actions</option>
+                        <option value="20">member kicked</option>
+                        <option value="22">member banned</option>
+                        <option value="23">member unbanned</option>
+                        <option value="24">member updated</option>
+                        <option value="25">member role updated</option>
+                        <option value="21">members pruned</option>
+                        <option value="30">role created</option>
+                        <option value="31">role updated</option>
+                        <option value="32">role deleted</option>
+                        <option value="10">channel created</option>
+                        <option value="11">channel updated</option>
+                        <option value="12">channel deleted</option>
+                        <option value="72">message deleted</option>
+                        <option value="73">messages bulk deleted</option>
+                        <option value="74">message pinned</option>
+                        <option value="75">message unpinned</option>
+                        <option value="40">invite created</option>
+                        <option value="42">invite deleted</option>
+                        <option value="50">webhook created</option>
+                        <option value="52">webhook deleted</option>
+                        <option value="60">emoji created</option>
+                        <option value="62">emoji deleted</option>
+                        <option value="100">event created</option>
+                        <option value="101">event updated</option>
+                        <option value="102">event deleted</option>
+                        <option value="140">auto mod rule created</option>
+                        <option value="141">auto mod rule updated</option>
+                        <option value="142">auto mod rule deleted</option>
+                        <option value="145">auto mod timed out a member</option>
+                      </select></label>
+                    <label class="field" for="auditUserId">USER ID <span>optional · 15 to 22 digits</span><input id="auditUserId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="embed-actions"><button data-act="loadAuditLog" type="button">load audit log</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="auditNote">Load the server audit log with a saved token.</span>
+                    </div>
+                    <div class="pin-list audit-list" id="auditList" role="group" aria-label="Audit log" hidden></div>
+                    <p class="api-note" id="auditHelp">Shows the last 25 server audit log entries. Pick an action or a user ID to narrow the list. copy copies the target ID or the entry ID. Needs View Audit Log. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="eventsBox" data-token-only>
+                  <summary><span>EVENTS</span><small id="eventsHint">optional · list or create server events</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions">
+                      <button data-act="loadEvents" type="button">load events</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="eventsNote">Load the server events with a saved token.</span>
+                    </div>
+                    <div class="pin-list event-list" id="eventList" role="group" aria-label="Server events" hidden></div>
+                    <div class="group-head"><span>create event</span></div>
+                    <label class="field" for="eventName">EVENT NAME <span>1–100 chars</span><input id="eventName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Game night"></label>
+                    <label class="field" for="eventDesc">DESCRIPTION <span>optional · 0–1000 chars</span><textarea id="eventDesc" rows="2" maxlength="1000" spellcheck="false" placeholder="What is the event about?"></textarea></label>
+                    <div class="two">
+                      <label class="field" for="eventStart">START TIME <span>ISO or date</span><input id="eventStart" type="text" autocomplete="off" spellcheck="false" placeholder="2026-12-31T18:00:00Z"></label>
+                      <label class="field" for="eventEnd">END TIME <span>required for external</span><input id="eventEnd" type="text" autocomplete="off" spellcheck="false" placeholder="2026-12-31T20:00:00Z"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="eventType">TYPE<select id="eventType" aria-label="Event type">
+                        <option value="voice" selected>voice</option>
+                        <option value="stage">stage</option>
+                        <option value="external">external</option>
+                      </select></label>
+                      <label class="field" for="eventChannel">CHANNEL ID <span>voice or stage</span><input id="eventChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <label class="field" for="eventLocation">LOCATION <span>external only · 1–100 chars</span><input id="eventLocation" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Park or address"></label>
+                    <div class="embed-actions"><button data-act="createEvent" type="button">create event</button></div>
+                    <div class="group-head"><span>event users</span></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="eventUserNote">Press users on an event to see who is interested.</span>
+                    </div>
+                    <div class="pin-list event-user-list" id="eventUserList" role="group" aria-label="Event users" hidden></div>
+                    <p class="api-note" id="eventsHelp">Lists the server events and creates a voice, stage or external event. start, end, cancel and delete change one event; end, cancel and delete need a second press. users lists who is interested. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>

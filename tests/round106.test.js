@@ -123,10 +123,10 @@ test('the built bundle carries the fixes', () => {
   }
 });
 
-test('docs, package and built bundle agree on 1.74.0', () => {
-  assert.equal(pkg.version, '1.74.0');
-  assert.match(built, /\/\/ @version\s+1.74.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.74.0';"));
+test('docs, package and built bundle agree on 1.75.0', () => {
+  assert.equal(pkg.version, '1.75.0');
+  assert.match(built, /\/\/ @version\s+1.75.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.75.0';"));
   assert.ok(readme.includes('Release 1.49.0 adds **safe retries**'));
   assert.ok(readme.includes('clear queue'));
   assert.match(changelog, /^## 1\.50\.0 - 2026-12-22$/m);
