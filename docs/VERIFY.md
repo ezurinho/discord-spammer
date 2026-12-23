@@ -761,3 +761,16 @@ Pass: no page errors, the nonce is the same on a retry and different on the next
 14. In Simple mode, TIMING hides `typing & breaks`, `limits` and `schedule` and shows the note. Switch to Advanced: the groups show and the note hides.
 
 Pass: no page errors, edited lines stay after reload, Pause during the check holds, the receipt matches the frozen run, and the token never appears in `ds.api.v1`. Run `node --test tests/round108.test.js` and `node tools/round108-check.js` (needs Playwright).
+
+## 63. Target and account checks, reply and TTS (1.51.0)
+
+1. Paste a valid token and press **Check token**. The line under the token row reads `Account @yourname · ID 123...`. The notice says `Token belongs to @yourname.` and the log says `Token account checked: @yourname.` Press it with a bad token: the line says `Token expired or invalid.` in red. The token never shows in the line, the notice or the log.
+2. Put a forum channel ID in **Channel ID** and press **Check channel**. The line says `Forum channel. Use a thread ID in the forum.` and the channel step in readiness says `blocked`. Press Start: the run does not start and the notice names the reason. Try a voice channel ID: `Voice channel cannot take messages. Use a text channel.` Try a thread ID: it passes and the ready line says `public thread`.
+3. Fill **EXTRA CHANNELS** with one good channel and one voice channel. Press **Check channel**: the check covers every channel and blocks the voice one with its label. Remove the bad one: the notice says `Channel checked: #name + 1 more.`
+4. Check an NSFW text channel: the ready line says `NSFW channel.` Open CHECK: the Send channel row names the channel type, the NSFW flag and the blocked state. The Token account row shows the account name.
+5. Open Advanced and the `reply & tts` group. Put a message ID in **reply to message** and turn on **TTS**. Send one live message to a test channel: the POST body has `message_reference: { message_id, channel_id, fail_if_not_exists: false }` and `tts: true`. The reply shows under the original message.
+6. Turn on **no pings** with the reply on: the POST body has `allowed_mentions.replied_user: false`, so the author gets no ping.
+7. Keep the reply ID and add an extra channel. Press Start: the notice says `Reply to message needs one channel. Clear extra channels or the reply ID.` Put `abc` in the reply field: the notice says `Reply message ID must be 15 to 22 digits.`
+8. Live Legit run on a test channel. When a reply carries `X-RateLimit-Remaining: 0` and `X-RateLimit-Reset-After: 2.5`, the next send waits about 2.6 s before the request. The log says `bucket empty · wait 2s` and the notice says `Rate bucket empty. Waiting 2 seconds before the next send.` Rage does not wait.
+
+Pass: no page errors, blocked channels never send, the account line never shows the token, the reply and TTS body matches the switches, and the bucket wait holds before the next send. Run `node --test tests/round109.test.js` and `node tools/round109-check.js` (needs Playwright).
