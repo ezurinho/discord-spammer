@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.71.0';
+  const VERSION = '1.72.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -98,6 +98,10 @@ const DS_UI = (function () {
   let searchLoaded = false;
   let archivedThreads = [];
   let archivedLoaded = false;
+  let privateArchivedThreads = [];
+  let privateArchivedLoaded = false;
+  let roleList = [];
+  let rolesLoaded = false;
   let webhookList = [];
   let webhooksLoaded = false;
   let webhookDeleteArmed = '';
@@ -3389,12 +3393,22 @@ const DS_UI = (function () {
         }
         return;
       }
-      archivedThreads = archivedThreads.filter((item) => item.id !== row.id);
-      paintArchivedThreads();
-      if (refs.archivedNote) {
-        refs.archivedNote.textContent = archivedThreads.length
-          ? archivedThreads.length + (archivedThreads.length === 1 ? ' archived thread loaded.' : ' archived threads loaded.')
-          : 'No archived threads.';
+      if (row.private) {
+        privateArchivedThreads = privateArchivedThreads.filter((item) => item.id !== row.id);
+        paintPrivateArchivedThreads();
+        if (refs.privateArchivedNote) {
+          refs.privateArchivedNote.textContent = privateArchivedThreads.length
+            ? privateArchivedThreads.length + (privateArchivedThreads.length === 1 ? ' private archived thread loaded.' : ' private archived threads loaded.')
+            : 'No private archived threads.';
+        }
+      } else {
+        archivedThreads = archivedThreads.filter((item) => item.id !== row.id);
+        paintArchivedThreads();
+        if (refs.archivedNote) {
+          refs.archivedNote.textContent = archivedThreads.length
+            ? archivedThreads.length + (archivedThreads.length === 1 ? ' archived thread loaded.' : ' archived threads loaded.')
+            : 'No archived threads.';
+        }
       }
       const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
       logEntry('ok', label + ' · unarchived thread #' + (row.name || row.id) + ' (' + row.id + ')');
@@ -3497,6 +3511,101 @@ const DS_UI = (function () {
       if (button) {
         button.disabled = false;
         button.textContent = 'load archived';
+      }
+    }
+  }
+
+  // Round 130: private archived threads the user has joined. Rows reuse the
+  // archived row shape and the same unarchive call.
+  function paintPrivateArchivedThreads() {
+    const box = refs.privateArchivedList;
+    if (!box) return;
+    const rows = Array.isArray(privateArchivedThreads) ? privateArchivedThreads : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row thread-row archived-row private-archived-row';
+      item.dataset.privateArchivedId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main thread-main';
+      const name = document.createElement('b');
+      name.textContent = '#' + (row.name || row.id);
+      const meta = document.createElement('span');
+      const date = row.archiveTimestamp && row.archiveTimestamp.length >= 10 ? ' · archived ' + row.archiveTimestamp.slice(0, 10) : '';
+      meta.textContent = 'ID ' + row.id + date;
+      const small = document.createElement('small');
+      small.textContent = (row.messageCount || 0) + (row.messageCount === 1 ? ' message' : ' messages') + (row.locked ? ' · locked' : '') + ' · private';
+      main.appendChild(name);
+      main.appendChild(meta);
+      main.appendChild(small);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const useButton = document.createElement('button');
+      useButton.type = 'button';
+      useButton.dataset.act = 'useThread';
+      useButton.dataset.id = row.id;
+      useButton.textContent = 'use';
+      useButton.addEventListener('click', () => useThread(row));
+      const unarchiveButton = document.createElement('button');
+      unarchiveButton.type = 'button';
+      unarchiveButton.dataset.act = 'unarchiveThread';
+      unarchiveButton.dataset.id = row.id;
+      unarchiveButton.textContent = 'unarchive';
+      unarchiveButton.addEventListener('click', () => unarchiveThreadRow(row, unarchiveButton));
+      actions.appendChild(useButton);
+      actions.appendChild(unarchiveButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  async function loadPrivateArchivedThreads() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'Add a token in token mode to load private archived threads.';
+      setNotice('Add a token in token mode to load private archived threads.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadPrivateArchivedThreads"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.guildPrivateArchivedThreads({ channelId: apiState.channelId, token: apiState.token, limit: 25, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = result.error || 'Load private archived failed.';
+        setNotice(result.error || 'Load private archived failed.', 'bad');
+        logEntry('err', 'Load private archived failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const fallbackGuild = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+      privateArchivedThreads = result.threads.map((row) => ({ ...row, private: true, guildId: row.guildId || fallbackGuild }));
+      privateArchivedLoaded = true;
+      paintPrivateArchivedThreads();
+      if (!privateArchivedThreads.length) {
+        if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'No private archived threads.';
+        setNotice('No private archived threads.');
+        return;
+      }
+      if (refs.privateArchivedNote) {
+        refs.privateArchivedNote.textContent = privateArchivedThreads.length + (privateArchivedThreads.length === 1 ? ' private archived thread loaded.' : ' private archived threads loaded.');
+      }
+      setNotice('Loaded ' + privateArchivedThreads.length + (privateArchivedThreads.length === 1 ? ' private archived thread.' : ' private archived threads.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load private archived';
       }
     }
   }
@@ -4168,16 +4277,25 @@ const DS_UI = (function () {
     const has = field('searchHas') ? field('searchHas').value : '';
     const sort = field('searchSort') ? field('searchSort').value : 'newest';
     const whole = field('searchWhole') ? field('searchWhole').checked : false;
+    const pinned = field('searchPinned') ? field('searchPinned').value : '';
+    const mention = field('searchMention') ? field('searchMention').value.trim() : '';
+    const mentionRole = field('searchMentionRole') ? field('searchMentionRole').value.trim() : '';
     let hint = 'optional · find messages in this channel';
     let state = 'off';
     if (author && !C.messageId(author)) {
       hint = 'author ID must be 15 to 22 digits';
       state = 'bad';
+    } else if (mention && !C.messageId(mention)) {
+      hint = 'mention ID must be 15 to 22 digits';
+      state = 'bad';
+    } else if (mentionRole && !C.messageId(mentionRole)) {
+      hint = 'role ID must be 15 to 22 digits';
+      state = 'bad';
     } else if (text.length > 1024) {
       hint = 'search text is over 1024 chars';
       state = 'bad';
     } else if (!text) {
-      if (author || has || whole || sort !== 'newest') {
+      if (author || has || whole || sort !== 'newest' || pinned || mention || mentionRole) {
         hint = 'add search text';
         state = 'bad';
       }
@@ -4186,6 +4304,10 @@ const DS_UI = (function () {
       hint = 'searches "' + short + '" ' + (whole ? 'in the whole server' : 'in this channel');
       if (has) hint += ' · has ' + has;
       if (sort !== 'newest') hint += ' · ' + sort;
+      if (pinned === 'true') hint += ' · pinned';
+      else if (pinned === 'false') hint += ' · not pinned';
+      if (mention) hint += ' · mentions ' + mention;
+      if (mentionRole) hint += ' · role ' + mentionRole;
       state = 'on';
     }
     refs.searchHint.textContent = hint;
@@ -4198,10 +4320,16 @@ const DS_UI = (function () {
     const has = field('searchHas') ? field('searchHas').value : '';
     const sort = field('searchSort') ? field('searchSort').value : 'newest';
     const whole = field('searchWhole') ? field('searchWhole').checked : false;
+    const pinned = field('searchPinned') ? field('searchPinned').value : '';
+    const mention = field('searchMention') ? field('searchMention').value.trim() : '';
+    const mentionRole = field('searchMentionRole') ? field('searchMentionRole').value.trim() : '';
     if (!text) return { error: 'Add search text.' };
     if (text.length > 1024) return { error: 'Search text is over 1024 characters.' };
     if (author && !C.messageId(author)) return { error: 'Author ID must be 15 to 22 digits.' };
-    return { text, author, has, sort, whole };
+    if (mention && !C.messageId(mention)) return { error: 'Mention ID must be 15 to 22 digits.' };
+    if (mentionRole && !C.messageId(mentionRole)) return { error: 'Role ID must be 15 to 22 digits.' };
+    if (pinned && pinned !== 'true' && pinned !== 'false') return { error: 'Pinned filter is not valid.' };
+    return { text, author, has, sort, whole, pinned, mention, mentionRole };
   }
 
   async function searchContext() {
@@ -4333,6 +4461,9 @@ const DS_UI = (function () {
         channelId: form.whole ? '' : ctx.channelId,
         authorId: form.author,
         has: form.has,
+        pinned: form.pinned,
+        mention: form.mention,
+        mentionRole: form.mentionRole,
         sort: form.sort,
         offset: 0,
         limit: 25,
@@ -4351,6 +4482,9 @@ const DS_UI = (function () {
         content: form.text,
         authorId: form.author,
         has: form.has,
+        pinned: form.pinned,
+        mention: form.mention,
+        mentionRole: form.mentionRole,
         sort: form.sort,
         whole: form.whole,
       };
@@ -4412,6 +4546,9 @@ const DS_UI = (function () {
         channelId: searchLast.whole ? '' : searchLast.channelId,
         authorId: searchLast.authorId,
         has: searchLast.has,
+        pinned: searchLast.pinned,
+        mention: searchLast.mention,
+        mentionRole: searchLast.mentionRole,
         sort: searchLast.sort,
         offset: nextOffset,
         limit: 25,
@@ -4627,6 +4764,161 @@ const DS_UI = (function () {
       if (button) {
         button.disabled = false;
         button.textContent = 'search members';
+      }
+    }
+  }
+
+  // Round 130: server roles. Lists role IDs and offers copy and mention.
+  function paintRoles() {
+    const box = refs.roleList;
+    const rows = Array.isArray(roleList) ? roleList : [];
+    if (refs.rolesHint) {
+      refs.rolesHint.textContent = rows.length
+        ? rows.length + (rows.length === 1 ? ' role' : ' roles') + ' · copy or mention'
+        : 'optional · list server roles';
+    }
+    if (!box) return;
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row role-row';
+      item.dataset.roleId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main role-main';
+      const name = document.createElement('b');
+      name.textContent = '@' + (row.name || row.id);
+      const meta = document.createElement('span');
+      const color = row.color ? ' · color #' + row.color.toString(16).padStart(6, '0') : '';
+      meta.textContent = 'ID ' + row.id + color + (row.managed ? ' · managed' : '') + (row.everyone ? ' · everyone' : '');
+      const small = document.createElement('small');
+      small.textContent = 'position ' + (row.position || 0) + (row.mentionable ? ' · mentionable' : '');
+      main.appendChild(name);
+      main.appendChild(meta);
+      main.appendChild(small);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.dataset.act = 'copyRoleId';
+      copyButton.dataset.id = row.id;
+      copyButton.textContent = 'copy';
+      copyButton.addEventListener('click', () => copyRoleId(row.id));
+      const mentionButton = document.createElement('button');
+      mentionButton.type = 'button';
+      mentionButton.dataset.act = 'mentionRole';
+      mentionButton.dataset.id = row.id;
+      mentionButton.textContent = 'mention';
+      mentionButton.addEventListener('click', () => insertRoleMention(row));
+      actions.appendChild(copyButton);
+      actions.appendChild(mentionButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  async function copyRoleId(id) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setNotice('Role ID copied.');
+    } catch (_) {
+      try {
+        const area = document.createElement('textarea');
+        area.value = id;
+        area.className = 'sr-only';
+        shell.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+        setNotice('Role ID copied.');
+      } catch (_) {
+        setNotice('Copy failed. The ID stays in the panel.', 'bad');
+      }
+    }
+  }
+
+  function insertRoleMention(role) {
+    const area = field('messages');
+    if (!area || !role || !role.id) return;
+    const markup = '<@&' + role.id + '>';
+    const value = area.value;
+    const start = area.selectionStart == null ? value.length : area.selectionStart;
+    const end = area.selectionEnd == null ? start : area.selectionEnd;
+    area.value = value.slice(0, start) + markup + value.slice(end);
+    const pos = start + markup.length;
+    area.focus();
+    area.setSelectionRange(pos, pos);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    setNotice('Role @' + (role.name || role.id) + ' added.');
+  }
+
+  async function loadRoles() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.rolesNote) refs.rolesNote.textContent = 'Add a token in token mode to load roles.';
+      setNotice('Add a token in token mode to load roles.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.rolesNote) refs.rolesNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.rolesNote) refs.rolesNote.textContent = 'Roles work in a server channel.';
+      setNotice('Roles work in a server channel.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadRoles"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+      if (!guildId) {
+        const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+        if (!channel.ok) {
+          if (refs.rolesNote) refs.rolesNote.textContent = channel.error || 'Channel check failed.';
+          setNotice(channel.error || 'Channel check failed.', 'bad');
+          return;
+        }
+        guildId = channel.guildId || '';
+        if (guildId && !apiChannel) apiChannel = channel;
+      }
+      if (!guildId) {
+        if (refs.rolesNote) refs.rolesNote.textContent = 'Roles work in a server channel.';
+        setNotice('Roles work in a server channel.', 'bad');
+        return;
+      }
+      const result = await API.guildRoles({ guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.rolesNote) refs.rolesNote.textContent = result.error || 'Load roles failed.';
+        setNotice(result.error || 'Load roles failed.', 'bad');
+        logEntry('err', 'Load roles failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      roleList = result.roles;
+      rolesLoaded = true;
+      paintRoles();
+      if (!roleList.length) {
+        if (refs.rolesNote) refs.rolesNote.textContent = 'No roles found.';
+        setNotice('No roles found.');
+        return;
+      }
+      if (refs.rolesNote) refs.rolesNote.textContent = roleList.length + (roleList.length === 1 ? ' role loaded.' : ' roles loaded.');
+      setNotice('Loaded ' + roleList.length + (roleList.length === 1 ? ' role.' : ' roles.'));
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · loaded ' + roleList.length + (roleList.length === 1 ? ' role' : ' roles'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load roles';
       }
     }
   }
@@ -5890,6 +6182,9 @@ const DS_UI = (function () {
     if (field('searchHas')) field('searchHas').value = '';
     if (field('searchSort')) field('searchSort').value = 'newest';
     if (field('searchWhole')) field('searchWhole').checked = false;
+    if (field('searchPinned')) field('searchPinned').value = '';
+    if (field('searchMention')) field('searchMention').value = '';
+    if (field('searchMentionRole')) field('searchMentionRole').value = '';
     inviteList = [];
     invitesLoaded = false;
     inviteResult = null;
@@ -5901,6 +6196,10 @@ const DS_UI = (function () {
     threadList = [];
     archivedThreads = [];
     archivedLoaded = false;
+    privateArchivedThreads = [];
+    privateArchivedLoaded = false;
+    roleList = [];
+    rolesLoaded = false;
     threadEditLoaded = null;
     threadMembers = [];
     threadMembersLoaded = false;
@@ -5930,6 +6229,8 @@ const DS_UI = (function () {
     paintThreadToolHint();
     paintThreads();
     paintArchivedThreads();
+    paintPrivateArchivedThreads();
+    paintRoles();
     paintThreadEditHint();
     paintThreadMembersHint();
     paintThreadMembers();
@@ -5947,6 +6248,8 @@ const DS_UI = (function () {
     if (refs.threadListNote) refs.threadListNote.textContent = 'Load the active threads with a saved token.';
     if (refs.searchNote) refs.searchNote.textContent = 'Search the target channel with a saved token.';
     if (refs.archivedNote) refs.archivedNote.textContent = 'Load the archived threads with a saved token.';
+    if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'Load your private archived threads with a saved token.';
+    if (refs.rolesNote) refs.rolesNote.textContent = 'Load the server roles with a saved token.';
     if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thread to edit it.';
     if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
     if (refs.membersNote) refs.membersNote.textContent = 'Search the server members with a saved token.';
@@ -6980,6 +7283,8 @@ const DS_UI = (function () {
     paintEmojis();
     paintThreadToolHint();
     paintArchivedThreads();
+    paintPrivateArchivedThreads();
+    paintRoles();
     paintThreadEditHint();
     paintThreadMembersHint();
     paintThreadMembers();
@@ -7223,6 +7528,8 @@ const DS_UI = (function () {
     paintThreadToolHint();
     paintThreads();
     paintArchivedThreads();
+    paintPrivateArchivedThreads();
+    paintRoles();
     paintThreadEditHint();
     paintThreadMembersHint();
     paintThreadMembers();
@@ -9965,7 +10272,7 @@ const DS_UI = (function () {
     if (searchMessagesButton) searchMessagesButton.addEventListener('click', searchMessages);
     const searchMoreButton = shell.querySelector('[data-act="searchMore"]');
     if (searchMoreButton) searchMoreButton.addEventListener('click', searchMore);
-    for (const id of ['searchText', 'searchAuthor', 'searchHas', 'searchSort', 'searchWhole']) {
+    for (const id of ['searchText', 'searchAuthor', 'searchHas', 'searchSort', 'searchWhole', 'searchPinned', 'searchMention', 'searchMentionRole']) {
       if (field(id)) {
         field(id).addEventListener('input', paintSearchHint);
         field(id).addEventListener('change', paintSearchHint);
@@ -9974,6 +10281,8 @@ const DS_UI = (function () {
     const searchMembersButton = shell.querySelector('[data-act="searchMembers"]');
     if (searchMembersButton) searchMembersButton.addEventListener('click', searchMembers);
     if (field('memberQuery')) field('memberQuery').addEventListener('input', paintMembersHint);
+    const loadRolesButton = shell.querySelector('[data-act="loadRoles"]');
+    if (loadRolesButton) loadRolesButton.addEventListener('click', loadRoles);
     const createInviteButton = shell.querySelector('[data-act="createInvite"]');
     if (createInviteButton) createInviteButton.addEventListener('click', createInvite);
     const loadInvitesButton = shell.querySelector('[data-act="loadInvites"]');
@@ -9993,6 +10302,8 @@ const DS_UI = (function () {
     if (loadThreadsButton) loadThreadsButton.addEventListener('click', loadThreads);
     const loadArchivedThreadsButton = shell.querySelector('[data-act="loadArchivedThreads"]');
     if (loadArchivedThreadsButton) loadArchivedThreadsButton.addEventListener('click', loadArchivedThreads);
+    const loadPrivateArchivedThreadsButton = shell.querySelector('[data-act="loadPrivateArchivedThreads"]');
+    if (loadPrivateArchivedThreadsButton) loadPrivateArchivedThreadsButton.addEventListener('click', loadPrivateArchivedThreads);
     for (const id of ['threadFromMessage', 'threadFromName']) {
       if (field(id)) field(id).addEventListener('input', paintThreadToolHint);
     }
@@ -10044,7 +10355,7 @@ const DS_UI = (function () {
     for (const id of ['reactMessageId', 'reactEmoji']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
-    for (const id of ['searchText', 'searchAuthor', 'webhookNewName', 'memberQuery']) {
+    for (const id of ['searchText', 'searchAuthor', 'searchMention', 'searchMentionRole', 'webhookNewName', 'memberQuery']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     for (const id of ['threadFromMessage', 'threadFromName', 'threadEditName', 'threadEditSlow', 'threadMemberUser']) {
@@ -10053,7 +10364,7 @@ const DS_UI = (function () {
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -10321,6 +10632,10 @@ const DS_UI = (function () {
       membersHint: $('#membersHint'),
       memberList: $('#memberList'),
       membersNote: $('#membersNote'),
+      rolesBox: $('#rolesBox'),
+      rolesHint: $('#rolesHint'),
+      roleList: $('#roleList'),
+      rolesNote: $('#rolesNote'),
       inviteBox: $('#inviteBox'),
       inviteHint: $('#inviteHint'),
       inviteResult: $('#inviteResult'),
@@ -10338,6 +10653,8 @@ const DS_UI = (function () {
       threadListNote: $('#threadListNote'),
       archivedList: $('#archivedList'),
       archivedNote: $('#archivedNote'),
+      privateArchivedList: $('#privateArchivedList'),
+      privateArchivedNote: $('#privateArchivedNote'),
       threadEditHint: $('#threadEditHint'),
       threadEditNote: $('#threadEditNote'),
       threadMemberList: $('#threadMemberList'),

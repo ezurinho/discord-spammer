@@ -2735,6 +2735,21 @@
       if (!SEARCH_HAS.includes(has)) return { ok: false, error: 'Search filter is not valid.' };
       query.push('has=' + has);
     }
+    const pinnedRaw = opts.pinned == null ? '' : String(opts.pinned).trim().toLowerCase();
+    if (pinnedRaw) {
+      if (pinnedRaw !== 'true' && pinnedRaw !== 'false') return { ok: false, error: 'Pinned filter is not valid.' };
+      query.push('pinned=' + pinnedRaw);
+    }
+    if (opts.mention != null && String(opts.mention).trim() !== '') {
+      const mid = snowflake(opts.mention);
+      if (!mid) return { ok: false, error: 'Mention ID is not valid.' };
+      query.push('mentions=' + mid);
+    }
+    if (opts.mentionRole != null && String(opts.mentionRole).trim() !== '') {
+      const rid = snowflake(opts.mentionRole);
+      if (!rid) return { ok: false, error: 'Role ID is not valid.' };
+      query.push('mentions_role_id=' + rid);
+    }
     const sort = clean(opts.sort) || 'newest';
     if (!SEARCH_SORTS.includes(sort)) return { ok: false, error: 'Search sort is not valid.' };
     if (sort === 'newest') query.push('sort_by=timestamp', 'sort_order=desc');
@@ -2951,6 +2966,104 @@
       });
     }
     return { ok: true, members, count: members.length };
+  }
+
+  // Round 130: list the roles of one server. Rows carry the role ID, name,
+  // color, position and flags so the panel can copy the ID or add a mention.
+  function guildRolesUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/roles';
+  }
+
+  async function guildRoles(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildRolesUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read roles.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Server not found.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const raw = Array.isArray(json) ? json : [];
+    const roles = [];
+    for (const item of raw) {
+      const id = messageId(item && item.id);
+      if (!id) continue;
+      roles.push({
+        id,
+        name: clean(item && item.name) || id,
+        color: Math.max(0, Math.round(Number(item && item.color) || 0)),
+        position: Math.round(Number(item && item.position) || 0),
+        managed: Boolean(item && item.managed === true),
+        mentionable: Boolean(item && item.mentionable === true),
+        everyone: id === snowflake(opts.guildId),
+      });
+    }
+    return { ok: true, roles, count: roles.length };
   }
 
   // Round 125: read one message by ID for the edit tool. Keeps the raw text
@@ -3732,6 +3845,118 @@
         autoArchive: Math.round(Number(meta.auto_archive_duration) || 0),
         archiveTimestamp: clean(meta.archive_timestamp),
         joined: joinedIds.has(id),
+      });
+    }
+    return { ok: true, threads, count: threads.length, hasMore: Boolean(json && json.has_more) };
+  }
+
+  // Round 130: list the private archived threads the user has joined in one
+  // channel. The route is under /users/@me and returns the same thread shape.
+  function privateArchivedThreadsUrl(id, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/users/@me/threads/archived/private';
+  }
+
+  async function guildPrivateArchivedThreads(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = privateArchivedThreadsUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const limit = Math.max(1, Math.min(100, Math.round(Number(opts.limit) || 25)));
+    const query = ['limit=' + limit];
+    if (opts.before != null && String(opts.before).trim() !== '') {
+      const before = messageId(opts.before);
+      if (!before) return { ok: false, error: 'Before ID is not valid.' };
+      query.push('before=' + before);
+    }
+    url += '?' + query.join('&');
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read that channel.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const rawThreads = Array.isArray(json && json.threads) ? json.threads : [];
+    const threads = [];
+    for (const item of rawThreads) {
+      const id = messageId(item && item.id);
+      if (!id) continue;
+      const meta = item && item.thread_metadata ? item.thread_metadata : {};
+      threads.push({
+        id,
+        name: clean(item.name) || id,
+        parentId: clean(item.parent_id),
+        guildId: clean(item.guild_id),
+        type: Number(item.type) || 12,
+        messageCount: Math.max(0, Math.round(Number(item.message_count) || 0)),
+        memberCount: Math.max(0, Math.round(Number(item.member_count) || 0)),
+        archived: meta.archived !== false,
+        locked: Boolean(meta.locked === true),
+        autoArchive: Math.round(Number(meta.auto_archive_duration) || 0),
+        archiveTimestamp: clean(meta.archive_timestamp),
+        joined: true,
       });
     }
     return { ok: true, threads, count: threads.length, hasMore: Boolean(json && json.has_more) };
@@ -4774,7 +4999,9 @@
     messagesUrl,
     guildSearchUrl,
     guildMembersSearchUrl,
+    guildRolesUrl,
     archivedThreadsUrl,
+    privateArchivedThreadsUrl,
     modifyChannelUrl,
     threadMembersUrl,
     threadMemberUrl,
@@ -4867,6 +5094,7 @@
     listMessages,
     searchGuildMessages,
     searchGuildMembers,
+    guildRoles,
     getMessage,
     guildStickers,
     guildEmojis,
@@ -4874,6 +5102,7 @@
     startThread,
     guildActiveThreads,
     guildArchivedThreads,
+    guildPrivateArchivedThreads,
     setThreadArchived,
     editThread,
     listThreadMembers,

@@ -539,13 +539,13 @@ test('Simple mode hides the advanced timing groups and Advanced shows them', () 
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.71.0', () => {
-  assert.equal(pkg.version, '1.71.0');
-  assert.match(built, /\/\/ @version\s+1.71.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.71.0';"));
-  assert.match(meta, /\/\/ @version\s+1.71.0\b/);
-  assert.match(changelog, /^## 1\.71\.0 /m);
-  assert.match(readme, /1\.71\.0/);
+test('docs, package and built bundle agree on 1.72.0', () => {
+  assert.equal(pkg.version, '1.72.0');
+  assert.match(built, /\/\/ @version\s+1.72.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.72.0';"));
+  assert.match(meta, /\/\/ @version\s+1.72.0\b/);
+  assert.match(changelog, /^## 1\.72\.0 /m);
+  assert.match(readme, /1\.72\.0/);
   assert.ok(verify.includes('## 62. Review fixes, no link previews and Simple mode (1.50.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND108.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.50.0.md')));

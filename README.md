@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.72.0 adds **server roles**, **private archived threads** and **search filters**. The `ROLES` fold lists server roles and offers `copy` and `mention`. The `THREADS` fold has `load private archived` for joined private closed threads with `use` and `unarchive`. The `SEARCH` fold adds a `PINNED` select plus `MENTION USER ID` and `MENTION ROLE ID` filters.
+
 Release 1.71.0 adds **server member search**, **thread edit** and **thread members**. The `MEMBERS` fold finds user IDs by username or nickname and offers `copy` and `mention`. The `THREADS` fold can load a thread and save a new name, lock, archive time or slowmode, and can list, add and remove thread members.
 
 Release 1.70.0 adds **message search**, **archived threads** and a **webhooks** fold. The `SEARCH` fold finds messages in the target channel or the whole server by text, author and type, with `more results` pages. Active threads get an `archive` button and `load archived` lists closed threads with `unarchive`. The `WEBHOOKS` fold creates, lists, uses and deletes channel webhooks without showing the URL or token in the log.
@@ -273,13 +275,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit and thread members. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads and search filters. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 801 tests, no dependencies
+npm test        # 813 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -315,6 +317,7 @@ npm run test:round126 # bulk delete recent messages and channel invites in Chrom
 npm run test:round127 # reaction tools, older messages and pick all in Chromium
 npm run test:round128 # message search, archived threads and channel webhooks in Chromium
 npm run test:round129 # server member search, thread edit and thread members in Chromium
+npm run test:round130 # server roles, private archived threads and search filters in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -359,6 +362,7 @@ Files:
 - `tests/round118.test.js`: attachment alt text and link buttons: alt text checks, attachments metadata, button limits and errors, components in token, webhook and forum bodies, `with_components`, preview, clear and the panel wiring.
 - `tests/round119.test.js`: attachment spoilers, sticker IDs and format bar: spoiler name prefix, sticker checks, `sticker_ids` in token and forum bodies, webhook sticker guard, format helpers and the panel wiring.
 - `tests/round129.test.js`: server member search, thread edit and thread members: routes, guards, errors, panel wiring and the built bundle.
+- `tests/round130.test.js`: server roles, private archived threads and search filters: routes, guards, errors, panel wiring and the built bundle.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -396,6 +400,7 @@ Files:
 - `docs/ROUND127.md`: sources and decisions for reaction tools, older messages and pick all.
 - `docs/ROUND128.md`: sources and decisions for message search, archived threads and channel webhooks.
 - `docs/ROUND129.md`: sources and decisions for server member search, thread edit and thread members.
+- `docs/ROUND130.md`: sources and decisions for server roles, private archived threads and search filters.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -420,6 +425,7 @@ Files:
 - `docs/research/round-1.69.0.md`: sources and notes behind 1.69.0.
 - `docs/research/round-1.70.0.md`: sources and notes behind 1.70.0.
 - `docs/research/round-1.71.0.md`: sources and notes behind 1.71.0.
+- `docs/research/round-1.72.0.md`: sources and notes behind 1.72.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

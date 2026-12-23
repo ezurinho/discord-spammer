@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.71.0
+// @version      1.72.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.71.0
+* Discord Spammer 1.72.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -7349,6 +7349,21 @@ if (has) {
 if (!SEARCH_HAS.includes(has)) return { ok: false, error: 'Search filter is not valid.' };
 query.push('has=' + has);
 }
+const pinnedRaw = opts.pinned == null ? '' : String(opts.pinned).trim().toLowerCase();
+if (pinnedRaw) {
+if (pinnedRaw !== 'true' && pinnedRaw !== 'false') return { ok: false, error: 'Pinned filter is not valid.' };
+query.push('pinned=' + pinnedRaw);
+}
+if (opts.mention != null && String(opts.mention).trim() !== '') {
+const mid = snowflake(opts.mention);
+if (!mid) return { ok: false, error: 'Mention ID is not valid.' };
+query.push('mentions=' + mid);
+}
+if (opts.mentionRole != null && String(opts.mentionRole).trim() !== '') {
+const rid = snowflake(opts.mentionRole);
+if (!rid) return { ok: false, error: 'Role ID is not valid.' };
+query.push('mentions_role_id=' + rid);
+}
 const sort = clean(opts.sort) || 'newest';
 if (!SEARCH_SORTS.includes(sort)) return { ok: false, error: 'Search sort is not valid.' };
 if (sort === 'newest') query.push('sort_by=timestamp', 'sort_order=desc');
@@ -7563,6 +7578,102 @@ joinedAt: clean(item && item.joined_at),
 });
 }
 return { ok: true, members, count: members.length };
+}
+// Round 130: list the roles of one server. Rows carry the role ID, name,
+// color, position and flags so the panel can copy the ID or add a mention.
+function guildRolesUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/roles';
+}
+async function guildRoles(options) {
+const opts = options || {};
+let url;
+try {
+url = guildRolesUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read roles.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Server not found.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const raw = Array.isArray(json) ? json : [];
+const roles = [];
+for (const item of raw) {
+const id = messageId(item && item.id);
+if (!id) continue;
+roles.push({
+id,
+name: clean(item && item.name) || id,
+color: Math.max(0, Math.round(Number(item && item.color) || 0)),
+position: Math.round(Number(item && item.position) || 0),
+managed: Boolean(item && item.managed === true),
+mentionable: Boolean(item && item.mentionable === true),
+everyone: id === snowflake(opts.guildId),
+});
+}
+return { ok: true, roles, count: roles.length };
 }
 // Round 125: read one message by ID for the edit tool. Keeps the raw text
 // so a load followed by edit does not change spaces or line breaks.
@@ -8328,6 +8439,116 @@ locked: Boolean(meta.locked === true),
 autoArchive: Math.round(Number(meta.auto_archive_duration) || 0),
 archiveTimestamp: clean(meta.archive_timestamp),
 joined: joinedIds.has(id),
+});
+}
+return { ok: true, threads, count: threads.length, hasMore: Boolean(json && json.has_more) };
+}
+// Round 130: list the private archived threads the user has joined in one
+// channel. The route is under /users/@me and returns the same thread shape.
+function privateArchivedThreadsUrl(id, origin) {
+const cid = channelId(id);
+if (!cid) throw new Error('Channel ID is not valid.');
+return baseFor(origin) + '/channels/' + cid + '/users/@me/threads/archived/private';
+}
+async function guildPrivateArchivedThreads(options) {
+const opts = options || {};
+let url;
+try {
+url = privateArchivedThreadsUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const limit = Math.max(1, Math.min(100, Math.round(Number(opts.limit) || 25)));
+const query = ['limit=' + limit];
+if (opts.before != null && String(opts.before).trim() !== '') {
+const before = messageId(opts.before);
+if (!before) return { ok: false, error: 'Before ID is not valid.' };
+query.push('before=' + before);
+}
+url += '?' + query.join('&');
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read that channel.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const rawThreads = Array.isArray(json && json.threads) ? json.threads : [];
+const threads = [];
+for (const item of rawThreads) {
+const id = messageId(item && item.id);
+if (!id) continue;
+const meta = item && item.thread_metadata ? item.thread_metadata : {};
+threads.push({
+id,
+name: clean(item.name) || id,
+parentId: clean(item.parent_id),
+guildId: clean(item.guild_id),
+type: Number(item.type) || 12,
+messageCount: Math.max(0, Math.round(Number(item.message_count) || 0)),
+memberCount: Math.max(0, Math.round(Number(item.member_count) || 0)),
+archived: meta.archived !== false,
+locked: Boolean(meta.locked === true),
+autoArchive: Math.round(Number(meta.auto_archive_duration) || 0),
+archiveTimestamp: clean(meta.archive_timestamp),
+joined: true,
 });
 }
 return { ok: true, threads, count: threads.length, hasMore: Boolean(json && json.has_more) };
@@ -9350,7 +9571,9 @@ pinsUrl,
 messagesUrl,
 guildSearchUrl,
 guildMembersSearchUrl,
+guildRolesUrl,
 archivedThreadsUrl,
+privateArchivedThreadsUrl,
 modifyChannelUrl,
 threadMembersUrl,
 threadMemberUrl,
@@ -9443,6 +9666,7 @@ listPins,
 listMessages,
 searchGuildMessages,
 searchGuildMembers,
+guildRoles,
 getMessage,
 guildStickers,
 guildEmojis,
@@ -9450,6 +9674,7 @@ startThreadFromMessage,
 startThread,
 guildActiveThreads,
 guildArchivedThreads,
+guildPrivateArchivedThreads,
 setThreadArchived,
 editThread,
 listThreadMembers,
@@ -10019,6 +10244,15 @@ return `
 </select></label>
 <label class="switch"><input id="searchWhole" type="checkbox"><i></i><span><b>whole server</b><small>Search every channel in the server.</small></span></label>
 </div>
+<div class="two">
+<label class="field" for="searchPinned">PINNED<select id="searchPinned" aria-label="Pinned filter">
+<option value="">any</option>
+<option value="true">pinned</option>
+<option value="false">not pinned</option>
+</select></label>
+<label class="field" for="searchMention">MENTION USER ID <span>optional</span><input id="searchMention" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<label class="field" for="searchMentionRole">MENTION ROLE ID <span>optional</span><input id="searchMentionRole" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
 <div class="embed-actions">
 <button data-act="searchMessages" type="button">search messages</button>
 <button data-act="searchMore" type="button">more results</button>
@@ -10027,7 +10261,7 @@ return `
 <span class="tag-note" id="searchNote">Search the target channel with a saved token.</span>
 </div>
 <div class="pin-list search-list" id="searchList" role="group" aria-label="Search results" hidden></div>
-<p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
+<p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. pinned and mention filters narrow the list. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="membersBox" data-token-only>
@@ -10040,6 +10274,17 @@ return `
 </div>
 <div class="pin-list member-list" id="memberList" role="group" aria-label="Server members" hidden></div>
 <p class="api-note" id="membersHelp">Finds server members by name or nickname. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="rolesBox" data-token-only>
+<summary><span>ROLES</span><small id="rolesHint">optional · list server roles</small></summary>
+<div class="embed-body">
+<div class="embed-actions"><button data-act="loadRoles" type="button">load roles</button></div>
+<div class="tag-row">
+<span class="tag-note" id="rolesNote">Load the server roles with a saved token.</span>
+</div>
+<div class="pin-list role-list" id="roleList" role="group" aria-label="Server roles" hidden></div>
+<p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="inviteBox" data-token-only>
@@ -10112,6 +10357,11 @@ return `
 <span class="tag-note" id="archivedNote">Load the archived threads with a saved token.</span>
 </div>
 <div class="pin-list thread-list" id="archivedList" role="group" aria-label="Archived threads" hidden></div>
+<div class="tag-row">
+<button data-act="loadPrivateArchivedThreads" type="button">load private archived</button>
+<span class="tag-note" id="privateArchivedNote">Load your private archived threads with a saved token.</span>
+</div>
+<div class="pin-list thread-list" id="privateArchivedList" role="group" aria-label="Private archived threads" hidden></div>
 <div class="group-head"><span>edit thread</span></div>
 <label class="field" for="threadEditName">THREAD NAME <span>1–100 chars</span><input id="threadEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Thread title"></label>
 <div class="two">
@@ -10148,7 +10398,7 @@ return `
 <span class="tag-note" id="threadMembersNote">Load the thread members with a saved token.</span>
 </div>
 <div class="pin-list thread-list" id="threadMemberList" role="group" aria-label="Thread members" hidden></div>
-<p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. edit thread changes the name, lock, archive time or slowmode; load members lists who is in the thread, add member adds one user and remove removes one. Token mode only.</p>
+<p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. load private archived lists your private closed threads. edit thread changes the name, lock, archive time or slowmode; load members lists who is in the thread, add member adds one user and remove removes one. Token mode only.</p>
 </div>
 </details>
 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
@@ -10296,7 +10546,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.71.0';
+const VERSION = '1.72.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -10387,6 +10637,10 @@ let searchLast = null;
 let searchLoaded = false;
 let archivedThreads = [];
 let archivedLoaded = false;
+let privateArchivedThreads = [];
+let privateArchivedLoaded = false;
+let roleList = [];
+let rolesLoaded = false;
 let webhookList = [];
 let webhooksLoaded = false;
 let webhookDeleteArmed = '';
@@ -13547,12 +13801,22 @@ button.textContent = 'unarchive';
 }
 return;
 }
+if (row.private) {
+privateArchivedThreads = privateArchivedThreads.filter((item) => item.id !== row.id);
+paintPrivateArchivedThreads();
+if (refs.privateArchivedNote) {
+refs.privateArchivedNote.textContent = privateArchivedThreads.length
+? privateArchivedThreads.length + (privateArchivedThreads.length === 1 ? ' private archived thread loaded.' : ' private archived threads loaded.')
+: 'No private archived threads.';
+}
+} else {
 archivedThreads = archivedThreads.filter((item) => item.id !== row.id);
 paintArchivedThreads();
 if (refs.archivedNote) {
 refs.archivedNote.textContent = archivedThreads.length
 ? archivedThreads.length + (archivedThreads.length === 1 ? ' archived thread loaded.' : ' archived threads loaded.')
 : 'No archived threads.';
+}
 }
 const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
 logEntry('ok', label + ' · unarchived thread #' + (row.name || row.id) + ' (' + row.id + ')');
@@ -13653,6 +13917,99 @@ setNotice('Loaded ' + archivedThreads.length + (archivedThreads.length === 1 ? '
 if (button) {
 button.disabled = false;
 button.textContent = 'load archived';
+}
+}
+}
+// Round 130: private archived threads the user has joined. Rows reuse the
+// archived row shape and the same unarchive call.
+function paintPrivateArchivedThreads() {
+const box = refs.privateArchivedList;
+if (!box) return;
+const rows = Array.isArray(privateArchivedThreads) ? privateArchivedThreads : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row thread-row archived-row private-archived-row';
+item.dataset.privateArchivedId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main thread-main';
+const name = document.createElement('b');
+name.textContent = '#' + (row.name || row.id);
+const meta = document.createElement('span');
+const date = row.archiveTimestamp && row.archiveTimestamp.length >= 10 ? ' · archived ' + row.archiveTimestamp.slice(0, 10) : '';
+meta.textContent = 'ID ' + row.id + date;
+const small = document.createElement('small');
+small.textContent = (row.messageCount || 0) + (row.messageCount === 1 ? ' message' : ' messages') + (row.locked ? ' · locked' : '') + ' · private';
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const useButton = document.createElement('button');
+useButton.type = 'button';
+useButton.dataset.act = 'useThread';
+useButton.dataset.id = row.id;
+useButton.textContent = 'use';
+useButton.addEventListener('click', () => useThread(row));
+const unarchiveButton = document.createElement('button');
+unarchiveButton.type = 'button';
+unarchiveButton.dataset.act = 'unarchiveThread';
+unarchiveButton.dataset.id = row.id;
+unarchiveButton.textContent = 'unarchive';
+unarchiveButton.addEventListener('click', () => unarchiveThreadRow(row, unarchiveButton));
+actions.appendChild(useButton);
+actions.appendChild(unarchiveButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function loadPrivateArchivedThreads() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'Add a token in token mode to load private archived threads.';
+setNotice('Add a token in token mode to load private archived threads.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadPrivateArchivedThreads"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.guildPrivateArchivedThreads({ channelId: apiState.channelId, token: apiState.token, limit: 25, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = result.error || 'Load private archived failed.';
+setNotice(result.error || 'Load private archived failed.', 'bad');
+logEntry('err', 'Load private archived failed: ' + (result.error || 'unknown error'));
+return;
+}
+const fallbackGuild = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+privateArchivedThreads = result.threads.map((row) => ({ ...row, private: true, guildId: row.guildId || fallbackGuild }));
+privateArchivedLoaded = true;
+paintPrivateArchivedThreads();
+if (!privateArchivedThreads.length) {
+if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'No private archived threads.';
+setNotice('No private archived threads.');
+return;
+}
+if (refs.privateArchivedNote) {
+refs.privateArchivedNote.textContent = privateArchivedThreads.length + (privateArchivedThreads.length === 1 ? ' private archived thread loaded.' : ' private archived threads loaded.');
+}
+setNotice('Loaded ' + privateArchivedThreads.length + (privateArchivedThreads.length === 1 ? ' private archived thread.' : ' private archived threads.'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load private archived';
 }
 }
 }
@@ -14309,16 +14666,25 @@ const author = field('searchAuthor') ? field('searchAuthor').value.trim() : '';
 const has = field('searchHas') ? field('searchHas').value : '';
 const sort = field('searchSort') ? field('searchSort').value : 'newest';
 const whole = field('searchWhole') ? field('searchWhole').checked : false;
+const pinned = field('searchPinned') ? field('searchPinned').value : '';
+const mention = field('searchMention') ? field('searchMention').value.trim() : '';
+const mentionRole = field('searchMentionRole') ? field('searchMentionRole').value.trim() : '';
 let hint = 'optional · find messages in this channel';
 let state = 'off';
 if (author && !C.messageId(author)) {
 hint = 'author ID must be 15 to 22 digits';
 state = 'bad';
+} else if (mention && !C.messageId(mention)) {
+hint = 'mention ID must be 15 to 22 digits';
+state = 'bad';
+} else if (mentionRole && !C.messageId(mentionRole)) {
+hint = 'role ID must be 15 to 22 digits';
+state = 'bad';
 } else if (text.length > 1024) {
 hint = 'search text is over 1024 chars';
 state = 'bad';
 } else if (!text) {
-if (author || has || whole || sort !== 'newest') {
+if (author || has || whole || sort !== 'newest' || pinned || mention || mentionRole) {
 hint = 'add search text';
 state = 'bad';
 }
@@ -14327,6 +14693,10 @@ const short = text.length > 28 ? text.slice(0, 28) + '...' : text;
 hint = 'searches "' + short + '" ' + (whole ? 'in the whole server' : 'in this channel');
 if (has) hint += ' · has ' + has;
 if (sort !== 'newest') hint += ' · ' + sort;
+if (pinned === 'true') hint += ' · pinned';
+else if (pinned === 'false') hint += ' · not pinned';
+if (mention) hint += ' · mentions ' + mention;
+if (mentionRole) hint += ' · role ' + mentionRole;
 state = 'on';
 }
 refs.searchHint.textContent = hint;
@@ -14338,10 +14708,16 @@ const author = field('searchAuthor') ? field('searchAuthor').value.trim() : '';
 const has = field('searchHas') ? field('searchHas').value : '';
 const sort = field('searchSort') ? field('searchSort').value : 'newest';
 const whole = field('searchWhole') ? field('searchWhole').checked : false;
+const pinned = field('searchPinned') ? field('searchPinned').value : '';
+const mention = field('searchMention') ? field('searchMention').value.trim() : '';
+const mentionRole = field('searchMentionRole') ? field('searchMentionRole').value.trim() : '';
 if (!text) return { error: 'Add search text.' };
 if (text.length > 1024) return { error: 'Search text is over 1024 characters.' };
 if (author && !C.messageId(author)) return { error: 'Author ID must be 15 to 22 digits.' };
-return { text, author, has, sort, whole };
+if (mention && !C.messageId(mention)) return { error: 'Mention ID must be 15 to 22 digits.' };
+if (mentionRole && !C.messageId(mentionRole)) return { error: 'Role ID must be 15 to 22 digits.' };
+if (pinned && pinned !== 'true' && pinned !== 'false') return { error: 'Pinned filter is not valid.' };
+return { text, author, has, sort, whole, pinned, mention, mentionRole };
 }
 async function searchContext() {
 readApiFields();
@@ -14468,6 +14844,9 @@ content: form.text,
 channelId: form.whole ? '' : ctx.channelId,
 authorId: form.author,
 has: form.has,
+pinned: form.pinned,
+mention: form.mention,
+mentionRole: form.mentionRole,
 sort: form.sort,
 offset: 0,
 limit: 25,
@@ -14486,6 +14865,9 @@ targetName: apiChannel && apiChannel.name ? apiChannel.name : '',
 content: form.text,
 authorId: form.author,
 has: form.has,
+pinned: form.pinned,
+mention: form.mention,
+mentionRole: form.mentionRole,
 sort: form.sort,
 whole: form.whole,
 };
@@ -14546,6 +14928,9 @@ content: searchLast.content,
 channelId: searchLast.whole ? '' : searchLast.channelId,
 authorId: searchLast.authorId,
 has: searchLast.has,
+pinned: searchLast.pinned,
+mention: searchLast.mention,
+mentionRole: searchLast.mentionRole,
 sort: searchLast.sort,
 offset: nextOffset,
 limit: 25,
@@ -14756,6 +15141,157 @@ logEntry('ok', label + ' · searched members "' + query.slice(0, 60) + '" · ' +
 if (button) {
 button.disabled = false;
 button.textContent = 'search members';
+}
+}
+}
+// Round 130: server roles. Lists role IDs and offers copy and mention.
+function paintRoles() {
+const box = refs.roleList;
+const rows = Array.isArray(roleList) ? roleList : [];
+if (refs.rolesHint) {
+refs.rolesHint.textContent = rows.length
+? rows.length + (rows.length === 1 ? ' role' : ' roles') + ' · copy or mention'
+: 'optional · list server roles';
+}
+if (!box) return;
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row role-row';
+item.dataset.roleId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main role-main';
+const name = document.createElement('b');
+name.textContent = '@' + (row.name || row.id);
+const meta = document.createElement('span');
+const color = row.color ? ' · color #' + row.color.toString(16).padStart(6, '0') : '';
+meta.textContent = 'ID ' + row.id + color + (row.managed ? ' · managed' : '') + (row.everyone ? ' · everyone' : '');
+const small = document.createElement('small');
+small.textContent = 'position ' + (row.position || 0) + (row.mentionable ? ' · mentionable' : '');
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copyButton = document.createElement('button');
+copyButton.type = 'button';
+copyButton.dataset.act = 'copyRoleId';
+copyButton.dataset.id = row.id;
+copyButton.textContent = 'copy';
+copyButton.addEventListener('click', () => copyRoleId(row.id));
+const mentionButton = document.createElement('button');
+mentionButton.type = 'button';
+mentionButton.dataset.act = 'mentionRole';
+mentionButton.dataset.id = row.id;
+mentionButton.textContent = 'mention';
+mentionButton.addEventListener('click', () => insertRoleMention(row));
+actions.appendChild(copyButton);
+actions.appendChild(mentionButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyRoleId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('Role ID copied.');
+} catch (_) {
+try {
+const area = document.createElement('textarea');
+area.value = id;
+area.className = 'sr-only';
+shell.appendChild(area);
+area.select();
+document.execCommand('copy');
+area.remove();
+setNotice('Role ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+}
+function insertRoleMention(role) {
+const area = field('messages');
+if (!area || !role || !role.id) return;
+const markup = '<@&' + role.id + '>';
+const value = area.value;
+const start = area.selectionStart == null ? value.length : area.selectionStart;
+const end = area.selectionEnd == null ? start : area.selectionEnd;
+area.value = value.slice(0, start) + markup + value.slice(end);
+const pos = start + markup.length;
+area.focus();
+area.setSelectionRange(pos, pos);
+area.dispatchEvent(new Event('input', { bubbles: true }));
+setNotice('Role @' + (role.name || role.id) + ' added.');
+}
+async function loadRoles() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a token in token mode to load roles.';
+setNotice('Add a token in token mode to load roles.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Roles work in a server channel.';
+setNotice('Roles work in a server channel.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadRoles"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+if (!guildId) {
+const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+if (!channel.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = channel.error || 'Channel check failed.';
+setNotice(channel.error || 'Channel check failed.', 'bad');
+return;
+}
+guildId = channel.guildId || '';
+if (guildId && !apiChannel) apiChannel = channel;
+}
+if (!guildId) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Roles work in a server channel.';
+setNotice('Roles work in a server channel.', 'bad');
+return;
+}
+const result = await API.guildRoles({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = result.error || 'Load roles failed.';
+setNotice(result.error || 'Load roles failed.', 'bad');
+logEntry('err', 'Load roles failed: ' + (result.error || 'unknown error'));
+return;
+}
+roleList = result.roles;
+rolesLoaded = true;
+paintRoles();
+if (!roleList.length) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'No roles found.';
+setNotice('No roles found.');
+return;
+}
+if (refs.rolesNote) refs.rolesNote.textContent = roleList.length + (roleList.length === 1 ? ' role loaded.' : ' roles loaded.');
+setNotice('Loaded ' + roleList.length + (roleList.length === 1 ? ' role.' : ' roles.'));
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · loaded ' + roleList.length + (roleList.length === 1 ? ' role' : ' roles'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load roles';
 }
 }
 }
@@ -15982,6 +16518,9 @@ if (field('searchAuthor')) field('searchAuthor').value = '';
 if (field('searchHas')) field('searchHas').value = '';
 if (field('searchSort')) field('searchSort').value = 'newest';
 if (field('searchWhole')) field('searchWhole').checked = false;
+if (field('searchPinned')) field('searchPinned').value = '';
+if (field('searchMention')) field('searchMention').value = '';
+if (field('searchMentionRole')) field('searchMentionRole').value = '';
 inviteList = [];
 invitesLoaded = false;
 inviteResult = null;
@@ -15993,6 +16532,10 @@ if (field('inviteUnique')) field('inviteUnique').checked = false;
 threadList = [];
 archivedThreads = [];
 archivedLoaded = false;
+privateArchivedThreads = [];
+privateArchivedLoaded = false;
+roleList = [];
+rolesLoaded = false;
 threadEditLoaded = null;
 threadMembers = [];
 threadMembersLoaded = false;
@@ -16022,6 +16565,8 @@ paintSearch();
 paintThreadToolHint();
 paintThreads();
 paintArchivedThreads();
+paintPrivateArchivedThreads();
+paintRoles();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -16039,6 +16584,8 @@ if (refs.inviteNote) refs.inviteNote.textContent = 'Load the channel invites wit
 if (refs.threadListNote) refs.threadListNote.textContent = 'Load the active threads with a saved token.';
 if (refs.searchNote) refs.searchNote.textContent = 'Search the target channel with a saved token.';
 if (refs.archivedNote) refs.archivedNote.textContent = 'Load the archived threads with a saved token.';
+if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'Load your private archived threads with a saved token.';
+if (refs.rolesNote) refs.rolesNote.textContent = 'Load the server roles with a saved token.';
 if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thread to edit it.';
 if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
 if (refs.membersNote) refs.membersNote.textContent = 'Search the server members with a saved token.';
@@ -17028,6 +17575,8 @@ paintStickers();
 paintEmojis();
 paintThreadToolHint();
 paintArchivedThreads();
+paintPrivateArchivedThreads();
+paintRoles();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -17261,6 +17810,8 @@ paintSearch();
 paintThreadToolHint();
 paintThreads();
 paintArchivedThreads();
+paintPrivateArchivedThreads();
+paintRoles();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -19916,7 +20467,7 @@ const searchMessagesButton = shell.querySelector('[data-act="searchMessages"]');
 if (searchMessagesButton) searchMessagesButton.addEventListener('click', searchMessages);
 const searchMoreButton = shell.querySelector('[data-act="searchMore"]');
 if (searchMoreButton) searchMoreButton.addEventListener('click', searchMore);
-for (const id of ['searchText', 'searchAuthor', 'searchHas', 'searchSort', 'searchWhole']) {
+for (const id of ['searchText', 'searchAuthor', 'searchHas', 'searchSort', 'searchWhole', 'searchPinned', 'searchMention', 'searchMentionRole']) {
 if (field(id)) {
 field(id).addEventListener('input', paintSearchHint);
 field(id).addEventListener('change', paintSearchHint);
@@ -19925,6 +20476,8 @@ field(id).addEventListener('change', paintSearchHint);
 const searchMembersButton = shell.querySelector('[data-act="searchMembers"]');
 if (searchMembersButton) searchMembersButton.addEventListener('click', searchMembers);
 if (field('memberQuery')) field('memberQuery').addEventListener('input', paintMembersHint);
+const loadRolesButton = shell.querySelector('[data-act="loadRoles"]');
+if (loadRolesButton) loadRolesButton.addEventListener('click', loadRoles);
 const createInviteButton = shell.querySelector('[data-act="createInvite"]');
 if (createInviteButton) createInviteButton.addEventListener('click', createInvite);
 const loadInvitesButton = shell.querySelector('[data-act="loadInvites"]');
@@ -19944,6 +20497,8 @@ const loadThreadsButton = shell.querySelector('[data-act="loadThreads"]');
 if (loadThreadsButton) loadThreadsButton.addEventListener('click', loadThreads);
 const loadArchivedThreadsButton = shell.querySelector('[data-act="loadArchivedThreads"]');
 if (loadArchivedThreadsButton) loadArchivedThreadsButton.addEventListener('click', loadArchivedThreads);
+const loadPrivateArchivedThreadsButton = shell.querySelector('[data-act="loadPrivateArchivedThreads"]');
+if (loadPrivateArchivedThreadsButton) loadPrivateArchivedThreadsButton.addEventListener('click', loadPrivateArchivedThreads);
 for (const id of ['threadFromMessage', 'threadFromName']) {
 if (field(id)) field(id).addEventListener('input', paintThreadToolHint);
 }
@@ -19995,7 +20550,7 @@ if (field('pinMessageId')) field('pinMessageId').addEventListener('paste', paste
 for (const id of ['reactMessageId', 'reactEmoji']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
-for (const id of ['searchText', 'searchAuthor', 'webhookNewName', 'memberQuery']) {
+for (const id of ['searchText', 'searchAuthor', 'searchMention', 'searchMentionRole', 'webhookNewName', 'memberQuery']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
 for (const id of ['threadFromMessage', 'threadFromName', 'threadEditName', 'threadEditSlow', 'threadMemberUser']) {
@@ -20004,7 +20559,7 @@ if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -20262,6 +20817,10 @@ membersBox: $('#membersBox'),
 membersHint: $('#membersHint'),
 memberList: $('#memberList'),
 membersNote: $('#membersNote'),
+rolesBox: $('#rolesBox'),
+rolesHint: $('#rolesHint'),
+roleList: $('#roleList'),
+rolesNote: $('#rolesNote'),
 inviteBox: $('#inviteBox'),
 inviteHint: $('#inviteHint'),
 inviteResult: $('#inviteResult'),
@@ -20279,6 +20838,8 @@ threadList: $('#threadList'),
 threadListNote: $('#threadListNote'),
 archivedList: $('#archivedList'),
 archivedNote: $('#archivedNote'),
+privateArchivedList: $('#privateArchivedList'),
+privateArchivedNote: $('#privateArchivedNote'),
 threadEditHint: $('#threadEditHint'),
 threadEditNote: $('#threadEditNote'),
 threadMemberList: $('#threadMemberList'),

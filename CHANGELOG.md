@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.72.0 - 2026-12-23
+
+- **Server roles**: the API box has a `ROLES` fold in token mode with `load roles`. `load roles` sends `GET /guilds/{guild.id}/roles` and shows rows with `@name`, `ID <id>` (with `· color #rrggbb`, `· managed`, `· everyone`) and `position N` (`· mentionable`). `copy` copies the role ID; `mention` inserts `<@&id>` into the message box at the cursor. The note says `N roles loaded.` or `No roles found.` `api.guildRolesUrl` and `api.guildRoles` hold the request side.
+- **Private archived threads**: the THREADS fold has a `load private archived` button. It sends `GET /channels/{id}/users/@me/threads/archived/private?limit=25` and shows rows with `#name`, `ID <id> · archived <date>`, `N messages` (`· locked`) and `· private`, with `use` and `unarchive`. `unarchive` sends `PATCH /channels/{id}` with `{ archived: false }` and removes the row from the private list. `api.privateArchivedThreadsUrl` and `api.guildPrivateArchivedThreads` hold the request side.
+- **Search filters**: the SEARCH fold has a `PINNED` select (any, pinned, not pinned), `MENTION USER ID` and `MENTION ROLE ID`. `search messages` adds `pinned`, `mentions` and `mentions_role_id` to the query when set; `more results` reuses them. The hint adds `· pinned`, `· not pinned`, `· mentions <id>` and `· role <id>`. Bad IDs stop before any request.
+- `src/api.js`: role list, private archived threads and search filter params; `src/ui.js`: roles fold, private archived rows, unarchive from the private list, search filter fields, clear and listeners; `src/ui-shell.js`: roles fold, private archived row and search filter markup.
+- `tests/round130.test.js` and `tools/round130-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.72.0.md`; renders `docs/renders/panel-round130-*`.
+- Version 1.72.0.
+
 ## 1.71.0 - 2026-12-23
 
 - **Server member search**: the API box has a `MEMBERS` fold in token mode with `MEMBER NAME` and `search members`. `search members` sends `GET /guilds/{guild.id}/members/search?query=...&limit=25` and shows rows with `@name`, `ID <id>` (with `· @username` and `· bot` when present) and `joined <date>`. `copy` copies the user ID; `mention` inserts `<@id>` into the message box at the cursor. The note says `N members loaded.` or `No members found.` `api.guildMembersSearchUrl` and `api.searchGuildMembers` hold the request side.

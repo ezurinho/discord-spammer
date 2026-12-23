@@ -1988,6 +1988,15 @@ const DS_UI_SHELL = (function () {
                       </select></label>
                       <label class="switch"><input id="searchWhole" type="checkbox"><i></i><span><b>whole server</b><small>Search every channel in the server.</small></span></label>
                     </div>
+                    <div class="two">
+                      <label class="field" for="searchPinned">PINNED<select id="searchPinned" aria-label="Pinned filter">
+                        <option value="">any</option>
+                        <option value="true">pinned</option>
+                        <option value="false">not pinned</option>
+                      </select></label>
+                      <label class="field" for="searchMention">MENTION USER ID <span>optional</span><input id="searchMention" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <label class="field" for="searchMentionRole">MENTION ROLE ID <span>optional</span><input id="searchMentionRole" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     <div class="embed-actions">
                       <button data-act="searchMessages" type="button">search messages</button>
                       <button data-act="searchMore" type="button">more results</button>
@@ -1996,7 +2005,7 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="searchNote">Search the target channel with a saved token.</span>
                     </div>
                     <div class="pin-list search-list" id="searchList" role="group" aria-label="Search results" hidden></div>
-                    <p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
+                    <p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. pinned and mention filters narrow the list. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="membersBox" data-token-only>
@@ -2009,6 +2018,17 @@ const DS_UI_SHELL = (function () {
                     </div>
                     <div class="pin-list member-list" id="memberList" role="group" aria-label="Server members" hidden></div>
                     <p class="api-note" id="membersHelp">Finds server members by name or nickname. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="rolesBox" data-token-only>
+                  <summary><span>ROLES</span><small id="rolesHint">optional · list server roles</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions"><button data-act="loadRoles" type="button">load roles</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="rolesNote">Load the server roles with a saved token.</span>
+                    </div>
+                    <div class="pin-list role-list" id="roleList" role="group" aria-label="Server roles" hidden></div>
+                    <p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>
@@ -2081,6 +2101,11 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="archivedNote">Load the archived threads with a saved token.</span>
                     </div>
                     <div class="pin-list thread-list" id="archivedList" role="group" aria-label="Archived threads" hidden></div>
+                    <div class="tag-row">
+                      <button data-act="loadPrivateArchivedThreads" type="button">load private archived</button>
+                      <span class="tag-note" id="privateArchivedNote">Load your private archived threads with a saved token.</span>
+                    </div>
+                    <div class="pin-list thread-list" id="privateArchivedList" role="group" aria-label="Private archived threads" hidden></div>
                     <div class="group-head"><span>edit thread</span></div>
                     <label class="field" for="threadEditName">THREAD NAME <span>1–100 chars</span><input id="threadEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Thread title"></label>
                     <div class="two">
@@ -2117,7 +2142,7 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="threadMembersNote">Load the thread members with a saved token.</span>
                     </div>
                     <div class="pin-list thread-list" id="threadMemberList" role="group" aria-label="Thread members" hidden></div>
-                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. edit thread changes the name, lock, archive time or slowmode; load members lists who is in the thread, add member adds one user and remove removes one. Token mode only.</p>
+                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. load private archived lists your private closed threads. edit thread changes the name, lock, archive time or slowmode; load members lists who is in the thread, add member adds one user and remove removes one. Token mode only.</p>
                   </div>
                 </details>
                 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
