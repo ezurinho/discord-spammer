@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.56.0';
+  const VERSION = '1.57.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -608,7 +608,7 @@ const DS_UI = (function () {
       repeat: config.repeat,
       limit: config.maxSends,
       turn: 0,
-      rotation: C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [],
+      rotation: webhookMode() ? ['webhook'] : (C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : []),
     };
   }
 
@@ -619,14 +619,17 @@ const DS_UI = (function () {
     // Show the line as it will leave: tokens filled with the next send's
     // index and pass, mass mentions already stripped like the live send. The
     // channel tokens name the channel the next send really lands on.
+    const isWebhook = webhookMode();
     const rotation = input.rotation && input.rotation.length
       ? input.rotation
-      : (C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : []);
+      : (isWebhook ? ['webhook'] : (C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : []));
     const nextChannelId = C.targetAt ? C.targetAt(rotation, input.turn || 0) : (rotation[0] || '');
     const nextInfo = nextChannelId && targetInfo[nextChannelId] ? targetInfo[nextChannelId] : null;
-    const nextChannelLabel = nextChannelId
-      ? (nextInfo && nextInfo.name ? '#' + nextInfo.name : 'channel ' + nextChannelId)
-      : '';
+    const nextChannelLabel = isWebhook
+      ? webhookLabel()
+      : (nextChannelId
+        ? (nextInfo && nextInfo.name ? '#' + nextInfo.name : 'channel ' + nextChannelId)
+        : '');
     const shown = plan.hasNext
       ? C.renderMessage(plan.text, {
         index: activeRun() && queue.length ? index : 0,
@@ -1373,6 +1376,7 @@ const DS_UI = (function () {
       item.appendChild(remove);
       list.appendChild(item);
     });
+    paintEmbed();
   }
 
   function addAttachments(fileList) {
@@ -1417,6 +1421,65 @@ const DS_UI = (function () {
         + ' · ' + (config.pollDuration || 24) + ' h';
     }
     if (refs.pollBox) refs.pollBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
+  }
+
+  // Round 115: the embed summary line, state and small preview card. Empty
+  // fields mean no embed. The preview uses textContent only, never HTML.
+  function paintEmbed() {
+    if (!refs.embedHint) return;
+    const files = attachmentFiles.map((file) => (file && file.name ? file.name : ''));
+    const check = C.embedFromConfig ? C.embedFromConfig(config, { files }) : { active: false, valid: true, embed: null, error: '', title: '', color: '' };
+    if (!check.active) {
+      refs.embedHint.textContent = 'optional · rich card with title and text';
+    } else if (!check.valid) {
+      refs.embedHint.textContent = check.error;
+    } else {
+      refs.embedHint.textContent = 'embed on' + (check.title ? ' · ' + check.title : '') + (check.color ? ' · ' + check.color : '');
+    }
+    if (refs.embedBox) refs.embedBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
+    const preview = refs.embedPreview;
+    if (!preview) return;
+    const embed = check.embed;
+    preview.hidden = !embed;
+    if (!embed) return;
+    if (refs.embedPreviewTitle) {
+      refs.embedPreviewTitle.textContent = embed.title || '';
+      refs.embedPreviewTitle.hidden = !embed.title;
+    }
+    if (refs.embedPreviewDesc) {
+      const desc = embed.description || '';
+      refs.embedPreviewDesc.textContent = desc.length > 240 ? desc.slice(0, 240) + '…' : desc;
+      refs.embedPreviewDesc.hidden = !desc;
+    }
+    if (refs.embedPreviewFooter) {
+      const parts = [];
+      if (embed.author && embed.author.name) parts.push(embed.author.name);
+      if (embed.footer && embed.footer.text) parts.push(embed.footer.text);
+      refs.embedPreviewFooter.textContent = parts.join(' · ');
+      refs.embedPreviewFooter.hidden = !parts.length;
+    }
+    if (refs.embedColorBar) {
+      refs.embedColorBar.style.background = embed.color != null
+        ? '#' + Number(embed.color).toString(16).padStart(6, '0')
+        : 'var(--line)';
+    }
+    if (refs.embedPreviewThumb) {
+      const thumb = embed.thumbnail && embed.thumbnail.url && /^https?:\/\//i.test(embed.thumbnail.url)
+        ? embed.thumbnail.url
+        : '';
+      refs.embedPreviewThumb.hidden = !thumb;
+      if (thumb) refs.embedPreviewThumb.src = thumb;
+      else refs.embedPreviewThumb.removeAttribute('src');
+    }
+  }
+
+  function clearEmbed() {
+    for (const id of ['embedTitle', 'embedUrl', 'embedDescription', 'embedColor', 'embedFooter', 'embedImage', 'embedThumbnail', 'embedAuthor']) {
+      const input = field(id);
+      if (input) input.value = '';
+    }
+    commitForm();
+    setNotice('Embed cleared.');
   }
 
   // When the checked channel has a slowmode above the Legit delay, offer one
@@ -1664,6 +1727,11 @@ const DS_UI = (function () {
       setNotice(pollCheck.valid ? 'Polls are not supported in forum starters.' : pollCheck.error, 'bad');
       return;
     }
+    const embedCheck = C.embedFromConfig ? C.embedFromConfig(candidate, { files: attachmentFiles.map((file) => (file && file.name ? file.name : '')) }) : { active: false, valid: true, embed: null, error: '' };
+    if (embedCheck.active && !embedCheck.valid) {
+      setNotice(embedCheck.error, 'bad');
+      return;
+    }
     const first = board.items[0].text;
     const text = C.renderMessage(first, {
       index: 0,
@@ -1708,6 +1776,7 @@ const DS_UI = (function () {
         token: apiState.token,
         name,
         content: text,
+        embed: embedCheck.embed,
         appliedTags: tagId ? [tagId] : [],
         autoArchiveDuration,
         files: attachmentFiles.slice(),
@@ -2119,6 +2188,14 @@ const DS_UI = (function () {
       pollQuestion: field('pollQuestion') ? field('pollQuestion').value : config.pollQuestion,
       pollAnswers: field('pollAnswers') ? field('pollAnswers').value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : config.pollAnswers,
       pollMulti: field('pollMulti') ? field('pollMulti').checked : config.pollMulti === true,
+      embedTitle: field('embedTitle') ? field('embedTitle').value : config.embedTitle,
+      embedUrl: field('embedUrl') ? field('embedUrl').value : config.embedUrl,
+      embedDescription: field('embedDescription') ? field('embedDescription').value : config.embedDescription,
+      embedColor: field('embedColor') ? field('embedColor').value : config.embedColor,
+      embedFooter: field('embedFooter') ? field('embedFooter').value : config.embedFooter,
+      embedImage: field('embedImage') ? field('embedImage').value : config.embedImage,
+      embedThumbnail: field('embedThumbnail') ? field('embedThumbnail').value : config.embedThumbnail,
+      embedAuthor: field('embedAuthor') ? field('embedAuthor').value : config.embedAuthor,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -2200,6 +2277,7 @@ const DS_UI = (function () {
     paintBoard();
     paintReadiness();
     paintPoll();
+    paintEmbed();
     paintPreflight();
   }
 
@@ -2621,12 +2699,15 @@ const DS_UI = (function () {
   function paintPreflight() {
     if (!refs.preflightCard || !C.preflight) return;
     const messages = parsed().messages;
-    const slow = apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0;
-    const channels = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels).length : 0;
+    const webhook = webhookMode();
+    const slow = !webhook && apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0;
+    const channels = webhook ? 0 : (C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels).length : 0);
     const attachments = attachmentFiles.length;
     const pollCheck = C.pollFromConfig ? C.pollFromConfig(config) : { active: false, valid: true, poll: null, error: '', answers: 0 };
     const pollKey = pollCheck.active ? (pollCheck.valid ? 'poll:' + pollCheck.answers : 'pollbad:' + pollCheck.error) : '';
-    const webhook = webhookMode();
+    const files = attachmentFiles.map((file) => (file && file.name ? file.name : ''));
+    const embedCheck = C.embedFromConfig ? C.embedFromConfig(config, { files }) : { active: false, valid: true, embed: null, error: '', title: '', color: '' };
+    const embedKey = embedCheck.active ? (embedCheck.valid ? 'embed:' + (embedCheck.title || '1') : 'embedbad:' + embedCheck.error) : '';
     const key = [
       messages.join('\u0001'),
       config.repeat,
@@ -2649,6 +2730,7 @@ const DS_UI = (function () {
       config.deleteAfter,
       config.reactWith,
       pollKey,
+      embedKey,
       webhook ? 'webhook' : 'token',
       Math.floor(nowMs() / 60000),
     ].join('\u0000');
@@ -2661,6 +2743,8 @@ const DS_UI = (function () {
       attachments,
       poll: pollCheck.poll,
       pollError: pollCheck.active && !pollCheck.valid ? pollCheck.error : '',
+      embed: embedCheck.embed,
+      embedError: embedCheck.active && !embedCheck.valid ? embedCheck.error : '',
       webhook,
     });
     refs.preflightCard.dataset.state = report.state;
@@ -2939,6 +3023,15 @@ const DS_UI = (function () {
     if (field('pollDuration')) field('pollDuration').value = String(config.pollDuration || 24);
     if (field('pollMulti')) field('pollMulti').checked = config.pollMulti === true;
     if (refs.pollBox) refs.pollBox.open = Boolean(config.pollQuestion || (config.pollAnswers && config.pollAnswers.length));
+    if (field('embedTitle')) field('embedTitle').value = config.embedTitle || '';
+    if (field('embedUrl')) field('embedUrl').value = config.embedUrl || '';
+    if (field('embedDescription')) field('embedDescription').value = config.embedDescription || '';
+    if (field('embedColor')) field('embedColor').value = config.embedColor || '';
+    if (field('embedFooter')) field('embedFooter').value = config.embedFooter || '';
+    if (field('embedImage')) field('embedImage').value = config.embedImage || '';
+    if (field('embedThumbnail')) field('embedThumbnail').value = config.embedThumbnail || '';
+    if (field('embedAuthor')) field('embedAuthor').value = config.embedAuthor || '';
+    if (refs.embedBox) refs.embedBox.open = Boolean(config.embedTitle || config.embedUrl || config.embedDescription || config.embedColor || config.embedFooter || config.embedImage || config.embedThumbnail || config.embedAuthor);
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -2946,6 +3039,7 @@ const DS_UI = (function () {
     paintTemplates();
     paintAttachments();
     paintPoll();
+    paintEmbed();
     summary();
   }
 
@@ -2986,6 +3080,7 @@ const DS_UI = (function () {
       + (receipt.deleteAfter ? ' · delete after ' + receipt.deleteAfter + 's' : '')
       + (receipt.attachments ? ' · ' + receipt.attachments + (receipt.attachments === 1 ? ' file' : ' files') : '')
       + (receipt.pollAnswers ? ' · poll ' + receipt.pollAnswers + (receipt.pollAnswers === 1 ? ' answer' : ' answers') : '')
+      + (receipt.embed ? ' · embed' : '')
       + ' · the receipt never includes the token.';
   }
 
@@ -3319,6 +3414,8 @@ const DS_UI = (function () {
       deleteAfter: meta.deleteAfter !== undefined ? meta.deleteAfter : config.deleteAfter,
       attachments: meta.attachments ? meta.attachments.length : 0,
       pollAnswers: meta.pollAnswers || 0,
+      embed: Boolean(meta.embed),
+      embedTitle: meta.embedTitle || '',
       channel: channelText,
       channels: sentByChannel,
       sendTimes: runSendTimes.slice(),
@@ -3521,6 +3618,11 @@ const DS_UI = (function () {
       setNotice(pollCheck.error, 'bad');
       return;
     }
+    const embedCheck = C.embedFromConfig ? C.embedFromConfig(frozen, { files: attachmentFiles.map((file) => (file && file.name ? file.name : '')) }) : { active: false, valid: true, embed: null, error: '', title: '', color: '' };
+    if (embedCheck.active && !embedCheck.valid) {
+      setNotice(embedCheck.error, 'bad');
+      return;
+    }
     const runToken = apiState.token;
     const runChannelId = apiState.channelId;
     const runWebhookUrl = apiState.webhookUrl;
@@ -3654,6 +3756,9 @@ const DS_UI = (function () {
       attachments: attachmentFiles.slice(),
       poll: pollCheck.poll,
       pollAnswers: pollCheck.poll ? pollCheck.answers : 0,
+      embed: embedCheck.embed,
+      embedTitle: embedCheck.title,
+      embedColor: embedCheck.color,
       repeat: frozen.repeat,
       maxSends: frozen.maxSends,
       channel: (primary && primary.name ? '#' + primary.name : startLabel)
@@ -3765,6 +3870,7 @@ const DS_UI = (function () {
     const webhookLabel = runMeta && runMeta.webhookLabel ? runMeta.webhookLabel : 'webhook';
     const runFiles = runMeta && Array.isArray(runMeta.attachments) ? runMeta.attachments : attachmentFiles;
     const runPoll = runMeta && runMeta.poll ? runMeta.poll : null;
+    const runEmbed = runMeta && runMeta.embed ? runMeta.embed : null;
     let turn = 0;
     runTurn = 0;
     // One id per run. With the queue index it makes the nonce for each send,
@@ -3953,6 +4059,7 @@ const DS_UI = (function () {
               token: sendToken,
               nonce: C.sendNonce(runId, index),
               poll: runPoll,
+              embed: runEmbed,
               files: runFiles.slice(),
               webhookUrl: isWebhook ? webhookUrl : '',
               username: isWebhook ? webhookName : '',
@@ -5260,6 +5367,8 @@ const DS_UI = (function () {
     }
     const clearAttachButton = shell.querySelector('[data-act="clearAttachments"]');
     if (clearAttachButton) clearAttachButton.addEventListener('click', clearAttachments);
+    const clearEmbedButton = shell.querySelector('[data-act="clearEmbed"]');
+    if (clearEmbedButton) clearEmbedButton.addEventListener('click', clearEmbed);
     const attachBox = shell.querySelector('#attachBox');
     const hasFiles = (event) => Boolean(event.dataTransfer && Array.from(event.dataTransfer.types || []).indexOf('Files') >= 0);
     shell.addEventListener('dragover', (event) => {
@@ -5645,6 +5754,14 @@ const DS_UI = (function () {
       attachHint: $('#attachHint'),
       pollBox: $('#pollBox'),
       pollHint: $('#pollHint'),
+      embedBox: $('#embedBox'),
+      embedHint: $('#embedHint'),
+      embedPreview: $('#embedPreview'),
+      embedPreviewTitle: $('#embedPreviewTitle'),
+      embedPreviewDesc: $('#embedPreviewDesc'),
+      embedPreviewFooter: $('#embedPreviewFooter'),
+      embedColorBar: $('#embedColorBar'),
+      embedPreviewThumb: $('#embedPreviewThumb'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),

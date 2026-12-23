@@ -34,6 +34,11 @@
     pollAnswersMax: 10,
     pollDurationMax: 768,
     reactWithMax: 64,
+    embedTitleMax: 256,
+    embedDescriptionMax: 4096,
+    embedFooterMax: 2048,
+    embedAuthorMax: 256,
+    embedTotalMax: 6000,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -106,6 +111,15 @@
     pollAnswers: [],
     pollDuration: 24,
     pollMulti: false,
+    // Rich embed attached to each message. Empty fields = no embed.
+    embedTitle: '',
+    embedUrl: '',
+    embedDescription: '',
+    embedColor: '',
+    embedFooter: '',
+    embedImage: '',
+    embedThumbnail: '',
+    embedAuthor: '',
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -869,6 +883,16 @@
       pollAnswers: normalizePollAnswers(value.pollAnswers),
       pollDuration: trimNumber(value.pollDuration, 1, LIMITS.pollDurationMax, DEFAULTS.pollDuration),
       pollMulti: value.pollMulti === true,
+      // Keep one char past each limit so the embed check can still name the
+      // error, while a huge paste stays bounded in storage.
+      embedTitle: normalizeText(value.embedTitle).slice(0, LIMITS.embedTitleMax + 1),
+      embedUrl: normalizeText(value.embedUrl).slice(0, 2048),
+      embedDescription: normalizeBlock(value.embedDescription).slice(0, LIMITS.embedDescriptionMax + 1),
+      embedColor: normalizeText(value.embedColor).slice(0, 16),
+      embedFooter: normalizeText(value.embedFooter).slice(0, LIMITS.embedFooterMax + 1),
+      embedImage: normalizeText(value.embedImage).slice(0, 2048),
+      embedThumbnail: normalizeText(value.embedThumbnail).slice(0, 2048),
+      embedAuthor: normalizeText(value.embedAuthor).slice(0, LIMITS.embedAuthorMax + 1),
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
@@ -896,6 +920,15 @@
     return String(text == null ? '' : text)
       .replace(/\r?\n/g, ' ')
       .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  // Round 115: embed text keeps its line breaks. Trailing spaces on a line
+  // drop and the ends trim, so a pasted block stays readable.
+  function normalizeBlock(text) {
+    return String(text == null ? '' : text)
+      .replace(/\r\n?/g, '\n')
+      .replace(/[ \t]+\n/g, '\n')
       .trim();
   }
 
@@ -948,6 +981,91 @@
         layout_type: 1,
       },
     };
+  }
+
+  // Round 115: rich embed. A hex color like #63d69b or #fff becomes a
+  // Discord color integer. Empty means no color.
+  function parseEmbedColor(value) {
+    const raw = normalizeText(value).replace(/^#/, '');
+    if (!raw) return { ok: true, color: null, hex: '' };
+    let hex = raw;
+    if (/^[0-9a-fA-F]{3}$/.test(hex)) hex = hex.split('').map((ch) => ch + ch).join('');
+    if (!/^[0-9a-fA-F]{6}$/.test(hex)) {
+      return { ok: false, color: null, hex: '', error: 'Use a hex color like #63d69b.' };
+    }
+    return { ok: true, color: parseInt(hex, 16), hex: '#' + hex.toLowerCase() };
+  }
+
+  function embedMediaCheck(value, label, files) {
+    const url = normalizeText(value);
+    if (!url) return { ok: true, url: '' };
+    if (/^https?:\/\//i.test(url)) return { ok: true, url };
+    if (/^attachment:\/\//i.test(url)) {
+      const name = url.slice('attachment://'.length);
+      if (!name) return { ok: false, url: '', error: label + ' needs a file name after attachment://.' };
+      if (Array.isArray(files) && !files.includes(name)) {
+        return { ok: false, url: '', error: label + ' needs an attached file named ' + name + '.' };
+      }
+      return { ok: true, url };
+    }
+    return { ok: false, url: '', error: label + ' must start with http://, https:// or attachment://.' };
+  }
+
+  // Round 115: build one rich embed from the config fields. Empty fields mean
+  // no embed. The limits match the Discord embed limits: title 256,
+  // description 4096, footer 2048, author 256 and 6000 chars in total.
+  function embedFromConfig(raw, options) {
+    const cfg = raw && typeof raw === 'object' ? raw : {};
+    const opts = options && typeof options === 'object' ? options : {};
+    const files = Array.isArray(opts.files) ? opts.files : null;
+    const title = normalizeText(cfg.embedTitle);
+    const url = normalizeText(cfg.embedUrl);
+    const description = normalizeBlock(cfg.embedDescription);
+    const footer = normalizeText(cfg.embedFooter);
+    const image = normalizeText(cfg.embedImage);
+    const thumbnail = normalizeText(cfg.embedThumbnail);
+    const author = normalizeText(cfg.embedAuthor);
+    const colorRaw = normalizeText(cfg.embedColor);
+    const active = Boolean(title || url || description || footer || image || thumbnail || author || colorRaw);
+    if (!active) return { active: false, valid: true, embed: null, error: '', title: '', color: '' };
+    if (!title && !description && !footer && !author && !image && !thumbnail) {
+      return { active: true, valid: false, embed: null, error: 'Add an embed title, description, footer, author or image.', title, color: '' };
+    }
+    if (title.length > LIMITS.embedTitleMax) {
+      return { active: true, valid: false, embed: null, error: 'The embed title is over 256 characters.', title, color: '' };
+    }
+    if (description.length > LIMITS.embedDescriptionMax) {
+      return { active: true, valid: false, embed: null, error: 'The embed description is over 4096 characters.', title, color: '' };
+    }
+    if (footer.length > LIMITS.embedFooterMax) {
+      return { active: true, valid: false, embed: null, error: 'The embed footer is over 2048 characters.', title, color: '' };
+    }
+    if (author.length > LIMITS.embedAuthorMax) {
+      return { active: true, valid: false, embed: null, error: 'The embed author is over 256 characters.', title, color: '' };
+    }
+    const total = title.length + description.length + footer.length + author.length;
+    if (total > LIMITS.embedTotalMax) {
+      return { active: true, valid: false, embed: null, error: 'The embed text is over 6000 characters.', title, color: '' };
+    }
+    if (url && !/^https?:\/\//i.test(url)) {
+      return { active: true, valid: false, embed: null, error: 'Embed URL must start with http:// or https://.', title, color: '' };
+    }
+    const imageCheck = embedMediaCheck(image, 'Embed image', files);
+    if (!imageCheck.ok) return { active: true, valid: false, embed: null, error: imageCheck.error, title, color: '' };
+    const thumbCheck = embedMediaCheck(thumbnail, 'Embed thumbnail', files);
+    if (!thumbCheck.ok) return { active: true, valid: false, embed: null, error: thumbCheck.error, title, color: '' };
+    const colorCheck = parseEmbedColor(colorRaw);
+    if (!colorCheck.ok) return { active: true, valid: false, embed: null, error: colorCheck.error, title, color: '' };
+    const embed = {};
+    if (title) embed.title = title;
+    if (url) embed.url = url;
+    if (description) embed.description = description;
+    if (colorCheck.color != null) embed.color = colorCheck.color;
+    if (footer) embed.footer = { text: footer };
+    if (imageCheck.url) embed.image = { url: imageCheck.url };
+    if (thumbCheck.url) embed.thumbnail = { url: thumbCheck.url };
+    if (author) embed.author = { name: author };
+    return { active: true, valid: true, embed, error: '', title, color: colorCheck.hex };
   }
 
   // Custom template variables: one `name=value` per line. Names are simple
@@ -2297,6 +2415,8 @@
     const deleteAfter = Math.max(0, Math.round(Number(data.deleteAfter) || 0));
     const attachments = Math.max(0, Math.round(Number(data.attachments) || 0));
     const pollAnswers = Math.max(0, Math.round(Number(data.pollAnswers) || 0));
+    const embedTitle = normalizeText(data.embedTitle);
+    const embed = Boolean(data.embed) || Boolean(embedTitle);
     const channel = normalizeText(data.channel) || 'No channel';
     const reason = normalizeText(data.reason)
       || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
@@ -2321,6 +2441,7 @@
       ...(deleteAfter ? ['Delete after: ' + deleteAfter + ' s'] : []),
       ...(attachments ? ['Attachments: ' + attachments + (attachments === 1 ? ' file' : ' files')] : []),
       ...(pollAnswers ? ['Poll: ' + pollAnswers + (pollAnswers === 1 ? ' answer' : ' answers')] : []),
+      ...(embed ? ['Embed: ' + (embedTitle || '1')] : []),
       'Sent: ' + sent,
       'Failed: ' + failed,
       'Elapsed: ' + formatDuration(seconds),
@@ -2348,6 +2469,8 @@
       deleteAfter,
       attachments,
       pollAnswers,
+      embed,
+      embedTitle,
       reason,
       channels: channelTally(data.channels),
       pacing: pacing.text,
@@ -3039,6 +3162,10 @@
       const pollAnswers = Array.isArray(poll.answers) ? poll.answers.length : 0;
       notes.push('sends a poll with ' + pollAnswers + (pollAnswers === 1 ? ' answer' : ' answers'));
     }
+    const embed = data.embed && typeof data.embed === 'object' ? data.embed : null;
+    const embedError = normalizeText(data.embedError);
+    if (embedError) notes.push('embed: ' + embedError);
+    else if (embed) notes.push('sends an embed');
     const ready = board.count > 0 && !invalid;
     const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
     const mode = cfg.dryRun ? 'Dry run' : 'Live send';
@@ -3072,6 +3199,9 @@
       poll: Boolean(poll),
       pollAnswers: poll && Array.isArray(poll.answers) ? poll.answers.length : 0,
       pollError,
+      embed: Boolean(embed),
+      embedTitle: embed && embed.title ? embed.title : '',
+      embedError,
       seconds: plan.totalSeconds,
       inWindow,
       nextOpen,
@@ -3148,6 +3278,8 @@
     normalizeText,
     normalizePollAnswers,
     pollFromConfig,
+    parseEmbedColor,
+    embedFromConfig,
     cleanVariableName,
     parseVariables,
     normalizeVariables,

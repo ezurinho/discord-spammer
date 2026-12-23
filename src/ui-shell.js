@@ -563,6 +563,32 @@ const DS_UI_SHELL = (function () {
         .poll-body { padding: 0 8px 8px; display: grid; gap: 7px; }
         .poll-body .field { margin-bottom: 0; }
         .poll-body textarea { min-height: 58px; max-height: 120px; }
+        .embed-box { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
+        .embed-box summary { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 7px 8px; cursor: pointer; list-style: none; font-size: 10px; color: var(--muted); }
+        .embed-box summary::-webkit-details-marker { display: none; }
+        .embed-box summary span { color: var(--ink); font-weight: 700; letter-spacing: .04em; text-transform: lowercase; }
+        .embed-box summary span::before { content: '▸ '; color: var(--muted); }
+        .embed-box[open] summary span::before { content: '▾ '; }
+        .embed-box summary small { text-align: right; }
+        .embed-box[data-state="on"] summary small { color: var(--accent); }
+        .embed-box[data-state="bad"] summary small { color: var(--bad); }
+        .embed-box summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+        .embed-body { padding: 0 8px 8px; display: grid; gap: 7px; }
+        .embed-body .field { margin-bottom: 0; }
+        .embed-body textarea { min-height: 58px; max-height: 120px; }
+        .embed-preview { display: flex; gap: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); padding: 8px; overflow: hidden; }
+        .embed-preview[hidden] { display: none; }
+        .embed-color-bar { width: 4px; border-radius: 2px; background: var(--line); flex: none; }
+        .embed-preview-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'title thumb' 'desc thumb' 'footer thumb'; gap: 3px 8px; min-width: 0; flex: 1; }
+        .embed-preview-body b { grid-area: title; font-size: 11px; color: var(--ink); overflow-wrap: anywhere; }
+        .embed-preview-body p { grid-area: desc; margin: 0; font-size: 10px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+        .embed-preview-body small { grid-area: footer; font-size: 9px; color: var(--muted); overflow-wrap: anywhere; }
+        .embed-preview-thumb { grid-area: thumb; align-self: start; width: 44px; height: 44px; object-fit: cover; border-radius: 4px; }
+        .embed-preview-thumb[hidden] { display: none; }
+        .embed-actions { display: flex; justify-content: flex-end; }
+        .embed-actions button { font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+        .embed-actions button:hover { color: var(--ink); border-color: var(--muted); }
+        .embed-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .queue-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 5px; border-bottom: 1px solid var(--line); }
         .queue-head span { color: var(--muted); font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
@@ -1517,6 +1543,35 @@ const DS_UI_SHELL = (function () {
                     <label class="field" for="pollDuration">OPEN FOR <span>hours · 1 to 768</span><input id="pollDuration" type="number" min="1" max="768" step="1"></label>
                     <label class="switch"><input id="pollMulti" type="checkbox"><i></i><span><b>multi pick</b><small>Voters can pick more than one answer.</small></span></label>
                   </div>
+                </div>
+              </details>
+              <details class="embed-box" id="embedBox">
+                <summary><span>EMBED</span><small id="embedHint">optional · rich card with title and text</small></summary>
+                <div class="embed-body">
+                  <div class="two">
+                    <label class="field" for="embedTitle">TITLE <span>max 256 chars</span><input id="embedTitle" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Card title"></label>
+                    <label class="field" for="embedColor">COLOR <span>hex like #63d69b</span><input id="embedColor" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#63d69b"></label>
+                  </div>
+                  <label class="field" for="embedUrl">LINK <span>optional · http or https</span><input id="embedUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://example.com"></label>
+                  <label class="field" for="embedDescription">TEXT <span>max 4096 chars</span><textarea id="embedDescription" rows="3" spellcheck="false" placeholder="Card text"></textarea></label>
+                  <div class="two">
+                    <label class="field" for="embedAuthor">AUTHOR <span>max 256 chars</span><input id="embedAuthor" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Author name"></label>
+                    <label class="field" for="embedFooter">FOOTER <span>max 2048 chars</span><input id="embedFooter" type="text" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="Small text at the bottom"></label>
+                  </div>
+                  <div class="two">
+                    <label class="field" for="embedImage">IMAGE <span>http or attachment://name</span><input id="embedImage" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
+                    <label class="field" for="embedThumbnail">THUMBNAIL <span>http or attachment://name</span><input id="embedThumbnail" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
+                  </div>
+                  <div class="embed-preview" id="embedPreview" hidden aria-label="Embed preview">
+                    <div class="embed-color-bar" id="embedColorBar"></div>
+                    <div class="embed-preview-body">
+                      <img class="embed-preview-thumb" id="embedPreviewThumb" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" hidden>
+                      <b id="embedPreviewTitle" hidden></b>
+                      <p id="embedPreviewDesc" hidden></p>
+                      <small id="embedPreviewFooter" hidden></small>
+                    </div>
+                  </div>
+                  <div class="embed-actions"><button data-act="clearEmbed" type="button">clear embed</button></div>
                 </div>
               </details>
               <div class="tpl-row">

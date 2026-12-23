@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.57.0 - 2026-12-23
+
+- **Rich embeds**: COMPOSE has an `EMBED` fold under `POLL`. It has fields for `TITLE` (max 256 chars), `COLOR` (hex like `#63d69b`), `LINK` (http or https), `TEXT` (max 4096 chars), `AUTHOR` (max 256 chars), `FOOTER` (max 2048 chars), `IMAGE` and `THUMBNAIL` (http(s) or `attachment://name`). Empty fields mean no embed. A color alone is not enough: the card needs a title, text, footer, author or image. The fold opens by itself when the saved config has an embed, and `clear embed` empties every field.
+- **Embed preview**: the fold shows a small card with a color bar, title, text (cut at 240 chars), author and footer line, and a thumbnail when the URL starts with http or https. The preview uses `textContent` only.
+- **Core**: `core.parseEmbedColor` reads `#rgb` and `#rrggbb` and returns the integer color. `core.embedFromConfig` builds the embed object and checks the Discord limits: title 256, description 4096, footer 2048, author 256 and 6000 chars in total. It also checks the link, the media links and `attachment://name` against the attached files. Config keys: `embedTitle`, `embedUrl`, `embedDescription`, `embedColor`, `embedFooter`, `embedImage`, `embedThumbnail` and `embedAuthor`. The preflight adds `sends an embed` or `embed: <error>`. The receipt text adds `Embed: <title or 1>` and the note adds `· embed`.
+- **API and send**: `api.cleanEmbed` checks the same limits and builds the embed object. `api.buildBody` adds `embeds: [embed]`. Token sends, multipart uploads, webhook JSON sends, webhook multipart sends and forum thread starters all carry the embed. `boot.send` passes `embed: api.embed || null` in token mode and webhook mode. A bad embed stops Start with a short notice before any request.
+- **Run**: the run freezes the embed at Start with the rest of the config. The receipt names the embed title.
+- `src/core.js`: embed limits, defaults, `normalizeBlock`, `parseEmbedColor`, `embedFromConfig`, preflight and receipt lines; `src/api.js`: `cleanEmbed`, embed limits, embed in `buildBody`, `sendWebhook` and `createForumThread`; `src/boot.js`: passes `embed`; `src/ui.js`: embed fields, preview, clear button, preflight, start, run loop, receipt and forum starter; `src/ui-shell.js`: embed fold, preview and CSS.
+- `tests/round115.test.js` and `tools/round115-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.57.0.md`; renders `docs/renders/panel-round115-*`.
+- Version 1.57.0.
+
 ## 1.56.0 - 2026-12-23
 
 - **Webhook mode**: the API box has a `SEND WITH` switch with `TOKEN` and `WEBHOOK`. Webhook mode sends through a Discord webhook URL without a user token. `api.parseWebhookUrl` reads `discord.com`, `discordapp.com`, `ptb` and `canary` URLs, with an optional version and `thread_id`. `api.webhookBase`, `api.webhookExecuteUrl` and `api.webhookMessageUrl` build the URLs; execute adds `wait=true` to get the message ID. The webhook URL is a secret and lives in the userscript storage (`ds.webhook.v1` via `GM_setValue`), with localStorage as fallback. It never goes in `ds.api.v1`, the config, the log, the receipt or the doctor.

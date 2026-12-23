@@ -433,13 +433,13 @@ test('the panel feeds the doctor the account and channel facts', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.56.0', () => {
-  assert.equal(pkg.version, '1.56.0');
-  assert.match(built, /\/\/ @version\s+1.56.0\b/);
-  assert.match(meta, /\/\/ @version\s+1.56.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.56.0';"));
-  assert.match(changelog, /^## 1\.56\.0 /m);
-  assert.match(readme, /1\.56\.0/);
+test('docs, package and built bundle agree on 1.57.0', () => {
+  assert.equal(pkg.version, '1.57.0');
+  assert.match(built, /\/\/ @version\s+1.57.0\b/);
+  assert.match(meta, /\/\/ @version\s+1.57.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.57.0';"));
+  assert.match(changelog, /^## 1\.57\.0 /m);
+  assert.match(readme, /1\.57\.0/);
   assert.ok(verify.includes('## 63. Target and account checks, reply and TTS (1.51.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND109.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.51.0.md')));

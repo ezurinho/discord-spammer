@@ -38,6 +38,13 @@
   // Discord caps channel slowmode at 6 hours.
   const SLOWMODE_MAX = 21600;
 
+  // Round 115: rich embed limits from the Discord embed docs.
+  const EMBED_TITLE_MAX = 256;
+  const EMBED_DESCRIPTION_MAX = 4096;
+  const EMBED_FOOTER_MAX = 2048;
+  const EMBED_AUTHOR_MAX = 256;
+  const EMBED_TOTAL_MAX = 6000;
+
   // Round 114: webhook mode. A webhook URL holds the webhook id and its token.
   // The URL is a secret and stays in this browser, never in the config, the
   // log or the receipt.
@@ -287,6 +294,57 @@
     };
   }
 
+  // Round 115: check one rich embed object. Empty or missing means no embed.
+  // The limits match the Discord embed docs: title 256, description 4096,
+  // footer 2048, author 256 and 6000 chars in total.
+  function cleanEmbed(value) {
+    if (value == null) return null;
+    if (typeof value !== 'object' || Array.isArray(value)) throw new Error('Embed is not valid.');
+    const title = clean(value.title);
+    const description = String(value.description == null ? '' : value.description)
+      .replace(/\r\n?/g, '\n')
+      .replace(/[ \t]+\n/g, '\n')
+      .trim();
+    const footerText = value.footer && typeof value.footer === 'object' ? clean(value.footer.text) : '';
+    const authorName = value.author && typeof value.author === 'object' ? clean(value.author.name) : '';
+    const url = clean(value.url);
+    const imageUrl = value.image && typeof value.image === 'object' ? clean(value.image.url) : '';
+    const thumbUrl = value.thumbnail && typeof value.thumbnail === 'object' ? clean(value.thumbnail.url) : '';
+    if (!title && !description && !footerText && !authorName && !imageUrl && !thumbUrl) {
+      throw new Error('Add an embed title, description, footer, author or image.');
+    }
+    if (title.length > EMBED_TITLE_MAX) throw new Error('The embed title is over 256 characters.');
+    if (description.length > EMBED_DESCRIPTION_MAX) throw new Error('The embed description is over 4096 characters.');
+    if (footerText.length > EMBED_FOOTER_MAX) throw new Error('The embed footer is over 2048 characters.');
+    if (authorName.length > EMBED_AUTHOR_MAX) throw new Error('The embed author is over 256 characters.');
+    if (title.length + description.length + footerText.length + authorName.length > EMBED_TOTAL_MAX) {
+      throw new Error('The embed text is over 6000 characters.');
+    }
+    if (url && !/^https?:\/\//i.test(url)) throw new Error('Embed URL must start with http:// or https://.');
+    if (imageUrl && !/^(https?:\/\/|attachment:\/\/)/i.test(imageUrl)) {
+      throw new Error('Embed image must start with http://, https:// or attachment://.');
+    }
+    if (thumbUrl && !/^(https?:\/\/|attachment:\/\/)/i.test(thumbUrl)) {
+      throw new Error('Embed thumbnail must start with http://, https:// or attachment://.');
+    }
+    let color = null;
+    if (value.color != null && value.color !== '') {
+      const n = Number(value.color);
+      if (!Number.isInteger(n) || n < 0 || n > 0xffffff) throw new Error('Embed color is not valid.');
+      color = n;
+    }
+    const embed = {};
+    if (title) embed.title = title;
+    if (url) embed.url = url;
+    if (description) embed.description = description;
+    if (color != null) embed.color = color;
+    if (footerText) embed.footer = { text: footerText };
+    if (imageUrl) embed.image = { url: imageUrl };
+    if (thumbUrl) embed.thumbnail = { url: thumbUrl };
+    if (authorName) embed.author = { name: authorName };
+    return embed;
+  }
+
   // The JSON body shared by a plain send and a multipart upload.
   function buildBody(content, options, cid) {
     const opts = options && typeof options === 'object' ? options : {};
@@ -316,6 +374,8 @@
     if (flags) body.flags = flags;
     const poll = cleanPoll(opts.poll);
     if (poll) body.poll = poll;
+    const embed = cleanEmbed(opts.embed);
+    if (embed) body.embeds = [embed];
     return body;
   }
 
@@ -620,6 +680,7 @@
         replyTo: opts.replyTo,
         tts: opts.tts,
         poll: opts.poll,
+        embed: opts.embed,
         origin: opts.origin,
       };
       request = files.length
@@ -784,6 +845,8 @@
       if (flags) body.flags = flags;
       const poll = cleanPoll(opts.poll);
       if (poll) body.poll = poll;
+      const embed = cleanEmbed(opts.embed);
+      if (embed) body.embeds = [embed];
     } catch (error) {
       return { ok: false, kind: 'other', error: error.message };
     }
@@ -1114,7 +1177,14 @@
     }
     const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
     if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    let embed = null;
+    try {
+      embed = cleanEmbed(opts.embed);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
     const body = { name, message: { content } };
+    if (embed) body.message.embeds = [embed];
     const tags = (Array.isArray(opts.appliedTags) ? opts.appliedTags : [])
       .map((tag) => clean(tag))
       .filter(Boolean)
@@ -1596,6 +1666,12 @@
     POLL_ANSWERS_MAX,
     POLL_DURATION_MAX,
     cleanPoll,
+    EMBED_TITLE_MAX,
+    EMBED_DESCRIPTION_MAX,
+    EMBED_FOOTER_MAX,
+    EMBED_AUTHOR_MAX,
+    EMBED_TOTAL_MAX,
+    cleanEmbed,
     MAX_FILES,
     MAX_FILE_BYTES,
     MAX_UPLOAD_BYTES,

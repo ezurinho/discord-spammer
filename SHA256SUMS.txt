@@ -1,2 +1,2 @@
-e23940018d7e958602e7f961729561f82741f16550221ee5108cb564a9b1e9a1  discord-spammer.user.js
-5156e6af554605f1f0cb42354137fba50feb50293f9d4023fb5c6456e86395fd  discord-spammer.meta.js
+2e39b3cf916adfb90e11ac4fc522db3f6c89ee88f214dcadc9f4828efeb5aa18  discord-spammer.user.js
+115ce9af652178c57c4a026b0674871db23c765a69a2a866105dd13dad241a4b  discord-spammer.meta.js

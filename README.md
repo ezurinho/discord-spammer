@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.57.0 adds **rich embeds**. COMPOSE has an `EMBED` fold under `POLL` with fields for title (max 256 chars), link, text (max 4096 chars), color (hex like `#63d69b`), author (max 256 chars), footer (max 2048 chars), image and thumbnail (http(s) or `attachment://name`). Empty fields mean no embed. The fold shows a small card preview with a color bar, title, text, author, footer and thumbnail, and `clear embed` empties every field. The embed rides with each message in token mode, webhook mode and forum thread starters. The preflight says `sends an embed` or `embed: <error>`, and the receipt names the embed title.
+
 Release 1.56.0 adds **webhook mode**. The API box has a `SEND WITH` switch with `TOKEN` and `WEBHOOK`. Webhook mode sends through a Discord webhook URL without a user token, with optional `USERNAME` and `AVATAR URL` overrides. `Check webhook` reads the webhook name and channel. Files, polls, no pings, silent send, no link previews and TTS work in webhook mode, and `delete sent` and `delete after` use the webhook delete endpoint. Reply, reactions and announcement publish need a user token, so Start blocks them with a clear notice. The webhook URL is a secret and lives in the userscript storage (`ds.webhook.v1`), never in `ds.api.v1`, the config, the log or the receipt.
 
 Release 1.55.0 adds **polls**, **reactions after send** and a better **attachment box**. COMPOSE has a `POLL` fold: question, answers (one per line, 2 to 10), open time in hours and a `multi pick` switch. A poll goes in the JSON body and in `payload_json` when files are selected. Advanced TIMING has a `REACT WITH` field: after each live send the panel adds that emoji reaction to the message. A reaction failure logs a warning and the send still counts. Drop files anywhere on the panel or paste an image from the clipboard to attach them; images show a small thumbnail and other files show a short kind badge.
@@ -48,6 +50,7 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Rich embeds**: COMPOSE has an `EMBED` fold under `POLL`. It has fields for `TITLE` (max 256 chars), `COLOR` (hex like `#63d69b`), `LINK` (http or https), `TEXT` (max 4096 chars), `AUTHOR` (max 256 chars), `FOOTER` (max 2048 chars), `IMAGE` and `THUMBNAIL` (http(s) or `attachment://name`). Empty fields mean no embed. A color alone is not enough: the card needs a title, text, footer, author or image. `core.parseEmbedColor` reads `#rgb` and `#rrggbb`; `core.embedFromConfig` builds the embed object and checks the Discord limits (title 256, description 4096, footer 2048, author 256 and 6000 chars in total); `api.cleanEmbed` checks the same limits on the request side. `api.buildBody` adds `embeds: [embed]` to token sends, multipart uploads, webhook sends and forum thread starters. The fold shows a small card preview with a color bar, title, text, author, footer and thumbnail, and `clear embed` empties every field. The run freezes the embed at Start. The preflight adds `sends an embed` or `embed: <error>`, and the receipt adds `Embed: <title or 1>` and `· embed`.
 - **Polls**: COMPOSE has a `POLL` fold under `ATTACHMENTS`. It has a question (max 300 chars), answers (one per line, 2 to 10, max 55 chars each), an open time in hours (1 to 768, default 24) and a `multi pick` switch. Empty fields mean no poll. `core.pollFromConfig` builds the request object and `api.cleanPoll` checks the same limits. `api.buildBody` adds `poll` to the JSON body and to `payload_json` in a multipart upload. The run freezes the poll at Start. The preflight adds `sends a poll with N answers` or `poll: <error>`. The receipt text adds `Poll: N answers` and the receipt note adds `· poll N answers`. A forum thread starter blocks while a poll is on and says `Polls are not supported in forum starters.`
 - **Reactions after send**: Advanced TIMING has a `REACT WITH` field in the `reply, tts & react` group. It takes a unicode emoji or a custom `name:id` emoji. `api.reactionUrl` builds `/channels/{channel.id}/messages/{message.id}/reactions/{emoji}/@me` with the emoji URL encoded, and `api.addReaction` sends a PUT with the token in the header. After a live send the panel adds the reaction; a success logs `#general · reacted 🔥 · text`, a failure logs a warning and the send still counts. Code `10014` shows `Unknown emoji. Check the emoji name.` The preflight adds `adds reaction 🔥`.
 - **Attachment UX**: drop files anywhere on the panel to attach them, paste an image from the clipboard while the panel has focus, see a small thumbnail for images and a short kind badge (`TXT`, `PDF`, `ZIP`, `FILE`) for other files. Object URLs are revoked when the list repaints and on page hide.
@@ -237,13 +240,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent and a webhook mode that needs no user token. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds and a webhook mode that needs no user token. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 552 tests, no dependencies
+npm test        # 577 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -264,6 +267,7 @@ npm run test:round111 # delete sent, delete after send, clear errors, channel fi
 npm run test:round112 # file attachments and multipart send in Chromium
 npm run test:round113 # polls, reactions and attachment UX in Chromium
 npm run test:round114 # webhook mode in Chromium
+npm run test:round115 # rich embeds in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -302,6 +306,7 @@ Files:
 - `tests/round112.test.js`: file attachments: size checks, multipart body, forum thread files, frozen files, preflight and receipt lines and the panel wiring.
 - `tests/round113.test.js`: polls: limits, request body, multipart payload, preflight and receipt lines, forum block; reactions: URL encoding, PUT and errors; attachment drag, paste, thumbnails and kind badges.
 - `tests/round114.test.js`: webhook URL parsing, webhook info, JSON and multipart sends, username and avatar overrides, webhook delete, preflight and doctor rows, mode switch, secret storage and the panel wiring.
+- `tests/round115.test.js`: rich embeds: color parsing, config fields, embed builder and limits, attachment links, preflight and receipt lines, token and webhook bodies, forum starters, preview, clear button and the panel wiring.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -324,6 +329,7 @@ Files:
 - `docs/ROUND112.md`: sources and decisions for file attachments and multipart send.
 - `docs/ROUND113.md`: sources and decisions for polls, reactions and attachment UX.
 - `docs/ROUND114.md`: sources and decisions for webhook mode.
+- `docs/ROUND115.md`: sources and decisions for rich embeds.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -333,6 +339,7 @@ Files:
 - `docs/research/round-1.54.0.md`: sources and notes behind 1.54.0.
 - `docs/research/round-1.55.0.md`: sources and notes behind 1.55.0.
 - `docs/research/round-1.56.0.md`: sources and notes behind 1.56.0.
+- `docs/research/round-1.57.0.md`: sources and notes behind 1.57.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

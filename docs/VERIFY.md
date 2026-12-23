@@ -840,3 +840,16 @@ Pass: no page errors, a poll sends in JSON and multipart, a bad poll stops Start
 9. In Tampermonkey, check the webhook URL: it lives in the userscript storage (`ds.webhook.v1`), and `localStorage.getItem('ds.api.v1')` has no webhook URL. The log, the receipt and the doctor never show the URL.
 
 Pass: no page errors, the mode switch shows the right fields, a webhook send works with JSON and multipart, delete sent and delete after use the webhook delete endpoint, token-only features are blocked with a clear notice, and the webhook URL never appears in `ds.api.v1`, the log or the receipt. Run `node --test tests/round114.test.js` and `node tools/round114-check.js` (needs Playwright).
+
+## 69. Rich embeds (1.57.0)
+
+1. Open COMPOSE and find the `EMBED` fold under `POLL`. The hint reads `optional · rich card with title and text`. Open it and fill `TITLE` with `News`, `TEXT` with two lines, `COLOR` with `#63d69b`, `AUTHOR` with `ezur` and `FOOTER` with `daily note`. The hint reads `embed on · News · #63d69b` and the preview shows the color bar, title, text, author and footer.
+2. Put a bad color like `#12345` in `COLOR`: the hint says `Use a hex color like #63d69b.` and Start stops with that notice. Put a bad link like `ftp://example.com` in `LINK`: the hint says `Embed URL must start with http:// or https://.` and Start stops with that notice.
+3. Put `attachment://pic.png` in `IMAGE` with no file attached: the hint says `Embed image needs an attached file named pic.png.` Attach `pic.png`: the error goes away and the preview shows the card.
+4. Turn off dry run and press Start with a token. In DevTools > Network the POST body has `embeds: [{ title, description, color, footer, image, thumbnail, author }]`. The message shows the card. The preflight says `sends an embed` and the receipt text has `Embed: News` and the note says `embed`.
+5. Switch to `WEBHOOK` and send one message with the embed on. The webhook body has `embeds` and no Authorization header. With a file attached the POST is multipart and `payload_json` has `embeds`.
+6. On a forum or media channel with the embed on, press `create thread`: the starter message carries the same embed. A poll still blocks the forum starter.
+7. Press `clear embed`: every embed field empties, the hint goes back to `optional · rich card with title and text`, the preview hides and the notice says `Embed cleared.`
+8. Reload the page: the embed fields come back from the saved config and the fold opens by itself.
+
+Pass: no page errors, the preview shows the card, a bad embed stops Start with a clear notice, token sends, webhook sends and forum starters carry the embed, and `clear embed` empties every field. Run `node --test tests/round115.test.js` and `node tools/round115-check.js` (needs Playwright).
