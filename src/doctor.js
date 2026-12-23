@@ -654,34 +654,45 @@
     });
 
     const access = data.api || {};
+    const webhookMode = access.mode === 'webhook';
     rows.push({
       key: 'account',
       label: 'API access',
-      value: access.direct
-        ? 'direct message'
-        : access.hasToken
-          ? (access.channelId ? 'token saved' : 'no channel ID')
-          : 'no token',
-      detail: access.direct
-        ? 'Direct messages are blocked.'
-        : access.hasToken
-          ? 'The token stays in this browser and is never logged.'
-          : 'Add a token in Compose. A run cannot start without it.',
-      state: access.direct || !access.hasToken || !access.channelId ? 'bad' : 'ok',
+      value: webhookMode
+        ? (access.webhookOk ? 'webhook saved' : access.webhook ? 'bad webhook URL' : 'no webhook')
+        : access.direct
+          ? 'direct message'
+          : access.hasToken
+            ? (access.channelId ? 'token saved' : 'no channel ID')
+            : 'no token',
+      detail: webhookMode
+        ? (access.webhookOk
+          ? 'The webhook URL stays in this browser and is never logged. A webhook sends without your token.'
+          : 'Add a valid webhook URL in Compose. A run cannot start without it.')
+        : access.direct
+          ? 'Direct messages are blocked.'
+          : access.hasToken
+            ? 'The token stays in this browser and is never logged.'
+            : 'Add a token in Compose. A run cannot start without it.',
+      state: webhookMode
+        ? (access.webhookOk ? 'ok' : 'bad')
+        : (access.direct || !access.hasToken || !access.channelId ? 'bad' : 'ok'),
     });
 
     const user = access.user || null;
     rows.push({
       key: 'tokenAccount',
       label: 'Token account',
-      value: !user ? 'not checked' : user.ok ? '@' + (user.username || user.id) : 'check failed',
-      detail: !user
-        ? 'Press Check token in Compose to read the account name.'
-        : user.ok
-          ? 'The token belongs to @' + (user.username || user.id) + ' (ID ' + user.id + ').'
-            + (user.bot ? ' This is a bot account.' : '')
-          : (user.error || 'Press Check token to try again.'),
-      state: !user ? 'info' : user.ok ? (user.bot ? 'warn' : 'ok') : 'bad',
+      value: webhookMode ? 'not used' : (!user ? 'not checked' : user.ok ? '@' + (user.username || user.id) : 'check failed'),
+      detail: webhookMode
+        ? 'Webhook mode sends without a token. Switch to token mode to check an account.'
+        : !user
+          ? 'Press Check token in Compose to read the account name.'
+          : user.ok
+            ? 'The token belongs to @' + (user.username || user.id) + ' (ID ' + user.id + ').'
+              + (user.bot ? ' This is a bot account.' : '')
+            : (user.error || 'Press Check token to try again.'),
+      state: webhookMode ? 'info' : (!user ? 'info' : user.ok ? (user.bot ? 'warn' : 'ok') : 'bad'),
     });
 
     const apiChannel = access.name
@@ -697,27 +708,38 @@
       ? 'Direct messages are blocked by design.'
       : (access.blocked || '');
     const typeName = access.typeName && access.typeName !== 'text' ? access.typeName : '';
+    const webhookLabel = access.webhookName ? 'webhook "' + access.webhookName + '"' : 'webhook';
     rows.push({
       key: 'channel',
       label: 'Send channel',
-      value: access.direct
-        ? 'direct message'
+      value: webhookMode
+        ? (access.webhookOk ? webhookLabel : 'no webhook')
+        : access.direct
+          ? 'direct message'
+          : blocked
+            ? 'blocked channel type'
+            : channels > 1
+              ? channels + ' channels'
+              : apiChannel || channel.label || 'no channel',
+      detail: webhookMode
+        ? (access.webhookOk
+          ? 'The webhook sends to its own channel'
+            + (access.webhookChannelId ? ' (' + access.webhookChannelId + ')' : '')
+            + '. Press Check webhook in Compose to read its name.'
+          : 'Add a valid webhook URL in Compose before a run.')
         : blocked
-          ? 'blocked channel type'
-          : channels > 1
-            ? channels + ' channels'
-            : apiChannel || channel.label || 'no channel',
-      detail: blocked
-        ? blocked
-        : access.channelId
-          ? 'The API run sends to this channel even when it is not open.'
-            + (typeName ? ' Channel type: ' + typeName + '.' : '')
-            + (access.nsfw ? ' NSFW channel.' : '')
-            + (channels > 1 ? ' Each send rotates to the next of the ' + channels + ' channels.' : '')
-            + (slowmode ? ' Slowmode ' + slowmode + ' s.' : '')
-            + (slowShort ? ' Legit delay is ' + legitDelay + ' s; raise it or use Rage.' : '')
-          : 'Add a channel ID in Compose before a run.',
-      state: access.direct || blocked || !access.channelId ? 'bad' : slowShort ? 'warn' : 'ok',
+          ? blocked
+          : access.channelId
+            ? 'The API run sends to this channel even when it is not open.'
+              + (typeName ? ' Channel type: ' + typeName + '.' : '')
+              + (access.nsfw ? ' NSFW channel.' : '')
+              + (channels > 1 ? ' Each send rotates to the next of the ' + channels + ' channels.' : '')
+              + (slowmode ? ' Slowmode ' + slowmode + ' s.' : '')
+              + (slowShort ? ' Legit delay is ' + legitDelay + ' s; raise it or use Rage.' : '')
+            : 'Add a channel ID in Compose before a run.',
+      state: webhookMode
+        ? (access.webhookOk ? 'ok' : 'bad')
+        : (access.direct || blocked || !access.channelId ? 'bad' : slowShort ? 'warn' : 'ok'),
     });
 
     const board = data.queue || null;

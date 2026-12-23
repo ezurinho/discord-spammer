@@ -53,6 +53,27 @@
   // stop the run loop; return a failed result and let the scheduler retry.
   function send(text, config, expectedKey, api) {
     try {
+      const webhook = Boolean(api && api.webhookUrl);
+      if (webhook) {
+        if (expectedKey && !API.webhookRunKeyAllows(expectedKey, api.webhookUrl)) {
+          return { ok: false, kind: 'other', error: 'Webhook changed before send. Run stopped.' };
+        }
+        if (config.dryRun) return API.send({ dryRun: true });
+        return API.sendWebhook({
+          webhookUrl: api.webhookUrl,
+          content: text,
+          username: api.username || '',
+          avatarUrl: api.avatarUrl || '',
+          noPings: config.noPings === true,
+          silent: config.silent === true,
+          noEmbeds: config.noEmbeds === true,
+          tts: config.tts === true,
+          poll: api.poll || null,
+          files: Array.isArray(api.files) ? api.files : [],
+          origin: location.origin,
+          dryRun: false,
+        });
+      }
       if (!api || !api.channelId || !api.token) {
         return { ok: false, kind: 'other', error: 'Add a channel ID and a token before you send.' };
       }

@@ -68,8 +68,8 @@ test('the composer has export and import templates wired to the JSON helpers', (
   assert.ok(ui.includes("type: 'application/json;charset=utf-8'"));
 });
 
-test('docs, package and built bundle agree on 1.55.0', () => {
-  assert.equal(pkg.version, '1.55.0');
+test('docs, package and built bundle agree on 1.56.0', () => {
+  assert.equal(pkg.version, '1.56.0');
   assert.match(changelog, /^## 1\.42\.0\b/m);
-  assert.ok(ui.includes("const VERSION = '1.55.0';"));
+  assert.ok(ui.includes("const VERSION = '1.56.0';"));
 });

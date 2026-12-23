@@ -3029,6 +3029,7 @@
     if (channels > 1) notes.push('sends rotate over ' + channels + ' channels');
     if (cfg.deleteAfter > 0) notes.push('deletes each message after ' + cfg.deleteAfter + 's');
     if (cfg.reactWith) notes.push('adds reaction ' + cfg.reactWith);
+    if (data.webhook) notes.push('sends by webhook');
     const attachments = Math.max(0, Math.round(Number(data.attachments) || 0));
     if (attachments > 0) notes.push('sends ' + attachments + (attachments === 1 ? ' attachment' : ' attachments'));
     const poll = data.poll && typeof data.poll === 'object' ? data.poll : null;
@@ -3066,6 +3067,7 @@
       channels,
       deleteAfter: cfg.deleteAfter,
       reactWith: cfg.reactWith,
+      webhook: Boolean(data.webhook),
       attachments,
       poll: Boolean(poll),
       pollAnswers: poll && Array.isArray(poll.answers) ? poll.answers.length : 0,

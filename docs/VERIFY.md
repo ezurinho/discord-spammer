@@ -826,3 +826,17 @@ Pass: no page errors, the file list adds and removes files, a bad list is refuse
 9. Finish a live run with a poll: the receipt text has `Poll: 2 answers` and the receipt note says `poll 2 answers`.
 
 Pass: no page errors, a poll sends in JSON and multipart, a bad poll stops Start, a forum starter blocks a poll, a reaction is added after send and a failure only warns, and drag, paste and thumbnails work. Run `node --test tests/round113.test.js` and `node tools/round113-check.js` (needs Playwright).
+
+## 68. Webhook mode (1.56.0)
+
+1. Open COMPOSE and look at the API box. Press `WEBHOOK` in the `SEND WITH` switch. The title reads `SEND BY WEBHOOK`, the token fields hide and the webhook fields show. Press `TOKEN`: the token fields come back.
+2. Paste a webhook URL from a test server channel into `WEBHOOK URL` and press `Check webhook`. The line reads `Webhook "name" · channel 123 · ready` and the notice says `Webhook checked: "name" · channel 123.` Paste a bad URL: the line reads `Webhook URL is not valid.` and Start stops with that notice.
+3. Put two lines in MESSAGES, turn off dry run and press Start. The message shows in the webhook channel. In DevTools > Network the POST goes to `/api/v9/webhooks/{id}/{token}?wait=true`, has no Authorization header, and the JSON body has `content`. The log says `webhook "name" · sent · text` and the receipt names the webhook.
+4. Fill `USERNAME` with `News bot` and `AVATAR URL` with a picture URL. Send one message: the body has `username` and `avatar_url`, and the message shows that name and avatar.
+5. Keep a file in ATTACHMENTS and a poll on. Send one message: the POST is multipart with `payload_json` and `files[0]`, and the payload has `poll`. No Authorization header is sent.
+6. Finish a live webhook run and press `delete sent · N`. The messages leave the channel and the log says `webhook "name" · deleted · text`. Turn on `DELETE AFTER` with `2`: the message leaves about 2 seconds later. A 404 with code `10008` logs `already deleted`.
+7. Put a reply ID, a reaction or `publish announcement` on in webhook mode and press Start: the notice says `Reply to message works with token mode only.`, `Reactions work with token mode only.` or `Publish works with token mode only.` No request is made.
+8. Open CHECK: the API access row says `webhook saved`, the Token account row says `not used` and the Send channel row names the webhook. Switch back to `TOKEN`: the token fields and the token checks work as before.
+9. In Tampermonkey, check the webhook URL: it lives in the userscript storage (`ds.webhook.v1`), and `localStorage.getItem('ds.api.v1')` has no webhook URL. The log, the receipt and the doctor never show the URL.
+
+Pass: no page errors, the mode switch shows the right fields, a webhook send works with JSON and multipart, delete sent and delete after use the webhook delete endpoint, token-only features are blocked with a clear notice, and the webhook URL never appears in `ds.api.v1`, the log or the receipt. Run `node --test tests/round114.test.js` and `node tools/round114-check.js` (needs Playwright).

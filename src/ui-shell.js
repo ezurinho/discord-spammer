@@ -369,6 +369,9 @@ const DS_UI_SHELL = (function () {
         .notice[hidden] { display: none; }
         .api-box { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 8px; margin-bottom: 10px; }
         .api-head { display: flex; justify-content: space-between; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .08em; margin-bottom: 6px; }
+        .seg.api-mode { grid-template-columns: 1fr 1fr; margin: 0 0 8px; }
+        .api-fields[hidden] { display: none; }
+        .api-actions button[hidden], .token-row button[hidden] { display: none; }
         .recent-channels { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 8px; }
         .recent-channels[hidden] { display: none; }
         .recent-channels button {
@@ -1613,28 +1616,45 @@ const DS_UI_SHELL = (function () {
               </div>
               <label class="field" for="maxSends">RUN LIMIT <span id="maxHint">legit cap 200</span><input id="maxSends" type="number" min="1" max="200" step="1"></label>
               <section class="api-box" id="apiBox" aria-labelledby="apiTitle">
-                <div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
-                <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
-                <div class="recent-channels" id="recentChannels" role="group" aria-label="Recent channels" hidden></div>
-                <div class="channel-pick" id="channelPickRow" hidden>
-                  <input id="channelPickFilter" type="text" autocomplete="off" spellcheck="false" placeholder="filter channels" aria-label="Filter server channels">
-                  <select id="guildChannelPick" aria-label="Server channels"></select>
-                  <p class="channel-pick-hint" id="channelPickHint" hidden></p>
+                <div class="api-head"><span id="apiTitle">SEND BY API</span><span id="apiSub">Discord API v9</span></div>
+                <div class="seg api-mode" role="group" aria-label="Send mode">
+                  <button data-api-mode="token" type="button" aria-pressed="true">TOKEN</button>
+                  <button data-api-mode="webhook" type="button" aria-pressed="false">WEBHOOK</button>
                 </div>
-                <label class="field" for="apiExtra">EXTRA CHANNELS <span>optional · rotates per send</span><input id="apiExtra" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="comma separated channel IDs"></label>
-                <label class="field" for="apiToken">TOKEN</label>
-                <p class="token-state" id="tokenState">No token detected. Paste one by hand or press Detect again.</p>
-                <div class="token-row">
-                  <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="Your Discord token">
-                  <button data-act="showToken" type="button" aria-pressed="false">Show</button>
+                <div id="tokenFields" class="api-fields">
+                  <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                  <div class="recent-channels" id="recentChannels" role="group" aria-label="Recent channels" hidden></div>
+                  <div class="channel-pick" id="channelPickRow" hidden>
+                    <input id="channelPickFilter" type="text" autocomplete="off" spellcheck="false" placeholder="filter channels" aria-label="Filter server channels">
+                    <select id="guildChannelPick" aria-label="Server channels"></select>
+                    <p class="channel-pick-hint" id="channelPickHint" hidden></p>
+                  </div>
+                  <label class="field" for="apiExtra">EXTRA CHANNELS <span>optional · rotates per send</span><input id="apiExtra" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="comma separated channel IDs"></label>
+                  <label class="field" for="apiToken">TOKEN</label>
+                  <p class="token-state" id="tokenState">No token detected. Paste one by hand or press Detect again.</p>
+                  <div class="token-row">
+                    <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="Your Discord token">
+                    <button data-act="showToken" type="button" aria-pressed="false">Show</button>
+                  </div>
+                  <p class="api-user" id="apiUser" hidden></p>
                 </div>
-                <p class="api-user" id="apiUser" hidden></p>
+                <div id="webhookFields" class="api-fields" hidden>
+                  <label class="field" for="apiWebhook">WEBHOOK URL</label>
+                  <p class="token-state" id="webhookState">No webhook saved. Paste the webhook URL from Discord.</p>
+                  <div class="token-row">
+                    <input id="apiWebhook" type="password" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/...">
+                    <button data-act="showWebhook" type="button" aria-pressed="false">Show</button>
+                  </div>
+                  <label class="field" for="webhookName">USERNAME <span>optional · overrides the webhook name</span><input id="webhookName" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="webhook name"></label>
+                  <label class="field" for="webhookAvatar">AVATAR URL <span>optional</span><input id="webhookAvatar" type="url" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://example.com/avatar.png"></label>
+                </div>
                 <div class="api-actions">
-                  <button data-act="detect" type="button">Detect again</button>
-                  <button data-act="checkToken" type="button">Check token</button>
-                  <button data-act="checkChannel" type="button">Check channel</button>
-                  <button data-act="listChannels" type="button">List channels</button>
-                  <button data-act="useChannel" type="button">Use open channel</button>
+                  <button data-act="detect" data-token-only type="button">Detect again</button>
+                  <button data-act="checkToken" data-token-only type="button">Check token</button>
+                  <button data-act="checkChannel" data-token-only type="button">Check channel</button>
+                  <button data-act="listChannels" data-token-only type="button">List channels</button>
+                  <button data-act="useChannel" data-token-only type="button">Use open channel</button>
+                  <button data-act="checkWebhook" data-webhook-only type="button" hidden>Check webhook</button>
                   <button data-act="clearApi" type="button">Clear saved</button>
                 </div>
                 <p class="api-name" id="apiName" aria-live="polite">Add a channel ID and a token.</p>
@@ -1651,7 +1671,7 @@ const DS_UI_SHELL = (function () {
                   </select></label>
                   <button data-act="createThread" type="button">create thread</button>
                 </div>
-                <p class="api-note">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
+                <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
               </section>
             </section>
             <section class="pane" data-pane="timing" id="pane-timing" role="tabpanel" aria-labelledby="tab-timing" hidden>

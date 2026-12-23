@@ -38,6 +38,64 @@
   // Discord caps channel slowmode at 6 hours.
   const SLOWMODE_MAX = 21600;
 
+  // Round 114: webhook mode. A webhook URL holds the webhook id and its token.
+  // The URL is a secret and stays in this browser, never in the config, the
+  // log or the receipt.
+  function parseWebhookUrl(value) {
+    const raw = clean(value);
+    if (!raw) return null;
+    let url;
+    try {
+      url = new URL(raw);
+    } catch (_) {
+      return null;
+    }
+    if (url.protocol !== 'https:') return null;
+    if (!/^(?:(?:ptb|canary)\.)?discord(?:app)?\.com$/i.test(url.hostname)) return null;
+    const match = /^\/api\/(?:v\d+\/)?webhooks\/(\d{15,22})\/([A-Za-z0-9._-]+)\/?$/.exec(url.pathname);
+    if (!match) return null;
+    const threadId = snowflake(url.searchParams.get('thread_id') || '');
+    return { id: match[1], token: match[2], threadId: threadId || '' };
+  }
+
+  function webhookBase(value, origin) {
+    const parts = parseWebhookUrl(value);
+    if (!parts) throw new Error('Webhook URL is not valid.');
+    return baseFor(origin) + '/webhooks/' + parts.id + '/' + parts.token;
+  }
+
+  function webhookExecuteUrl(value, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const parts = parseWebhookUrl(value);
+    if (!parts) throw new Error('Webhook URL is not valid.');
+    const query = ['wait=true'];
+    const threadId = snowflake(opts.threadId) || parts.threadId;
+    if (threadId) query.push('thread_id=' + threadId);
+    return baseFor(opts.origin) + '/webhooks/' + parts.id + '/' + parts.token + '?' + query.join('&');
+  }
+
+  function webhookMessageUrl(value, messageIdValue, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const parts = parseWebhookUrl(value);
+    if (!parts) throw new Error('Webhook URL is not valid.');
+    const mid = messageId(messageIdValue);
+    if (!mid) throw new Error('Message ID is not valid.');
+    const query = [];
+    const threadId = snowflake(opts.threadId) || parts.threadId;
+    if (threadId) query.push('thread_id=' + threadId);
+    return baseFor(opts.origin) + '/webhooks/' + parts.id + '/' + parts.token + '/messages/' + mid + (query.length ? '?' + query.join('&') : '');
+  }
+
+  function webhookRunKey(value) {
+    const parts = parseWebhookUrl(value);
+    return parts ? 'webhook:' + parts.id : '';
+  }
+
+  function webhookRunKeyAllows(key, value) {
+    const parts = parseWebhookUrl(value);
+    return Boolean(parts && String(key) === 'webhook:' + parts.id);
+  }
+
   function clean(value) {
     return String(value == null ? '' : value).trim();
   }
@@ -616,6 +674,265 @@
       };
     }
     return classify(response.status, json, response.headers);
+  }
+
+  // Round 114: read a webhook with its token. It shows the webhook name and
+  // channel before a run. The webhook URL stays out of the result.
+  async function webhookInfo(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = webhookBase(opts.webhookUrl, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { headers: {}, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Webhook token is invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'Missing access to that webhook.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Webhook not found. Check the webhook URL.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    return {
+      ok: true,
+      id: clean(json && json.id),
+      name: clean(json && json.name),
+      channelId: clean(json && json.channel_id),
+      guildId: clean(json && json.guild_id),
+      type: Number(json && json.type) || 0,
+    };
+  }
+
+  // Round 114: execute a webhook. The webhook URL holds the secret token, so
+  // it is never logged or returned. wait=true returns the message object with
+  // its id, so delete sent and delete after can use it.
+  async function sendWebhook(options) {
+    const opts = options || {};
+    if (opts.dryRun) return { ok: true, dry: true, kind: 'dry' };
+    let url;
+    try {
+      url = webhookExecuteUrl(opts.webhookUrl, { origin: opts.origin, threadId: opts.threadId });
+    } catch (error) {
+      return { ok: false, kind: 'other', error: error.message };
+    }
+    const files = (Array.isArray(opts.files) ? opts.files : []).filter(Boolean);
+    let body;
+    try {
+      body = { content: String(opts.content == null ? '' : opts.content) };
+      const username = clean(opts.username).slice(0, 80);
+      if (username) body.username = username;
+      const avatar = clean(opts.avatarUrl).slice(0, 2048);
+      if (avatar) body.avatar_url = avatar;
+      if (opts.tts === true) body.tts = true;
+      if (opts.noPings === true) body.allowed_mentions = { parse: [] };
+      let flags = 0;
+      if (opts.silent === true) flags |= SILENT_FLAG;
+      if (opts.noEmbeds === true) flags |= NO_EMBEDS_FLAG;
+      if (flags) body.flags = flags;
+      const poll = cleanPoll(opts.poll);
+      if (poll) body.poll = poll;
+    } catch (error) {
+      return { ok: false, kind: 'other', error: error.message };
+    }
+    let requestOptions;
+    if (files.length) {
+      const check = checkFiles(files);
+      if (!check.ok) return { ok: false, kind: 'other', error: check.error };
+      if (typeof FormData !== 'function') return { ok: false, kind: 'other', error: 'File upload is not available.' };
+      const form = new FormData();
+      form.append('payload_json', JSON.stringify(body));
+      files.forEach((file, index) => {
+        form.append('files[' + index + ']', file, file && file.name ? file.name : 'file' + index);
+      });
+      requestOptions = { method: 'POST', headers: {}, body: form, cache: 'no-store' };
+    } else {
+      requestOptions = {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        cache: 'no-store',
+      };
+    }
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, kind: 'other', error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    const result = classify(response.status, json, response.headers);
+    if (result.ok) return result;
+    if (result.status === 401) return { ...result, kind: 'other', error: 'Webhook token is invalid. Check the webhook URL.' };
+    if (result.status === 403) return { ...result, kind: 'other', error: 'Missing access to that webhook.' };
+    if (result.status === 404) return { ...result, kind: 'other', error: 'Webhook not found. Check the webhook URL.' };
+    return result;
+  }
+
+  // Round 114: delete a message created by a webhook. A 404 with code 10008
+  // counts as already gone, the same as a normal delete.
+  async function deleteWebhookMessage(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = webhookMessageUrl(opts.webhookUrl, opts.messageId, { origin: opts.origin, threadId: opts.threadId });
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const mid = messageId(opts.messageId);
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'DELETE', headers: {}, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Webhook token is invalid.' };
+    if (response.status === 403) {
+      const friendly = friendlyError(json);
+      return { ok: false, status: 403, error: friendly || 'Missing access to that webhook.' };
+    }
+    if (response.status === 404) {
+      if (Number(json && json.code) === 10008) return { ok: true, already: true, id: mid };
+      const friendly = friendlyError(json);
+      return { ok: false, status: 404, error: friendly || 'Webhook message not found.' };
+    }
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    return { ok: true, id: mid };
   }
 
   async function channelInfo(options) {
@@ -1254,6 +1571,12 @@
   return {
     BASE,
     baseFor,
+    parseWebhookUrl,
+    webhookBase,
+    webhookExecuteUrl,
+    webhookMessageUrl,
+    webhookRunKey,
+    webhookRunKeyAllows,
     NO_EMBEDS_FLAG,
     channelId,
     messageId,
@@ -1291,6 +1614,9 @@
     rateInfo,
     retryDelayMs,
     send,
+    webhookInfo,
+    sendWebhook,
+    deleteWebhookMessage,
     channelInfo,
     currentUser,
     createForumThread,

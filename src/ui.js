@@ -6,9 +6,10 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.55.0';
+  const VERSION = '1.56.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
+  const STORE_WEBHOOK = 'ds.webhook.v1';
   const STORE_POS = 'ds.pos.v1';
   const STORE_CADENCE = 'ds.cadence.v1';
   const STORE_LATEST = 'ds.latest.v1';
@@ -65,9 +66,10 @@ const DS_UI = (function () {
   let latest = null;
   let lastError = null;
   let doctorBusy = false;
-  let apiState = { channelId: '', token: '', extraChannels: '' };
+  let apiState = { mode: 'token', channelId: '', token: '', extraChannels: '', webhookUrl: '', webhookUsername: '', webhookAvatar: '' };
   let apiChannel = null;
   let apiUser = null;
+  let webhookInfo = null;
   let guildChannelList = [];
   let attachmentFiles = [];
   let attachUrls = [];
@@ -259,6 +261,99 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 114: the webhook URL is a secret. It lives in the userscript
+  // storage (GM_setValue), never in ds.api.v1, the config, the log or the
+  // receipt. Without GM (preview or a plain browser) localStorage still works.
+  function webhookStore() {
+    try {
+      if (typeof GM_getValue === 'function' && typeof GM_setValue === 'function') {
+        return {
+          get: (key) => GM_getValue(key, ''),
+          set: (key, value) => GM_setValue(key, value),
+          del: (key) => {
+            if (typeof GM_deleteValue === 'function') GM_deleteValue(key);
+          },
+        };
+      }
+    } catch (_) {
+      /* Fall back to localStorage. */
+    }
+    return null;
+  }
+
+  function loadWebhook() {
+    let raw = '';
+    const gm = webhookStore();
+    if (gm) {
+      try {
+        raw = String(gm.get(STORE_WEBHOOK) || '');
+      } catch (_) {
+        raw = '';
+      }
+    }
+    if (!raw) {
+      try {
+        raw = localStorage.getItem(STORE_WEBHOOK) || '';
+      } catch (_) {
+        raw = '';
+      }
+    }
+    if (!raw) return { url: '', username: '', avatar: '' };
+    try {
+      const saved = JSON.parse(raw);
+      return {
+        url: saved && saved.url ? String(saved.url) : '',
+        username: saved && saved.username ? String(saved.username).slice(0, 80) : '',
+        avatar: saved && saved.avatar ? String(saved.avatar).slice(0, 2048) : '',
+      };
+    } catch (_) {
+      return { url: '', username: '', avatar: '' };
+    }
+  }
+
+  function saveWebhook() {
+    const raw = JSON.stringify({
+      url: apiState.webhookUrl || '',
+      username: apiState.webhookUsername || '',
+      avatar: apiState.webhookAvatar || '',
+    });
+    const gm = webhookStore();
+    if (gm) {
+      try {
+        gm.set(STORE_WEBHOOK, raw);
+        try {
+          localStorage.removeItem(STORE_WEBHOOK);
+        } catch (_) {
+          /* The old page copy is optional. */
+        }
+        return;
+      } catch (_) {
+        /* Fall back to localStorage. */
+      }
+    }
+    try {
+      localStorage.setItem(STORE_WEBHOOK, raw);
+    } catch (_) {
+      /* The panel still works without storage. */
+    }
+  }
+
+  function clearWebhook() {
+    const gm = webhookStore();
+    if (gm) {
+      try {
+        gm.del(STORE_WEBHOOK);
+      } catch (_) {
+        /* Storage is optional. */
+      }
+    }
+    try {
+      localStorage.removeItem(STORE_WEBHOOK);
+    } catch (_) {
+      /* Storage is optional. */
+    }
+  }
+
   function userscriptHost() {
     try {
       if (typeof GM_info !== 'undefined' && GM_info) {
@@ -308,6 +403,11 @@ const DS_UI = (function () {
       browser: { ua: typeof navigator !== 'undefined' ? navigator.userAgent : '' },
       channel: { label: channelLabel, direct: channelDirect, key: channelKey },
       api: {
+        mode: apiState.mode === 'webhook' ? 'webhook' : 'token',
+        webhook: Boolean(apiState.webhookUrl),
+        webhookOk: Boolean(API.parseWebhookUrl(apiState.webhookUrl)),
+        webhookName: webhookInfo && webhookInfo.ok ? webhookInfo.name : '',
+        webhookChannelId: webhookInfo && webhookInfo.ok ? webhookInfo.channelId : '',
         channelId: apiState.channelId,
         hasToken: Boolean(apiState.token),
         name: apiChannel && apiChannel.name,
@@ -682,15 +782,23 @@ const DS_UI = (function () {
 
   function readApiFields() {
     const extra = field('apiExtra');
+    const webhook = field('apiWebhook');
+    const webhookName = field('webhookName');
+    const webhookAvatar = field('webhookAvatar');
     apiState = {
+      mode: apiState.mode === 'webhook' ? 'webhook' : 'token',
       channelId: String(field('apiChannel').value || '').trim(),
       token: String(field('apiToken').value || '').trim(),
       extraChannels: extra ? String(extra.value || '').trim() : '',
+      webhookUrl: webhook ? String(webhook.value || '').trim() : (apiState.webhookUrl || ''),
+      webhookUsername: webhookName ? String(webhookName.value || '').trim().slice(0, 80) : (apiState.webhookUsername || ''),
+      webhookAvatar: webhookAvatar ? String(webhookAvatar.value || '').trim().slice(0, 2048) : (apiState.webhookAvatar || ''),
     };
   }
 
   function loadApi() {
     const saved = loadJson(STORE_API, null);
+    const webhook = loadWebhook();
     detectedToken = TOKEN ? TOKEN.read(window) : null;
     let tokenValue = detectedToken ? detectedToken.token : '';
     if (saved && saved.token) {
@@ -702,15 +810,21 @@ const DS_UI = (function () {
         detectedToken = moved || detectedToken;
       }
       saveJson(STORE_API, {
+        mode: saved.mode === 'webhook' ? 'webhook' : 'token',
         channelId: saved.channelId ? String(saved.channelId) : '',
         extraChannels: saved.extraChannels ? String(saved.extraChannels) : '',
       });
     }
     apiState = {
+      mode: saved && saved.mode === 'webhook' ? 'webhook' : 'token',
       channelId: saved && saved.channelId ? String(saved.channelId) : '',
       token: tokenValue,
       extraChannels: saved && saved.extraChannels ? String(saved.extraChannels) : '',
+      webhookUrl: webhook.url,
+      webhookUsername: webhook.username,
+      webhookAvatar: webhook.avatar,
     };
+    webhookInfo = null;
   }
 
   function saveApi() {
@@ -718,9 +832,11 @@ const DS_UI = (function () {
     // (GM_setValue when available), so a manual token also survives a reload.
     if (TOKEN && TOKEN.isToken(apiState.token)) TOKEN.save(window, apiState.token, { force: true });
     saveJson(STORE_API, {
+      mode: apiState.mode === 'webhook' ? 'webhook' : 'token',
       channelId: apiState.channelId,
       extraChannels: apiState.extraChannels || '',
     });
+    saveWebhook();
   }
 
   // Recent channels: five IDs with the name Discord returned. The list lives
@@ -892,6 +1008,10 @@ const DS_UI = (function () {
     field('apiChannel').value = apiState.channelId;
     field('apiToken').value = apiState.token;
     if (field('apiExtra')) field('apiExtra').value = apiState.extraChannels || '';
+    if (field('apiWebhook')) field('apiWebhook').value = apiState.webhookUrl || '';
+    if (field('webhookName')) field('webhookName').value = apiState.webhookUsername || '';
+    if (field('webhookAvatar')) field('webhookAvatar').value = apiState.webhookAvatar || '';
+    paintApiMode();
     syncDetected(false);
     paintTokenAndApi();
   }
@@ -913,6 +1033,12 @@ const DS_UI = (function () {
   function paintApiUser() {
     const node = refs.apiUser;
     if (!node) return;
+    if (webhookMode()) {
+      node.hidden = true;
+      node.textContent = '';
+      node.className = 'api-user';
+      return;
+    }
     if (!apiUser) {
       node.hidden = true;
       node.textContent = '';
@@ -970,10 +1096,159 @@ const DS_UI = (function () {
     if (tags.some((tag) => tag.id === current)) select.value = current;
   }
 
+  function webhookMode() {
+    return apiState.mode === 'webhook';
+  }
+
+  function webhookLabel() {
+    if (webhookInfo && webhookInfo.ok && webhookInfo.name) return 'webhook "' + webhookInfo.name + '"';
+    return 'webhook';
+  }
+
+  function paintApiMode() {
+    const webhook = webhookMode();
+    if (refs.tokenFields) refs.tokenFields.hidden = webhook;
+    if (refs.webhookFields) refs.webhookFields.hidden = !webhook;
+    for (const node of shell.querySelectorAll('[data-token-only]')) node.hidden = webhook;
+    for (const node of shell.querySelectorAll('[data-webhook-only]')) node.hidden = !webhook;
+    for (const button of shell.querySelectorAll('[data-api-mode]')) {
+      const on = button.dataset.apiMode === apiState.mode;
+      button.classList.toggle('on', on);
+      button.setAttribute('aria-pressed', String(on));
+    }
+    if (refs.apiTitle) refs.apiTitle.textContent = webhook ? 'SEND BY WEBHOOK' : 'SEND BY API';
+    if (refs.apiSub) refs.apiSub.textContent = webhook ? 'Discord webhook' : 'Discord API v9';
+    if (refs.apiNote) {
+      refs.apiNote.textContent = webhook
+        ? 'The webhook URL stays in this browser and is never logged. A webhook sends without your token. Dry run makes no API call.'
+        : 'The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.';
+    }
+    if (webhook) {
+      if (refs.threadBox) refs.threadBox.hidden = true;
+      if (refs.apiUser) {
+        refs.apiUser.hidden = true;
+        refs.apiUser.textContent = '';
+      }
+    }
+  }
+
+  function setApiMode(next) {
+    if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') {
+      setNotice('Stop the run before changing the send mode.', 'bad');
+      return;
+    }
+    const mode = next === 'webhook' ? 'webhook' : 'token';
+    if (apiState.mode === mode) return;
+    readApiFields();
+    apiState.mode = mode;
+    saveApi();
+    paintApiMode();
+    paintApi();
+    paintReadiness();
+    paintPreflight();
+    paint();
+    setNotice(mode === 'webhook'
+      ? 'Webhook mode. Sends go through the webhook URL.'
+      : 'Token mode. Sends go through the Discord API with your token.');
+  }
+
+  function toggleWebhook() {
+    const input = field('apiWebhook');
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    const button = shell.querySelector('[data-act="showWebhook"]');
+    if (button) {
+      button.textContent = show ? 'Hide' : 'Show';
+      button.setAttribute('aria-pressed', String(show));
+    }
+    input.focus();
+  }
+
+  async function checkWebhook() {
+    readApiFields();
+    saveApi();
+    if (!API.parseWebhookUrl(apiState.webhookUrl)) {
+      webhookInfo = null;
+      paintApi();
+      setNotice('Webhook URL is not valid.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="checkWebhook"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Checking...';
+    }
+    try {
+      const info = await API.webhookInfo({ webhookUrl: apiState.webhookUrl, origin: apiOrigin() });
+      webhookInfo = info;
+      paintApi();
+      if (info.ok) {
+        const name = info.name ? '"' + info.name + '"' : 'webhook';
+        const channel = info.channelId ? ' · channel ' + info.channelId : '';
+        setNotice('Webhook checked: ' + name + channel + '.');
+        logEntry('info', 'Webhook checked: ' + name + channel + '.');
+      } else {
+        setNotice(info.error, 'bad');
+        logEntry('err', 'Webhook check failed: ' + info.error);
+      }
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'Check webhook';
+      }
+    }
+  }
+
   function paintApi() {
     paintApiUser();
-    paintThreadBox();
     const node = refs.apiName;
+    if (webhookMode()) {
+      if (refs.threadBox) refs.threadBox.hidden = true;
+      const stateNode = refs.webhookState;
+      const parts = API.parseWebhookUrl(apiState.webhookUrl);
+      if (stateNode) {
+        if (!apiState.webhookUrl) {
+          stateNode.textContent = 'No webhook saved. Paste the webhook URL from Discord.';
+          stateNode.className = 'token-state';
+        } else if (!parts) {
+          stateNode.textContent = 'Webhook URL is not valid.';
+          stateNode.className = 'token-state bad';
+        } else if (webhookInfo && webhookInfo.ok) {
+          stateNode.textContent = 'Webhook URL saved in this browser.';
+          stateNode.className = 'token-state ok';
+        } else if (webhookInfo && !webhookInfo.ok) {
+          stateNode.textContent = 'Webhook URL saved in this browser.';
+          stateNode.className = 'token-state';
+        } else {
+          stateNode.textContent = 'Not checked. Press Check webhook to read its name.';
+          stateNode.className = 'token-state';
+        }
+      }
+      if (!node) return;
+      if (!apiState.webhookUrl) {
+        node.textContent = 'Add a webhook URL.';
+        node.className = 'api-name';
+      } else if (!parts) {
+        node.textContent = 'Webhook URL is not valid.';
+        node.className = 'api-name bad';
+      } else if (webhookInfo && webhookInfo.ok) {
+        const name = webhookInfo.name ? ' "' + webhookInfo.name + '"' : '';
+        const channel = webhookInfo.channelId ? ' · channel ' + webhookInfo.channelId : '';
+        node.textContent = 'Webhook' + name + channel + ' · ready';
+        node.className = 'api-name ok';
+      } else if (webhookInfo && !webhookInfo.ok) {
+        node.textContent = webhookInfo.error || 'Webhook check failed.';
+        node.className = 'api-name bad';
+      } else {
+        node.textContent = 'Not checked. Press Check webhook to read its name.';
+        node.className = 'api-name';
+      }
+      paintPreview();
+      return;
+    }
+    paintThreadBox();
     if (!node) return;
     const hasId = Boolean(API.channelId(apiState.channelId));
     const hasToken = Boolean(API.token(apiState.token));
@@ -1150,6 +1425,11 @@ const DS_UI = (function () {
   function paintSlowmodeMatch() {
     const box = refs.slowmodeMatch;
     if (!box) return;
+    if (webhookMode()) {
+      box.hidden = true;
+      if (refs.slowmodeMatchText) refs.slowmodeMatchText.textContent = '';
+      return;
+    }
     const slow = apiChannel && apiChannel.slowmode && C.slowmodeSeconds ? C.slowmodeSeconds(apiChannel.slowmode) : 0;
     const target = C.slowmodeMatch ? C.slowmodeMatch(slow, config) : 0;
     box.hidden = !target;
@@ -1484,8 +1764,18 @@ const DS_UI = (function () {
       /* Storage is optional. */
     }
     if (TOKEN) TOKEN.clear(window);
+    clearWebhook();
     detectedToken = null;
-    apiState = { channelId: '', token: '', extraChannels: '' };
+    webhookInfo = null;
+    apiState = {
+      mode: apiState.mode === 'webhook' ? 'webhook' : 'token',
+      channelId: '',
+      token: '',
+      extraChannels: '',
+      webhookUrl: '',
+      webhookUsername: '',
+      webhookAvatar: '',
+    };
     apiChannel = null;
     apiUser = null;
     targetInfo = {};
@@ -1493,6 +1783,12 @@ const DS_UI = (function () {
     if (field('apiExtra')) field('apiExtra').value = '';
     field('apiToken').value = '';
     field('apiToken').type = 'password';
+    if (field('apiWebhook')) {
+      field('apiWebhook').value = '';
+      field('apiWebhook').type = 'password';
+    }
+    if (field('webhookName')) field('webhookName').value = '';
+    if (field('webhookAvatar')) field('webhookAvatar').value = '';
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
     if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
     if (refs.channelPickFilter) refs.channelPickFilter.value = '';
@@ -1503,11 +1799,19 @@ const DS_UI = (function () {
     if (refs.threadArchive) refs.threadArchive.value = '';
     if (refs.threadBox) refs.threadBox.hidden = true;
     const button = shell.querySelector('[data-act="showToken"]');
-    button.textContent = 'Show';
-    button.setAttribute('aria-pressed', 'false');
+    if (button) {
+      button.textContent = 'Show';
+      button.setAttribute('aria-pressed', 'false');
+    }
+    const webhookButton = shell.querySelector('[data-act="showWebhook"]');
+    if (webhookButton) {
+      webhookButton.textContent = 'Show';
+      webhookButton.setAttribute('aria-pressed', 'false');
+    }
+    paintApiMode();
     paintTokenAndApi();
-    setNotice('Saved token and channel cleared.');
-    logEntry('info', 'Saved token and channel cleared.');
+    setNotice('Saved token, channel and webhook cleared.');
+    logEntry('info', 'Saved token, channel and webhook cleared.');
   }
 
   function loadPos() {
@@ -1989,9 +2293,11 @@ const DS_UI = (function () {
 
   function paintReadiness() {
     if (!refs.readyToken) return;
-    const tokenOk = Boolean(apiState.token && TOKEN && TOKEN.isToken(apiState.token));
+    const webhook = webhookMode();
+    const webhookOk = Boolean(API.parseWebhookUrl(apiState.webhookUrl));
+    const tokenOk = webhook ? webhookOk : Boolean(apiState.token && TOKEN && TOKEN.isToken(apiState.token));
     const blocked = apiChannel && API.channelBlock ? API.channelBlock(apiChannel) : '';
-    const channelOk = Boolean(apiState.channelId && API && API.channelId(apiState.channelId)) && !blocked;
+    const channelOk = webhook ? webhookOk : (Boolean(apiState.channelId && API && API.channelId(apiState.channelId)) && !blocked);
     const board = parsed().board;
     const set = (node, ok, value, title) => {
       const step = node.parentElement;
@@ -2000,28 +2306,40 @@ const DS_UI = (function () {
       step.title = title;
       node.textContent = value;
     };
-    set(refs.readyToken, tokenOk, tokenOk ? 'ready' : 'missing',
-      tokenOk ? 'A valid token is saved.' : 'Add a token in Compose.');
+    set(refs.readyToken, tokenOk, tokenOk ? (webhook ? 'webhook' : 'ready') : 'missing',
+      tokenOk ? (webhook ? 'A valid webhook URL is saved.' : 'A valid token is saved.') : (webhook ? 'Add a webhook URL in Compose.' : 'Add a token in Compose.'));
     set(refs.readyChannel, channelOk, channelOk ? 'ready' : (blocked ? 'blocked' : 'missing'),
-      channelOk ? 'The channel ID has digits.' : (blocked || 'Add a channel ID in Compose.'));
+      channelOk ? (webhook ? 'The webhook URL has a channel.' : 'The channel ID has digits.') : (blocked || (webhook ? 'Add a webhook URL in Compose.' : 'Add a channel ID in Compose.')));
     const queueOk = board.count > 0 && !board.error;
     set(refs.readyQueue, queueOk, queueOk ? board.count + (board.count === 1 ? ' line' : ' lines') : (board.error ? 'invalid' : 'empty'),
       queueOk ? board.label : (board.error || 'Add one message per line.'));
     shell.dataset.ready = tokenOk && channelOk && queueOk ? 'all' : 'partial';
     if (refs.setupHint) {
       const need = [];
-      if (!tokenOk) need.push('token');
-      if (!channelOk) need.push('channel ID');
+      if (webhook) {
+        if (!tokenOk) need.push('webhook URL');
+      } else {
+        if (!tokenOk) need.push('token');
+        if (!channelOk) need.push('channel ID');
+      }
       refs.setupHint.hidden = !need.length;
       if (need.length) refs.setupHint.textContent = 'setup: add a ' + need.join(' and a ') + ' in Compose';
     }
-    field('apiChannel').setAttribute('aria-invalid', String(Boolean(apiState.channelId) && !channelOk));
-    field('apiToken').setAttribute('aria-invalid', String(Boolean(apiState.token) && !tokenOk));
+    if (webhook) {
+      field('apiChannel').setAttribute('aria-invalid', 'false');
+      field('apiToken').setAttribute('aria-invalid', 'false');
+      if (field('apiWebhook')) field('apiWebhook').setAttribute('aria-invalid', String(Boolean(apiState.webhookUrl) && !webhookOk));
+    } else {
+      field('apiChannel').setAttribute('aria-invalid', String(Boolean(apiState.channelId) && !channelOk));
+      field('apiToken').setAttribute('aria-invalid', String(Boolean(apiState.token) && !tokenOk));
+      if (field('apiWebhook')) field('apiWebhook').setAttribute('aria-invalid', 'false');
+    }
   }
 
   // The first channel in the rotation, with the name the last check or run
   // read. The preview and next up both name the channel the next send lands on.
   function firstChannel() {
+    if (webhookMode()) return { id: '', label: webhookLabel() };
     const targets = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [];
     const id = targets[0] || '';
     const info = id && targetInfo[id] ? targetInfo[id] : null;
@@ -2308,6 +2626,7 @@ const DS_UI = (function () {
     const attachments = attachmentFiles.length;
     const pollCheck = C.pollFromConfig ? C.pollFromConfig(config) : { active: false, valid: true, poll: null, error: '', answers: 0 };
     const pollKey = pollCheck.active ? (pollCheck.valid ? 'poll:' + pollCheck.answers : 'pollbad:' + pollCheck.error) : '';
+    const webhook = webhookMode();
     const key = [
       messages.join('\u0001'),
       config.repeat,
@@ -2330,6 +2649,7 @@ const DS_UI = (function () {
       config.deleteAfter,
       config.reactWith,
       pollKey,
+      webhook ? 'webhook' : 'token',
       Math.floor(nowMs() / 60000),
     ].join('\u0000');
     if (refs.preflightCard.dataset.preflightKey === key) return;
@@ -2341,6 +2661,7 @@ const DS_UI = (function () {
       attachments,
       poll: pollCheck.poll,
       pollError: pollCheck.active && !pollCheck.valid ? pollCheck.error : '',
+      webhook,
     });
     refs.preflightCard.dataset.state = report.state;
     refs.preflightState.textContent = report.label;
@@ -2417,8 +2738,8 @@ const DS_UI = (function () {
     refs.progress.style.transform = 'scaleX(' + (percent / 100) + ')';
     if (refs.barProgress) refs.barProgress.style.transform = 'scaleX(' + (percent / 100) + ')';
     refs.progressTrack.setAttribute('aria-valuenow', String(percent));
-    refs.channel.textContent = apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel;
-    refs.channel.title = channelLabel;
+    refs.channel.textContent = webhookMode() ? webhookLabel() : (apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel);
+    refs.channel.title = webhookMode() ? webhookLabel() : channelLabel;
     refs.mini.textContent = sent + '/' + (queue.length || countQueue());
     refs.eta.textContent = etaText();
     refs.next.textContent = nextText();
@@ -2528,7 +2849,7 @@ const DS_UI = (function () {
       paintRunway(queue.length || countQueue());
       paintPreflight();
     }
-    if (!apiState.token && TOKEN && TOKEN.read(window)) syncDetected(false);
+    if (!webhookMode() && !apiState.token && TOKEN && TOKEN.read(window)) syncDetected(false);
   }
 
   function rateWindow() {
@@ -2713,12 +3034,18 @@ const DS_UI = (function () {
         let result = null;
         let attempts = 0;
         while (true) {
-          result = await API.deleteMessage({
-            channelId: item.channelId,
-            messageId: item.messageId,
-            token: item.token,
-            origin: apiOrigin(),
-          });
+          result = item.webhookUrl
+            ? await API.deleteWebhookMessage({
+              webhookUrl: item.webhookUrl,
+              messageId: item.messageId,
+              origin: apiOrigin(),
+            })
+            : await API.deleteMessage({
+              channelId: item.channelId,
+              messageId: item.messageId,
+              token: item.token,
+              origin: apiOrigin(),
+            });
           if (result.ok) break;
           if (result.rateLimited && attempts < 3) {
             attempts += 1;
@@ -2747,7 +3074,8 @@ const DS_UI = (function () {
     const list = lastSentMessages.slice();
     if (!list.length) return;
     const tokenValue = apiState.token || (TOKEN && TOKEN.read(window)) || '';
-    if (!TOKEN || !TOKEN.isToken(tokenValue)) {
+    const needsToken = list.some((item) => !item.webhookUrl);
+    if (needsToken && (!TOKEN || !TOKEN.isToken(tokenValue))) {
       setNotice('Add a token first.', 'bad');
       return;
     }
@@ -2763,12 +3091,18 @@ const DS_UI = (function () {
       let result = null;
       let attempts = 0;
       while (true) {
-        result = await API.deleteMessage({
-          channelId: item.channelId,
-          messageId: item.messageId,
-          token: tokenValue,
-          origin: apiOrigin(),
-        });
+        result = item.webhookUrl
+          ? await API.deleteWebhookMessage({
+            webhookUrl: item.webhookUrl,
+            messageId: item.messageId,
+            origin: apiOrigin(),
+          })
+          : await API.deleteMessage({
+            channelId: item.channelId,
+            messageId: item.messageId,
+            token: tokenValue,
+            origin: apiOrigin(),
+          });
         if (result.ok) break;
         if (result.rateLimited && attempts < 3) {
           attempts += 1;
@@ -3134,24 +3468,46 @@ const DS_UI = (function () {
     summary();
     setNotice('');
     readApiFields();
-    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
-      setNotice('The token must have three parts separated by dots.', 'bad');
-      paintToken();
-      return;
+    const webhook = webhookMode();
+    if (webhook) {
+      if (replyRaw) {
+        setNotice('Reply to message works with token mode only.', 'bad');
+        return;
+      }
+      if (candidate.reactWith) {
+        setNotice('Reactions work with token mode only.', 'bad');
+        return;
+      }
+      if (candidate.crosspost) {
+        setNotice('Publish works with token mode only.', 'bad');
+        return;
+      }
+      if (!API.parseWebhookUrl(apiState.webhookUrl)) {
+        setNotice('Webhook URL is not valid.', 'bad');
+        paintApi();
+        return;
+      }
+      saveApi();
+    } else {
+      if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+        setNotice('The token must have three parts separated by dots.', 'bad');
+        paintToken();
+        return;
+      }
+      const gate = API.startCheck({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        channel: apiChannel,
+      });
+      if (!gate.ok) {
+        setNotice(gate.message, 'bad');
+        refs.apiName.textContent = gate.message;
+        refs.apiName.className = 'api-name bad';
+        return;
+      }
+      saveApi();
+      rememberChannel({ id: apiState.channelId, name: apiChannel && apiChannel.name });
     }
-    const gate = API.startCheck({
-      channelId: apiState.channelId,
-      token: apiState.token,
-      channel: apiChannel,
-    });
-    if (!gate.ok) {
-      setNotice(gate.message, 'bad');
-      refs.apiName.textContent = gate.message;
-      refs.apiName.className = 'api-name bad';
-      return;
-    }
-    saveApi();
-    rememberChannel({ id: apiState.channelId, name: apiChannel && apiChannel.name });
     // Freeze every run input at Start. A form edit or a channel edit during
     // the network check must not change what this run sends or its receipt.
     const frozen = C.snapshotConfig(candidate);
@@ -3167,86 +3523,114 @@ const DS_UI = (function () {
     }
     const runToken = apiState.token;
     const runChannelId = apiState.channelId;
-    const startLabel = channelLabel;
-    // Channel rotation: the primary channel plus the extra IDs in the field.
-    // The run keeps its own copy so an edit mid-run cannot retarget a send.
-    const targets = C.targetList
-      ? C.targetList(runChannelId, apiState.extraChannels)
-      : [API.channelId(runChannelId)];
-    if (!targets.length) targets.push(API.channelId(runChannelId));
-    if (frozen.replyTo && targets.length > 1) {
-      setNotice('Reply to message needs one channel. Clear extra channels or the reply ID.', 'bad');
-      return;
-    }
-    runTargets = targets;
-    const names = {};
-    if (apiChannel && apiChannel.ok) names[API.channelId(runChannelId)] = apiChannel;
-    targetInfo = { ...names };
+    const runWebhookUrl = apiState.webhookUrl;
+    const runWebhookName = apiState.webhookUsername;
+    const runWebhookAvatar = apiState.webhookAvatar;
+    let startLabel = channelLabel;
     const origin = apiOrigin();
-    // The live channel check is a network round trip. Show STARTING at once so
-    // the old DONE from the last run is gone, and so a click on Stop during the
-    // check wins: stop() bumps the token, and the check result is dropped.
+    // The live check is a network round trip. Show STARTING at once so the old
+    // DONE from the last run is gone, and so a click on Stop during the check
+    // wins: stop() bumps the token, and the check result is dropped.
     const checkState = state;
     const checkToken = token;
     runMeta = null;
-    if (!frozen.dryRun) {
-      setState('waiting');
-      const info = await API.verifyChannel({
-        channelId: runChannelId,
-        token: runToken,
-        channel: apiChannel,
-        origin,
-      });
-      if (token !== checkToken) return;
-      if (!info.ok) {
-        setState(checkState);
-        setNotice(info.error, 'bad');
-        refs.apiName.textContent = info.error;
-        refs.apiName.className = 'api-name bad';
+    let targets;
+    let names = {};
+    let primary = null;
+    if (!webhook) {
+      // Channel rotation: the primary channel plus the extra IDs in the field.
+      // The run keeps its own copy so an edit mid-run cannot retarget a send.
+      targets = C.targetList
+        ? C.targetList(runChannelId, apiState.extraChannels)
+        : [API.channelId(runChannelId)];
+      if (!targets.length) targets.push(API.channelId(runChannelId));
+      if (frozen.replyTo && targets.length > 1) {
+        setNotice('Reply to message needs one channel. Clear extra channels or the reply ID.', 'bad');
         return;
       }
-      if (!(await waitIfPaused(checkToken))) return;
-      names[info.id] = info;
-      targetInfo[info.id] = info;
-      if (apiState.channelId === runChannelId) {
-        apiChannel = info;
-        paintApi();
-      }
-      const blocked = API.channelBlock ? API.channelBlock(info) : (info.direct ? 'Direct messages are blocked.' : '');
-      if (!blocked) rememberChannel({ id: info.id, name: info.name });
-      const slowWarn = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, frozen) : '';
-      if (slowWarn) logEntry('warn', API.target({ channelId: info.id, name: info.name }) + ' · ' + slowWarn);
-      if (blocked) {
-        setState(checkState);
-        setNotice(blocked, 'bad');
-        refs.apiName.textContent = blocked;
-        refs.apiName.className = 'api-name bad';
-        return;
-      }
-      // Every extra channel in the rotation is read once before the first
-      // send, so a channel that cannot be posted to stops the run up front
-      // instead of failing a send half way through the queue.
-      for (const id of targets.slice(1)) {
-        const extra = await API.verifyChannel({ channelId: id, token: runToken, origin });
+      runTargets = targets;
+      if (apiChannel && apiChannel.ok) names[API.channelId(runChannelId)] = apiChannel;
+      targetInfo = { ...names };
+      if (!frozen.dryRun) {
+        setState('waiting');
+        const info = await API.verifyChannel({
+          channelId: runChannelId,
+          token: runToken,
+          channel: apiChannel,
+          origin,
+        });
         if (token !== checkToken) return;
-        const extraBlocked = extra.ok
-          ? (API.channelBlock ? API.channelBlock(extra) : (extra.direct ? 'Direct messages are blocked.' : ''))
-          : '';
-        if (!extra.ok || extraBlocked) {
+        if (!info.ok) {
           setState(checkState);
-          const message = extraBlocked || extra.error;
-          const shown = API.target({ channelId: id, name: extra.name }) + ' · ' + message;
-          setNotice(shown, 'bad');
-          refs.apiName.textContent = shown;
+          setNotice(info.error, 'bad');
+          refs.apiName.textContent = info.error;
           refs.apiName.className = 'api-name bad';
           return;
         }
         if (!(await waitIfPaused(checkToken))) return;
-        names[id] = extra;
-        targetInfo[id] = extra;
-        const extraWarn = C.slowmodeWarning ? C.slowmodeWarning(extra.slowmode, frozen) : '';
-        if (extraWarn) logEntry('warn', API.target({ channelId: id, name: extra.name }) + ' · ' + extraWarn);
+        names[info.id] = info;
+        targetInfo[info.id] = info;
+        if (apiState.channelId === runChannelId) {
+          apiChannel = info;
+          paintApi();
+        }
+        const blocked = API.channelBlock ? API.channelBlock(info) : (info.direct ? 'Direct messages are blocked.' : '');
+        if (!blocked) rememberChannel({ id: info.id, name: info.name });
+        const slowWarn = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, frozen) : '';
+        if (slowWarn) logEntry('warn', API.target({ channelId: info.id, name: info.name }) + ' · ' + slowWarn);
+        if (blocked) {
+          setState(checkState);
+          setNotice(blocked, 'bad');
+          refs.apiName.textContent = blocked;
+          refs.apiName.className = 'api-name bad';
+          return;
+        }
+        // Every extra channel in the rotation is read once before the first
+        // send, so a channel that cannot be posted to stops the run up front
+        // instead of failing a send half way through the queue.
+        for (const id of targets.slice(1)) {
+          const extra = await API.verifyChannel({ channelId: id, token: runToken, origin });
+          if (token !== checkToken) return;
+          const extraBlocked = extra.ok
+            ? (API.channelBlock ? API.channelBlock(extra) : (extra.direct ? 'Direct messages are blocked.' : ''))
+            : '';
+          if (!extra.ok || extraBlocked) {
+            setState(checkState);
+            const message = extraBlocked || extra.error;
+            const shown = API.target({ channelId: id, name: extra.name }) + ' · ' + message;
+            setNotice(shown, 'bad');
+            refs.apiName.textContent = shown;
+            refs.apiName.className = 'api-name bad';
+            return;
+          }
+          if (!(await waitIfPaused(checkToken))) return;
+          names[id] = extra;
+          targetInfo[id] = extra;
+          const extraWarn = C.slowmodeWarning ? C.slowmodeWarning(extra.slowmode, frozen) : '';
+          if (extraWarn) logEntry('warn', API.target({ channelId: id, name: extra.name }) + ' · ' + extraWarn);
+        }
       }
+      primary = names[API.channelId(runChannelId)] || names[runChannelId] || null;
+    } else {
+      targets = ['webhook'];
+      runTargets = targets.slice();
+      targetInfo = {};
+      if (!frozen.dryRun) {
+        setState('waiting');
+        const info = await API.webhookInfo({ webhookUrl: runWebhookUrl, origin });
+        if (token !== checkToken) return;
+        if (!info.ok) {
+          setState(checkState);
+          setNotice(info.error, 'bad');
+          refs.apiName.textContent = info.error;
+          refs.apiName.className = 'api-name bad';
+          return;
+        }
+        if (!(await waitIfPaused(checkToken))) return;
+        webhookInfo = info;
+        paintApi();
+      }
+      startLabel = webhookLabel();
     }
     let built;
     try {
@@ -3261,8 +3645,8 @@ const DS_UI = (function () {
     }
     queue = built;
     runViaApi = true;
-    runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId(runChannelId);
-    const primary = names[API.channelId(runChannelId)] || names[runChannelId] || null;
+    if (webhook) runKey = API.webhookRunKey(runWebhookUrl);
+    else runKey = API.runKeyFor ? API.runKeyFor(runTargets) : 'api:' + API.channelId(runChannelId);
     runMeta = {
       dryRun: frozen.dryRun,
       paceMode: frozen.paceMode,
@@ -3277,6 +3661,11 @@ const DS_UI = (function () {
       targets: targets.slice(),
       names: { ...names },
       token: runToken,
+      mode: webhook ? 'webhook' : 'token',
+      webhookUrl: runWebhookUrl,
+      webhookName: runWebhookName,
+      webhookAvatar: runWebhookAvatar,
+      webhookLabel: startLabel,
     };
     hideReceipt();
     sent = 0;
@@ -3311,7 +3700,7 @@ const DS_UI = (function () {
     // wins because it bumps the token.
     if (!(await waitIfPaused(token))) return;
     setState('waiting');
-    logEntry('info', 'Run started. ' + API.target({ channelId: runChannelId, name: primary && primary.name })
+    logEntry('info', 'Run started. ' + (webhook ? startLabel : API.target({ channelId: runChannelId, name: primary && primary.name }))
       + (targets.length > 1 ? ' · rotates over ' + targets.length + ' channels' : '')
       + ' · ' + queue.length + ' in queue. ' + (frozen.dryRun ? 'Dry run.' : 'Live send.'));
     startClock();
@@ -3369,6 +3758,11 @@ const DS_UI = (function () {
       : (runTargets.length ? runTargets.slice() : [API.channelId(apiState.channelId)]);
     const names = runMeta ? { ...runMeta.names } : { ...targetInfo };
     const sendToken = runMeta ? runMeta.token : apiState.token;
+    const isWebhook = Boolean(runMeta && runMeta.mode === 'webhook');
+    const webhookUrl = runMeta ? runMeta.webhookUrl || '' : '';
+    const webhookName = runMeta ? runMeta.webhookName || '' : '';
+    const webhookAvatar = runMeta ? runMeta.webhookAvatar || '' : '';
+    const webhookLabel = runMeta && runMeta.webhookLabel ? runMeta.webhookLabel : 'webhook';
     const runFiles = runMeta && Array.isArray(runMeta.attachments) ? runMeta.attachments : attachmentFiles;
     const runPoll = runMeta && runMeta.poll ? runMeta.poll : null;
     let turn = 0;
@@ -3377,7 +3771,7 @@ const DS_UI = (function () {
     // so a retry of the same line reuses the nonce and Discord does not post
     // the message twice.
     const runId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    const labelFor = (channelId) => API.target({ channelId, name: names[channelId] && names[channelId].name });
+    const labelFor = (channelId) => (isWebhook ? webhookLabel : API.target({ channelId, name: names[channelId] && names[channelId].name }));
     try {
       const endless = cfg.repeat === 0;
       let skippedRun = 0;
@@ -3560,6 +3954,9 @@ const DS_UI = (function () {
               nonce: C.sendNonce(runId, index),
               poll: runPoll,
               files: runFiles.slice(),
+              webhookUrl: isWebhook ? webhookUrl : '',
+              username: isWebhook ? webhookName : '',
+              avatarUrl: isWebhook ? webhookAvatar : '',
             });
           } catch (error) {
             result = { ok: false, kind: 'other', error: error.message || 'Send failed.' };
@@ -3612,43 +4009,53 @@ const DS_UI = (function () {
           // Round 110: publish announcement. Only an announcement channel can
           // crosspost. A publish failure is a warning; the send still counts.
           if (!result.dry && cfg.crosspost && result.id) {
-            const target = targetInfo[sendChannel]
-              || (sendChannel === API.channelId(apiState.channelId) ? apiChannel : null);
-            if (target && target.type === 5) {
-              const posted = await API.crosspostMessage({
-                channelId: sendChannel,
-                messageId: result.id,
-                token: sendToken,
-                origin: apiOrigin(),
-              });
-              if (id !== token) return;
-              if (posted.ok) {
-                logEntry('ok', sendLabel + ' · published · ' + text);
-              } else {
-                logEntry('warn', sendLabel + ' · publish failed: ' + posted.error);
+            if (!isWebhook) {
+              const target = targetInfo[sendChannel]
+                || (sendChannel === API.channelId(apiState.channelId) ? apiChannel : null);
+              if (target && target.type === 5) {
+                const posted = await API.crosspostMessage({
+                  channelId: sendChannel,
+                  messageId: result.id,
+                  token: sendToken,
+                  origin: apiOrigin(),
+                });
+                if (id !== token) return;
+                if (posted.ok) {
+                  logEntry('ok', sendLabel + ' · published · ' + text);
+                } else {
+                  logEntry('warn', sendLabel + ' · publish failed: ' + posted.error);
+                }
               }
             }
           }
           // Round 113: react after send. A reaction failure is a warning; the
           // send still counts.
           if (!result.dry && cfg.reactWith && result.id) {
-            const reacted = await API.addReaction({
-              channelId: sendChannel,
-              messageId: result.id,
-              token: sendToken,
-              emoji: cfg.reactWith,
-              origin: apiOrigin(),
-            });
-            if (id !== token) return;
-            if (reacted.ok) {
-              logEntry('ok', sendLabel + ' · reacted ' + cfg.reactWith + ' · ' + text);
-            } else {
-              logEntry('warn', sendLabel + ' · reaction failed: ' + reacted.error);
+            if (!isWebhook) {
+              const reacted = await API.addReaction({
+                channelId: sendChannel,
+                messageId: result.id,
+                token: sendToken,
+                emoji: cfg.reactWith,
+                origin: apiOrigin(),
+              });
+              if (id !== token) return;
+              if (reacted.ok) {
+                logEntry('ok', sendLabel + ' · reacted ' + cfg.reactWith + ' · ' + text);
+              } else {
+                logEntry('warn', sendLabel + ' · reaction failed: ' + reacted.error);
+              }
             }
           }
           // Round 111: keep the message ID for delete sent and delete after.
           if (!result.dry && result.id) {
-            const sentEntry = { channelId: sendChannel, messageId: result.id, label: sendLabel, text };
+            const sentEntry = {
+              channelId: sendChannel,
+              messageId: result.id,
+              label: sendLabel,
+              text,
+              webhookUrl: isWebhook ? webhookUrl : '',
+            };
             runSentMessages.push(sentEntry);
             if (cfg.deleteAfter > 0) scheduleDelete(sentEntry, cfg.deleteAfter * 1000, sendToken);
           }
@@ -4590,7 +4997,9 @@ const DS_UI = (function () {
     const node = path && path[0];
     if (!node) return null;
     return node === field('apiChannel') || node === field('apiExtra')
-      || node === field('apiToken') || node === field('messages')
+      || node === field('apiToken') || node === field('apiWebhook')
+      || node === field('webhookName') || node === field('webhookAvatar')
+      || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
       ? node
       : null;
@@ -4608,6 +5017,14 @@ const DS_UI = (function () {
       paintTokenAndApi();
       return;
     }
+    if (input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar') {
+      readApiFields();
+      if (input.id === 'apiWebhook') webhookInfo = null;
+      paintApi();
+      paintReadiness();
+      paintPreflight();
+      return;
+    }
     if (input.id === 'messages' && !queueEditFromPanel) clearQueueUndo();
     commitForm();
   }
@@ -4617,7 +5034,7 @@ const DS_UI = (function () {
       ? 'channel'
       : input.id === 'apiExtra'
         ? 'channels'
-        : input.id === 'apiToken' ? 'token' : 'message';
+        : (input.id === 'apiToken' || input.id === 'apiWebhook') ? 'token' : 'message';
     const clean = C.cleanPaste(kind, raw);
     if (!clean) return false;
     const start = input.selectionStart == null ? input.value.length : input.selectionStart;
@@ -4898,6 +5315,9 @@ const DS_UI = (function () {
     shell.querySelector('[data-act="detect"]').addEventListener('click', detectToken);
     const checkTokenButton = shell.querySelector('[data-act="checkToken"]');
     if (checkTokenButton) checkTokenButton.addEventListener('click', checkToken);
+    for (const button of shell.querySelectorAll('[data-api-mode]')) {
+      button.addEventListener('click', () => setApiMode(button.dataset.apiMode));
+    }
     for (const button of shell.querySelectorAll('.swatch')) {
       button.addEventListener('click', () => theme(button.dataset.theme));
     }
@@ -4939,7 +5359,7 @@ const DS_UI = (function () {
       refs.setupHint.addEventListener('click', () => {
         openTab('compose', false);
         const tokenOk = Boolean(apiState.token && TOKEN && TOKEN.isToken(apiState.token));
-        const input = field(tokenOk ? 'apiChannel' : 'apiToken');
+        const input = webhookMode() ? field('apiWebhook') : field(tokenOk ? 'apiChannel' : 'apiToken');
         if (!input) return;
         input.focus();
         if (typeof input.setSelectionRange === 'function') {
@@ -4974,6 +5394,13 @@ const DS_UI = (function () {
       field('apiExtra').addEventListener('change', saveApi);
     }
     shell.querySelector('[data-act="showToken"]').addEventListener('click', toggleToken);
+    const showWebhookButton = shell.querySelector('[data-act="showWebhook"]');
+    if (showWebhookButton) showWebhookButton.addEventListener('click', toggleWebhook);
+    const checkWebhookButton = shell.querySelector('[data-act="checkWebhook"]');
+    if (checkWebhookButton) checkWebhookButton.addEventListener('click', checkWebhook);
+    if (field('apiWebhook')) field('apiWebhook').addEventListener('change', saveApi);
+    if (field('webhookName')) field('webhookName').addEventListener('change', saveApi);
+    if (field('webhookAvatar')) field('webhookAvatar').addEventListener('change', saveApi);
     shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
     const listChannelsButton = shell.querySelector('[data-act="listChannels"]');
     if (listChannelsButton) listChannelsButton.addEventListener('click', listChannels);
@@ -4991,13 +5418,13 @@ const DS_UI = (function () {
     const matchSlowmodeButton = shell.querySelector('[data-act="matchSlowmode"]');
     if (matchSlowmodeButton) matchSlowmodeButton.addEventListener('click', matchSlowmode);
     shell.querySelector('[data-act="useChannel"]').addEventListener('click', useOpenChannel);
-    for (const id of ['apiChannel', 'apiExtra', 'apiToken', 'messages', 'variables']) {
+    for (const id of ['apiChannel', 'apiExtra', 'apiToken', 'apiWebhook', 'webhookName', 'webhookAvatar', 'messages', 'variables']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -5288,6 +5715,17 @@ const DS_UI = (function () {
       apiName: $('#apiName'),
       apiUser: $('#apiUser'),
       tokenState: $('#tokenState'),
+      apiTitle: $('#apiTitle'),
+      apiSub: $('#apiSub'),
+      apiNote: $('#apiNote'),
+      tokenFields: $('#tokenFields'),
+      webhookFields: $('#webhookFields'),
+      apiWebhook: $('#apiWebhook'),
+      webhookState: $('#webhookState'),
+      webhookName: $('#webhookName'),
+      webhookAvatar: $('#webhookAvatar'),
+      checkWebhook: $('[data-act="checkWebhook"]'),
+      showWebhook: $('[data-act="showWebhook"]'),
       presetGrid: $('#presetGrid'),
       presetSearch: $('#presetSearch'),
       presetCount: $('#presetCount'),
