@@ -260,6 +260,36 @@
     return baseFor(origin) + '/channels/' + cid + '/messages/' + mid + '/reactions/' + encodeURIComponent(emoji) + '/@me';
   }
 
+  // Round 127: clear reactions on one message or on one emoji.
+  function reactionsUrl(id, messageIdValue, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const mid = messageId(messageIdValue);
+    if (!mid) throw new Error('Message ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/messages/' + mid + '/reactions';
+  }
+
+  function reactionEmojiUrl(id, messageIdValue, emojiValue, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const mid = messageId(messageIdValue);
+    if (!mid) throw new Error('Message ID is not valid.');
+    const emoji = clean(emojiValue);
+    if (!emoji) throw new Error('Add an emoji.');
+    return baseFor(origin) + '/channels/' + cid + '/messages/' + mid + '/reactions/' + encodeURIComponent(emoji);
+  }
+
+  function reactionUsersUrl(id, messageIdValue, emojiValue, limit, origin) {
+    const n = Math.max(1, Math.min(100, Math.round(Number(limit) || 25)));
+    return reactionEmojiUrl(id, messageIdValue, emojiValue, origin) + '?limit=' + n;
+  }
+
+  function userReactionUrl(id, messageIdValue, emojiValue, userIdValue, origin) {
+    const uid = snowflake(userIdValue);
+    if (!uid) throw new Error('User ID is not valid.');
+    return reactionEmojiUrl(id, messageIdValue, emojiValue, origin) + '/' + uid;
+  }
+
   // A nonce is a short id for one send. Discord keeps it for a few minutes
   // and returns the first message when the same nonce arrives again, so a
   // retry after a timeout cannot post the message twice. Max 25 characters.
@@ -1849,6 +1879,177 @@
       };
     }
     return classify(response.status, json, response.headers);
+  }
+
+  // Round 127: remove your own reaction, clear one emoji or clear all.
+  async function reactionAction(options, mode) {
+    const opts = options || {};
+    let url;
+    try {
+      if (mode === 'remove') url = reactionUrl(opts.channelId, opts.messageId, opts.emoji, opts.origin);
+      else if (mode === 'emoji') url = reactionEmojiUrl(opts.channelId, opts.messageId, opts.emoji, opts.origin);
+      else if (mode === 'user') url = userReactionUrl(opts.channelId, opts.messageId, opts.emoji, opts.userId, opts.origin);
+      else url = reactionsUrl(opts.channelId, opts.messageId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'DELETE', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    return classify(response.status, json, response.headers);
+  }
+
+  function removeReaction(options) {
+    return reactionAction(options, 'remove');
+  }
+
+  function clearReactionEmoji(options) {
+    return reactionAction(options, 'emoji');
+  }
+
+  function clearReactions(options) {
+    return reactionAction(options, 'all');
+  }
+
+  // Round 127: remove another user's reaction. Needs Manage Messages.
+  function removeUserReaction(options) {
+    return reactionAction(options, 'user');
+  }
+
+  // Round 127: list the users who reacted with one emoji. Limit is 1 to 100.
+  async function listReactionUsers(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = reactionUsersUrl(opts.channelId, opts.messageId, opts.emoji, opts.limit, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read reactions.' };
+    if (response.status === 404) {
+      const code = Number(json && json.code);
+      return {
+        ok: false,
+        status: 404,
+        error: friendlyError(json) || (code === 10003 ? 'Channel not found. Check the channel ID.' : 'Message not found. It may be deleted.'),
+      };
+    }
+    if (response.status === 400) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: 400, error: friendly };
+    }
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const raw = Array.isArray(json) ? json : [];
+    const users = [];
+    for (const item of raw) {
+      const uid = clean(item && item.id);
+      if (!uid) continue;
+      const name = clean(item && (item.global_name || item.username)) || 'user ' + uid;
+      users.push({
+        id: uid,
+        name,
+        username: clean(item && item.username),
+        bot: Boolean(item && item.bot),
+      });
+    }
+    return { ok: true, users, count: users.length };
   }
 
   // Round 120: forward one message to the target channel. A forward carries
@@ -3445,6 +3646,10 @@
     joinThreadUrl,
     editMessageUrl,
     reactionUrl,
+    reactionsUrl,
+    reactionEmojiUrl,
+    reactionUsersUrl,
+    userReactionUrl,
     POLL_QUESTION_MAX,
     POLL_ANSWER_MAX,
     POLL_ANSWERS_MAX,
@@ -3501,6 +3706,11 @@
     crosspostMessage,
     deleteMessage,
     addReaction,
+    removeReaction,
+    clearReactionEmoji,
+    clearReactions,
+    removeUserReaction,
+    listReactionUsers,
     forwardBody,
     forwardMessage,
     pinMessage,

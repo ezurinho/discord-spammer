@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.69.0 adds a **REACTIONS** fold, **older message pages** and **pick all**. The fold adds or removes your reaction, clears one emoji or all reactions after a second press, lists who reacted and removes one user from the list. RECENT MESSAGES has a `load older` button that reads the next page with `before`, and a `pick all` button for bulk delete.
+
 Release 1.68.0 adds **bulk delete** in RECENT MESSAGES and a **channel invites** fold. Each recent row has a checkbox; pick 2 or more rows and press `delete picked` twice inside 4 seconds to remove them in one call. The `INVITE` fold creates an invite with age, uses, temporary and unique options, copies the link, lists the channel invites and revokes one after a second press.
 
 Release 1.67.0 adds a **server emoji picker**, **load message** for edits and **thread extras**. COMPOSE has an `EMOJIS` fold that reads the server emojis with the saved token and shows them as chips; click a chip to insert its markup into the message box at the cursor. The `EDIT A MESSAGE` fold has a `load message` button that fills the text from a message ID. The `THREADS` fold can start an empty public thread and leave a joined thread.
@@ -267,13 +269,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete and channel invites. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages and pick all. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 753 tests, no dependencies
+npm test        # 763 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -306,6 +308,7 @@ npm run test:round123 # server sticker picker, recent messages picker and delete
 npm run test:round124 # thread from message, active threads and join thread in Chromium
 npm run test:round125 # server emoji picker, load message and thread extras in Chromium
 npm run test:round126 # bulk delete recent messages and channel invites in Chromium
+npm run test:round127 # reaction tools, older messages and pick all in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -383,6 +386,7 @@ Files:
 - `docs/ROUND124.md`: sources and decisions for thread from message, active threads and join thread.
 - `docs/ROUND125.md`: sources and decisions for the server emoji picker, load message and thread extras.
 - `docs/ROUND126.md`: sources and decisions for bulk delete recent messages and channel invites.
+- `docs/ROUND127.md`: sources and decisions for reaction tools, older messages and pick all.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -404,6 +408,7 @@ Files:
 - `docs/research/round-1.66.0.md`: sources and notes behind 1.66.0.
 - `docs/research/round-1.67.0.md`: sources and notes behind 1.67.0.
 - `docs/research/round-1.68.0.md`: sources and notes behind 1.68.0.
+- `docs/research/round-1.69.0.md`: sources and notes behind 1.69.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.68.0';
+  const VERSION = '1.69.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -82,6 +82,14 @@ const DS_UI = (function () {
   let recentPicked = [];
   let recentBulkArmed = false;
   let recentBulkTimer = null;
+  let reactionUsers = [];
+  let reactionsLoaded = false;
+  let reactionUsersEmoji = '';
+  let reactionUsersMessageId = '';
+  let reactionArmed = '';
+  let reactionTimer = null;
+  let reactionUserArmed = '';
+  let reactionUserTimer = null;
   let inviteList = [];
   let invitesLoaded = false;
   let inviteResult = null;
@@ -2136,6 +2144,391 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 127: reaction tools. Add or remove your own reaction, remove one
+  // user from the list, clear one emoji or clear the whole message.
+  function reactionTarget() {
+    const rawId = field('reactMessageId') ? field('reactMessageId').value.trim() : '';
+    const emoji = field('reactEmoji') ? field('reactEmoji').value.trim() : '';
+    if (!C.messageId(rawId)) return { error: 'Reaction message ID must be 15 to 22 digits.' };
+    if (!emoji) return { error: 'Add an emoji.' };
+    return { id: rawId, emoji };
+  }
+
+  function paintReactionHint() {
+    if (!refs.reactionHint) return;
+    const rawId = field('reactMessageId') ? field('reactMessageId').value.trim() : '';
+    const emoji = field('reactEmoji') ? field('reactEmoji').value.trim() : '';
+    let hint = 'optional · add or clear reactions';
+    let state = 'off';
+    if (rawId || emoji) {
+      if (rawId && !C.messageId(rawId)) {
+        hint = 'message ID must be 15 to 22 digits';
+        state = 'bad';
+      } else if (!rawId) {
+        hint = 'add a message ID';
+        state = 'bad';
+      } else if (!emoji) {
+        hint = 'message ' + rawId + ' · add an emoji';
+        state = 'on';
+      } else {
+        hint = 'message ' + rawId + ' · ' + emoji;
+        state = 'on';
+      }
+    }
+    refs.reactionHint.textContent = hint;
+    if (refs.reactionBox) refs.reactionBox.dataset.state = state;
+  }
+
+  function reactionReady() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return null;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return null;
+    }
+    const target = reactionTarget();
+    if (target.error) {
+      setNotice(target.error, 'bad');
+      return null;
+    }
+    return target;
+  }
+
+  function reactionUsersText(emoji) {
+    const count = reactionUsers.length;
+    return count
+      ? count + (count === 1 ? ' user reacted with ' : ' users reacted with ') + emoji + '.'
+      : 'No users reacted with ' + emoji + '.';
+  }
+
+  function paintReactionUsers() {
+    const box = refs.reactionUsers;
+    if (!box) return;
+    const rows = Array.isArray(reactionUsers) ? reactionUsers : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row reaction-row';
+      item.dataset.userId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main';
+      const who = document.createElement('b');
+      who.textContent = '@' + row.name + (row.bot ? ' · bot' : '');
+      const meta = document.createElement('small');
+      meta.textContent = 'ID ' + row.id;
+      main.appendChild(who);
+      main.appendChild(meta);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.act = 'removeUserReaction';
+      button.dataset.id = row.id;
+      button.textContent = 'remove';
+      button.addEventListener('click', () => armUserReaction(row.id, button));
+      item.appendChild(main);
+      item.appendChild(button);
+      box.appendChild(item);
+    }
+  }
+
+  function resetReactionUserArm() {
+    reactionUserArmed = '';
+    if (reactionUserTimer) {
+      clearTimeout(reactionUserTimer);
+      reactionUserTimer = null;
+    }
+    const old = shell.querySelector('[data-act="removeUserReaction"][data-armed="1"]');
+    if (old) {
+      old.textContent = 'remove';
+      delete old.dataset.armed;
+    }
+  }
+
+  function clearReactionUsers() {
+    reactionUsers = [];
+    reactionsLoaded = false;
+    reactionUsersEmoji = '';
+    reactionUsersMessageId = '';
+    resetReactionUserArm();
+    paintReactionUsers();
+    if (refs.reactionNote) refs.reactionNote.textContent = 'Load the users who reacted with a saved token.';
+  }
+
+  async function reactAdd() {
+    const target = reactionReady();
+    if (!target) return;
+    const button = shell.querySelector('[data-act="addReaction"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Adding...';
+    }
+    try {
+      const result = await API.addReaction({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        messageId: target.id,
+        emoji: target.emoji,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Add reaction failed.', 'bad');
+        logEntry('err', 'Add reaction failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · added reaction ' + target.emoji + ' to message ' + target.id);
+      setNotice('Reaction ' + target.emoji + ' added.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'add reaction';
+      }
+    }
+  }
+
+  async function reactRemove() {
+    const target = reactionReady();
+    if (!target) return;
+    const button = shell.querySelector('[data-act="removeReaction"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Removing...';
+    }
+    try {
+      const result = await API.removeReaction({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        messageId: target.id,
+        emoji: target.emoji,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Remove reaction failed.', 'bad');
+        logEntry('err', 'Remove reaction failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · removed reaction ' + target.emoji + ' from message ' + target.id);
+      setNotice('Reaction ' + target.emoji + ' removed.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'remove mine';
+      }
+    }
+  }
+
+  function resetReactionArm() {
+    reactionArmed = '';
+    if (reactionTimer) {
+      clearTimeout(reactionTimer);
+      reactionTimer = null;
+    }
+    const emojiButton = shell.querySelector('[data-act="clearReactionEmoji"]');
+    if (emojiButton) {
+      emojiButton.disabled = false;
+      emojiButton.textContent = 'clear emoji';
+      delete emojiButton.dataset.armed;
+    }
+    const allButton = shell.querySelector('[data-act="clearReactions"]');
+    if (allButton) {
+      allButton.disabled = false;
+      allButton.textContent = 'clear all';
+      delete allButton.dataset.armed;
+    }
+  }
+
+  async function reactClear(mode) {
+    const target = reactionReady();
+    if (!target) return;
+    const isAll = mode === 'all';
+    const act = isAll ? 'clearReactions' : 'clearReactionEmoji';
+    const button = shell.querySelector('[data-act="' + act + '"]');
+    if (button && button.disabled) return;
+    if (reactionArmed !== mode) {
+      resetReactionArm();
+      reactionArmed = mode;
+      if (button) {
+        button.textContent = 'sure?';
+        button.dataset.armed = '1';
+      }
+      setNotice(isAll
+        ? 'Press clear all again to remove every reaction on message ' + target.id + '.'
+        : 'Press clear emoji again to remove every ' + target.emoji + ' reaction on message ' + target.id + '.');
+      reactionTimer = setTimeout(() => { resetReactionArm(); }, 4000);
+      return;
+    }
+    resetReactionArm();
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Clearing...';
+    }
+    try {
+      const result = isAll
+        ? await API.clearReactions({
+          channelId: apiState.channelId,
+          token: apiState.token,
+          messageId: target.id,
+          origin: apiOrigin(),
+        })
+        : await API.clearReactionEmoji({
+          channelId: apiState.channelId,
+          token: apiState.token,
+          messageId: target.id,
+          emoji: target.emoji,
+          origin: apiOrigin(),
+        });
+      if (!result.ok) {
+        setNotice(result.error || (isAll ? 'Clear reactions failed.' : 'Clear emoji failed.'), 'bad');
+        logEntry('err', (isAll ? 'Clear reactions failed: ' : 'Clear emoji failed: ') + (result.error || 'unknown error'));
+        return;
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + (isAll
+        ? ' · cleared all reactions on message ' + target.id
+        : ' · cleared ' + target.emoji + ' reactions on message ' + target.id));
+      setNotice(isAll
+        ? 'Cleared all reactions on message ' + target.id + '.'
+        : 'Cleared ' + target.emoji + ' reactions on message ' + target.id + '.');
+      if (reactionsLoaded && (isAll || reactionUsersEmoji === target.emoji)) clearReactionUsers();
+    } finally {
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = isAll ? 'clear all' : 'clear emoji';
+        delete button.dataset.armed;
+      }
+    }
+  }
+
+  async function armUserReaction(userId, button) {
+    if (!button || button.disabled) return;
+    if (reactionUserArmed === userId) {
+      resetReactionUserArm();
+      await removeReactionUser(userId, button);
+      return;
+    }
+    if (!reactionUsersEmoji || !reactionUsersMessageId) {
+      setNotice('Load the users first.', 'bad');
+      return;
+    }
+    resetReactionUserArm();
+    reactionUserArmed = userId;
+    button.dataset.armed = '1';
+    button.textContent = 'sure?';
+    setNotice('Press remove again to remove ' + reactionUsersEmoji + ' from user ' + userId + '.');
+    reactionUserTimer = setTimeout(() => { resetReactionUserArm(); }, 4000);
+  }
+
+  async function removeReactionUser(userId, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const target = { id: reactionUsersMessageId, emoji: reactionUsersEmoji };
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Removing...';
+    }
+    try {
+      const result = await API.removeUserReaction({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        messageId: target.id,
+        emoji: target.emoji,
+        userId,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Remove reaction failed.', 'bad');
+        logEntry('err', 'Remove reaction failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      reactionUsers = reactionUsers.filter((row) => row.id !== userId);
+      paintReactionUsers();
+      if (refs.reactionNote) refs.reactionNote.textContent = reactionUsersText(target.emoji);
+      logEntry('ok', label + ' · removed ' + target.emoji + ' reaction of user ' + userId + ' on message ' + target.id);
+      setNotice('Removed ' + target.emoji + ' reaction of user ' + userId + '.');
+    } finally {
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'remove';
+        delete button.dataset.armed;
+      }
+    }
+  }
+
+  async function loadReactionUsers() {
+    const target = reactionReady();
+    if (!target) return;
+    const button = shell.querySelector('[data-act="loadReactionUsers"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.listReactionUsers({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        messageId: target.id,
+        emoji: target.emoji,
+        limit: 25,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        if (refs.reactionNote) refs.reactionNote.textContent = result.error || 'Load users failed.';
+        setNotice(result.error || 'Load users failed.', 'bad');
+        logEntry('err', 'Load reaction users failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      reactionUsers = result.users;
+      reactionsLoaded = true;
+      reactionUsersEmoji = target.emoji;
+      reactionUsersMessageId = target.id;
+      resetReactionUserArm();
+      paintReactionUsers();
+      if (refs.reactionNote) refs.reactionNote.textContent = reactionUsersText(target.emoji);
+      if (!reactionUsers.length) {
+        setNotice('No users reacted with ' + target.emoji + '.');
+        return;
+      }
+      setNotice('Loaded ' + reactionUsers.length + (reactionUsers.length === 1 ? ' user.' : ' users.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load users';
+      }
+    }
+  }
+
+  function pickReactionEmoji(value) {
+    const input = field('reactEmoji');
+    if (!input) return;
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    for (const button of shell.querySelectorAll('[data-act="quickEmoji"]')) {
+      button.setAttribute('aria-pressed', button.dataset.emoji === value ? 'true' : 'false');
+    }
+    paintReactionHint();
+    setNotice('Emoji ' + value + ' filled.');
+  }
+
   // Round 122: pin and unpin tools. The panel can pin or unpin one message by
   // ID and load the channel pins with an unpin button on each row.
   function paintPinHint() {
@@ -2525,6 +2918,76 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 127: load the next older page and pick every row in one click.
+  async function loadOlder() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.recentNote) refs.recentNote.textContent = 'Add a token in token mode to load recent messages.';
+      setNotice('Add a token in token mode to load recent messages.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.recentNote) refs.recentNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (!recentLoaded || !recentMessages.length) {
+      setNotice('Load recent messages first.');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadOlder"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const oldest = recentMessages[recentMessages.length - 1];
+      const result = await API.listMessages({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        limit: 10,
+        before: oldest.id,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        if (refs.recentNote) refs.recentNote.textContent = result.error || 'Load older failed.';
+        setNotice(result.error || 'Load older failed.', 'bad');
+        logEntry('err', 'Load older failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const known = new Set(recentMessages.map((row) => row.id));
+      const fresh = result.messages.filter((row) => !known.has(row.id));
+      recentMessages = recentMessages.concat(fresh);
+      recentLoaded = true;
+      paintRecent();
+      if (!fresh.length) {
+        if (refs.recentNote) refs.recentNote.textContent = recentMessages.length + (recentMessages.length === 1 ? ' message loaded' : ' messages loaded') + ' · no older messages.';
+        setNotice('No older messages.');
+        return;
+      }
+      if (refs.recentNote) refs.recentNote.textContent = recentMessages.length + (recentMessages.length === 1 ? ' message loaded' : ' messages loaded') + ' · older added.';
+      setNotice('Added ' + fresh.length + (fresh.length === 1 ? ' older message.' : ' older messages.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load older';
+      }
+    }
+  }
+
+  function pickAllRecent() {
+    const rows = Array.isArray(recentMessages) ? recentMessages : [];
+    if (!rows.length) return;
+    const ids = rows.map((row) => row.id);
+    const allPicked = ids.every((id) => recentPicked.includes(id));
+    recentPicked = allPicked ? [] : ids.slice(0, 100);
+    resetRecentBulkArm();
+    paintRecent();
+    setNotice(allPicked ? 'Picked messages cleared.' : 'Picked ' + recentPicked.length + (recentPicked.length === 1 ? ' message.' : ' messages.'));
+  }
+
   // Round 126: pick recent messages and delete them in one bulk call.
   function resetRecentBulkArm() {
     recentBulkArmed = false;
@@ -2553,6 +3016,12 @@ const DS_UI = (function () {
         : 'Pick 2 or more messages.';
     }
     if (button && !recentBulkArmed && !button.disabled) button.textContent = 'delete picked';
+    const pickAll = shell.querySelector('[data-act="pickAllRecent"]');
+    if (pickAll) {
+      const allPicked = rows.length > 0 && rows.every((row) => recentPicked.includes(row.id));
+      pickAll.textContent = allPicked ? 'unpick all' : 'pick all';
+      pickAll.disabled = !rows.length;
+    }
   }
 
   async function bulkDeletePicked() {
@@ -4029,6 +4498,14 @@ const DS_UI = (function () {
     }
     recentPicked = [];
     resetRecentBulkArm();
+    reactionUsers = [];
+    reactionsLoaded = false;
+    reactionUsersEmoji = '';
+    clearReactionUsers();
+    resetReactionArm();
+    if (field('reactMessageId')) field('reactMessageId').value = '';
+    if (field('reactEmoji')) field('reactEmoji').value = '';
+    for (const quick of shell.querySelectorAll('[data-act="quickEmoji"]')) quick.setAttribute('aria-pressed', 'false');
     inviteList = [];
     invitesLoaded = false;
     inviteResult = null;
@@ -4040,6 +4517,7 @@ const DS_UI = (function () {
     threadList = [];
     paintForwardHint();
     paintEditHint();
+    paintReactionHint();
     paintPinHint();
     paintPins();
     paintStickers();
@@ -5077,6 +5555,7 @@ const DS_UI = (function () {
     paintTheme();
     paintForwardHint();
     paintEditHint();
+    paintReactionHint();
     paintPinHint();
     paintStickers();
     paintEmojis();
@@ -5306,6 +5785,7 @@ const DS_UI = (function () {
     paintTheme();
     paintForwardHint();
     paintEditHint();
+    paintReactionHint();
     paintPinHint();
     paintPins();
     paintStickers();
@@ -7487,6 +7967,7 @@ const DS_UI = (function () {
       || node === field('forwardMessage') || node === field('forwardChannel')
       || node === field('editMessageId') || node === field('editText')
       || node === field('editThreadId') || node === field('pinMessageId')
+      || node === field('reactMessageId') || node === field('reactEmoji')
       || node === field('threadFromMessage') || node === field('threadFromName')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
@@ -7509,6 +7990,10 @@ const DS_UI = (function () {
     }
     if (input.id === 'pinMessageId') {
       paintPinHint();
+      return;
+    }
+    if (input.id === 'reactMessageId' || input.id === 'reactEmoji') {
+      paintReactionHint();
       return;
     }
     if (input.id === 'threadFromMessage' || input.id === 'threadFromName') {
@@ -7586,7 +8071,7 @@ const DS_UI = (function () {
   }
 
   function writePaste(input, raw) {
-    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'threadFromMessage'
+    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'threadFromMessage'
       ? 'channel'
       : input.id === 'apiExtra'
         ? 'channels'
@@ -7994,6 +8479,22 @@ const DS_UI = (function () {
     for (const id of ['editMessageId', 'editText', 'editThreadId']) {
       if (field(id)) field(id).addEventListener('input', paintEditHint);
     }
+    const addReactionButton = shell.querySelector('[data-act="addReaction"]');
+    if (addReactionButton) addReactionButton.addEventListener('click', reactAdd);
+    const removeReactionButton = shell.querySelector('[data-act="removeReaction"]');
+    if (removeReactionButton) removeReactionButton.addEventListener('click', reactRemove);
+    const clearReactionEmojiButton = shell.querySelector('[data-act="clearReactionEmoji"]');
+    if (clearReactionEmojiButton) clearReactionEmojiButton.addEventListener('click', () => reactClear('emoji'));
+    const clearReactionsButton = shell.querySelector('[data-act="clearReactions"]');
+    if (clearReactionsButton) clearReactionsButton.addEventListener('click', () => reactClear('all'));
+    const loadReactionUsersButton = shell.querySelector('[data-act="loadReactionUsers"]');
+    if (loadReactionUsersButton) loadReactionUsersButton.addEventListener('click', loadReactionUsers);
+    for (const quick of shell.querySelectorAll('[data-act="quickEmoji"]')) {
+      quick.addEventListener('click', () => pickReactionEmoji(quick.dataset.emoji || ''));
+    }
+    for (const id of ['reactMessageId', 'reactEmoji']) {
+      if (field(id)) field(id).addEventListener('input', paintReactionHint);
+    }
     const pinButton = shell.querySelector('[data-act="pinMessage"]');
     if (pinButton) pinButton.addEventListener('click', pinMessage);
     const unpinButton = shell.querySelector('[data-act="unpinMessage"]');
@@ -8007,6 +8508,10 @@ const DS_UI = (function () {
     if (loadEmojisButton) loadEmojisButton.addEventListener('click', loadEmojis);
     const loadRecentButton = shell.querySelector('[data-act="loadRecent"]');
     if (loadRecentButton) loadRecentButton.addEventListener('click', loadRecent);
+    const loadOlderButton = shell.querySelector('[data-act="loadOlder"]');
+    if (loadOlderButton) loadOlderButton.addEventListener('click', loadOlder);
+    const pickAllRecentButton = shell.querySelector('[data-act="pickAllRecent"]');
+    if (pickAllRecentButton) pickAllRecentButton.addEventListener('click', pickAllRecent);
     const bulkDeleteButton = shell.querySelector('[data-act="bulkDelete"]');
     if (bulkDeleteButton) bulkDeleteButton.addEventListener('click', bulkDeletePicked);
     const createInviteButton = shell.querySelector('[data-act="createInvite"]');
@@ -8054,13 +8559,16 @@ const DS_UI = (function () {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     if (field('pinMessageId')) field('pinMessageId').addEventListener('paste', pasteIntoField);
+    for (const id of ['reactMessageId', 'reactEmoji']) {
+      if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+    }
     for (const id of ['threadFromMessage', 'threadFromName']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -8307,6 +8815,10 @@ const DS_UI = (function () {
       forwardHint: $('#forwardHint'),
       editBox: $('#editBox'),
       editHint: $('#editHint'),
+      reactionBox: $('#reactionBox'),
+      reactionHint: $('#reactionHint'),
+      reactionUsers: $('#reactionUsers'),
+      reactionNote: $('#reactionNote'),
       pinBox: $('#pinBox'),
       pinHint: $('#pinHint'),
       pinList: $('#pinList'),

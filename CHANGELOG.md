@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.69.0 - 2026-12-23
+
+- **Reaction tools**: the API box has a `REACTIONS` fold in token mode. `MESSAGE ID` and `EMOJI` (one emoji or `name:id`) feed four buttons plus six quick emoji chips. `add reaction` sends `PUT /channels/{id}/messages/{message}/reactions/{emoji}/@me`, `remove mine` sends the same route with `DELETE`, `clear emoji` sends `DELETE .../reactions/{emoji}` and `clear all` sends `DELETE .../reactions`. The two clear buttons need a second press inside 4 seconds and need Manage Messages. `load users` reads `GET .../reactions/{emoji}?limit=25` and shows one row per user with a two-step `remove` button that sends `DELETE .../reactions/{emoji}/{user}`. Bad IDs and an empty emoji stop before any request. `api.reactionsUrl`, `api.reactionEmojiUrl`, `api.reactionUsersUrl`, `api.userReactionUrl`, `api.removeReaction`, `api.clearReactionEmoji`, `api.clearReactions`, `api.removeUserReaction` and `api.listReactionUsers` hold the request side.
+- **Older messages**: RECENT MESSAGES has a `load older` button. It sends `GET /channels/{id}/messages?limit=10&before=<oldest id>` and appends the older rows without duplicates. The note says `N messages loaded · older added.` or `N messages loaded · no older messages.`
+- **Pick all**: the bulk delete row has a `pick all` button that ticks every row up to 100 and turns into `unpick all`. `delete picked` keeps its second press guard and its 100 message cap.
+- `src/api.js`: reaction URL helpers, `removeReaction`, `clearReactionEmoji`, `clearReactions`, `removeUserReaction`, `listReactionUsers`; `src/ui.js`: reaction fold logic, quick chips, two-step clears, user list and remove, `loadOlder`, `pickAllRecent` and clear; `src/ui-shell.js`: reaction fold, load older and pick all buttons, pressed chip CSS.
+- `tests/round127.test.js` and `tools/round127-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.69.0.md`; renders `docs/renders/panel-round127-*`.
+- Version 1.69.0.
+
 ## 1.68.0 - 2026-12-23
 
 - **Bulk delete recent messages**: each row in RECENT MESSAGES has a checkbox. The row under the list says `Pick 2 or more messages.` or `N messages picked`. `delete picked` says `Pick at least 2 messages to delete.` with fewer than 2 picks. The first press turns it into `sure?` for 4 seconds; the second sends `POST /channels/{channel.id}/messages/bulk-delete` with `{ messages: [...] }` and removes the rows on success. The notice says `Deleted N messages.` and the log says `#<channel> · deleted N messages`. A 400 shows the real reason from Discord. `api.bulkDeleteUrl` and `api.bulkDelete` hold the request side.

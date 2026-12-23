@@ -636,6 +636,7 @@ const DS_UI_SHELL = (function () {
         .tag-row button:hover { color: var(--ink); border-color: var(--muted); }
         .tag-row button:disabled { opacity: .6; cursor: default; }
         .tag-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .tag-row button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--card); }
         .tag-note { font-size: 9px; color: var(--muted); }
         .tag-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
         .tag-chips[hidden] { display: none; }
@@ -1903,6 +1904,33 @@ const DS_UI_SHELL = (function () {
                     <p class="api-note" id="editNote">Changes the text of one message in the target channel. Works in token mode and webhook mode. load message fills the text in token mode.</p>
                   </div>
                 </details>
+                <details class="embed-box forward-box" id="reactionBox" data-token-only>
+                  <summary><span>REACTIONS</span><small id="reactionHint">optional · add or clear reactions</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="reactMessageId">MESSAGE ID <span>15 to 22 digits</span><input id="reactMessageId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <label class="field" for="reactEmoji">EMOJI <span>one emoji or name:id</span><input id="reactEmoji" type="text" autocomplete="off" spellcheck="false" placeholder="🔥 or party:123456789012345678"></label>
+                    <div class="tag-row" id="reactQuickRow" role="group" aria-label="Quick emojis">
+                      <button data-act="quickEmoji" data-emoji="👍" type="button">👍</button>
+                      <button data-act="quickEmoji" data-emoji="❤️" type="button">❤️</button>
+                      <button data-act="quickEmoji" data-emoji="🔥" type="button">🔥</button>
+                      <button data-act="quickEmoji" data-emoji="😂" type="button">😂</button>
+                      <button data-act="quickEmoji" data-emoji="🎉" type="button">🎉</button>
+                      <button data-act="quickEmoji" data-emoji="👀" type="button">👀</button>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="addReaction" type="button">add reaction</button>
+                      <button data-act="removeReaction" type="button">remove mine</button>
+                      <button data-act="clearReactionEmoji" type="button">clear emoji</button>
+                      <button data-act="clearReactions" type="button">clear all</button>
+                    </div>
+                    <div class="tag-row">
+                      <button data-act="loadReactionUsers" type="button">load users</button>
+                      <span class="tag-note" id="reactionNote">Load the users who reacted with a saved token.</span>
+                    </div>
+                    <div class="pin-list reaction-list" id="reactionUsers" role="group" aria-label="Reaction users" hidden></div>
+                    <p class="api-note" id="reactionHelp">Adds your reaction, removes it, or clears reactions on one message. clear emoji and clear all need Manage Messages. load users shows who reacted with one emoji. Token mode only.</p>
+                  </div>
+                </details>
                 <details class="embed-box forward-box" id="pinBox" data-token-only>
                   <summary><span>PINS</span><small id="pinHint">optional · pin or unpin a message</small></summary>
                   <div class="embed-body">
@@ -1924,14 +1952,16 @@ const DS_UI_SHELL = (function () {
                   <div class="embed-body">
                     <div class="tag-row">
                       <button data-act="loadRecent" type="button">load recent</button>
+                      <button data-act="loadOlder" type="button">load older</button>
                       <span class="tag-note" id="recentNote">Load the last messages with a saved token.</span>
                     </div>
                     <div class="pin-list recent-list" id="recentList" role="group" aria-label="Recent messages" hidden></div>
                     <div class="tag-row" id="recentBulkRow" hidden>
+                      <button data-act="pickAllRecent" type="button">pick all</button>
                       <button data-act="bulkDelete" type="button">delete picked</button>
                       <span class="tag-note" id="recentPickNote">Pick 2 or more messages.</span>
                     </div>
-                    <p class="api-note" id="recentHelp">Reads the last messages in the target channel. edit fills the edit message ID; reply fills the reply field in TIMING. Pick rows to delete them in one call. Token mode only.</p>
+                    <p class="api-note" id="recentHelp">Reads the last messages in the target channel. load older adds the next older page. edit fills the edit message ID; reply fills the reply field in TIMING. Pick rows to delete them in one call. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>
