@@ -127,6 +127,15 @@
     return baseFor(origin) + '/channels/' + cid + '/messages/' + mid + '/crosspost';
   }
 
+  // Round 111: delete one message. Own messages need no extra permission.
+  function deleteMessageUrl(id, messageIdValue, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const mid = messageId(messageIdValue);
+    if (!mid) throw new Error('Message ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/messages/' + mid;
+  }
+
   // A nonce is a short id for one send. Discord keeps it for a few minutes
   // and returns the first message when the same nonce arrives again, so a
   // retry after a timeout cannot post the message twice. Max 25 characters.
@@ -295,6 +304,25 @@
     return /[.!?]$/.test(raw) ? raw : raw + '.';
   }
 
+  // Round 111: short, clear text for the Discord error codes a sender meets
+  // most. Unknown codes keep the real message from Discord.
+  const ERROR_TEXT = {
+    10008: 'Message not found. It may be deleted.',
+    50001: 'Missing access to that channel.',
+    50006: 'Cannot send an empty message.',
+    50007: 'Cannot send messages to this user.',
+    50013: 'Missing permission in that channel.',
+    50034: 'Message is over 2000 characters.',
+    50083: 'Thread is archived. Send to an open thread.',
+    160005: 'Thread is locked.',
+    160014: 'You cannot forward a message you cannot read.',
+  };
+
+  function friendlyError(json) {
+    const code = Number(json && json.code);
+    return Number.isFinite(code) && ERROR_TEXT[code] ? ERROR_TEXT[code] : '';
+  }
+
   // A 429 is global when the body says so or the headers name the global
   // scope. The wait is the same; the panel can name the cause.
   function isGlobalRateLimit(json, headers) {
@@ -332,7 +360,8 @@
       return { ok: false, kind: '401', status: code, error: 'Token expired or invalid.' };
     }
     if (code === 403) {
-      return { ok: false, kind: '403', status: code, error: 'No permission in that channel.' };
+      const friendly = friendlyError(json);
+      return { ok: false, kind: '403', status: code, error: friendly || 'No permission in that channel.' };
     }
     if (code === 408) {
       return {
@@ -363,6 +392,16 @@
         status: code,
         captcha: true,
         error: 'Discord asked for a captcha.',
+      };
+    }
+    const friendly = friendlyError(json);
+    if (friendly) {
+      return {
+        ok: false,
+        kind: 'other',
+        status: code,
+        code: Number(json && json.code) || 0,
+        error: friendly,
       };
     }
     const detail = errorDetail(json);
@@ -887,6 +926,89 @@
     return { ok: true, id: clean(json && json.id) || mid };
   }
 
+  // Round 111: delete one message. A 404 with code 10008 means the message is
+  // already gone, so the caller can count it as done. The token stays in the
+  // header and never enters the result.
+  async function deleteMessage(options) {
+    const opts = options || {};
+    const cid = channelId(opts.channelId);
+    if (!cid) return { ok: false, error: 'Channel ID is not valid.' };
+    const mid = messageId(opts.messageId);
+    if (!mid) return { ok: false, error: 'Message ID is not valid.' };
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'DELETE', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(deleteMessageUrl(cid, mid, opts.origin), requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) {
+      const friendly = friendlyError(json);
+      return { ok: false, status: 403, error: friendly || 'No permission to delete that message.' };
+    }
+    if (response.status === 404) {
+      if (Number(json && json.code) === 10008) return { ok: true, already: true, id: mid };
+      const friendly = friendlyError(json);
+      return { ok: false, status: 404, error: friendly || 'Message or channel not found.' };
+    }
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    return { ok: true, id: mid };
+  }
+
   // A live run must know the channel type. A checked channel is reused; an
   // unchecked one is read once before the first send.
   async function verifyChannel(options) {
@@ -952,10 +1074,12 @@
     threadsUrl,
     guildChannelsUrl,
     crosspostUrl,
+    deleteMessageUrl,
     slowmode,
     buildRequest,
     cleanNonce,
     errorDetail,
+    friendlyError,
     isGlobalRateLimit,
     classify,
     captchaChallenge,
@@ -968,6 +1092,7 @@
     createForumThread,
     guildChannels,
     crosspostMessage,
+    deleteMessage,
     verifyChannel,
     runKeyFor,
     runKeyAllows,

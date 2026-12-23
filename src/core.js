@@ -22,6 +22,7 @@
     failLimitMax: 10,
     autoPauseMax: 500,
     stopAfterMax: 1440,
+    deleteAfterMax: 3600,
     slowmodeMax: 21600,
     maxJitter: 50,
     maxTargets: 10,
@@ -91,6 +92,8 @@
     // Publish announcement: crosspost each sent message in an announcement
     // channel. Off by default.
     crosspost: false,
+    // Delete each sent message after this many seconds. 0 is off.
+    deleteAfter: 0,
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -848,6 +851,7 @@
       replyTo: messageId(value.replyTo),
       tts: value.tts === true,
       crosspost: value.crosspost === true,
+      deleteAfter: trimNumber(value.deleteAfter, 0, LIMITS.deleteAfterMax, DEFAULTS.deleteAfter),
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
@@ -2214,6 +2218,7 @@
     const label = outcome === 'error' ? 'Error' : outcome === 'stopped' ? 'Stopped' : 'Complete';
     const dryRun = data.dryRun !== false;
     const paceMode = data.paceMode === 'rage' ? 'rage' : 'legit';
+    const deleteAfter = Math.max(0, Math.round(Number(data.deleteAfter) || 0));
     const channel = normalizeText(data.channel) || 'No channel';
     const reason = normalizeText(data.reason)
       || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
@@ -2235,6 +2240,7 @@
       'Discord Spammer run receipt',
       'Channel: ' + channel,
       'Mode: ' + (dryRun ? 'dry run' : 'live send') + ' · ' + paceMode,
+      ...(deleteAfter ? ['Delete after: ' + deleteAfter + ' s'] : []),
       'Sent: ' + sent,
       'Failed: ' + failed,
       'Elapsed: ' + formatDuration(seconds),
@@ -2259,6 +2265,7 @@
       channel,
       dryRun,
       paceMode,
+      deleteAfter,
       reason,
       channels: channelTally(data.channels),
       pacing: pacing.text,
@@ -2938,6 +2945,7 @@
     if (trimmed) notes.push('run is capped at ' + sends + ' sends');
     const channels = Math.max(0, Math.round(Number(data.channels) || 0));
     if (channels > 1) notes.push('sends rotate over ' + channels + ' channels');
+    if (cfg.deleteAfter > 0) notes.push('deletes each message after ' + cfg.deleteAfter + 's');
     const ready = board.count > 0 && !invalid;
     const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
     const mode = cfg.dryRun ? 'Dry run' : 'Live send';
@@ -2964,6 +2972,7 @@
       mentions,
       trimmed,
       channels,
+      deleteAfter: cfg.deleteAfter,
       seconds: plan.totalSeconds,
       inWindow,
       nextOpen,

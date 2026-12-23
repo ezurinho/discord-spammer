@@ -72,7 +72,7 @@ test('the panel ships the dry-run line and the wiring', () => {
   assert.match(shell, /\.dry-run \{ margin: 2px 0 0;/);
   assert.ok(ui.includes('C.dryRun(config).text'));
   assert.ok(ui.includes("dryRunLine: $('#dryRunLine')"));
-  assert.match(built, /@version\s+1.52.0/);
+  assert.match(built, /@version\s+1.53.0/);
   assert.ok(built.includes('id="dryRun"'));
 });
 

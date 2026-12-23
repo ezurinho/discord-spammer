@@ -182,6 +182,7 @@ const DS_UI_SHELL = (function () {
           padding: 4px 7px; min-height: 26px; font: 600 9px "Segoe UI", system-ui, sans-serif; cursor: pointer;
         }
         .receipt-actions button:hover { background: var(--soft); }
+        .receipt-actions button.danger { color: var(--bad); }
         .receipt-note { margin: 5px 0 0; color: var(--muted); font-size: 8px; line-height: 1.35; }
         .preflight {
           margin: 0 0 8px; padding: 8px 9px; border: 1px solid var(--line);
@@ -458,7 +459,10 @@ const DS_UI_SHELL = (function () {
         .api-user[hidden] { display: none; }
         .channel-pick { margin: 0 0 8px; }
         .channel-pick[hidden] { display: none; }
-        .channel-pick select { width: 100%; }
+        .channel-pick input, .channel-pick select { width: 100%; }
+        .channel-pick input { margin-bottom: 5px; }
+        .channel-pick-hint { margin: 4px 0 0; color: var(--muted); font-size: 9px; line-height: 1.35; }
+        .channel-pick-hint[hidden] { display: none; }
         .thread-box { margin: 8px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
         .thread-box[hidden] { display: none; }
         .thread-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 10px; color: var(--muted); }
@@ -1394,6 +1398,7 @@ const DS_UI_SHELL = (function () {
             <div class="receipt-actions">
               <button data-act="runAgain" type="button" class="primary">Run again</button>
               <button data-act="retryFailed" type="button" hidden>retry failed</button>
+              <button data-act="deleteSent" type="button" class="danger" hidden>delete sent</button>
               <button data-act="copyReceipt" type="button">Copy receipt</button>
               <button data-act="dismissReceipt" type="button">Dismiss</button>
             </div>
@@ -1561,7 +1566,9 @@ const DS_UI_SHELL = (function () {
                 <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                 <div class="recent-channels" id="recentChannels" role="group" aria-label="Recent channels" hidden></div>
                 <div class="channel-pick" id="channelPickRow" hidden>
+                  <input id="channelPickFilter" type="text" autocomplete="off" spellcheck="false" placeholder="filter channels" aria-label="Filter server channels">
                   <select id="guildChannelPick" aria-label="Server channels"></select>
+                  <p class="channel-pick-hint" id="channelPickHint" hidden></p>
                 </div>
                 <label class="field" for="apiExtra">EXTRA CHANNELS <span>optional · rotates per send</span><input id="apiExtra" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="comma separated channel IDs"></label>
                 <label class="field" for="apiToken">TOKEN</label>
@@ -1584,6 +1591,13 @@ const DS_UI_SHELL = (function () {
                   <div class="thread-head"><span>new forum thread</span><small class="thread-hint">The first queue line starts the thread.</small></div>
                   <label class="field" for="threadName">THREAD NAME <span>1–100 chars · empty = first line</span><input id="threadName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="thread name"></label>
                   <label class="field" for="threadTag" id="threadTagField" hidden>TAG<select id="threadTag" aria-label="Forum tag"></select></label>
+                  <label class="field" for="threadArchive">ARCHIVE AFTER<select id="threadArchive" aria-label="Thread archive time">
+                    <option value="">server default</option>
+                    <option value="60">1 hour</option>
+                    <option value="1440">1 day</option>
+                    <option value="4320">3 days</option>
+                    <option value="10080">7 days</option>
+                  </select></label>
                   <button data-act="createThread" type="button">create thread</button>
                 </div>
                 <p class="api-note">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
@@ -1636,6 +1650,8 @@ const DS_UI_SHELL = (function () {
               </div>
               <div class="field-group">
                 <div class="group-head"><span>switches</span></div>
+                <label class="field" for="deleteAfter">DELETE AFTER <span>seconds · 0 = off</span><input id="deleteAfter" type="number" min="0" max="3600" step="1"></label>
+                <p class="window-note" id="deleteNote">Off. Each sent message stays in the channel.</p>
                 <label class="switch"><input id="skipRepeats" type="checkbox"><i></i><span><b>skip repeats for 60 s</b><small>Do not send the same line to the same channel twice inside a minute. Live runs only.</small></span></label>
                 <label class="switch"><input id="noPings" type="checkbox"><i></i><span><b>no pings</b><small>Do not ping users or roles. The mention text still shows.</small></span></label>
                 <label class="switch"><input id="silent" type="checkbox"><i></i><span><b>silent send</b><small>No push notifications. The message still shows in the channel.</small></span></label>

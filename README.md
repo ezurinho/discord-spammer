@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.53.0 adds **delete sent messages**, **delete after send**, **clearer Discord errors**, a **channel filter** and a **forum archive time**. The run receipt has a `delete sent · N` button that removes the messages of the last live run one by one, with a 429 wait and a retry for failures. TIMING has a `DELETE AFTER` field in seconds: after a live send, the panel deletes that message after the delay. A delete failure logs a warning and the send still counts. Common Discord codes such as an archived thread or an unknown message now show one short sentence. The server channel picker has a `filter channels` input, and the forum thread box has an `ARCHIVE AFTER` select.
+
 Release 1.52.0 adds a **server channel list**, a **forum thread starter** and **announcement publish**. After Check channel on a server channel, `List channels` reads the server channels and shows a picker; picking one fills the channel ID and checks it. A forum or media channel now shows a `new forum thread` box: the first queue line becomes the starter message, the thread name defaults to the first line, and forum tags fill a select. A forum that needs a tag asks for one first. On success the new thread ID becomes the channel ID and the first line leaves the queue. TIMING has a `publish announcement` switch: after a live send in an announcement channel, the message is crossposted to the servers that follow it. A publish failure logs a warning and the send still counts as sent.
 
 Release 1.51.0 adds **target checks**, **account check**, **reply and TTS** and a **bucket wait**. Check channel now reads the channel type and blocks direct messages, forum, media, voice, category, stage and directory channels before a run; it also checks every rotation channel and names the type and the NSFW flag. The token row has a `Check token` button that calls `GET /users/@me` and shows `Account @name · ID 123` (plus `· bot` for a bot token), and the doctor adds a `Token account` row. Advanced has a `reply & tts` group: `replyTo` takes a message ID of 15 to 22 digits and adds `message_reference` with `fail_if_not_exists: false`, `tts` adds `tts: true`, a reply needs one channel, and `no pings` sets `allowed_mentions.replied_user: false`. In Legit mode, when a reply says `X-RateLimit-Remaining: 0`, the next send waits until the reset plus 100 ms and logs `bucket empty · wait Ns`. Rage keeps its no-wait rule.
@@ -40,6 +42,11 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Delete sent messages**: the run receipt shows a `delete sent · N` button for a live run with saved message IDs. One click deletes them one by one with a 250 ms gap and a 429 wait. A success logs `#general · deleted · text`; an already gone message logs `#general · already deleted · text`; a failure logs a warning and stays in the list so the button reads `retry delete · M`. The notice says `Deleted N sent messages.` plus `M already gone.` or `M failed.` when they apply.
+- **Delete after send**: TIMING has a `DELETE AFTER` field in seconds (0 = off, 1 to 3600). After a live send, the panel schedules one delete after the delay. A delete failure logs a warning and the send still counts as sent. The preflight adds `deletes each message after Ns`, the receipt text adds `Delete after: N s`, and the doctor safety row adds `Delete after send is on (N s).`
+- **Clear errors**: common Discord codes get one short sentence: `10008` unknown message, `50001` missing access, `50006` empty message, `50007` cannot send to this user, `50013` missing permission, `50034` message over 2000 characters, `50083` archived thread, `160005` locked thread and `160014` cannot forward a message you cannot read. Unknown codes keep the real message from Discord, and `50035` keeps the field detail.
+- **Channel filter**: the server channel picker has a `filter channels` input. It matches every typed word against the channel name and type, keeps the current choice when it still matches, and shows `N of M channels` under the select. Picking a channel hides the picker and clears the filter.
+- **Forum archive time**: the forum thread box has an `ARCHIVE AFTER` select: server default, 1 hour, 1 day, 3 days or 7 days. The value goes in the thread create body as `auto_archive_duration` only when it is one of the four allowed numbers.
 - **Server channel list**: `List channels` reads `GET /guilds/{guild.id}/channels` for the checked server and shows a picker with text, announcement, forum and media channels. Picking one fills the channel ID and runs Check channel.
 - **Forum thread starter**: Check channel on a forum or media channel shows a `new forum thread` box. The first queue line starts the thread, the thread name defaults to the first line (max 100 chars), and forum tags fill a select. A forum that needs a tag asks for one first. On success the new thread ID becomes the channel ID and the first line leaves the queue.
 - **Announcement publish**: TIMING has a `publish announcement` switch (off by default). After a live send in an announcement channel, the message is crossposted to the servers that follow it. A publish failure logs a warning and the send still counts as sent.
@@ -203,6 +210,7 @@ The panel stores the token in Tampermonkey's own storage (`GM_setValue`) when av
 - The token is a user token. Discord bans self-bots, and this mode sends as your account. [Discord rate limits](https://support.discord.com/hc/en-us/articles/115002192352-Rate-Limits-and-How-to-Avoid-Them) and [community guidelines](https://discord.com/guidelines) still apply.
 - A missing permission, slowmode or a server block can stop a send. The log names the cause. Three real errors stop the run.
 - The channel name check needs a token that can read the channel. A send may still fail if the token cannot post.
+- Delete sent and delete after send make one DELETE request per message. Discord rate limits still apply; a 429 waits and retries. A reload cancels pending delete-after timers.
 - The script cannot tell whether a message is welcome. You must do that.
 - This project is not affiliated with Discord or Tampermonkey.
 
@@ -217,15 +225,15 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [fanesz Discord-Spam-Bot](https://github.com/fanesz/Discord-Spam-Bot) | Node selfbot | Many channels | Repeat, undo | No | Terminal | Yes |
 | [T-D Message Spammer](https://github.com/T-D-Organization/Discord-Message-Spammer) | Python | One channel | Single, list, sequential | No | Terminal | Yes |
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
-| **Discord Spammer** | **Userscript** | **One channel ID** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
+| **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait and hard stops. The target channel can stay closed. What it gives up: multiple channels at once and message deletion. This one sends to one channel ID.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send and delete sent. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 487 tests, no dependencies
+npm test        # 500 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse

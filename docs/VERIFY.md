@@ -785,3 +785,17 @@ Pass: no page errors, blocked channels never send, the account line never shows 
 6. Open CHECK: the Safety mode row says `Publish announcement is on.` while the switch is on.
 
 Pass: no page errors, the picker fills the channel ID, a forum thread starts from the first line and leaves the queue, and an announcement message is published without failing the send. Run `node --test tests/round110.test.js` and `node tools/round110-check.js` (needs Playwright).
+
+## 65. Delete sent messages, delete after send and clearer errors (1.53.0)
+
+1. Run a live send with two lines on a test channel. When the run ends, the receipt shows a `delete sent · 2` button. Press it: the two messages leave the channel, the log says `#general · deleted · text` for each, the notice says `Deleted 2 sent messages.` and the button hides.
+2. Run a live send with one line, then delete that message by hand in Discord before pressing `delete sent · 1`. The panel logs `#general · already deleted · text` and the notice says `1 already gone.`
+3. Make the delete fail (for example, use a channel where the token cannot delete): the log says `#general · delete failed: ...`, the notice says `1 failed.` and the button reads `retry delete · 1`. Fix the cause and press it again: the message leaves and the button hides.
+4. Open TIMING and put `2` in `DELETE AFTER`. Send one live message: it shows in the channel, then leaves about 2 seconds later. The log says `#general · deleted · text`. The receipt note says `delete after 2s` and the receipt text has `Delete after: 2 s`.
+5. With `DELETE AFTER` on, make the delete fail: the log says `#general · delete failed: ...` and the send still counts as sent. The receipt shows `delete sent · 1` so it can be retried.
+6. Make a send reply with HTTP 400 and `{ "code": 50083, "message": "Thread is archived" }`: the log and notice say `Thread is archived. Send to an open thread.` Make a reply with HTTP 404 and `{ "code": 10008 }`: the log says `Message not found. It may be deleted.`
+7. Press `Check channel` on a server channel, then `List channels`. Type `news` in `filter channels`: the picker shows only matching channels and the hint reads `1 of N channels`. Clear the filter: every channel shows again. Pick one: the picker hides and the channel ID fills.
+8. Check a forum channel. The `new forum thread` box shows an `ARCHIVE AFTER` select. Pick `1 day`, add a tag and a thread name, and press `create thread`. The thread create body has `auto_archive_duration: 1440`.
+9. Open CHECK: the Safety mode row says `Delete after send is on (2 s).` while `DELETE AFTER` is on.
+
+Pass: no page errors, delete sent removes the run messages, delete after removes each message after the delay, a failed delete warns without failing the send, and the filter and archive select work. Run `node --test tests/round111.test.js` and `node tools/round111-check.js` (needs Playwright).

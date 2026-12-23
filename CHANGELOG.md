@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.53.0 - 2026-12-23
+
+- **Delete sent messages**: `api.deleteMessage` calls `DELETE /channels/{channel.id}/messages/{message.id}` with the token in the header and a 15 s timeout. Own messages need no extra permission. A 404 with code `10008` counts as already gone. The run loop keeps every live send ID, and the receipt shows a `delete sent · N` button. One click deletes the messages one by one with a 250 ms gap and a 429 wait. A success logs `#general · deleted · text`; a failure logs a warning and stays in the list so the button reads `retry delete · M`. The notice says `Deleted N sent messages.` plus `M already gone.` or `M failed.` when they apply.
+- **Delete after send**: TIMING has a `DELETE AFTER` field in seconds (0 = off, 1 to 3600), saved as `deleteAfter`. After a live send, the panel schedules one delete after the delay. A delete failure logs a warning and the send still counts as sent. The preflight adds `deletes each message after Ns`, the receipt text adds `Delete after: N s`, and the doctor safety row adds `Delete after send is on (N s).`
+- **Clear errors**: `api.friendlyError` maps common Discord codes to one short sentence: `10008` unknown message, `50001` missing access, `50006` empty message, `50007` cannot send to this user, `50013` missing permission, `50034` message over 2000 characters, `50083` archived thread, `160005` locked thread and `160014` cannot forward a message you cannot read. `api.classify` and `api.deleteMessage` use it. Unknown codes keep the real message from Discord, and `50035` keeps the field detail.
+- **Channel filter**: the server channel picker has a `filter channels` input. It matches every typed word against the channel name and type, keeps the current choice when it still matches, and shows `N of M channels` under the select. Picking a channel hides the picker and clears the filter.
+- **Forum archive time**: the forum thread box has an `ARCHIVE AFTER` select: server default, 1 hour, 1 day, 3 days or 7 days. The value goes in the thread create body as `auto_archive_duration` only when it is one of the four allowed numbers.
+- `src/api.js`: `deleteMessageUrl`, `deleteMessage`, `friendlyError`; `src/core.js`: `deleteAfter`, `LIMITS.deleteAfterMax`, preflight note, receipt line; `src/ui.js`: sent message tracking, delete queue, receipt delete button, delete after field and note, channel filter, archive select; `src/ui-shell.js`: delete sent button, delete after field and note, filter input and hint, archive select; `src/doctor.js`: safety row note.
+- `tests/round111.test.js` and `tools/round111-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.53.0.md`; renders `docs/renders/panel-round111-*`.
+- Version 1.53.0.
+
 ## 1.52.0 - 2026-12-23
 
 - **Server channel list**: `api.guildChannels` calls `GET /guilds/{guild.id}/channels` with a 15 s timeout. The API box has a `List channels` button. It keeps sendable channels plus forum and media, sorts by position then name, and shows a picker under the channel ID field. Picking a channel fills the ID and runs Check channel. The notice says `Channel list loaded: N channels. Pick one.` The token stays in the header.

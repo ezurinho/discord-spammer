@@ -90,10 +90,10 @@ test('Rage copy matches limitsFor(rage): no rate-limit wait, no failed-send stop
   assert.match(readme, /Rage has no gap, no repeat guard, no rate-limit wait, no failed-send stop and no run cap/);
 });
 
-test('docs, package and built bundle agree on 1.52.0', () => {
-  assert.equal(pkg.version, '1.52.0');
-  assert.match(built, /\/\/ @version\s+1.52.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.52.0';"));
+test('docs, package and built bundle agree on 1.53.0', () => {
+  assert.equal(pkg.version, '1.53.0');
+  assert.match(built, /\/\/ @version\s+1.53.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.53.0';"));
   assert.match(changelog, /^## 1\.50\.0 /m);
   assert.match(readme, /Release 1\.50\.0 fixes every finding/);
   assert.ok(built.includes('function moveMessage(text, index, delta)'));

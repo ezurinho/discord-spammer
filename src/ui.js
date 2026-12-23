@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.52.0';
+  const VERSION = '1.53.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -68,6 +68,7 @@ const DS_UI = (function () {
   let apiState = { channelId: '', token: '', extraChannels: '' };
   let apiChannel = null;
   let apiUser = null;
+  let guildChannelList = [];
   let targetInfo = {};
   let runTargets = [];
   // Round 108: frozen run facts for the receipt and the send token, so a live
@@ -79,6 +80,12 @@ const DS_UI = (function () {
   let detectedToken = null;
   let runStartedAt = 0;
   let lastReceipt = null;
+  let runSentMessages = [];
+  let lastSentMessages = [];
+  let lastDeleteBusy = false;
+  let lastDeleteNote = '';
+  let deleteQueue = [];
+  let deletePump = false;
   let runHistory = [];
   let updateUrl = '';
   // Round 97: the update bar checks on open and every UPDATE_WATCH_MS, and
@@ -1008,6 +1015,18 @@ const DS_UI = (function () {
         : 'Sends all day. Set both times to hold a run outside the window.';
   }
 
+  // Round 111: the delete after line under the field. 0 is off.
+  function paintDeleteNote() {
+    const node = refs.deleteNote;
+    if (!node) return;
+    const raw = field('deleteAfter') ? field('deleteAfter').value : config.deleteAfter;
+    const secs = Math.max(0, Math.min(C.LIMITS.deleteAfterMax || 3600, Math.round(Number(raw) || 0)));
+    node.classList.toggle('on', secs > 0);
+    node.textContent = secs > 0
+      ? 'Each sent message is deleted after ' + secs + ' s. A delete failure logs a warning and the send still counts.'
+      : 'Off. Each sent message stays in the channel.';
+  }
+
   // When the checked channel has a slowmode above the Legit delay, offer one
   // click to raise the delay (capped at maxLegitDelay). Rage waits on
   // retry_after and gets no button; a channel with no slowmode hides it.
@@ -1116,6 +1135,45 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 111: paint the server channel picker from the saved list and the
+  // filter text. The picker keeps the current choice when it still matches.
+  function paintChannelPicker() {
+    const select = refs.guildChannelPick;
+    if (!select) return;
+    const query = refs.channelPickFilter ? refs.channelPickFilter.value.trim().toLowerCase() : '';
+    const all = Array.isArray(guildChannelList) ? guildChannelList : [];
+    const words = query.split(/\s+/).filter(Boolean);
+    const list = all.filter((channel) => {
+      if (!words.length) return true;
+      const hay = ('#' + (channel.name || channel.id) + ' ' + (channel.typeName || '')).toLowerCase();
+      return words.every((word) => hay.includes(word));
+    });
+    const current = select.value;
+    select.innerHTML = '';
+    const first = document.createElement('option');
+    first.value = '';
+    first.textContent = 'pick a channel';
+    select.appendChild(first);
+    for (const channel of list) {
+      const option = document.createElement('option');
+      option.value = channel.id;
+      option.textContent = '#' + (channel.name || channel.id)
+        + (channel.typeName && channel.typeName !== 'text' ? ' · ' + channel.typeName : '')
+        + (channel.nsfw ? ' · nsfw' : '');
+      select.appendChild(option);
+    }
+    if (list.some((channel) => channel.id === current)) select.value = current;
+    const hint = refs.channelPickHint;
+    if (hint) {
+      hint.hidden = !all.length;
+      hint.textContent = !all.length
+        ? ''
+        : list.length === all.length
+          ? all.length + (all.length === 1 ? ' channel' : ' channels')
+          : list.length + ' of ' + all.length + ' channels';
+    }
+  }
+
   // Round 110: list the channels of the server behind the checked channel and
   // let the person pick one by name. The token stays in the header.
   async function listChannels() {
@@ -1152,19 +1210,9 @@ const DS_UI = (function () {
       }
       const select = refs.guildChannelPick;
       if (!select) return;
-      select.innerHTML = '';
-      const first = document.createElement('option');
-      first.value = '';
-      first.textContent = 'pick a channel';
-      select.appendChild(first);
-      for (const channel of list) {
-        const option = document.createElement('option');
-        option.value = channel.id;
-        option.textContent = '#' + (channel.name || channel.id)
-          + (channel.typeName && channel.typeName !== 'text' ? ' · ' + channel.typeName : '')
-          + (channel.nsfw ? ' · nsfw' : '');
-        select.appendChild(option);
-      }
+      guildChannelList = list;
+      if (refs.channelPickFilter) refs.channelPickFilter.value = '';
+      paintChannelPicker();
       if (refs.channelPickRow) refs.channelPickRow.hidden = false;
       setNotice('Channel list loaded: ' + list.length + ' channels. Pick one.');
       logEntry('info', 'Channel list loaded: ' + list.length + ' channels.');
@@ -1182,6 +1230,8 @@ const DS_UI = (function () {
     if (!id) return;
     field('apiChannel').value = id;
     apiChannel = null;
+    if (refs.channelPickRow) refs.channelPickRow.hidden = true;
+    if (refs.channelPickFilter) refs.channelPickFilter.value = '';
     paintApi();
     await checkChannel();
   }
@@ -1235,6 +1285,9 @@ const DS_UI = (function () {
     if (!name) name = 'New thread';
     if (name.length > 100) name = name.slice(0, 100);
     const tagId = refs.threadTag ? refs.threadTag.value : '';
+    const archiveRaw = refs.threadArchive ? refs.threadArchive.value : '';
+    const archive = Number(archiveRaw);
+    const autoArchiveDuration = [60, 1440, 4320, 10080].includes(archive) ? archive : undefined;
     const required = (Number(info.flags) & 16) === 16;
     const tags = Array.isArray(info.availableTags) ? info.availableTags : [];
     if (required && !tagId) {
@@ -1254,6 +1307,7 @@ const DS_UI = (function () {
         name,
         content: text,
         appliedTags: tagId ? [tagId] : [],
+        autoArchiveDuration,
         origin: apiOrigin(),
       });
       if (!result.ok) {
@@ -1270,6 +1324,7 @@ const DS_UI = (function () {
       rememberChannel({ id: thread.id, name: thread.name });
       if (nameInput) nameInput.value = '';
       if (refs.threadTag) refs.threadTag.value = '';
+      if (refs.threadArchive) refs.threadArchive.value = '';
       const rest = board.items.slice(1).map((item) => item.text);
       pushQueueUndo('create thread');
       writeQueueText(C.formatQueueFile(rest, 'txt').replace(/\n$/, ''));
@@ -1317,8 +1372,12 @@ const DS_UI = (function () {
     field('apiToken').type = 'password';
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
     if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
+    if (refs.channelPickFilter) refs.channelPickFilter.value = '';
+    if (refs.channelPickHint) { refs.channelPickHint.hidden = true; refs.channelPickHint.textContent = ''; }
+    guildChannelList = [];
     if (refs.threadName) refs.threadName.value = '';
     if (refs.threadTag) refs.threadTag.innerHTML = '';
+    if (refs.threadArchive) refs.threadArchive.value = '';
     if (refs.threadBox) refs.threadBox.hidden = true;
     const button = shell.querySelector('[data-act="showToken"]');
     button.textContent = 'Show';
@@ -1610,6 +1669,7 @@ const DS_UI = (function () {
       failLimit: field('failLimit').value,
       autoPauseEvery: field('autoPauseEvery').value,
       stopAfter: field('stopAfter').value,
+      deleteAfter: field('deleteAfter') ? field('deleteAfter').value : config.deleteAfter,
     };
     const messages = parsed().messages;
     const next = C.normalizeConfig({
@@ -2234,6 +2294,7 @@ const DS_UI = (function () {
     paintUndo();
     if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
     paintWindowNote();
+    paintDeleteNote();
     const announce = LABELS[state] + '. ' + sent + ' of ' + total + ' sent.';
     if (announce !== lastAnnounce) {
       lastAnnounce = announce;
@@ -2402,6 +2463,7 @@ const DS_UI = (function () {
     field('failLimit').value = String(config.failLimit);
     field('autoPauseEvery').value = String(config.autoPauseEvery);
     field('stopAfter').value = String(config.stopAfter);
+    if (field('deleteAfter')) field('deleteAfter').value = String(config.deleteAfter || 0);
     field('typing').checked = config.typing;
     field('dryRun').checked = config.dryRun;
     field('skipRepeats').checked = config.skipRepeats !== false;
@@ -2434,11 +2496,7 @@ const DS_UI = (function () {
     refs.receiptFailed.textContent = String(receipt.failed);
     refs.receiptRate.textContent = receipt.rate ? receipt.rate + '/min' : '—';
     refs.receiptElapsed.textContent = C.formatDuration(receipt.elapsedSeconds);
-    refs.receiptNote.textContent = (receipt.dryRun ? 'Dry run' : 'Live send')
-      + (receipt.pacing ? ' · ' + receipt.pacing : '')
-      + (receipt.channels ? ' · ' + receipt.channels : '')
-      + (receipt.errors ? ' · ' + receipt.errors : '')
-      + ' · the receipt never includes the token.';
+    paintReceiptDelete();
     const retryButton = shell.querySelector('[data-act="retryFailed"]');
     if (retryButton) {
       const count = Array.isArray(lastFailed) ? lastFailed.length : 0;
@@ -2447,6 +2505,155 @@ const DS_UI = (function () {
       retryButton.setAttribute('aria-label', 'Load the ' + count + ' failed line'
         + (count === 1 ? '' : 's') + ' back in the composer');
     }
+  }
+
+  // Round 111: the receipt note and the delete sent button. The button shows
+  // only for a live run with saved message IDs. A failed delete stays in the
+  // list so the button can retry it.
+  function receiptNoteBase(receipt) {
+    return (receipt.dryRun ? 'Dry run' : 'Live send')
+      + (receipt.pacing ? ' · ' + receipt.pacing : '')
+      + (receipt.channels ? ' · ' + receipt.channels : '')
+      + (receipt.errors ? ' · ' + receipt.errors : '')
+      + (receipt.deleteAfter ? ' · delete after ' + receipt.deleteAfter + 's' : '')
+      + ' · the receipt never includes the token.';
+  }
+
+  function paintReceiptDelete() {
+    const button = shell ? shell.querySelector('[data-act="deleteSent"]') : null;
+    if (button) {
+      const count = lastSentMessages.length;
+      const show = Boolean(lastReceipt && !lastReceipt.dryRun && count > 0);
+      button.hidden = !show;
+      button.disabled = lastDeleteBusy;
+      button.textContent = lastDeleteBusy ? 'deleting...' : (lastDeleteNote ? 'retry delete · ' + count : 'delete sent · ' + count);
+      button.setAttribute('aria-label', lastDeleteNote
+        ? 'Retry deleting ' + count + ' sent message' + (count === 1 ? '' : 's')
+        : 'Delete ' + count + ' sent message' + (count === 1 ? '' : 's'));
+    }
+    if (refs.receiptNote && lastReceipt) {
+      refs.receiptNote.textContent = receiptNoteBase(lastReceipt) + (lastDeleteNote ? ' ' + lastDeleteNote : '');
+    }
+  }
+
+  function forgetSent(entry) {
+    const same = (row) => row && row.messageId === entry.messageId && row.channelId === entry.channelId;
+    runSentMessages = runSentMessages.filter((row) => !same(row));
+    lastSentMessages = lastSentMessages.filter((row) => !same(row));
+    paintReceiptDelete();
+  }
+
+  function scheduleDelete(entry, delayMs, tokenValue) {
+    deleteQueue.push({ ...entry, dueAt: Date.now() + Math.max(0, delayMs), token: tokenValue });
+    pumpDeletes();
+  }
+
+  async function pumpDeletes() {
+    if (deletePump) return;
+    deletePump = true;
+    try {
+      while (deleteQueue.length) {
+        deleteQueue.sort((a, b) => a.dueAt - b.dueAt);
+        const item = deleteQueue[0];
+        const waitMs = item.dueAt - Date.now();
+        if (waitMs > 0) {
+          await sleep(waitMs);
+          continue;
+        }
+        deleteQueue.shift();
+        let result = null;
+        let attempts = 0;
+        while (true) {
+          result = await API.deleteMessage({
+            channelId: item.channelId,
+            messageId: item.messageId,
+            token: item.token,
+            origin: apiOrigin(),
+          });
+          if (result.ok) break;
+          if (result.rateLimited && attempts < 3) {
+            attempts += 1;
+            const wait = Math.max(1000, Math.ceil(Number(result.retryAfter) || 1) * 1000 + 250);
+            logEntry('warn', item.label + ' · delete 429 · wait ' + Math.ceil(wait / 1000) + 's');
+            await sleep(wait);
+            continue;
+          }
+          break;
+        }
+        if (result && result.ok) {
+          forgetSent(item);
+          if (result.already) logEntry('info', item.label + ' · already deleted · ' + item.text);
+          else logEntry('ok', item.label + ' · deleted · ' + item.text);
+        } else {
+          logEntry('warn', item.label + ' · delete failed: ' + (result && result.error ? result.error : 'unknown error'));
+        }
+      }
+    } finally {
+      deletePump = false;
+    }
+  }
+
+  async function deleteSentMessages() {
+    if (lastDeleteBusy) return;
+    const list = lastSentMessages.slice();
+    if (!list.length) return;
+    const tokenValue = apiState.token || (TOKEN && TOKEN.read(window)) || '';
+    if (!TOKEN || !TOKEN.isToken(tokenValue)) {
+      setNotice('Add a token first.', 'bad');
+      return;
+    }
+    lastDeleteBusy = true;
+    lastDeleteNote = '';
+    paintReceiptDelete();
+    let deleted = 0;
+    let already = 0;
+    let failed = 0;
+    const remaining = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      let result = null;
+      let attempts = 0;
+      while (true) {
+        result = await API.deleteMessage({
+          channelId: item.channelId,
+          messageId: item.messageId,
+          token: tokenValue,
+          origin: apiOrigin(),
+        });
+        if (result.ok) break;
+        if (result.rateLimited && attempts < 3) {
+          attempts += 1;
+          const wait = Math.max(1000, Math.ceil(Number(result.retryAfter) || 1) * 1000 + 250);
+          logEntry('warn', item.label + ' · delete 429 · wait ' + Math.ceil(wait / 1000) + 's');
+          await sleep(wait);
+          continue;
+        }
+        break;
+      }
+      if (result && result.ok) {
+        if (result.already) {
+          already += 1;
+          logEntry('info', item.label + ' · already deleted · ' + item.text);
+        } else {
+          deleted += 1;
+          logEntry('ok', item.label + ' · deleted · ' + item.text);
+        }
+      } else {
+        failed += 1;
+        remaining.push(item);
+        logEntry('warn', item.label + ' · delete failed: ' + (result && result.error ? result.error : 'unknown error'));
+      }
+      if (i < list.length - 1) await sleep(250);
+    }
+    lastSentMessages = remaining;
+    lastDeleteBusy = false;
+    const parts = [];
+    if (deleted) parts.push('Deleted ' + deleted + ' sent message' + (deleted === 1 ? '' : 's') + '.');
+    if (already) parts.push(already + ' already gone.');
+    if (failed) parts.push(failed + ' failed.');
+    lastDeleteNote = parts.join(' ');
+    paintReceiptDelete();
+    setNotice(lastDeleteNote, failed ? 'bad' : '');
   }
 
   // The last five runs survive a reload. Newest first; the core trims and
@@ -2614,6 +2821,9 @@ const DS_UI = (function () {
     const meta = runMeta || {};
     const channelText = meta.channel || ((apiChannel && apiChannel.name ? '#' + apiChannel.name : channelLabel)
       + (runTargets.length > 1 ? ' + ' + (runTargets.length - 1) + ' more' : ''));
+    lastSentMessages = runSentMessages.slice();
+    lastDeleteBusy = false;
+    lastDeleteNote = '';
     lastReceipt = C.runReceipt({
       sent,
       failed,
@@ -2623,6 +2833,7 @@ const DS_UI = (function () {
       reason,
       dryRun: meta.dryRun !== undefined ? meta.dryRun : config.dryRun,
       paceMode: meta.paceMode || config.paceMode,
+      deleteAfter: meta.deleteAfter !== undefined ? meta.deleteAfter : config.deleteAfter,
       channel: channelText,
       channels: sentByChannel,
       sendTimes: runSendTimes.slice(),
@@ -2894,6 +3105,7 @@ const DS_UI = (function () {
     runMeta = {
       dryRun: frozen.dryRun,
       paceMode: frozen.paceMode,
+      deleteAfter: frozen.deleteAfter,
       repeat: frozen.repeat,
       maxSends: frozen.maxSends,
       channel: (primary && primary.name ? '#' + primary.name : startLabel)
@@ -2912,6 +3124,7 @@ const DS_UI = (function () {
     runErrors = {};
     failed = 0;
     failedLines = [];
+    runSentMessages = [];
     index = 0;
     runTurn = 0;
     lineStates = new Map();
@@ -3247,6 +3460,12 @@ const DS_UI = (function () {
                 logEntry('warn', sendLabel + ' · publish failed: ' + posted.error);
               }
             }
+          }
+          // Round 111: keep the message ID for delete sent and delete after.
+          if (!result.dry && result.id) {
+            const sentEntry = { channelId: sendChannel, messageId: result.id, label: sendLabel, text };
+            runSentMessages.push(sentEntry);
+            if (cfg.deleteAfter > 0) scheduleDelete(sentEntry, cfg.deleteAfter * 1000, sendToken);
           }
           // Auto pause: stop at a round number of sends while more work is
           // left, then hold here until Resume (or Stop, which bumps token).
@@ -4187,12 +4406,16 @@ const DS_UI = (function () {
     if (!node) return null;
     return node === field('apiChannel') || node === field('apiExtra')
       || node === field('apiToken') || node === field('messages')
-      || node === field('variables')
+      || node === field('variables') || node === field('channelPickFilter')
       ? node
       : null;
   }
 
   function syncFieldInput(input) {
+    if (input.id === 'channelPickFilter') {
+      paintChannelPicker();
+      return;
+    }
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
       readApiFields();
       if (input.id !== 'apiExtra') apiChannel = null;
@@ -4420,6 +4643,8 @@ const DS_UI = (function () {
     if (againButton) againButton.addEventListener('click', runAgain);
     const retryButton = shell.querySelector('[data-act="retryFailed"]');
     if (retryButton) retryButton.addEventListener('click', retryFailed);
+    const deleteSentButton = shell.querySelector('[data-act="deleteSent"]');
+    if (deleteSentButton) deleteSentButton.addEventListener('click', deleteSentMessages);
     const clearHistoryButton = shell.querySelector('[data-act="clearHistory"]');
     if (clearHistoryButton) clearHistoryButton.addEventListener('click', clearHistory);
     const exportHistoryButton = shell.querySelector('[data-act="exportHistory"]');
@@ -4546,7 +4771,7 @@ const DS_UI = (function () {
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -4760,11 +4985,15 @@ const DS_UI = (function () {
       queueSplit: $('[data-act="splitLong"]'),
       recentChannels: $('#recentChannels'),
       channelPickRow: $('#channelPickRow'),
+      channelPickFilter: $('#channelPickFilter'),
+      channelPickHint: $('#channelPickHint'),
       guildChannelPick: $('#guildChannelPick'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),
       threadTagField: $('#threadTagField'),
+      threadArchive: $('#threadArchive'),
+      deleteNote: $('#deleteNote'),
       checkChannel: $('[data-act="checkChannel"]'),
       slowmodeMatch: $('#slowmodeMatch'),
       slowmodeMatchText: $('#slowmodeMatchText'),

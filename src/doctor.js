@@ -798,7 +798,8 @@
         : 'Live send is on. A run writes to the open channel.')
         + (config.noPings ? ' No pings is on.' : '')
         + (config.silent ? ' Silent send is on.' : '')
-        + (config.crosspost ? ' Publish announcement is on.' : ''),
+        + (config.crosspost ? ' Publish announcement is on.' : '')
+        + (config.deleteAfter ? ' Delete after send is on (' + config.deleteAfter + ' s).' : ''),
       state: config.dryRun ? 'ok' : 'warn',
     });
 
