@@ -659,6 +659,8 @@ const DS_UI_SHELL = (function () {
         .pin-row button[data-armed="1"] { color: var(--bad); border-color: var(--bad); }
         .pin-row button:disabled { opacity: .6; cursor: default; }
         .pin-row[hidden] { display: none; }
+        .widget-image { display: block; max-width: 100%; height: auto; margin-top: 8px; border-radius: 8px; }
+        .widget-image[hidden] { display: none; }
         .recent-pick { flex: 0 0 auto; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
         .recent-actions { display: flex; gap: 4px; flex: 0 0 auto; }
         .embed-time { margin: 0; }
@@ -2056,6 +2058,26 @@ const DS_UI_SHELL = (function () {
                       <label class="switch"><input id="roleNewMentionable" type="checkbox"><i></i><span><b>mentionable</b><small>Anyone can mention this role.</small></span></label>
                     </div>
                     <div class="embed-actions"><button data-act="createRole" type="button">create role</button></div>
+                    <div class="group-head"><span>edit role</span></div>
+                    <div class="two">
+                      <label class="field" for="roleEditId">ROLE ID <span>15 to 22 digits</span><input id="roleEditId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="roleEditName">ROLE NAME <span>1–100 chars</span><input id="roleEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Mods"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="roleEditColor">COLOR <span>optional · #rrggbb</span><input id="roleEditColor" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#ff0000"></label>
+                      <label class="field" for="roleEditPerms">PERMISSIONS <span>optional · names or number</span><input id="roleEditPerms" type="text" autocomplete="off" spellcheck="false" placeholder="view_channel, send_messages"></label>
+                    </div>
+                    <div class="two">
+                      <label class="switch"><input id="roleEditHoist" type="checkbox"><i></i><span><b>hoist</b><small>Show this role on its own in the member list.</small></span></label>
+                      <label class="switch"><input id="roleEditMentionable" type="checkbox"><i></i><span><b>mentionable</b><small>Anyone can mention this role.</small></span></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="loadRole" type="button">load role</button>
+                      <button data-act="saveRole" type="button">save role</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="roleEditNote">Press edit on a role or load one by ID.</span>
+                    </div>
                     <div class="group-head"><span>member roles</span></div>
                     <div class="two">
                       <label class="field" for="roleMemberUser">USER ID <span>15 to 22 digits</span><input id="roleMemberUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
@@ -2084,7 +2106,20 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="channelEditNote">Load the target channel to edit it.</span>
                     </div>
-                    <p class="api-note" id="channelEditHelp">Edits the target channel name, topic, slowmode or age-restricted flag. Load first, then save. Needs Manage Channels. Token mode only.</p>
+                    <div class="group-head"><span>move channel</span></div>
+                    <div class="two">
+                      <label class="field" for="channelMovePosition">POSITION <span>optional · 0–1000</span><input id="channelMovePosition" type="number" min="0" max="1000" step="1" placeholder="0"></label>
+                      <label class="field" for="channelMoveParent">CATEGORY ID <span>optional · none removes</span><input id="channelMoveParent" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <label class="switch"><input id="channelMoveLock" type="checkbox"><i></i><span><b>lock permissions</b><small>Sync overwrites with the new category.</small></span></label>
+                    <div class="embed-actions"><button data-act="moveChannel" type="button">move channel</button></div>
+                    <div class="group-head"><span>follow channel</span></div>
+                    <label class="field" for="channelFollowTarget">TARGET CHANNEL ID <span>15 to 22 digits</span><input id="channelFollowTarget" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="embed-actions"><button data-act="followChannel" type="button">follow channel</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="channelMoveNote">Move the target channel or follow an announcement channel.</span>
+                    </div>
+                    <p class="api-note" id="channelEditHelp">Edits the target channel name, topic, slowmode or age-restricted flag. Load first, then save. move channel changes the position or category; follow channel sends an announcement channel to a target channel. Needs Manage Channels. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="channelsBox" data-token-only>
@@ -2148,7 +2183,32 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="permsNote">Check a member or role with a saved token.</span>
                     </div>
                     <div class="pin-list perm-list" id="permsList" role="group" aria-label="Permissions" hidden></div>
-                    <p class="api-note" id="permsHelp">Checks what a member or role can do in the target channel or the whole server. Uses the new permission endpoints. Token mode only.</p>
+                    <div class="group-head"><span>channel overwrite</span></div>
+                    <div class="two">
+                      <label class="field" for="overwriteChannel">CHANNEL ID <span>empty = target channel</span><input id="overwriteChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="overwriteTarget">TARGET ID <span>user or role ID</span><input id="overwriteTarget" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="overwriteType">TYPE<select id="overwriteType" aria-label="Overwrite type">
+                        <option value="role" selected>role</option>
+                        <option value="member">member</option>
+                      </select></label>
+                      <label class="field" for="overwriteReason">REASON <span>optional · max 512 chars</span><input id="overwriteReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="overwriteAllow">ALLOW <span>names or number · comma separated</span><input id="overwriteAllow" type="text" autocomplete="off" spellcheck="false" placeholder="view_channel, send_messages"></label>
+                      <label class="field" for="overwriteDeny">DENY <span>names or number · comma separated</span><input id="overwriteDeny" type="text" autocomplete="off" spellcheck="false" placeholder="send_messages"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="loadOverwrites" type="button">load overwrites</button>
+                      <button data-act="saveOverwrite" type="button">save overwrite</button>
+                      <button data-act="deleteOverwrite" type="button">delete overwrite</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="overwriteNote">Load the channel overwrites with a saved token.</span>
+                    </div>
+                    <div class="pin-list overwrite-list" id="overwriteList" role="group" aria-label="Channel overwrites" hidden></div>
+                    <p class="api-note" id="permsHelp">Checks what a member or role can do in the target channel or the whole server. Uses the new permission endpoints. channel overwrite lists the channel overwrites, saves one with allow and deny permission names or numbers, and deletes one after a second press. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="modBox" data-token-only>
@@ -2192,7 +2252,27 @@ const DS_UI_SHELL = (function () {
                       <button data-act="countPrune" type="button">count prune</button>
                       <button data-act="runPrune" type="button">run prune</button>
                     </div>
-                    <p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. bulk ban bans up to 200 user IDs after a second press; prune counts or removes inactive members. Needs the right permissions. Token mode only.</p>
+                    <div class="group-head"><span>edit member</span></div>
+                    <div class="two">
+                      <label class="field" for="memberEditUser">USER ID <span>15 to 22 digits</span><input id="memberEditUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="memberEditNick">NICK <span>optional · max 32 chars</span><input id="memberEditNick" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="New nick"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="memberEditChannel">VOICE CHANNEL ID <span>optional · none disconnects</span><input id="memberEditChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="memberEditReason">REASON <span>optional · max 512 chars</span><input id="memberEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    </div>
+                    <div class="two">
+                      <label class="switch"><input id="memberEditMute" type="checkbox"><i></i><span><b>mute</b><small>Server mute in voice.</small></span></label>
+                      <label class="switch"><input id="memberEditDeaf" type="checkbox"><i></i><span><b>deaf</b><small>Server deafen in voice.</small></span></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="loadMemberEdit" type="button">load member</button>
+                      <button data-act="saveMemberEdit" type="button">save member</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="memberEditNote">Load a member first, then save.</span>
+                    </div>
+                    <p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. bulk ban bans up to 200 user IDs after a second press; prune counts or removes inactive members. edit member loads one member and saves a new nick, mute, deaf or voice channel. Needs the right permissions. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="autoModBox" data-token-only>
@@ -2365,6 +2445,202 @@ const DS_UI_SHELL = (function () {
                     <label class="switch"><input id="welcomeEnabled" type="checkbox"><i></i><span><b>enabled</b><small>Only sent when you flip it. Discord does not say if it is on now.</small></span></label>
                     <div class="embed-actions"><button data-act="saveWelcome" type="button">save welcome</button></div>
                     <p class="api-note" id="welcomeHelp">Loads and saves the server welcome screen: description, enabled switch and up to 5 channels. Each channel line is channel ID, text and emoji, separated by |. Needs Manage Server. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="serverBox" data-token-only>
+                  <summary><span>SERVER</span><small id="serverHint">optional · server info and settings</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions">
+                      <button data-act="loadServer" type="button">load server</button>
+                      <button data-act="loadPreview" type="button">load preview</button>
+                      <button data-act="loadVanity" type="button">load vanity</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="serverNote">Load the server info with a saved token.</span>
+                    </div>
+                    <div class="pin-list server-list" id="serverList" role="group" aria-label="Server info" hidden></div>
+                    <div class="pin-list server-list" id="serverPreviewList" role="group" aria-label="Server preview" hidden></div>
+                    <div class="pin-row server-row" id="vanityRow" hidden>
+                      <div class="pin-main server-main"><b id="vanityCode"></b><span id="vanityMeta"></span></div>
+                      <div class="recent-actions"><button data-act="copyVanity" type="button">copy</button></div>
+                    </div>
+                    <div class="group-head"><span>edit settings</span></div>
+                    <label class="field" for="serverName">SERVER NAME <span>2–100 chars</span><input id="serverName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="My server"></label>
+                    <label class="field" for="serverDesc">DESCRIPTION <span>0–120 chars</span><textarea id="serverDesc" rows="2" maxlength="120" spellcheck="false" placeholder="What is the server about?"></textarea></label>
+                    <div class="two">
+                      <label class="field" for="serverVerification">VERIFICATION<select id="serverVerification" aria-label="Verification level">
+                        <option value="0">none</option>
+                        <option value="1">low</option>
+                        <option value="2">medium</option>
+                        <option value="3">high</option>
+                        <option value="4">very high</option>
+                      </select></label>
+                      <label class="field" for="serverNotifications">NOTIFICATIONS<select id="serverNotifications" aria-label="Default notifications">
+                        <option value="0">all messages</option>
+                        <option value="1">only mentions</option>
+                      </select></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="serverFilter">CONTENT FILTER<select id="serverFilter" aria-label="Content filter">
+                        <option value="0">disabled</option>
+                        <option value="1">members without roles</option>
+                        <option value="2">all members</option>
+                      </select></label>
+                      <label class="field" for="serverAfkTimeout">AFK TIMEOUT<select id="serverAfkTimeout" aria-label="AFK timeout">
+                        <option value="60">1 min</option>
+                        <option value="300">5 min</option>
+                        <option value="900">15 min</option>
+                        <option value="1800">30 min</option>
+                        <option value="3600">1 hour</option>
+                      </select></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="serverAfkChannel">AFK CHANNEL ID <span>optional · none clears</span><input id="serverAfkChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="serverSystemChannel">SYSTEM CHANNEL ID <span>optional · none clears</span><input id="serverSystemChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="serverRulesChannel">RULES CHANNEL ID <span>optional · none clears</span><input id="serverRulesChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="serverUpdatesChannel">PUBLIC UPDATES CHANNEL ID <span>optional · none clears</span><input id="serverUpdatesChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="serverSafetyChannel">SAFETY ALERTS CHANNEL ID <span>optional · none clears</span><input id="serverSafetyChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="serverReason">REASON <span>optional · max 512 chars</span><input id="serverReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    </div>
+                    <label class="switch"><input id="serverBoostBar" type="checkbox"><i></i><span><b>boost bar</b><small>Show the boost progress bar.</small></span></label>
+                    <div class="embed-actions"><button data-act="saveServer" type="button">save server</button></div>
+                    <div class="group-head"><span>incident actions</span></div>
+                    <div class="two">
+                      <label class="field" for="incidentInvites">INVITES OFF (MIN) <span>0–1440 · 0 clears</span><input id="incidentInvites" type="number" min="0" max="1440" step="1" value="0"></label>
+                      <label class="field" for="incidentDms">DMS OFF (MIN) <span>0–1440 · 0 clears</span><input id="incidentDms" type="number" min="0" max="1440" step="1" value="0"></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="applyIncidents" type="button">apply incidents</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="incidentNote">0 minutes clears that lock. Max 1440 minutes (24 h).</span>
+                    </div>
+                    <p class="api-note" id="serverHelp">Loads the server info and edits the name, description, verification level, notifications, content filter, AFK, system channels and boost bar. Load first, then save. load preview shows public counts; load vanity shows the vanity invite. incident actions turn invites or DMs off for a while. Needs Manage Server. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="widgetBox" data-token-only>
+                  <summary><span>WIDGET</span><small id="widgetHint">optional · server widget and invite</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions">
+                      <button data-act="loadWidget" type="button">load widget</button>
+                      <button data-act="loadWidgetJson" type="button">load widget json</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="widgetNote">Load the widget settings with a saved token.</span>
+                    </div>
+                    <label class="switch"><input id="widgetEnabled" type="checkbox"><i></i><span><b>enabled</b><small>Show the server widget.</small></span></label>
+                    <label class="field" for="widgetChannel">WIDGET CHANNEL ID <span>optional · none clears</span><input id="widgetChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="embed-actions"><button data-act="saveWidget" type="button">save widget</button></div>
+                    <div class="pin-list widget-list" id="widgetList" role="group" aria-label="Widget info" hidden></div>
+                    <div class="group-head"><span>widget image</span></div>
+                    <div class="two">
+                      <label class="field" for="widgetStyle">STYLE<select id="widgetStyle" aria-label="Widget image style">
+                        <option value="shield">shield</option>
+                        <option value="banner1">banner1</option>
+                        <option value="banner2">banner2</option>
+                        <option value="banner3">banner3</option>
+                        <option value="banner4">banner4</option>
+                      </select></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="copyWidgetImage" type="button">copy image link</button>
+                      <button data-act="showWidgetImage" type="button">show image</button>
+                    </div>
+                    <img class="widget-image" id="widgetImage" alt="Server widget image" hidden>
+                    <div class="tag-row">
+                      <span class="tag-note" id="widgetImageNote">Copy or show the public widget image link. No token needed.</span>
+                    </div>
+                    <p class="api-note" id="widgetHelp">Loads and saves the server widget settings: on or off and the invite channel. load widget json shows the public online count, voice channels and invite. copy image link copies the public widget image link; show image loads it here. Needs Manage Server. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="onboardingBox" data-token-only>
+                  <summary><span>ONBOARDING</span><small id="onboardingHint">optional · new member onboarding</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions"><button data-act="loadOnboarding" type="button">load onboarding</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="onboardingNote">Load the server onboarding with a saved token.</span>
+                    </div>
+                    <div class="pin-list onboarding-list" id="onboardingList" role="group" aria-label="Onboarding prompts" hidden></div>
+                    <div class="group-head"><span>edit onboarding</span></div>
+                    <label class="switch"><input id="onboardingEnabled" type="checkbox"><i></i><span><b>enabled</b><small>Turn onboarding on.</small></span></label>
+                    <div class="two">
+                      <label class="field" for="onboardingMode">MODE<select id="onboardingMode" aria-label="Onboarding mode">
+                        <option value="0">default</option>
+                        <option value="1">advanced</option>
+                      </select></label>
+                      <label class="field" for="onboardingChannels">DEFAULT CHANNEL IDS <span>comma separated</span><input id="onboardingChannels" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="saveOnboarding" type="button">save onboarding</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="onboardingSaveNote">Load first. Save keeps the current prompts.</span>
+                    </div>
+                    <p class="api-note" id="onboardingHelp">Loads the server onboarding: on or off, mode, default channels and prompts. Save changes the switch, mode and default channels and keeps the prompts. Needs Manage Server and Manage Roles. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="integrationsBox" data-token-only>
+                  <summary><span>INTEGRATIONS</span><small id="integrationsHint">optional · list or remove integrations</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions"><button data-act="loadIntegrations" type="button">load integrations</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="integrationsNote">Load the server integrations with a saved token.</span>
+                    </div>
+                    <div class="pin-list integration-list" id="integrationList" role="group" aria-label="Server integrations" hidden></div>
+                    <label class="field" for="integrationReason">REASON <span>optional · max 512 chars</span><input id="integrationReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    <p class="api-note" id="integrationsHelp">Lists the server integrations (bots, Twitch, YouTube and more). copy copies the integration ID; delete removes one after a second press. Needs Manage Server. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="stageBox" data-token-only>
+                  <summary><span>STAGE</span><small id="stageHint">optional · start or edit a stage</small></summary>
+                  <div class="embed-body">
+                    <div class="two">
+                      <label class="field" for="stageChannel">CHANNEL ID <span>empty = target channel</span><input id="stageChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="stageTopic">TOPIC <span>1–120 chars</span><input id="stageTopic" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="Game night"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="stagePrivacy">PRIVACY<select id="stagePrivacy" aria-label="Stage privacy">
+                        <option value="guild" selected>guild only</option>
+                        <option value="public">public</option>
+                      </select></label>
+                      <label class="field" for="stageEvent">EVENT ID <span>optional · 15 to 22 digits</span><input id="stageEvent" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <label class="field" for="stageReason">REASON <span>optional · max 512 chars</span><input id="stageReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    <label class="switch"><input id="stageNotify" type="checkbox"><i></i><span><b>send start notification</b><small>Ping @everyone when the stage starts.</small></span></label>
+                    <div class="embed-actions">
+                      <button data-act="getStage" type="button">get stage</button>
+                      <button data-act="startStage" type="button">start stage</button>
+                      <button data-act="updateStage" type="button">update stage</button>
+                      <button data-act="endStage" type="button">end stage</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="stageNote">Load the stage or start one with a saved token.</span>
+                    </div>
+                    <div class="pin-list stage-list" id="stageList" role="group" aria-label="Stage instance" hidden></div>
+                    <p class="api-note" id="stageHelp">Gets, starts, updates or ends a stage instance in a stage channel. start needs a topic; update changes the topic or privacy; end needs a second press. Needs to be a stage moderator. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="voiceBox" data-token-only>
+                  <summary><span>VOICE</span><small id="voiceHint">optional · voice regions and channel status</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions"><button data-act="loadRegions" type="button">load regions</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="voiceNote">Load the server voice regions with a saved token.</span>
+                    </div>
+                    <div class="pin-list region-list" id="regionList" role="group" aria-label="Voice regions" hidden></div>
+                    <div class="group-head"><span>voice channel status</span></div>
+                    <div class="two">
+                      <label class="field" for="voiceChannel">CHANNEL ID <span>empty = target channel</span><input id="voiceChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="voiceStatus">STATUS <span>max 500 chars</span><input id="voiceStatus" type="text" maxlength="500" autocomplete="off" spellcheck="false" placeholder="Playing games"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="setVoiceStatus" type="button">set status</button>
+                      <button data-act="clearVoiceStatus" type="button">clear status</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="voiceStatusNote">Set a short status on a voice channel. Empty clears it.</span>
+                    </div>
+                    <p class="api-note" id="voiceHelp">Lists the server voice regions. set status sets the status on a voice channel (max 500 chars); clear status removes it. Needs Set Voice Channel Status and Manage Channels if you are not in the channel. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>

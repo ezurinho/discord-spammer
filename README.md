@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.77.0 adds **server settings**, a **widget** tool, **onboarding**, **integrations**, **stage**, **voice**, **role edit**, **member edit**, **channel overwrites** and **channel move**. The `SERVER` fold loads the server info, edits the name, description, verification level, notifications, content filter, AFK and system channels, boost bar and incident locks, and shows the preview and vanity URL. The `WIDGET` fold turns the widget on or off, picks the invite channel, shows the public widget info and copies or shows the widget image. The `ONBOARDING` fold loads the prompts and saves the switch, mode and default channels. The `INTEGRATIONS` fold lists integrations and deletes one after a second press. The `STAGE` fold gets, starts, updates and ends a stage instance. The `VOICE` fold lists voice regions and sets or clears a voice channel status. The `ROLES` fold edits a role name, color, hoist, mentionable and permissions. The `MODERATION` fold loads a member and saves a new nick, mute, deaf or voice channel. The `PERMS` fold lists, saves and deletes channel overwrites with permission names. The `CHANNEL EDIT` fold moves a channel and follows an announcement channel.
+
 Release 1.76.0 adds **auto mod**, **channels**, **soundboard** and a **welcome screen** editor. The `AUTO MOD` fold lists server rules and creates keyword, spam, keyword preset, mention spam or member profile rules, with a toggle and a two-step delete. The `CHANNELS` fold creates text, voice, category, announcement, stage or forum channels and deletes a channel after a second press. The `SOUNDBOARD` fold lists server sounds, adds one from a small mp3 or ogg file, lists the default sounds and deletes a sound after a second press. The `WELCOME` fold loads and saves the welcome screen text, channels and enabled switch.
 
 Release 1.75.0 adds an **audit log**, **bulk ban**, **prune** and **scheduled events**. The `AUDIT LOG` fold lists recent server actions with an action and user filter. The `MODERATION` fold can bulk ban up to 200 user IDs and count or remove inactive members. The `EVENTS` fold lists, creates, starts, ends, cancels and deletes server events, and shows who is interested.
@@ -289,7 +291,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 906 tests, no dependencies
+npm test        # 925 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -330,6 +332,7 @@ npm run test:round131 # channel edit, role counts, permission checks and member 
 npm run test:round132 # moderation, role management, invite upgrades and search filters in Chromium
 npm run test:round133 # audit log, bulk ban, prune and scheduled events in Chromium
 npm run test:round134 # auto mod, channels, soundboard and welcome screen in Chromium
+npm run test:round135 # server, widget, onboarding, integrations, stage, voice, role edit, member edit, overwrites and channel move in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -450,6 +453,7 @@ Files:
 - `docs/research/round-1.74.0.md`: sources and notes behind 1.74.0.
 - `docs/research/round-1.75.0.md`: sources and notes behind 1.75.0.
 - `docs/research/round-1.76.0.md`: sources and notes behind 1.76.0.
+- `docs/research/round-1.77.0.md`: sources and notes behind 1.77.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

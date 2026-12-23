@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.76.0';
+  const VERSION = '1.77.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -143,6 +143,30 @@ const DS_UI = (function () {
   let welcomeScreen = null;
   let welcomeLoaded = false;
   let welcomeEnabledTouched = false;
+  let serverInfo = null;
+  let serverLoaded = false;
+  let previewInfo = null;
+  let vanityInfo = null;
+  let widgetSettings = null;
+  let widgetInfo = null;
+  let onboardingInfo = null;
+  let onboardingLoaded = false;
+  let integrationList = [];
+  let integrationsLoaded = false;
+  let integrationArmed = '';
+  let integrationTimer = null;
+  let stageInfo = null;
+  let stageArmed = '';
+  let stageTimer = null;
+  let regionList = [];
+  let regionsLoaded = false;
+  let roleEditLoaded = null;
+  let memberEditLoaded = null;
+  let overwriteList = [];
+  let overwritesLoaded = false;
+  let overwritesChannel = '';
+  let overwriteArmed = '';
+  let overwriteTimer = null;
   let webhookList = [];
   let webhooksLoaded = false;
   let webhookDeleteArmed = '';
@@ -4890,6 +4914,15 @@ const DS_UI = (function () {
       mentionButton.addEventListener('click', () => insertRoleMention(row));
       actions.appendChild(copyButton);
       actions.appendChild(mentionButton);
+      if (!row.everyone) {
+        const editButton = document.createElement('button');
+        editButton.type = 'button';
+        editButton.dataset.act = 'editRole';
+        editButton.dataset.id = row.id;
+        editButton.textContent = 'edit';
+        editButton.addEventListener('click', () => loadRoleEdit(row.id));
+        actions.appendChild(editButton);
+      }
       if (!row.everyone && !row.managed) {
         const deleteButton = document.createElement('button');
         deleteButton.type = 'button';
@@ -8413,6 +8446,1914 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 135: server settings, widget, onboarding, integrations, stage,
+  // voice, role edit, member edit, channel overwrites and channel move.
+  function channelLogLabel() {
+    if (apiChannel && apiChannel.name) return '#' + apiChannel.name;
+    return API.channelId(apiState.channelId) ? 'channel ' + API.channelId(apiState.channelId) : 'panel';
+  }
+
+  async function serverGuild(noteEl, tokenMessage, serverMessage) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      const text = 'Add a token in token mode to ' + tokenMessage + '.';
+      if (noteEl) noteEl.textContent = text;
+      setNotice(text, 'bad');
+      return null;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (noteEl) noteEl.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return null;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (noteEl) noteEl.textContent = serverMessage;
+      setNotice(serverMessage, 'bad');
+      return null;
+    }
+    const guild = await resolveGuildId(serverMessage);
+    if (!guild.ok) {
+      if (noteEl) noteEl.textContent = guild.error;
+      setNotice(guild.error, 'bad');
+      return null;
+    }
+    return guild.guildId;
+  }
+
+  function paintServerHint() {
+    if (!refs.serverHint) return;
+    const name = field('serverName') ? field('serverName').value.trim() : '';
+    refs.serverHint.textContent = name ? 'saves server · ' + name : 'optional · server info and settings';
+  }
+
+  function paintServer() {
+    const box = refs.serverList;
+    if (!box) return;
+    box.textContent = '';
+    const info = serverInfo;
+    if (!info || !info.id) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const rows = [];
+    const addRow = (title, meta, small) => {
+      const row = document.createElement('div');
+      row.className = 'pin-row server-row';
+      const main = document.createElement('div');
+      main.className = 'pin-main server-main';
+      if (title) {
+        const b = document.createElement('b');
+        b.textContent = title;
+        main.appendChild(b);
+      }
+      if (meta) {
+        const span = document.createElement('span');
+        span.textContent = meta;
+        main.appendChild(span);
+      }
+      if (small) {
+        const note = document.createElement('small');
+        note.textContent = small;
+        main.appendChild(note);
+      }
+      row.appendChild(main);
+      rows.push(row);
+    };
+    addRow(info.name || 'server', 'ID ' + info.id + ' · owner ' + (info.ownerId || 'unknown'));
+    addRow(info.memberCount + ' members · ' + info.presenceCount + ' online', 'verification ' + info.verificationName + ' · boost tier ' + info.premiumTier + ' · ' + info.boostCount + (info.boostCount === 1 ? ' boost' : ' boosts'));
+    if (info.features.length) addRow('', '', 'features: ' + info.features.join(', '));
+    if (info.description) addRow('', '', info.description);
+    const incidents = info.incidents || {};
+    if (incidents.invitesDisabledUntil || incidents.dmsDisabledUntil) {
+      const bits = [];
+      if (incidents.invitesDisabledUntil) bits.push('invites off until ' + incidents.invitesDisabledUntil);
+      if (incidents.dmsDisabledUntil) bits.push('dms off until ' + incidents.dmsDisabledUntil);
+      addRow('', '', bits.join(' · '));
+    }
+    for (const row of rows) box.appendChild(row);
+  }
+
+  function paintServerPreview() {
+    const box = refs.serverPreviewList;
+    if (!box) return;
+    box.textContent = '';
+    const info = previewInfo;
+    if (!info || !info.id) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const row = document.createElement('div');
+    row.className = 'pin-row server-row';
+    const main = document.createElement('div');
+    main.className = 'pin-main server-main';
+    const title = document.createElement('b');
+    title.textContent = info.name || 'server preview';
+    const meta = document.createElement('span');
+    meta.textContent = info.memberCount + ' members · ' + info.presenceCount + ' online · ' + info.emojiCount + ' emojis · ' + info.stickerCount + ' stickers';
+    main.appendChild(title);
+    main.appendChild(meta);
+    if (info.features.length) {
+      const feat = document.createElement('small');
+      feat.textContent = 'features: ' + info.features.join(', ');
+      main.appendChild(feat);
+    }
+    if (info.description) {
+      const desc = document.createElement('small');
+      desc.textContent = info.description;
+      main.appendChild(desc);
+    }
+    row.appendChild(main);
+    box.appendChild(row);
+  }
+
+  function paintVanity() {
+    const row = refs.vanityRow;
+    if (!row) return;
+    const info = vanityInfo;
+    if (!info) {
+      row.hidden = true;
+      return;
+    }
+    row.hidden = false;
+    if (refs.vanityCode) refs.vanityCode.textContent = info.code ? 'discord.gg/' + info.code : 'no vanity URL';
+    if (refs.vanityMeta) refs.vanityMeta.textContent = info.code ? info.uses + (info.uses === 1 ? ' use' : ' uses') : 'Set a vanity URL in server settings first.';
+  }
+
+  async function loadServer() {
+    const guildId = await serverGuild(refs.serverNote, 'load the server info', 'Server settings work in a server channel.');
+    if (!guildId) return;
+    const button = shell.querySelector('[data-act="loadServer"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getGuild({ guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.serverNote) refs.serverNote.textContent = result.error || 'Load server failed.';
+        setNotice(result.error || 'Load server failed.', 'bad');
+        logEntry('err', 'Load server failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      serverInfo = result.guild;
+      serverLoaded = true;
+      if (field('serverName')) field('serverName').value = serverInfo.name;
+      if (field('serverDesc')) field('serverDesc').value = serverInfo.description;
+      if (field('serverVerification')) field('serverVerification').value = String(serverInfo.verificationLevel);
+      if (field('serverNotifications')) field('serverNotifications').value = String(serverInfo.notifications);
+      if (field('serverFilter')) field('serverFilter').value = String(serverInfo.contentFilter);
+      if (field('serverAfkTimeout')) field('serverAfkTimeout').value = String(serverInfo.afkTimeout);
+      if (field('serverAfkChannel')) field('serverAfkChannel').value = serverInfo.afkChannelId;
+      if (field('serverSystemChannel')) field('serverSystemChannel').value = serverInfo.systemChannelId;
+      if (field('serverRulesChannel')) field('serverRulesChannel').value = serverInfo.rulesChannelId;
+      if (field('serverUpdatesChannel')) field('serverUpdatesChannel').value = serverInfo.publicUpdatesChannelId;
+      if (field('serverSafetyChannel')) field('serverSafetyChannel').value = serverInfo.safetyAlertsChannelId;
+      if (field('serverBoostBar')) field('serverBoostBar').checked = serverInfo.boostBar;
+      paintServer();
+      paintServerHint();
+      const text = 'Loaded server "' + (serverInfo.name || guildId) + '".';
+      if (refs.serverNote) refs.serverNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded server info');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load server';
+      }
+    }
+  }
+
+  async function saveServer() {
+    const guildId = await serverGuild(refs.serverNote, 'save the server', 'Server settings work in a server channel.');
+    if (!guildId) return;
+    if (!serverLoaded) {
+      if (refs.serverNote) refs.serverNote.textContent = 'Load the server first.';
+      setNotice('Load the server first.', 'bad');
+      return;
+    }
+    const name = field('serverName') ? field('serverName').value.trim() : '';
+    if (name.length < API.GUILD_NAME_MIN || name.length > API.GUILD_NAME_MAX) {
+      if (refs.serverNote) refs.serverNote.textContent = 'Server name must be 2 to 100 characters.';
+      setNotice('Server name must be 2 to 100 characters.', 'bad');
+      return;
+    }
+    const description = field('serverDesc') ? field('serverDesc').value.trim() : '';
+    if (description.length > API.GUILD_DESCRIPTION_MAX) {
+      if (refs.serverNote) refs.serverNote.textContent = 'Description must be 120 characters or less.';
+      setNotice('Description must be 120 characters or less.', 'bad');
+      return;
+    }
+    const reason = field('serverReason') ? field('serverReason').value.trim() : '';
+    if (reason.length > 512) {
+      if (refs.serverNote) refs.serverNote.textContent = 'Reason must be 512 characters or less.';
+      setNotice('Reason must be 512 characters or less.', 'bad');
+      return;
+    }
+    const options = {
+      guildId,
+      name,
+      description,
+      verificationLevel: Number(field('serverVerification') ? field('serverVerification').value : 0),
+      notifications: Number(field('serverNotifications') ? field('serverNotifications').value : 0),
+      contentFilter: Number(field('serverFilter') ? field('serverFilter').value : 0),
+      afkTimeout: Number(field('serverAfkTimeout') ? field('serverAfkTimeout').value : 300),
+      afkChannelId: field('serverAfkChannel') ? field('serverAfkChannel').value.trim() : '',
+      systemChannelId: field('serverSystemChannel') ? field('serverSystemChannel').value.trim() : '',
+      rulesChannelId: field('serverRulesChannel') ? field('serverRulesChannel').value.trim() : '',
+      publicUpdatesChannelId: field('serverUpdatesChannel') ? field('serverUpdatesChannel').value.trim() : '',
+      safetyAlertsChannelId: field('serverSafetyChannel') ? field('serverSafetyChannel').value.trim() : '',
+      boostBar: field('serverBoostBar') ? field('serverBoostBar').checked : false,
+      reason,
+      token: apiState.token,
+      origin: apiOrigin(),
+    };
+    const button = shell.querySelector('[data-act="saveServer"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.modifyGuild(options);
+      if (!result.ok) {
+        if (refs.serverNote) refs.serverNote.textContent = result.error || 'Save server failed.';
+        setNotice(result.error || 'Save server failed.', 'bad');
+        logEntry('err', 'Save server failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      serverInfo = result.guild;
+      serverLoaded = true;
+      paintServer();
+      paintServerHint();
+      const text = 'Saved server "' + (serverInfo.name || guildId) + '".';
+      if (refs.serverNote) refs.serverNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · saved server settings');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'save server';
+      }
+    }
+  }
+
+  async function loadPreview() {
+    const guildId = await serverGuild(refs.serverNote, 'load the server preview', 'Server settings work in a server channel.');
+    if (!guildId) return;
+    const button = shell.querySelector('[data-act="loadPreview"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getGuildPreview({ guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.serverNote) refs.serverNote.textContent = result.error || 'Load preview failed.';
+        setNotice(result.error || 'Load preview failed.', 'bad');
+        logEntry('err', 'Load preview failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      previewInfo = result.preview;
+      paintServerPreview();
+      const text = 'Loaded preview for "' + (previewInfo.name || guildId) + '".';
+      if (refs.serverNote) refs.serverNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded server preview');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load preview';
+      }
+    }
+  }
+
+  async function loadVanity() {
+    const guildId = await serverGuild(refs.serverNote, 'load the vanity URL', 'Server settings work in a server channel.');
+    if (!guildId) return;
+    const button = shell.querySelector('[data-act="loadVanity"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getGuildVanityUrl({ guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.serverNote) refs.serverNote.textContent = result.error || 'Load vanity URL failed.';
+        setNotice(result.error || 'Load vanity URL failed.', 'bad');
+        logEntry('err', 'Load vanity URL failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      vanityInfo = { code: result.code, uses: result.uses, url: result.url };
+      paintVanity();
+      const text = result.code ? 'Vanity URL: discord.gg/' + result.code + ' · ' + result.uses + (result.uses === 1 ? ' use.' : ' uses.') : 'No vanity URL set.';
+      if (refs.serverNote) refs.serverNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded vanity URL');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load vanity';
+      }
+    }
+  }
+
+  async function copyVanity() {
+    if (!vanityInfo || !vanityInfo.url) {
+      if (refs.serverNote) refs.serverNote.textContent = 'Load a vanity URL first.';
+      setNotice('Load a vanity URL first.', 'bad');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(vanityInfo.url);
+      setNotice('Vanity link copied.');
+    } catch (_) {
+      setNotice('Copy failed. The link stays in the panel.', 'bad');
+    }
+  }
+
+  async function applyIncidents() {
+    const guildId = await serverGuild(refs.serverNote, 'change incident actions', 'Server settings work in a server channel.');
+    if (!guildId) return;
+    const invitesRaw = field('incidentInvites') ? field('incidentInvites').value.trim() : '';
+    const dmsRaw = field('incidentDms') ? field('incidentDms').value.trim() : '';
+    const invites = invitesRaw === '' ? 0 : Number(invitesRaw);
+    const dms = dmsRaw === '' ? 0 : Number(dmsRaw);
+    if (!Number.isInteger(invites) || invites < 0 || invites > API.INCIDENT_MAX_MINUTES) {
+      if (refs.incidentNote) refs.incidentNote.textContent = 'Invites off must be 0 to 1440 minutes.';
+      setNotice('Invites off must be 0 to 1440 minutes.', 'bad');
+      return;
+    }
+    if (!Number.isInteger(dms) || dms < 0 || dms > API.INCIDENT_MAX_MINUTES) {
+      if (refs.incidentNote) refs.incidentNote.textContent = 'DMs off must be 0 to 1440 minutes.';
+      setNotice('DMs off must be 0 to 1440 minutes.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="applyIncidents"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Working...';
+    }
+    try {
+      const result = await API.modifyGuildIncidentActions({ guildId, invitesMinutes: invites, dmsMinutes: dms, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.incidentNote) refs.incidentNote.textContent = result.error || 'Incident actions failed.';
+        setNotice(result.error || 'Incident actions failed.', 'bad');
+        logEntry('err', 'Incident actions failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      if (serverInfo) {
+        serverInfo.incidents = result.incidents;
+        paintServer();
+      }
+      const bits = [];
+      if (result.incidents.invitesDisabledUntil) bits.push('invites off until ' + result.incidents.invitesDisabledUntil);
+      if (result.incidents.dmsDisabledUntil) bits.push('dms off until ' + result.incidents.dmsDisabledUntil);
+      const text = bits.length ? bits.join(' · ') : 'Incident locks cleared.';
+      if (refs.incidentNote) refs.incidentNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · ' + text.toLowerCase());
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'apply incidents';
+      }
+    }
+  }
+
+  function paintWidgetHint() {
+    if (!refs.widgetHint) return;
+    const channel = field('widgetChannel') ? field('widgetChannel').value.trim() : '';
+    refs.widgetHint.textContent = channel ? 'saves widget · channel ' + channel : 'optional · server widget and invite';
+  }
+
+  function paintWidget() {
+    const box = refs.widgetList;
+    if (!box) return;
+    box.textContent = '';
+    const info = widgetInfo;
+    if (!info || !info.id) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const row1 = document.createElement('div');
+    row1.className = 'pin-row widget-row';
+    const main1 = document.createElement('div');
+    main1.className = 'pin-main widget-main';
+    const title = document.createElement('b');
+    title.textContent = info.name || 'widget';
+    const meta = document.createElement('span');
+    meta.textContent = info.presenceCount + ' online · ' + info.channels.length + (info.channels.length === 1 ? ' voice channel' : ' voice channels') + ' · ' + info.members.length + (info.members.length === 1 ? ' member' : ' members');
+    main1.appendChild(title);
+    main1.appendChild(meta);
+    row1.appendChild(main1);
+    if (info.instantInvite) {
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.dataset.act = 'copyWidgetInvite';
+      copy.textContent = 'copy invite';
+      copy.addEventListener('click', copyWidgetInvite);
+      row1.appendChild(copy);
+    }
+    box.appendChild(row1);
+    if (info.channels.length) {
+      const row2 = document.createElement('div');
+      row2.className = 'pin-row widget-row';
+      const main2 = document.createElement('div');
+      main2.className = 'pin-main widget-main';
+      const ch = document.createElement('small');
+      ch.textContent = 'channels: ' + info.channels.map((item) => item.name || item.id).join(', ');
+      main2.appendChild(ch);
+      row2.appendChild(main2);
+      box.appendChild(row2);
+    }
+    if (info.members.length) {
+      const row3 = document.createElement('div');
+      row3.className = 'pin-row widget-row';
+      const main3 = document.createElement('div');
+      main3.className = 'pin-main widget-main';
+      const mem = document.createElement('small');
+      mem.textContent = 'online: ' + info.members.slice(0, 10).map((item) => item.username || item.id).join(', ') + (info.members.length > 10 ? ' +' + (info.members.length - 10) + ' more' : '');
+      main3.appendChild(mem);
+      row3.appendChild(main3);
+      box.appendChild(row3);
+    }
+  }
+
+  async function copyWidgetInvite() {
+    if (!widgetInfo || !widgetInfo.instantInvite) {
+      setNotice('Load the widget json first.', 'bad');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(widgetInfo.instantInvite);
+      setNotice('Widget invite copied.');
+    } catch (_) {
+      setNotice('Copy failed. The invite stays in the panel.', 'bad');
+    }
+  }
+
+  async function loadWidget() {
+    const guildId = await serverGuild(refs.widgetNote, 'load the widget', 'Widget settings work in a server channel.');
+    if (!guildId) return;
+    const button = shell.querySelector('[data-act="loadWidget"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getGuildWidget({ guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.widgetNote) refs.widgetNote.textContent = result.error || 'Load widget failed.';
+        setNotice(result.error || 'Load widget failed.', 'bad');
+        logEntry('err', 'Load widget failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      widgetSettings = result.widget;
+      if (field('widgetEnabled')) field('widgetEnabled').checked = widgetSettings.enabled;
+      if (field('widgetChannel')) field('widgetChannel').value = widgetSettings.channelId;
+      paintWidgetHint();
+      const text = 'Widget is ' + (widgetSettings.enabled ? 'on' : 'off') + (widgetSettings.channelId ? ' · invite channel ' + widgetSettings.channelId : '') + '.';
+      if (refs.widgetNote) refs.widgetNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded widget settings');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load widget';
+      }
+    }
+  }
+
+  async function saveWidget() {
+    const guildId = await serverGuild(refs.widgetNote, 'save the widget', 'Widget settings work in a server channel.');
+    if (!guildId) return;
+    const enabled = field('widgetEnabled') ? field('widgetEnabled').checked : false;
+    const channelId = field('widgetChannel') ? field('widgetChannel').value.trim() : '';
+    if (channelId && channelId !== 'none' && !API.channelId(channelId)) {
+      if (refs.widgetNote) refs.widgetNote.textContent = 'Widget channel ID must be 15 to 22 digits.';
+      setNotice('Widget channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="saveWidget"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.modifyGuildWidget({ guildId, enabled, channelId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.widgetNote) refs.widgetNote.textContent = result.error || 'Save widget failed.';
+        setNotice(result.error || 'Save widget failed.', 'bad');
+        logEntry('err', 'Save widget failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      widgetSettings = result.widget;
+      if (field('widgetEnabled')) field('widgetEnabled').checked = widgetSettings.enabled;
+      if (field('widgetChannel')) field('widgetChannel').value = widgetSettings.channelId;
+      paintWidgetHint();
+      const text = 'Saved widget: ' + (widgetSettings.enabled ? 'on' : 'off') + (widgetSettings.channelId ? ' · invite channel ' + widgetSettings.channelId : '') + '.';
+      if (refs.widgetNote) refs.widgetNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · saved widget settings');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'save widget';
+      }
+    }
+  }
+
+  async function loadWidgetJson() {
+    const guildId = await serverGuild(refs.widgetNote, 'load the widget json', 'Widget settings work in a server channel.');
+    if (!guildId) return;
+    const button = shell.querySelector('[data-act="loadWidgetJson"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getGuildWidgetJson({ guildId, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.widgetNote) refs.widgetNote.textContent = result.error || 'Load widget json failed.';
+        setNotice(result.error || 'Load widget json failed.', 'bad');
+        logEntry('err', 'Load widget json failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      widgetInfo = result.widget;
+      paintWidget();
+      const text = 'Widget: ' + widgetInfo.presenceCount + ' online · ' + widgetInfo.channels.length + (widgetInfo.channels.length === 1 ? ' voice channel.' : ' voice channels.');
+      if (refs.widgetNote) refs.widgetNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded widget json');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load widget json';
+      }
+    }
+  }
+
+  async function widgetGuildId(noteEl) {
+    if (serverInfo && serverInfo.id) return serverInfo.id;
+    if (apiChannel && apiChannel.guildId) return apiChannel.guildId;
+    return await serverGuild(noteEl, 'copy the widget image link', 'Widget settings work in a server channel.');
+  }
+
+  async function copyWidgetImage() {
+    const guildId = await widgetGuildId(refs.widgetImageNote);
+    if (!guildId) return;
+    const style = field('widgetStyle') ? field('widgetStyle').value : 'shield';
+    let url;
+    try {
+      url = API.guildWidgetImageUrl(guildId, style, apiOrigin());
+    } catch (error) {
+      if (refs.widgetImageNote) refs.widgetImageNote.textContent = error.message;
+      setNotice(error.message, 'bad');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      if (refs.widgetImageNote) refs.widgetImageNote.textContent = 'Copied ' + style + ' image link.';
+      setNotice('Widget image link copied.');
+    } catch (_) {
+      setNotice('Copy failed. The link stays in the panel.', 'bad');
+    }
+  }
+
+  async function showWidgetImage() {
+    const guildId = await widgetGuildId(refs.widgetImageNote);
+    if (!guildId) return;
+    const style = field('widgetStyle') ? field('widgetStyle').value : 'shield';
+    let url;
+    try {
+      url = API.guildWidgetImageUrl(guildId, style, apiOrigin());
+    } catch (error) {
+      if (refs.widgetImageNote) refs.widgetImageNote.textContent = error.message;
+      setNotice(error.message, 'bad');
+      return;
+    }
+    const img = refs.widgetImage;
+    if (!img) return;
+    img.hidden = false;
+    img.dataset.style = style;
+    img.src = url;
+    if (refs.widgetImageNote) refs.widgetImageNote.textContent = 'Loading ' + style + ' image...';
+    setNotice('Loading widget image.');
+  }
+
+  function paintOnboardingHint() {
+    if (!refs.onboardingHint) return;
+    let hint = 'optional · new member onboarding';
+    if (onboardingLoaded) {
+      const on = field('onboardingEnabled') ? field('onboardingEnabled').checked : false;
+      const mode = field('onboardingMode') && field('onboardingMode').value === '1' ? 'advanced' : 'default';
+      hint = 'saves onboarding · ' + (on ? 'on' : 'off') + ' · ' + mode;
+    }
+    refs.onboardingHint.textContent = hint;
+  }
+
+  function paintOnboarding() {
+    const box = refs.onboardingList;
+    if (!box) return;
+    box.textContent = '';
+    const info = onboardingInfo;
+    if (!info) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const row1 = document.createElement('div');
+    row1.className = 'pin-row onboarding-row';
+    const main1 = document.createElement('div');
+    main1.className = 'pin-main onboarding-main';
+    const title = document.createElement('b');
+    title.textContent = 'onboarding ' + (info.enabled ? 'on' : 'off') + ' · ' + info.modeName;
+    const meta = document.createElement('span');
+    meta.textContent = info.defaultChannelIds.length + (info.defaultChannelIds.length === 1 ? ' default channel' : ' default channels') + ' · ' + info.prompts.length + (info.prompts.length === 1 ? ' prompt' : ' prompts');
+    main1.appendChild(title);
+    main1.appendChild(meta);
+    row1.appendChild(main1);
+    box.appendChild(row1);
+    for (const prompt of info.prompts) {
+      const row = document.createElement('div');
+      row.className = 'pin-row onboarding-row';
+      const main = document.createElement('div');
+      main.className = 'pin-main onboarding-main';
+      const name = document.createElement('b');
+      name.textContent = prompt.title || 'prompt';
+      const bits = [prompt.typeName];
+      if (prompt.required) bits.push('required');
+      if (prompt.singleSelect) bits.push('single pick');
+      if (!prompt.inOnboarding) bits.push('not in flow');
+      bits.push(prompt.options.length + (prompt.options.length === 1 ? ' option' : ' options'));
+      const line = document.createElement('span');
+      line.textContent = bits.join(' · ');
+      main.appendChild(name);
+      main.appendChild(line);
+      for (const opt of prompt.options) {
+        const small = document.createElement('small');
+        const parts = [opt.title || 'option'];
+        if (opt.roleIds.length) parts.push('roles: ' + opt.roleIds.join(', '));
+        if (opt.channelIds.length) parts.push('channels: ' + opt.channelIds.join(', '));
+        if (opt.emojiName) parts.push('emoji: ' + opt.emojiName);
+        else if (opt.emojiId) parts.push('emoji: ' + opt.emojiId);
+        small.textContent = parts.join(' · ');
+        main.appendChild(small);
+      }
+      row.appendChild(main);
+      box.appendChild(row);
+    }
+  }
+
+  async function loadOnboarding() {
+    const guildId = await serverGuild(refs.onboardingNote, 'load onboarding', 'Onboarding works in a server channel.');
+    if (!guildId) return;
+    const button = shell.querySelector('[data-act="loadOnboarding"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getGuildOnboarding({ guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.onboardingNote) refs.onboardingNote.textContent = result.error || 'Load onboarding failed.';
+        setNotice(result.error || 'Load onboarding failed.', 'bad');
+        logEntry('err', 'Load onboarding failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      onboardingInfo = result.onboarding;
+      onboardingLoaded = true;
+      if (field('onboardingEnabled')) field('onboardingEnabled').checked = onboardingInfo.enabled;
+      if (field('onboardingMode')) field('onboardingMode').value = String(onboardingInfo.mode);
+      if (field('onboardingChannels')) field('onboardingChannels').value = onboardingInfo.defaultChannelIds.join(', ');
+      paintOnboarding();
+      paintOnboardingHint();
+      const text = 'Loaded onboarding: ' + (onboardingInfo.enabled ? 'on' : 'off') + ' · ' + onboardingInfo.modeName + ' · ' + onboardingInfo.prompts.length + (onboardingInfo.prompts.length === 1 ? ' prompt.' : ' prompts.');
+      if (refs.onboardingNote) refs.onboardingNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded onboarding');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load onboarding';
+      }
+    }
+  }
+
+  async function saveOnboarding() {
+    const guildId = await serverGuild(refs.onboardingNote, 'save onboarding', 'Onboarding works in a server channel.');
+    if (!guildId) return;
+    if (!onboardingLoaded || !onboardingInfo) {
+      if (refs.onboardingNote) refs.onboardingNote.textContent = 'Load onboarding first.';
+      setNotice('Load onboarding first.', 'bad');
+      return;
+    }
+    const channelsRaw = field('onboardingChannels') ? field('onboardingChannels').value.trim() : '';
+    const parsed = API.parseIdList(channelsRaw, 100);
+    if (!parsed.ok) {
+      const text = parsed.error === 'max' ? 'Use up to 100 default channels.' : 'Default channel IDs must be 15 to 22 digits.';
+      if (refs.onboardingNote) refs.onboardingNote.textContent = text;
+      setNotice(text, 'bad');
+      return;
+    }
+    const enabled = field('onboardingEnabled') ? field('onboardingEnabled').checked : false;
+    const mode = Number(field('onboardingMode') ? field('onboardingMode').value : 0);
+    const button = shell.querySelector('[data-act="saveOnboarding"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.modifyGuildOnboarding({
+        guildId,
+        enabled,
+        mode,
+        defaultChannelIds: parsed.ids,
+        prompts: onboardingInfo.rawPrompts,
+        token: apiState.token,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        if (refs.onboardingNote) refs.onboardingNote.textContent = result.error || 'Save onboarding failed.';
+        setNotice(result.error || 'Save onboarding failed.', 'bad');
+        logEntry('err', 'Save onboarding failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      onboardingInfo = result.onboarding;
+      onboardingLoaded = true;
+      if (field('onboardingEnabled')) field('onboardingEnabled').checked = onboardingInfo.enabled;
+      if (field('onboardingMode')) field('onboardingMode').value = String(onboardingInfo.mode);
+      if (field('onboardingChannels')) field('onboardingChannels').value = onboardingInfo.defaultChannelIds.join(', ');
+      paintOnboarding();
+      paintOnboardingHint();
+      const text = 'Saved onboarding: ' + (onboardingInfo.enabled ? 'on' : 'off') + ' · ' + onboardingInfo.modeName + '.';
+      if (refs.onboardingNote) refs.onboardingNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · saved onboarding');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'save onboarding';
+      }
+    }
+  }
+
+  function paintIntegrations() {
+    const box = refs.integrationList;
+    if (!box) return;
+    box.textContent = '';
+    const rows = Array.isArray(integrationList) ? integrationList : [];
+    if (!rows.length) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row integration-row';
+      const main = document.createElement('div');
+      main.className = 'pin-main integration-main';
+      const name = document.createElement('b');
+      name.textContent = row.name || row.applicationName || row.id;
+      const meta = document.createElement('span');
+      const bits = [row.type || 'integration', row.enabled ? 'on' : 'off'];
+      if (row.accountName) bits.push('account ' + row.accountName);
+      if (row.syncing) bits.push('syncing');
+      if (row.subscriberCount) bits.push(row.subscriberCount + (row.subscriberCount === 1 ? ' subscriber' : ' subscribers'));
+      meta.textContent = bits.join(' · ');
+      const small = document.createElement('small');
+      small.textContent = 'ID ' + row.id + (row.applicationName ? ' · app ' + row.applicationName : '');
+      main.appendChild(name);
+      main.appendChild(meta);
+      main.appendChild(small);
+      item.appendChild(main);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.dataset.act = 'copyIntegrationId';
+      copy.textContent = 'copy';
+      copy.addEventListener('click', () => copyIntegrationId(row.id));
+      actions.appendChild(copy);
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.dataset.act = 'deleteIntegration';
+      del.textContent = 'delete';
+      del.addEventListener('click', () => deleteIntegration(row, del));
+      actions.appendChild(del);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  async function copyIntegrationId(id) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setNotice('Integration ID copied.');
+    } catch (_) {
+      setNotice('Copy failed. The ID stays in the panel.', 'bad');
+    }
+  }
+
+  function disarmIntegration(button) {
+    integrationArmed = '';
+    if (integrationTimer) {
+      clearTimeout(integrationTimer);
+      integrationTimer = null;
+    }
+    const target = button || shell.querySelector('[data-act="deleteIntegration"][data-armed="1"]');
+    if (target) {
+      delete target.dataset.armed;
+      target.textContent = 'delete';
+    }
+  }
+
+  async function deleteIntegration(row, button) {
+    const key = row.id;
+    if (integrationArmed === key) {
+      disarmIntegration(button);
+      const guildId = await serverGuild(refs.integrationsNote, 'delete an integration', 'Integrations work in a server channel.');
+      if (!guildId) return;
+      const reason = field('integrationReason') ? field('integrationReason').value.trim() : '';
+      if (reason.length > 512) {
+        if (refs.integrationsNote) refs.integrationsNote.textContent = 'Reason must be 512 characters or less.';
+        setNotice('Reason must be 512 characters or less.', 'bad');
+        return;
+      }
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Deleting...';
+      }
+      try {
+        const result = await API.deleteGuildIntegration({ guildId, integrationId: row.id, reason, token: apiState.token, origin: apiOrigin() });
+        if (!result.ok) {
+          if (refs.integrationsNote) refs.integrationsNote.textContent = result.error || 'Delete integration failed.';
+          setNotice(result.error || 'Delete integration failed.', 'bad');
+          logEntry('err', 'Delete integration failed: ' + (result.error || 'unknown error'));
+          return;
+        }
+        integrationList = integrationList.filter((item) => item.id !== row.id);
+        paintIntegrations();
+        const text = 'Deleted integration "' + (row.name || row.id) + '".';
+        if (refs.integrationsNote) refs.integrationsNote.textContent = text;
+        setNotice(text);
+        logEntry('ok', channelLogLabel() + ' · deleted integration ' + row.id);
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = 'delete';
+        }
+      }
+      return;
+    }
+    integrationArmed = key;
+    if (button) {
+      button.dataset.armed = '1';
+      button.textContent = 'sure?';
+    }
+    setNotice('Press delete again to remove integration "' + (row.name || row.id) + '".');
+    if (integrationTimer) clearTimeout(integrationTimer);
+    integrationTimer = setTimeout(() => {
+      if (integrationArmed === key) disarmIntegration(button);
+    }, 4000);
+  }
+
+  async function loadIntegrations() {
+    const guildId = await serverGuild(refs.integrationsNote, 'load integrations', 'Integrations work in a server channel.');
+    if (!guildId) return;
+    const button = shell.querySelector('[data-act="loadIntegrations"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.listGuildIntegrations({ guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.integrationsNote) refs.integrationsNote.textContent = result.error || 'Load integrations failed.';
+        setNotice(result.error || 'Load integrations failed.', 'bad');
+        logEntry('err', 'Load integrations failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      integrationList = result.integrations;
+      integrationsLoaded = true;
+      paintIntegrations();
+      const text = integrationList.length ? 'Loaded ' + integrationList.length + (integrationList.length === 1 ? ' integration.' : ' integrations.') : 'No integrations found.';
+      if (refs.integrationsNote) refs.integrationsNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded ' + integrationList.length + (integrationList.length === 1 ? ' integration' : ' integrations'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load integrations';
+      }
+    }
+  }
+
+  function paintStageHint() {
+    if (!refs.stageHint) return;
+    const topic = field('stageTopic') ? field('stageTopic').value.trim() : '';
+    const channel = field('stageChannel') ? field('stageChannel').value.trim() : '';
+    let hint = 'optional · start or edit a stage';
+    if (topic) hint = 'stage · ' + topic;
+    else if (channel) hint = 'stage · channel ' + channel;
+    refs.stageHint.textContent = hint;
+  }
+
+  function paintStage() {
+    const box = refs.stageList;
+    if (!box) return;
+    box.textContent = '';
+    const info = stageInfo;
+    if (!info || !info.id) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const row = document.createElement('div');
+    row.className = 'pin-row stage-row';
+    const main = document.createElement('div');
+    main.className = 'pin-main stage-main';
+    const title = document.createElement('b');
+    title.textContent = info.topic || 'stage';
+    const meta = document.createElement('span');
+    meta.textContent = 'ID ' + info.id + ' · channel ' + info.channelId + ' · ' + info.privacyName;
+    main.appendChild(title);
+    main.appendChild(meta);
+    if (info.guildScheduledEventId) {
+      const small = document.createElement('small');
+      small.textContent = 'event ' + info.guildScheduledEventId;
+      main.appendChild(small);
+    }
+    row.appendChild(main);
+    box.appendChild(row);
+  }
+
+  function stageChannelValue() {
+    const raw = field('stageChannel') ? field('stageChannel').value.trim() : '';
+    return raw || (apiState.channelId || '');
+  }
+
+  async function getStage() {
+    const guildId = await serverGuild(refs.stageNote, 'get the stage', 'Stage works in a server channel.');
+    if (!guildId) return;
+    const channelId = stageChannelValue();
+    if (!API.channelId(channelId)) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Channel ID must be 15 to 22 digits.';
+      setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="getStage"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getStageInstance({ channelId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.stageNote) refs.stageNote.textContent = result.error || 'Get stage failed.';
+        setNotice(result.error || 'Get stage failed.', 'bad');
+        logEntry('err', 'Get stage failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      stageInfo = result.stage;
+      paintStage();
+      const text = 'Stage: ' + (stageInfo.topic || 'no topic') + ' · ' + stageInfo.privacyName + '.';
+      if (refs.stageNote) refs.stageNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded stage');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'get stage';
+      }
+    }
+  }
+
+  async function startStage() {
+    const guildId = await serverGuild(refs.stageNote, 'start a stage', 'Stage works in a server channel.');
+    if (!guildId) return;
+    const channelId = stageChannelValue();
+    if (!API.channelId(channelId)) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Channel ID must be 15 to 22 digits.';
+      setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const topic = field('stageTopic') ? field('stageTopic').value.trim() : '';
+    if (!topic) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Add a stage topic.';
+      setNotice('Add a stage topic.', 'bad');
+      return;
+    }
+    if (topic.length > 120) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Stage topic must be 1 to 120 characters.';
+      setNotice('Stage topic must be 1 to 120 characters.', 'bad');
+      return;
+    }
+    const eventId = field('stageEvent') ? field('stageEvent').value.trim() : '';
+    if (eventId && !API.messageId(eventId)) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Event ID must be 15 to 22 digits.';
+      setNotice('Event ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const reason = field('stageReason') ? field('stageReason').value.trim() : '';
+    if (reason.length > 512) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Reason must be 512 characters or less.';
+      setNotice('Reason must be 512 characters or less.', 'bad');
+      return;
+    }
+    const privacy = field('stagePrivacy') ? field('stagePrivacy').value : 'guild';
+    const notify = field('stageNotify') ? field('stageNotify').checked : false;
+    const button = shell.querySelector('[data-act="startStage"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Starting...';
+    }
+    try {
+      const result = await API.createStageInstance({ channelId, topic, privacy, eventId, sendStartNotification: notify, reason, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.stageNote) refs.stageNote.textContent = result.error || 'Start stage failed.';
+        setNotice(result.error || 'Start stage failed.', 'bad');
+        logEntry('err', 'Start stage failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      stageInfo = result.stage;
+      paintStage();
+      const text = 'Started stage "' + (stageInfo.topic || topic) + '".';
+      if (refs.stageNote) refs.stageNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · started stage in channel ' + channelId);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'start stage';
+      }
+    }
+  }
+
+  async function updateStage() {
+    const guildId = await serverGuild(refs.stageNote, 'update the stage', 'Stage works in a server channel.');
+    if (!guildId) return;
+    const channelId = stageChannelValue();
+    if (!API.channelId(channelId)) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Channel ID must be 15 to 22 digits.';
+      setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const topic = field('stageTopic') ? field('stageTopic').value.trim() : '';
+    if (!topic) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Add a stage topic.';
+      setNotice('Add a stage topic.', 'bad');
+      return;
+    }
+    if (topic.length > 120) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Stage topic must be 1 to 120 characters.';
+      setNotice('Stage topic must be 1 to 120 characters.', 'bad');
+      return;
+    }
+    const reason = field('stageReason') ? field('stageReason').value.trim() : '';
+    if (reason.length > 512) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Reason must be 512 characters or less.';
+      setNotice('Reason must be 512 characters or less.', 'bad');
+      return;
+    }
+    const privacy = field('stagePrivacy') ? field('stagePrivacy').value : 'guild';
+    const button = shell.querySelector('[data-act="updateStage"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.modifyStageInstance({ channelId, topic, privacy, reason, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.stageNote) refs.stageNote.textContent = result.error || 'Update stage failed.';
+        setNotice(result.error || 'Update stage failed.', 'bad');
+        logEntry('err', 'Update stage failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      stageInfo = result.stage;
+      paintStage();
+      const text = 'Updated stage "' + (stageInfo.topic || topic) + '".';
+      if (refs.stageNote) refs.stageNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · updated stage in channel ' + channelId);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'update stage';
+      }
+    }
+  }
+
+  function disarmStage(button) {
+    stageArmed = '';
+    if (stageTimer) {
+      clearTimeout(stageTimer);
+      stageTimer = null;
+    }
+    const target = button || shell.querySelector('[data-act="endStage"][data-armed="1"]');
+    if (target) {
+      delete target.dataset.armed;
+      target.textContent = 'end stage';
+    }
+  }
+
+  async function endStage() {
+    const button = shell.querySelector('[data-act="endStage"]');
+    const channelId = stageChannelValue();
+    if (!API.channelId(channelId)) {
+      if (refs.stageNote) refs.stageNote.textContent = 'Channel ID must be 15 to 22 digits.';
+      setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const key = channelId;
+    if (stageArmed === key) {
+      disarmStage(button);
+      const guildId = await serverGuild(refs.stageNote, 'end the stage', 'Stage works in a server channel.');
+      if (!guildId) return;
+      const reason = field('stageReason') ? field('stageReason').value.trim() : '';
+      if (reason.length > 512) {
+        if (refs.stageNote) refs.stageNote.textContent = 'Reason must be 512 characters or less.';
+        setNotice('Reason must be 512 characters or less.', 'bad');
+        return;
+      }
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Ending...';
+      }
+      try {
+        const result = await API.deleteStageInstance({ channelId, reason, token: apiState.token, origin: apiOrigin() });
+        if (!result.ok) {
+          if (refs.stageNote) refs.stageNote.textContent = result.error || 'End stage failed.';
+          setNotice(result.error || 'End stage failed.', 'bad');
+          logEntry('err', 'End stage failed: ' + (result.error || 'unknown error'));
+          return;
+        }
+        stageInfo = null;
+        paintStage();
+        const text = 'Ended stage in channel ' + channelId + '.';
+        if (refs.stageNote) refs.stageNote.textContent = text;
+        setNotice(text);
+        logEntry('ok', channelLogLabel() + ' · ended stage in channel ' + channelId);
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = 'end stage';
+        }
+      }
+      return;
+    }
+    stageArmed = key;
+    if (button) {
+      button.dataset.armed = '1';
+      button.textContent = 'sure?';
+    }
+    setNotice('Press end stage again to end the stage in channel ' + channelId + '.');
+    if (stageTimer) clearTimeout(stageTimer);
+    stageTimer = setTimeout(() => {
+      if (stageArmed === key) disarmStage(button);
+    }, 4000);
+  }
+
+  function paintRegions() {
+    const box = refs.regionList;
+    if (!box) return;
+    box.textContent = '';
+    const rows = Array.isArray(regionList) ? regionList : [];
+    if (!rows.length) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row region-row';
+      const main = document.createElement('div');
+      main.className = 'pin-main region-main';
+      const name = document.createElement('b');
+      name.textContent = row.name || row.id;
+      const meta = document.createElement('span');
+      const bits = [row.id];
+      if (row.optimal) bits.push('best');
+      if (row.deprecated) bits.push('deprecated');
+      if (row.custom) bits.push('custom');
+      meta.textContent = bits.join(' · ');
+      main.appendChild(name);
+      main.appendChild(meta);
+      item.appendChild(main);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.dataset.act = 'copyRegionId';
+      copy.textContent = 'copy';
+      copy.addEventListener('click', () => copyRegionId(row.id));
+      actions.appendChild(copy);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  async function copyRegionId(id) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setNotice('Region ID copied.');
+    } catch (_) {
+      setNotice('Copy failed. The ID stays in the panel.', 'bad');
+    }
+  }
+
+  async function loadRegions() {
+    const guildId = await serverGuild(refs.voiceNote, 'load voice regions', 'Voice works in a server channel.');
+    if (!guildId) return;
+    const button = shell.querySelector('[data-act="loadRegions"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.listGuildVoiceRegions({ guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.voiceNote) refs.voiceNote.textContent = result.error || 'Load regions failed.';
+        setNotice(result.error || 'Load regions failed.', 'bad');
+        logEntry('err', 'Load regions failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      regionList = result.regions;
+      regionsLoaded = true;
+      paintRegions();
+      const text = regionList.length ? 'Loaded ' + regionList.length + (regionList.length === 1 ? ' voice region.' : ' voice regions.') : 'No voice regions found.';
+      if (refs.voiceNote) refs.voiceNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded ' + regionList.length + (regionList.length === 1 ? ' voice region' : ' voice regions'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load regions';
+      }
+    }
+  }
+
+  function voiceChannelValue() {
+    const raw = field('voiceChannel') ? field('voiceChannel').value.trim() : '';
+    return raw || (apiState.channelId || '');
+  }
+
+  async function setVoiceStatus(clear) {
+    const guildId = await serverGuild(refs.voiceStatusNote, clear ? 'clear the voice status' : 'set the voice status', 'Voice works in a server channel.');
+    if (!guildId) return;
+    const channelId = voiceChannelValue();
+    if (!API.channelId(channelId)) {
+      if (refs.voiceStatusNote) refs.voiceStatusNote.textContent = 'Channel ID must be 15 to 22 digits.';
+      setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const status = clear ? '' : (field('voiceStatus') ? field('voiceStatus').value.trim() : '');
+    if (status.length > API.VOICE_STATUS_MAX) {
+      if (refs.voiceStatusNote) refs.voiceStatusNote.textContent = 'Voice status must be 500 characters or less.';
+      setNotice('Voice status must be 500 characters or less.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="' + (clear ? 'clearVoiceStatus' : 'setVoiceStatus') + '"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.setVoiceChannelStatus({ channelId, status, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.voiceStatusNote) refs.voiceStatusNote.textContent = result.error || 'Voice status failed.';
+        setNotice(result.error || 'Voice status failed.', 'bad');
+        logEntry('err', 'Voice status failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const text = status ? 'Voice status set: ' + status + '.' : 'Voice status cleared.';
+      if (refs.voiceStatusNote) refs.voiceStatusNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · ' + (status ? 'set voice status' : 'cleared voice status'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = clear ? 'clear status' : 'set status';
+      }
+    }
+  }
+
+  function fillRoleEdit(role) {
+    roleEditLoaded = role;
+    if (field('roleEditId')) field('roleEditId').value = role.id;
+    if (field('roleEditName')) field('roleEditName').value = role.name || '';
+    if (field('roleEditColor')) field('roleEditColor').value = role.color ? '#' + role.color.toString(16).padStart(6, '0') : '';
+    if (field('roleEditHoist')) field('roleEditHoist').checked = role.hoist === true;
+    if (field('roleEditMentionable')) field('roleEditMentionable').checked = role.mentionable === true;
+    if (field('roleEditPerms')) field('roleEditPerms').value = role.permissions || '';
+  }
+
+  async function loadRoleEdit(roleIdValue) {
+    const guildId = await serverGuild(refs.roleEditNote, 'load a role', 'Roles work in a server channel.');
+    if (!guildId) return;
+    const roleId = API.messageId(roleIdValue || (field('roleEditId') ? field('roleEditId').value.trim() : ''));
+    if (!roleId) {
+      if (refs.roleEditNote) refs.roleEditNote.textContent = 'Role ID must be 15 to 22 digits.';
+      setNotice('Role ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadRole"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getGuildRole({ guildId, roleId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.roleEditNote) refs.roleEditNote.textContent = result.error || 'Load role failed.';
+        setNotice(result.error || 'Load role failed.', 'bad');
+        logEntry('err', 'Load role failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      fillRoleEdit(result.role);
+      const text = 'Loaded role "' + (result.role.name || roleId) + '". Change fields and save.';
+      if (refs.roleEditNote) refs.roleEditNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded role ' + roleId);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load role';
+      }
+    }
+  }
+
+  async function saveRoleEdit() {
+    const guildId = await serverGuild(refs.roleEditNote, 'save a role', 'Roles work in a server channel.');
+    if (!guildId) return;
+    const roleId = API.messageId(field('roleEditId') ? field('roleEditId').value.trim() : '');
+    if (!roleId) {
+      if (refs.roleEditNote) refs.roleEditNote.textContent = 'Role ID must be 15 to 22 digits.';
+      setNotice('Role ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    if (!roleEditLoaded || roleEditLoaded.id !== roleId) {
+      if (refs.roleEditNote) refs.roleEditNote.textContent = 'Load the role first.';
+      setNotice('Load the role first.', 'bad');
+      return;
+    }
+    const name = field('roleEditName') ? field('roleEditName').value.trim() : '';
+    if (!name) {
+      if (refs.roleEditNote) refs.roleEditNote.textContent = 'Add a role name.';
+      setNotice('Add a role name.', 'bad');
+      return;
+    }
+    if (name.length > 100) {
+      if (refs.roleEditNote) refs.roleEditNote.textContent = 'Role name must be 1 to 100 characters.';
+      setNotice('Role name must be 1 to 100 characters.', 'bad');
+      return;
+    }
+    const colorRaw = field('roleEditColor') ? field('roleEditColor').value.trim() : '';
+    if (colorRaw && !/^#?[0-9a-fA-F]{6}$/.test(colorRaw)) {
+      if (refs.roleEditNote) refs.roleEditNote.textContent = 'Color must be a hex color like #ff0000.';
+      setNotice('Color must be a hex color like #ff0000.', 'bad');
+      return;
+    }
+    const permsRaw = field('roleEditPerms') ? field('roleEditPerms').value.trim() : '';
+    if (permsRaw) {
+      const parsed = API.parsePermissionBits(permsRaw);
+      if (!parsed.ok) {
+        if (refs.roleEditNote) refs.roleEditNote.textContent = parsed.error;
+        setNotice(parsed.error, 'bad');
+        return;
+      }
+    }
+    const options = {
+      guildId,
+      roleId,
+      name,
+      color: colorRaw,
+      hoist: field('roleEditHoist') ? field('roleEditHoist').checked : false,
+      mentionable: field('roleEditMentionable') ? field('roleEditMentionable').checked : false,
+      token: apiState.token,
+      origin: apiOrigin(),
+    };
+    if (permsRaw) options.permissions = permsRaw;
+    const button = shell.querySelector('[data-act="saveRole"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.modifyGuildRole(options);
+      if (!result.ok) {
+        if (refs.roleEditNote) refs.roleEditNote.textContent = result.error || 'Save role failed.';
+        setNotice(result.error || 'Save role failed.', 'bad');
+        logEntry('err', 'Save role failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      roleEditLoaded = result.role;
+      fillRoleEdit(result.role);
+      roleList = roleList.map((item) => item.id === result.role.id ? { ...item, name: result.role.name, color: result.role.color, mentionable: result.role.mentionable } : item);
+      paintRoles();
+      const text = 'Saved role "' + (result.role.name || roleId) + '".';
+      if (refs.roleEditNote) refs.roleEditNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · saved role ' + roleId);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'save role';
+      }
+    }
+  }
+
+  function fillMemberEdit(member) {
+    memberEditLoaded = member;
+    if (field('memberEditUser')) field('memberEditUser').value = member.id;
+    if (field('memberEditNick')) field('memberEditNick').value = member.nick || '';
+    if (field('memberEditMute')) field('memberEditMute').checked = member.mute === true;
+    if (field('memberEditDeaf')) field('memberEditDeaf').checked = member.deaf === true;
+  }
+
+  async function loadMemberEdit() {
+    const guildId = await serverGuild(refs.memberEditNote, 'load a member', 'Member edit works in a server channel.');
+    if (!guildId) return;
+    const userId = API.messageId(field('memberEditUser') ? field('memberEditUser').value.trim() : '');
+    if (!userId) {
+      if (refs.memberEditNote) refs.memberEditNote.textContent = 'User ID must be 15 to 22 digits.';
+      setNotice('User ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadMemberEdit"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.guildMemberDetails({ guildId, userId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.memberEditNote) refs.memberEditNote.textContent = result.error || 'Load member failed.';
+        setNotice(result.error || 'Load member failed.', 'bad');
+        logEntry('err', 'Load member failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      fillMemberEdit(result.member);
+      const text = 'Loaded member "' + (result.member.name || userId) + '". Change fields and save.';
+      if (refs.memberEditNote) refs.memberEditNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded member ' + userId);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load member';
+      }
+    }
+  }
+
+  async function saveMemberEdit() {
+    const guildId = await serverGuild(refs.memberEditNote, 'save a member', 'Member edit works in a server channel.');
+    if (!guildId) return;
+    const userId = API.messageId(field('memberEditUser') ? field('memberEditUser').value.trim() : '');
+    if (!userId) {
+      if (refs.memberEditNote) refs.memberEditNote.textContent = 'User ID must be 15 to 22 digits.';
+      setNotice('User ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    if (!memberEditLoaded || memberEditLoaded.id !== userId) {
+      if (refs.memberEditNote) refs.memberEditNote.textContent = 'Load the member first.';
+      setNotice('Load the member first.', 'bad');
+      return;
+    }
+    const nick = field('memberEditNick') ? field('memberEditNick').value.trim() : '';
+    if (nick.length > 32) {
+      if (refs.memberEditNote) refs.memberEditNote.textContent = 'Nick must be 32 characters or less.';
+      setNotice('Nick must be 32 characters or less.', 'bad');
+      return;
+    }
+    const channelRaw = field('memberEditChannel') ? field('memberEditChannel').value.trim() : '';
+    if (channelRaw && channelRaw !== 'none' && !API.channelId(channelRaw)) {
+      if (refs.memberEditNote) refs.memberEditNote.textContent = 'Voice channel ID must be 15 to 22 digits.';
+      setNotice('Voice channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const reason = field('memberEditReason') ? field('memberEditReason').value.trim() : '';
+    if (reason.length > 512) {
+      if (refs.memberEditNote) refs.memberEditNote.textContent = 'Reason must be 512 characters or less.';
+      setNotice('Reason must be 512 characters or less.', 'bad');
+      return;
+    }
+    const options = {
+      guildId,
+      userId,
+      nick,
+      mute: field('memberEditMute') ? field('memberEditMute').checked : false,
+      deaf: field('memberEditDeaf') ? field('memberEditDeaf').checked : false,
+      reason,
+      token: apiState.token,
+      origin: apiOrigin(),
+    };
+    if (channelRaw) options.channelId = channelRaw;
+    const button = shell.querySelector('[data-act="saveMemberEdit"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.modifyGuildMember(options);
+      if (!result.ok) {
+        if (refs.memberEditNote) refs.memberEditNote.textContent = result.error || 'Save member failed.';
+        setNotice(result.error || 'Save member failed.', 'bad');
+        logEntry('err', 'Save member failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      memberEditLoaded = { ...memberEditLoaded, ...result.member };
+      fillMemberEdit(memberEditLoaded);
+      const text = 'Saved member "' + (memberEditLoaded.name || userId) + '".';
+      if (refs.memberEditNote) refs.memberEditNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · saved member ' + userId);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'save member';
+      }
+    }
+  }
+
+  function paintOverwrites() {
+    const box = refs.overwriteList;
+    if (!box) return;
+    box.textContent = '';
+    const rows = Array.isArray(overwriteList) ? overwriteList : [];
+    if (!rows.length) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row overwrite-row';
+      const main = document.createElement('div');
+      main.className = 'pin-main overwrite-main';
+      const name = document.createElement('b');
+      name.textContent = row.typeName + ' ' + row.id;
+      const meta = document.createElement('span');
+      meta.textContent = 'allow: ' + (row.allowNames.length ? row.allowNames.join(', ') : 'none') + ' · deny: ' + (row.denyNames.length ? row.denyNames.join(', ') : 'none');
+      const small = document.createElement('small');
+      small.textContent = 'allow ' + row.allow + ' · deny ' + row.deny;
+      main.appendChild(name);
+      main.appendChild(meta);
+      main.appendChild(small);
+      item.appendChild(main);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.dataset.act = 'copyOverwriteId';
+      copy.textContent = 'copy';
+      copy.addEventListener('click', () => copyOverwriteId(row.id));
+      actions.appendChild(copy);
+      const use = document.createElement('button');
+      use.type = 'button';
+      use.dataset.act = 'useOverwrite';
+      use.textContent = 'edit';
+      use.addEventListener('click', () => useOverwrite(row));
+      actions.appendChild(use);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  async function copyOverwriteId(id) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setNotice('Overwrite target ID copied.');
+    } catch (_) {
+      setNotice('Copy failed. The ID stays in the panel.', 'bad');
+    }
+  }
+
+  function useOverwrite(row) {
+    if (field('overwriteChannel')) field('overwriteChannel').value = overwritesChannel || '';
+    if (field('overwriteTarget')) field('overwriteTarget').value = row.id;
+    if (field('overwriteType')) field('overwriteType').value = row.typeName;
+    if (field('overwriteAllow')) field('overwriteAllow').value = row.allowNames.length ? row.allowNames.join(', ') : row.allow;
+    if (field('overwriteDeny')) field('overwriteDeny').value = row.denyNames.length ? row.denyNames.join(', ') : row.deny;
+    if (refs.overwriteNote) refs.overwriteNote.textContent = 'Editing ' + row.typeName + ' ' + row.id + '. Change allow or deny and save.';
+    setNotice('Loaded overwrite for ' + row.id + '.');
+  }
+
+  async function loadOverwrites() {
+    const guildId = await serverGuild(refs.overwriteNote, 'load channel overwrites', 'Channel overwrites work in a server channel.');
+    if (!guildId) return;
+    const channelRaw = field('overwriteChannel') ? field('overwriteChannel').value.trim() : '';
+    const channelId = channelRaw || (apiState.channelId || '');
+    if (!API.channelId(channelId)) {
+      if (refs.overwriteNote) refs.overwriteNote.textContent = 'Channel ID must be 15 to 22 digits.';
+      setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadOverwrites"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.listChannelOverwrites({ channelId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.overwriteNote) refs.overwriteNote.textContent = result.error || 'Load overwrites failed.';
+        setNotice(result.error || 'Load overwrites failed.', 'bad');
+        logEntry('err', 'Load overwrites failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      overwriteList = result.overwrites;
+      overwritesLoaded = true;
+      overwritesChannel = channelId;
+      paintOverwrites();
+      const text = overwriteList.length ? 'Loaded ' + overwriteList.length + (overwriteList.length === 1 ? ' overwrite.' : ' overwrites.') : 'No overwrites in that channel.';
+      if (refs.overwriteNote) refs.overwriteNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · loaded ' + overwriteList.length + (overwriteList.length === 1 ? ' overwrite' : ' overwrites'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load overwrites';
+      }
+    }
+  }
+
+  async function saveOverwrite() {
+    const guildId = await serverGuild(refs.overwriteNote, 'save an overwrite', 'Channel overwrites work in a server channel.');
+    if (!guildId) return;
+    const channelRaw = field('overwriteChannel') ? field('overwriteChannel').value.trim() : '';
+    const channelId = channelRaw || (apiState.channelId || '');
+    if (!API.channelId(channelId)) {
+      if (refs.overwriteNote) refs.overwriteNote.textContent = 'Channel ID must be 15 to 22 digits.';
+      setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const targetId = field('overwriteTarget') ? field('overwriteTarget').value.trim() : '';
+    if (!API.messageId(targetId)) {
+      if (refs.overwriteNote) refs.overwriteNote.textContent = 'Target ID must be 15 to 22 digits.';
+      setNotice('Target ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const type = field('overwriteType') ? field('overwriteType').value : 'role';
+    const allowRaw = field('overwriteAllow') ? field('overwriteAllow').value.trim() : '';
+    const denyRaw = field('overwriteDeny') ? field('overwriteDeny').value.trim() : '';
+    const allow = API.parsePermissionBits(allowRaw);
+    if (!allow.ok) {
+      if (refs.overwriteNote) refs.overwriteNote.textContent = allow.error;
+      setNotice(allow.error, 'bad');
+      return;
+    }
+    const deny = API.parsePermissionBits(denyRaw);
+    if (!deny.ok) {
+      if (refs.overwriteNote) refs.overwriteNote.textContent = deny.error;
+      setNotice(deny.error, 'bad');
+      return;
+    }
+    const reason = field('overwriteReason') ? field('overwriteReason').value.trim() : '';
+    if (reason.length > 512) {
+      if (refs.overwriteNote) refs.overwriteNote.textContent = 'Reason must be 512 characters or less.';
+      setNotice('Reason must be 512 characters or less.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="saveOverwrite"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.setChannelOverwrite({ channelId, overwriteId: targetId, type, allow: allowRaw, deny: denyRaw, reason, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.overwriteNote) refs.overwriteNote.textContent = result.error || 'Save overwrite failed.';
+        setNotice(result.error || 'Save overwrite failed.', 'bad');
+        logEntry('err', 'Save overwrite failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      overwriteList = overwriteList.filter((item) => item.id !== result.overwrite.id).concat([result.overwrite]);
+      overwritesLoaded = true;
+      overwritesChannel = channelId;
+      paintOverwrites();
+      const text = 'Saved ' + result.overwrite.typeName + ' overwrite for ' + result.overwrite.id + '.';
+      if (refs.overwriteNote) refs.overwriteNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · saved overwrite for ' + result.overwrite.id);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'save overwrite';
+      }
+    }
+  }
+
+  function disarmOverwrite(button) {
+    overwriteArmed = '';
+    if (overwriteTimer) {
+      clearTimeout(overwriteTimer);
+      overwriteTimer = null;
+    }
+    const target = button || shell.querySelector('[data-act="deleteOverwrite"][data-armed="1"]');
+    if (target) {
+      delete target.dataset.armed;
+      target.textContent = 'delete overwrite';
+    }
+  }
+
+  async function deleteOverwrite() {
+    const button = shell.querySelector('[data-act="deleteOverwrite"]');
+    const channelRaw = field('overwriteChannel') ? field('overwriteChannel').value.trim() : '';
+    const channelId = channelRaw || (apiState.channelId || '');
+    const targetId = field('overwriteTarget') ? field('overwriteTarget').value.trim() : '';
+    if (!API.channelId(channelId)) {
+      if (refs.overwriteNote) refs.overwriteNote.textContent = 'Channel ID must be 15 to 22 digits.';
+      setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    if (!API.messageId(targetId)) {
+      if (refs.overwriteNote) refs.overwriteNote.textContent = 'Target ID must be 15 to 22 digits.';
+      setNotice('Target ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const key = channelId + ':' + targetId;
+    if (overwriteArmed === key) {
+      disarmOverwrite(button);
+      const guildId = await serverGuild(refs.overwriteNote, 'delete an overwrite', 'Channel overwrites work in a server channel.');
+      if (!guildId) return;
+      const reason = field('overwriteReason') ? field('overwriteReason').value.trim() : '';
+      if (reason.length > 512) {
+        if (refs.overwriteNote) refs.overwriteNote.textContent = 'Reason must be 512 characters or less.';
+        setNotice('Reason must be 512 characters or less.', 'bad');
+        return;
+      }
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Deleting...';
+      }
+      try {
+        const result = await API.deleteChannelOverwrite({ channelId, overwriteId: targetId, reason, token: apiState.token, origin: apiOrigin() });
+        if (!result.ok) {
+          if (refs.overwriteNote) refs.overwriteNote.textContent = result.error || 'Delete overwrite failed.';
+          setNotice(result.error || 'Delete overwrite failed.', 'bad');
+          logEntry('err', 'Delete overwrite failed: ' + (result.error || 'unknown error'));
+          return;
+        }
+        overwriteList = overwriteList.filter((item) => item.id !== targetId);
+        paintOverwrites();
+        const text = 'Deleted overwrite for ' + targetId + '.';
+        if (refs.overwriteNote) refs.overwriteNote.textContent = text;
+        setNotice(text);
+        logEntry('ok', channelLogLabel() + ' · deleted overwrite for ' + targetId);
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = 'delete overwrite';
+        }
+      }
+      return;
+    }
+    overwriteArmed = key;
+    if (button) {
+      button.dataset.armed = '1';
+      button.textContent = 'sure?';
+    }
+    setNotice('Press delete overwrite again to remove the overwrite for ' + targetId + '.');
+    if (overwriteTimer) clearTimeout(overwriteTimer);
+    overwriteTimer = setTimeout(() => {
+      if (overwriteArmed === key) disarmOverwrite(button);
+    }, 4000);
+  }
+
+  async function moveChannel() {
+    const guildId = await serverGuild(refs.channelMoveNote, 'move the channel', 'Channel tools work in a server channel.');
+    if (!guildId) return;
+    const channelId = apiState.channelId || '';
+    if (!API.channelId(channelId)) {
+      if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const positionRaw = field('channelMovePosition') ? field('channelMovePosition').value.trim() : '';
+    const parentRaw = field('channelMoveParent') ? field('channelMoveParent').value.trim() : '';
+    if (positionRaw === '' && parentRaw === '') {
+      if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Add a position or category first.';
+      setNotice('Add a position or category first.', 'bad');
+      return;
+    }
+    if (positionRaw !== '' && (!Number.isInteger(Number(positionRaw)) || Number(positionRaw) < 0 || Number(positionRaw) > 1000)) {
+      if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Position must be 0 to 1000.';
+      setNotice('Position must be 0 to 1000.', 'bad');
+      return;
+    }
+    if (parentRaw && parentRaw !== 'none' && !API.channelId(parentRaw)) {
+      if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Category ID must be 15 to 22 digits or none.';
+      setNotice('Category ID must be 15 to 22 digits or none.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="moveChannel"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Moving...';
+    }
+    try {
+      const options = {
+        guildId,
+        channelId,
+        lockPermissions: field('channelMoveLock') ? field('channelMoveLock').checked : false,
+        token: apiState.token,
+        origin: apiOrigin(),
+      };
+      if (positionRaw !== '') options.position = positionRaw;
+      if (parentRaw !== '') options.parentId = parentRaw;
+      const result = await API.modifyGuildChannelPositions(options);
+      if (!result.ok) {
+        if (refs.channelMoveNote) refs.channelMoveNote.textContent = result.error || 'Move channel failed.';
+        setNotice(result.error || 'Move channel failed.', 'bad');
+        logEntry('err', 'Move channel failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const bits = [];
+      if (positionRaw !== '') bits.push('position ' + positionRaw);
+      if (parentRaw !== '') bits.push(parentRaw === 'none' ? 'no category' : 'category ' + parentRaw);
+      const text = 'Moved channel: ' + bits.join(' · ') + '.';
+      if (refs.channelMoveNote) refs.channelMoveNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · moved channel ' + channelId);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'move channel';
+      }
+    }
+  }
+
+  async function followChannel() {
+    const guildId = await serverGuild(refs.channelMoveNote, 'follow a channel', 'Channel tools work in a server channel.');
+    if (!guildId) return;
+    const channelId = apiState.channelId || '';
+    if (!API.channelId(channelId)) {
+      if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const target = field('channelFollowTarget') ? field('channelFollowTarget').value.trim() : '';
+    if (!API.channelId(target)) {
+      if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Target channel ID must be 15 to 22 digits.';
+      setNotice('Target channel ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="followChannel"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Following...';
+    }
+    try {
+      const result = await API.followAnnouncementChannel({ channelId, targetChannelId: target, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.channelMoveNote) refs.channelMoveNote.textContent = result.error || 'Follow channel failed.';
+        setNotice(result.error || 'Follow channel failed.', 'bad');
+        logEntry('err', 'Follow channel failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const text = 'Following channel ' + channelId + ' to ' + target + (result.webhookId ? ' · webhook ' + result.webhookId : '') + '.';
+      if (refs.channelMoveNote) refs.channelMoveNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', channelLogLabel() + ' · followed channel ' + channelId + ' to ' + target);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'follow channel';
+      }
+    }
+  }
+
   // Round 128: channel webhook manager. The webhook token is a secret; the
   // panel only uses it to fill the webhook URL field and never logs it.
   function paintWebhooksHint() {
@@ -9503,6 +11444,27 @@ const DS_UI = (function () {
     welcomeScreen = null;
     welcomeLoaded = false;
     welcomeEnabledTouched = false;
+    serverInfo = null;
+    serverLoaded = false;
+    previewInfo = null;
+    vanityInfo = null;
+    widgetSettings = null;
+    widgetInfo = null;
+    onboardingInfo = null;
+    onboardingLoaded = false;
+    integrationList = [];
+    integrationsLoaded = false;
+    disarmIntegration();
+    stageInfo = null;
+    disarmStage();
+    regionList = [];
+    regionsLoaded = false;
+    roleEditLoaded = null;
+    memberEditLoaded = null;
+    overwriteList = [];
+    overwritesLoaded = false;
+    overwritesChannel = '';
+    disarmOverwrite();
     threadEditLoaded = null;
     threadMembers = [];
     threadMembersLoaded = false;
@@ -9581,6 +11543,62 @@ const DS_UI = (function () {
     if (field('welcomeDesc')) field('welcomeDesc').value = '';
     if (field('welcomeChannels')) field('welcomeChannels').value = '';
     if (field('welcomeEnabled')) field('welcomeEnabled').checked = false;
+    if (field('serverName')) field('serverName').value = '';
+    if (field('serverDesc')) field('serverDesc').value = '';
+    if (field('serverVerification')) field('serverVerification').value = '0';
+    if (field('serverNotifications')) field('serverNotifications').value = '0';
+    if (field('serverFilter')) field('serverFilter').value = '0';
+    if (field('serverAfkTimeout')) field('serverAfkTimeout').value = '300';
+    if (field('serverAfkChannel')) field('serverAfkChannel').value = '';
+    if (field('serverSystemChannel')) field('serverSystemChannel').value = '';
+    if (field('serverRulesChannel')) field('serverRulesChannel').value = '';
+    if (field('serverUpdatesChannel')) field('serverUpdatesChannel').value = '';
+    if (field('serverSafetyChannel')) field('serverSafetyChannel').value = '';
+    if (field('serverReason')) field('serverReason').value = '';
+    if (field('serverBoostBar')) field('serverBoostBar').checked = false;
+    if (field('incidentInvites')) field('incidentInvites').value = '0';
+    if (field('incidentDms')) field('incidentDms').value = '0';
+    if (field('widgetEnabled')) field('widgetEnabled').checked = false;
+    if (field('widgetChannel')) field('widgetChannel').value = '';
+    if (field('widgetStyle')) field('widgetStyle').value = 'shield';
+    if (field('widgetImage')) {
+      field('widgetImage').hidden = true;
+      field('widgetImage').removeAttribute('src');
+    }
+    if (field('onboardingEnabled')) field('onboardingEnabled').checked = false;
+    if (field('onboardingMode')) field('onboardingMode').value = '0';
+    if (field('onboardingChannels')) field('onboardingChannels').value = '';
+    if (field('integrationReason')) field('integrationReason').value = '';
+    if (field('stageChannel')) field('stageChannel').value = '';
+    if (field('stageTopic')) field('stageTopic').value = '';
+    if (field('stagePrivacy')) field('stagePrivacy').value = 'guild';
+    if (field('stageEvent')) field('stageEvent').value = '';
+    if (field('stageReason')) field('stageReason').value = '';
+    if (field('stageNotify')) field('stageNotify').checked = false;
+    if (field('voiceChannel')) field('voiceChannel').value = '';
+    if (field('voiceStatus')) field('voiceStatus').value = '';
+    if (field('roleEditId')) field('roleEditId').value = '';
+    if (field('roleEditName')) field('roleEditName').value = '';
+    if (field('roleEditColor')) field('roleEditColor').value = '';
+    if (field('roleEditPerms')) field('roleEditPerms').value = '';
+    if (field('roleEditHoist')) field('roleEditHoist').checked = false;
+    if (field('roleEditMentionable')) field('roleEditMentionable').checked = false;
+    if (field('memberEditUser')) field('memberEditUser').value = '';
+    if (field('memberEditNick')) field('memberEditNick').value = '';
+    if (field('memberEditChannel')) field('memberEditChannel').value = '';
+    if (field('memberEditReason')) field('memberEditReason').value = '';
+    if (field('memberEditMute')) field('memberEditMute').checked = false;
+    if (field('memberEditDeaf')) field('memberEditDeaf').checked = false;
+    if (field('overwriteChannel')) field('overwriteChannel').value = '';
+    if (field('overwriteTarget')) field('overwriteTarget').value = '';
+    if (field('overwriteType')) field('overwriteType').value = 'role';
+    if (field('overwriteReason')) field('overwriteReason').value = '';
+    if (field('overwriteAllow')) field('overwriteAllow').value = '';
+    if (field('overwriteDeny')) field('overwriteDeny').value = '';
+    if (field('channelMovePosition')) field('channelMovePosition').value = '';
+    if (field('channelMoveParent')) field('channelMoveParent').value = '';
+    if (field('channelMoveLock')) field('channelMoveLock').checked = false;
+    if (field('channelFollowTarget')) field('channelFollowTarget').value = '';
     if (field('searchEveryone')) field('searchEveryone').value = '';
     if (field('searchNsfw')) field('searchNsfw').checked = false;
     if (field('searchHost')) field('searchHost').value = '';
@@ -9623,6 +11641,19 @@ const DS_UI = (function () {
     paintSounds();
     paintDefaultSounds();
     paintWelcomeHint();
+    paintServerHint();
+    paintServer();
+    paintServerPreview();
+    paintVanity();
+    paintWidgetHint();
+    paintWidget();
+    paintOnboardingHint();
+    paintOnboarding();
+    paintIntegrations();
+    paintStageHint();
+    paintStage();
+    paintRegions();
+    paintOverwrites();
     paintThreadEditHint();
     paintThreadMembersHint();
     paintThreadMembers();
@@ -13186,6 +15217,32 @@ const DS_UI = (function () {
       || node === field('soundVolume') || node === field('soundEmoji')
       || node === field('welcomeDesc') || node === field('welcomeChannels')
       || node === field('welcomeEnabled')
+      || node === field('serverName') || node === field('serverDesc')
+      || node === field('serverVerification') || node === field('serverNotifications')
+      || node === field('serverFilter') || node === field('serverAfkTimeout')
+      || node === field('serverAfkChannel') || node === field('serverSystemChannel')
+      || node === field('serverRulesChannel') || node === field('serverUpdatesChannel')
+      || node === field('serverSafetyChannel') || node === field('serverReason')
+      || node === field('serverBoostBar') || node === field('incidentInvites')
+      || node === field('incidentDms') || node === field('widgetEnabled')
+      || node === field('widgetChannel') || node === field('widgetStyle')
+      || node === field('onboardingEnabled') || node === field('onboardingMode')
+      || node === field('onboardingChannels') || node === field('integrationReason')
+      || node === field('stageChannel') || node === field('stageTopic')
+      || node === field('stagePrivacy') || node === field('stageEvent')
+      || node === field('stageReason') || node === field('stageNotify')
+      || node === field('voiceChannel') || node === field('voiceStatus')
+      || node === field('roleEditId') || node === field('roleEditName')
+      || node === field('roleEditColor') || node === field('roleEditPerms')
+      || node === field('roleEditHoist') || node === field('roleEditMentionable')
+      || node === field('memberEditUser') || node === field('memberEditNick')
+      || node === field('memberEditChannel') || node === field('memberEditReason')
+      || node === field('memberEditMute') || node === field('memberEditDeaf')
+      || node === field('overwriteChannel') || node === field('overwriteTarget')
+      || node === field('overwriteType') || node === field('overwriteReason')
+      || node === field('overwriteAllow') || node === field('overwriteDeny')
+      || node === field('channelMovePosition') || node === field('channelMoveParent')
+      || node === field('channelMoveLock') || node === field('channelFollowTarget')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
       ? node
@@ -13263,6 +15320,22 @@ const DS_UI = (function () {
     }
     if (input.id === 'welcomeEnabled') {
       welcomeEnabledTouched = true;
+      return;
+    }
+    if (input.id === 'serverName') {
+      paintServerHint();
+      return;
+    }
+    if (input.id === 'widgetChannel') {
+      paintWidgetHint();
+      return;
+    }
+    if (input.id === 'onboardingEnabled' || input.id === 'onboardingMode') {
+      paintOnboardingHint();
+      return;
+    }
+    if (input.id === 'stageTopic' || input.id === 'stageChannel') {
+      paintStageHint();
       return;
     }
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -13893,12 +15966,95 @@ const DS_UI = (function () {
     if (loadWelcomeButton) loadWelcomeButton.addEventListener('click', loadWelcome);
     const saveWelcomeButton = shell.querySelector('[data-act="saveWelcome"]');
     if (saveWelcomeButton) saveWelcomeButton.addEventListener('click', saveWelcome);
-    for (const id of ['welcomeDesc', 'welcomeChannels']) {
+    for (const id of ['welcomeDesc', 'welcomeChannels', 'serverName', 'serverDesc', 'serverAfkChannel', 'serverSystemChannel', 'serverRulesChannel', 'serverUpdatesChannel', 'serverSafetyChannel', 'serverReason', 'incidentInvites', 'incidentDms', 'widgetChannel', 'onboardingChannels', 'integrationReason', 'stageChannel', 'stageTopic', 'stageEvent', 'stageReason', 'voiceChannel', 'voiceStatus', 'roleEditId', 'roleEditName', 'roleEditColor', 'roleEditPerms', 'memberEditUser', 'memberEditNick', 'memberEditChannel', 'memberEditReason', 'overwriteChannel', 'overwriteTarget', 'overwriteReason', 'overwriteAllow', 'overwriteDeny', 'channelMovePosition', 'channelMoveParent', 'channelFollowTarget']) {
       if (field(id)) {
         field(id).addEventListener('input', paintWelcomeHint);
         field(id).addEventListener('change', paintWelcomeHint);
       }
     }
+    const loadServerButton = shell.querySelector('[data-act="loadServer"]');
+    if (loadServerButton) loadServerButton.addEventListener('click', loadServer);
+    const saveServerButton = shell.querySelector('[data-act="saveServer"]');
+    if (saveServerButton) saveServerButton.addEventListener('click', saveServer);
+    const loadPreviewButton = shell.querySelector('[data-act="loadPreview"]');
+    if (loadPreviewButton) loadPreviewButton.addEventListener('click', loadPreview);
+    const loadVanityButton = shell.querySelector('[data-act="loadVanity"]');
+    if (loadVanityButton) loadVanityButton.addEventListener('click', loadVanity);
+    const copyVanityButton = shell.querySelector('[data-act="copyVanity"]');
+    if (copyVanityButton) copyVanityButton.addEventListener('click', copyVanity);
+    const applyIncidentsButton = shell.querySelector('[data-act="applyIncidents"]');
+    if (applyIncidentsButton) applyIncidentsButton.addEventListener('click', applyIncidents);
+    if (field('serverName')) field('serverName').addEventListener('input', paintServerHint);
+    const loadWidgetButton = shell.querySelector('[data-act="loadWidget"]');
+    if (loadWidgetButton) loadWidgetButton.addEventListener('click', loadWidget);
+    const saveWidgetButton = shell.querySelector('[data-act="saveWidget"]');
+    if (saveWidgetButton) saveWidgetButton.addEventListener('click', saveWidget);
+    const loadWidgetJsonButton = shell.querySelector('[data-act="loadWidgetJson"]');
+    if (loadWidgetJsonButton) loadWidgetJsonButton.addEventListener('click', loadWidgetJson);
+    const copyWidgetImageButton = shell.querySelector('[data-act="copyWidgetImage"]');
+    if (copyWidgetImageButton) copyWidgetImageButton.addEventListener('click', copyWidgetImage);
+    const showWidgetImageButton = shell.querySelector('[data-act="showWidgetImage"]');
+    if (showWidgetImageButton) showWidgetImageButton.addEventListener('click', showWidgetImage);
+    if (field('widgetChannel')) field('widgetChannel').addEventListener('input', paintWidgetHint);
+    if (refs.widgetImage) {
+      refs.widgetImage.addEventListener('load', () => {
+        if (refs.widgetImageNote) refs.widgetImageNote.textContent = 'Widget image loaded.';
+      });
+      refs.widgetImage.addEventListener('error', () => {
+        refs.widgetImage.hidden = true;
+        if (refs.widgetImageNote) refs.widgetImageNote.textContent = 'Image did not load. Check the server ID and style.';
+      });
+    }
+    const loadOnboardingButton = shell.querySelector('[data-act="loadOnboarding"]');
+    if (loadOnboardingButton) loadOnboardingButton.addEventListener('click', loadOnboarding);
+    const saveOnboardingButton = shell.querySelector('[data-act="saveOnboarding"]');
+    if (saveOnboardingButton) saveOnboardingButton.addEventListener('click', saveOnboarding);
+    for (const id of ['onboardingEnabled', 'onboardingMode']) {
+      if (field(id)) {
+        field(id).addEventListener('input', paintOnboardingHint);
+        field(id).addEventListener('change', paintOnboardingHint);
+      }
+    }
+    const loadIntegrationsButton = shell.querySelector('[data-act="loadIntegrations"]');
+    if (loadIntegrationsButton) loadIntegrationsButton.addEventListener('click', loadIntegrations);
+    const getStageButton = shell.querySelector('[data-act="getStage"]');
+    if (getStageButton) getStageButton.addEventListener('click', getStage);
+    const startStageButton = shell.querySelector('[data-act="startStage"]');
+    if (startStageButton) startStageButton.addEventListener('click', startStage);
+    const updateStageButton = shell.querySelector('[data-act="updateStage"]');
+    if (updateStageButton) updateStageButton.addEventListener('click', updateStage);
+    const endStageButton = shell.querySelector('[data-act="endStage"]');
+    if (endStageButton) endStageButton.addEventListener('click', endStage);
+    for (const id of ['stageTopic', 'stageChannel']) {
+      if (field(id)) {
+        field(id).addEventListener('input', paintStageHint);
+        field(id).addEventListener('change', paintStageHint);
+      }
+    }
+    const loadRegionsButton = shell.querySelector('[data-act="loadRegions"]');
+    if (loadRegionsButton) loadRegionsButton.addEventListener('click', loadRegions);
+    const setVoiceStatusButton = shell.querySelector('[data-act="setVoiceStatus"]');
+    if (setVoiceStatusButton) setVoiceStatusButton.addEventListener('click', () => setVoiceStatus(false));
+    const clearVoiceStatusButton = shell.querySelector('[data-act="clearVoiceStatus"]');
+    if (clearVoiceStatusButton) clearVoiceStatusButton.addEventListener('click', () => setVoiceStatus(true));
+    const loadRoleButton = shell.querySelector('[data-act="loadRole"]');
+    if (loadRoleButton) loadRoleButton.addEventListener('click', () => loadRoleEdit());
+    const saveRoleButton = shell.querySelector('[data-act="saveRole"]');
+    if (saveRoleButton) saveRoleButton.addEventListener('click', saveRoleEdit);
+    const loadMemberEditButton = shell.querySelector('[data-act="loadMemberEdit"]');
+    if (loadMemberEditButton) loadMemberEditButton.addEventListener('click', loadMemberEdit);
+    const saveMemberEditButton = shell.querySelector('[data-act="saveMemberEdit"]');
+    if (saveMemberEditButton) saveMemberEditButton.addEventListener('click', saveMemberEdit);
+    const loadOverwritesButton = shell.querySelector('[data-act="loadOverwrites"]');
+    if (loadOverwritesButton) loadOverwritesButton.addEventListener('click', loadOverwrites);
+    const saveOverwriteButton = shell.querySelector('[data-act="saveOverwrite"]');
+    if (saveOverwriteButton) saveOverwriteButton.addEventListener('click', saveOverwrite);
+    const deleteOverwriteButton = shell.querySelector('[data-act="deleteOverwrite"]');
+    if (deleteOverwriteButton) deleteOverwriteButton.addEventListener('click', deleteOverwrite);
+    const moveChannelButton = shell.querySelector('[data-act="moveChannel"]');
+    if (moveChannelButton) moveChannelButton.addEventListener('click', moveChannel);
+    const followChannelButton = shell.querySelector('[data-act="followChannel"]');
+    if (followChannelButton) followChannelButton.addEventListener('click', followChannel);
     const checkInviteButton = shell.querySelector('[data-act="checkInvite"]');
     if (checkInviteButton) checkInviteButton.addEventListener('click', checkInvite);
     const createInviteButton = shell.querySelector('[data-act="createInvite"]');
@@ -13988,7 +16144,7 @@ const DS_UI = (function () {
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -14299,6 +16455,44 @@ const DS_UI = (function () {
       welcomeBox: $('#welcomeBox'),
       welcomeHint: $('#welcomeHint'),
       welcomeNote: $('#welcomeNote'),
+      serverBox: $('#serverBox'),
+      serverHint: $('#serverHint'),
+      serverNote: $('#serverNote'),
+      serverList: $('#serverList'),
+      serverPreviewList: $('#serverPreviewList'),
+      vanityRow: $('#vanityRow'),
+      vanityCode: $('#vanityCode'),
+      vanityMeta: $('#vanityMeta'),
+      incidentNote: $('#incidentNote'),
+      widgetBox: $('#widgetBox'),
+      widgetHint: $('#widgetHint'),
+      widgetNote: $('#widgetNote'),
+      widgetList: $('#widgetList'),
+      widgetImage: $('#widgetImage'),
+      widgetImageNote: $('#widgetImageNote'),
+      onboardingBox: $('#onboardingBox'),
+      onboardingHint: $('#onboardingHint'),
+      onboardingNote: $('#onboardingNote'),
+      onboardingList: $('#onboardingList'),
+      onboardingSaveNote: $('#onboardingSaveNote'),
+      integrationsBox: $('#integrationsBox'),
+      integrationsHint: $('#integrationsHint'),
+      integrationsNote: $('#integrationsNote'),
+      integrationList: $('#integrationList'),
+      stageBox: $('#stageBox'),
+      stageHint: $('#stageHint'),
+      stageNote: $('#stageNote'),
+      stageList: $('#stageList'),
+      voiceBox: $('#voiceBox'),
+      voiceHint: $('#voiceHint'),
+      voiceNote: $('#voiceNote'),
+      regionList: $('#regionList'),
+      voiceStatusNote: $('#voiceStatusNote'),
+      roleEditNote: $('#roleEditNote'),
+      memberEditNote: $('#memberEditNote'),
+      overwriteNote: $('#overwriteNote'),
+      overwriteList: $('#overwriteList'),
+      channelMoveNote: $('#channelMoveNote'),
       inviteBox: $('#inviteBox'),
       inviteHint: $('#inviteHint'),
       inviteResult: $('#inviteResult'),

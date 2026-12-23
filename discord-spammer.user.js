@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.76.0
+// @version      1.77.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.76.0
+* Discord Spammer 1.77.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -11748,6 +11748,1143 @@ const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
 if (!result.ok) return result;
 return { ok: true, screen: welcomeScreenFromJson(result.json) };
 }
+// Round 135: server settings, widget, onboarding, integrations, stage,
+// voice, role edit, member edit, channel overwrites and channel move.
+const GUILD_NAME_MIN = 2;
+const GUILD_NAME_MAX = 100;
+const GUILD_DESCRIPTION_MAX = 120;
+const AFK_TIMEOUTS = [60, 300, 900, 1800, 3600];
+const VERIFICATION_LEVELS = { none: 0, low: 1, medium: 2, high: 3, very_high: 4 };
+const VERIFICATION_NAMES = { 0: 'none', 1: 'low', 2: 'medium', 3: 'high', 4: 'very high' };
+const NOTIFICATION_LEVELS = { all: 0, mentions: 1 };
+const NOTIFICATION_NAMES = { 0: 'all messages', 1: 'only mentions' };
+const CONTENT_FILTERS = { disabled: 0, roles: 1, all: 2 };
+const CONTENT_FILTER_NAMES = { 0: 'disabled', 1: 'members without roles', 2: 'all members' };
+const WIDGET_STYLES = ['shield', 'banner1', 'banner2', 'banner3', 'banner4'];
+const ONBOARDING_MODES = { default: 0, advanced: 1 };
+const ONBOARDING_MODE_NAMES = { 0: 'default', 1: 'advanced' };
+const STAGE_PRIVACY = { public: 1, guild: 2 };
+const STAGE_PRIVACY_NAMES = { 1: 'public', 2: 'guild only' };
+const INCIDENT_MAX_MINUTES = 1440;
+const VOICE_STATUS_MAX = 500;
+const OVERWRITE_TYPES = { role: 0, member: 1 };
+const OVERWRITE_TYPE_NAMES = { 0: 'role', 1: 'member' };
+function guildUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid;
+}
+function guildPreviewUrl(guildIdValue, origin) {
+return guildUrl(guildIdValue, origin) + '/preview';
+}
+function guildVanityUrl(guildIdValue, origin) {
+return guildUrl(guildIdValue, origin) + '/vanity-url';
+}
+function guildIncidentActionsUrl(guildIdValue, origin) {
+return guildUrl(guildIdValue, origin) + '/incident-actions';
+}
+function guildFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const verification = Number(row.verification_level);
+const notifications = Number(row.default_message_notifications);
+const filter = Number(row.explicit_content_filter);
+const incidents = row.incidents_data && typeof row.incidents_data === 'object' ? row.incidents_data : {};
+return {
+id: messageId(row.id),
+name: clean(row.name),
+description: clean(row.description),
+ownerId: messageId(row.owner_id),
+icon: clean(row.icon),
+verificationLevel: VERIFICATION_NAMES[verification] ? verification : 0,
+verificationName: VERIFICATION_NAMES[verification] || 'none',
+notifications: NOTIFICATION_NAMES[notifications] ? notifications : 0,
+notificationName: NOTIFICATION_NAMES[notifications] || 'all messages',
+contentFilter: CONTENT_FILTER_NAMES[filter] ? filter : 0,
+contentFilterName: CONTENT_FILTER_NAMES[filter] || 'disabled',
+afkChannelId: messageId(row.afk_channel_id),
+afkTimeout: AFK_TIMEOUTS.includes(Number(row.afk_timeout)) ? Number(row.afk_timeout) : 300,
+systemChannelId: messageId(row.system_channel_id),
+rulesChannelId: messageId(row.rules_channel_id),
+publicUpdatesChannelId: messageId(row.public_updates_channel_id),
+safetyAlertsChannelId: messageId(row.safety_alerts_channel_id),
+boostBar: row.premium_progress_bar_enabled === true,
+premiumTier: Math.max(0, Math.round(Number(row.premium_tier) || 0)),
+boostCount: Math.max(0, Math.round(Number(row.premium_subscription_count) || 0)),
+features: Array.isArray(row.features) ? row.features.map((item) => clean(item)).filter(Boolean) : [],
+memberCount: Math.max(0, Math.round(Number(row.approximate_member_count) || 0)),
+presenceCount: Math.max(0, Math.round(Number(row.approximate_presence_count) || 0)),
+vanityCode: clean(row.vanity_url_code),
+incidents: {
+invitesDisabledUntil: clean(incidents.invites_disabled_until),
+dmsDisabledUntil: clean(incidents.dms_disabled_until),
+},
+};
+}
+async function getGuild(options) {
+const opts = options || {};
+let url;
+try {
+url = guildUrl(opts.guildId, opts.origin) + '?with_counts=true';
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that server.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, guild: guildFromJson(result.json) };
+}
+async function modifyGuild(options) {
+const opts = options || {};
+let url;
+try {
+url = guildUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.name !== undefined) {
+const name = clean(opts.name);
+if (name.length < GUILD_NAME_MIN || name.length > GUILD_NAME_MAX) return { ok: false, error: 'Server name must be 2 to 100 characters.' };
+body.name = name;
+}
+if (opts.description !== undefined) {
+const description = clean(opts.description);
+if (description.length > GUILD_DESCRIPTION_MAX) return { ok: false, error: 'Description must be 120 characters or less.' };
+body.description = description || null;
+}
+if (opts.verificationLevel !== undefined) {
+const level = Number(opts.verificationLevel);
+if (!Number.isInteger(level) || level < 0 || level > 4) return { ok: false, error: 'Verification level must be 0 to 4.' };
+body.verification_level = level;
+}
+if (opts.notifications !== undefined) {
+const level = Number(opts.notifications);
+if (!Number.isInteger(level) || level < 0 || level > 1) return { ok: false, error: 'Notifications must be 0 or 1.' };
+body.default_message_notifications = level;
+}
+if (opts.contentFilter !== undefined) {
+const level = Number(opts.contentFilter);
+if (!Number.isInteger(level) || level < 0 || level > 2) return { ok: false, error: 'Content filter must be 0 to 2.' };
+body.explicit_content_filter = level;
+}
+if (opts.afkTimeout !== undefined) {
+const timeout = Number(opts.afkTimeout);
+if (!AFK_TIMEOUTS.includes(timeout)) return { ok: false, error: 'AFK timeout must be 60, 300, 900, 1800 or 3600 seconds.' };
+body.afk_timeout = timeout;
+}
+const channelFields = [
+['afkChannelId', 'afk_channel_id', 'AFK channel ID'],
+['systemChannelId', 'system_channel_id', 'System channel ID'],
+['rulesChannelId', 'rules_channel_id', 'Rules channel ID'],
+['publicUpdatesChannelId', 'public_updates_channel_id', 'Public updates channel ID'],
+['safetyAlertsChannelId', 'safety_alerts_channel_id', 'Safety alerts channel ID'],
+];
+for (const [key, field, label] of channelFields) {
+if (opts[key] === undefined) continue;
+const raw = clean(opts[key]);
+if (!raw || raw === 'none') {
+body[field] = null;
+continue;
+}
+const id = snowflake(raw);
+if (!id) return { ok: false, error: label + ' is not valid.' };
+body[field] = id;
+}
+if (opts.boostBar !== undefined) {
+if (opts.boostBar !== true && opts.boostBar !== false) return { ok: false, error: 'Boost bar must be true or false.' };
+body.premium_progress_bar_enabled = opts.boostBar;
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a server change first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+403: 'No permission to edit the server.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, guild: guildFromJson(result.json) };
+}
+function guildPreviewFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+return {
+id: messageId(row.id),
+name: clean(row.name),
+description: clean(row.description),
+icon: clean(row.icon),
+features: Array.isArray(row.features) ? row.features.map((item) => clean(item)).filter(Boolean) : [],
+memberCount: Math.max(0, Math.round(Number(row.approximate_member_count) || 0)),
+presenceCount: Math.max(0, Math.round(Number(row.approximate_presence_count) || 0)),
+emojiCount: Array.isArray(row.emojis) ? row.emojis.length : 0,
+stickerCount: Array.isArray(row.stickers) ? row.stickers.length : 0,
+};
+}
+async function getGuildPreview(options) {
+const opts = options || {};
+let url;
+try {
+url = guildPreviewUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read the server preview.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, preview: guildPreviewFromJson(result.json) };
+}
+async function getGuildVanityUrl(options) {
+const opts = options || {};
+let url;
+try {
+url = guildVanityUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read the vanity URL.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const json = result.json && typeof result.json === 'object' ? result.json : {};
+const code = clean(json.code);
+return {
+ok: true,
+code,
+uses: Math.max(0, Math.round(Number(json.uses) || 0)),
+url: code ? 'https://discord.gg/' + code : '',
+};
+}
+function incidentMinutes(value, label) {
+if (value === '' || value == null) return { ok: true, minutes: 0 };
+const minutes = Number(value);
+if (!Number.isInteger(minutes) || minutes < 0 || minutes > INCIDENT_MAX_MINUTES) {
+return { ok: false, error: label + ' must be 0 to 1440 minutes.' };
+}
+return { ok: true, minutes };
+}
+async function modifyGuildIncidentActions(options) {
+const opts = options || {};
+let url;
+try {
+url = guildIncidentActionsUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const invites = incidentMinutes(opts.invitesMinutes, 'Invites off');
+if (!invites.ok) return { ok: false, error: invites.error };
+const dms = incidentMinutes(opts.dmsMinutes, 'DMs off');
+if (!dms.ok) return { ok: false, error: dms.error };
+const now = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now();
+const body = {
+invites_disabled_until: invites.minutes ? new Date(now + invites.minutes * 60000).toISOString() : null,
+dms_disabled_until: dms.minutes ? new Date(now + dms.minutes * 60000).toISOString() : null,
+};
+const result = await jsonRequest(opts, 'PUT', url, body, null, {
+403: 'No permission to change incident actions.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const json = result.json && typeof result.json === 'object' ? result.json : {};
+return {
+ok: true,
+incidents: {
+invitesDisabledUntil: clean(json.invites_disabled_until),
+dmsDisabledUntil: clean(json.dms_disabled_until),
+},
+};
+}
+function guildWidgetUrl(guildIdValue, origin) {
+return guildUrl(guildIdValue, origin) + '/widget';
+}
+function guildWidgetJsonUrl(guildIdValue, origin) {
+return guildUrl(guildIdValue, origin) + '/widget.json';
+}
+function guildWidgetImageUrl(guildIdValue, styleValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const style = clean(styleValue).toLowerCase() || 'shield';
+if (!WIDGET_STYLES.includes(style)) throw new Error('Widget style must be shield, banner1, banner2, banner3 or banner4.');
+return baseFor(origin).replace(/\/api\/v9$/, '/api') + '/guilds/' + gid + '/widget.png?style=' + style;
+}
+function widgetSettingsFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+return { enabled: row.enabled === true, channelId: messageId(row.channel_id) };
+}
+async function getGuildWidget(options) {
+const opts = options || {};
+let url;
+try {
+url = guildWidgetUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read the widget settings.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, widget: widgetSettingsFromJson(result.json) };
+}
+async function modifyGuildWidget(options) {
+const opts = options || {};
+let url;
+try {
+url = guildWidgetUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.enabled !== undefined) {
+if (opts.enabled !== true && opts.enabled !== false) return { ok: false, error: 'Enabled must be true or false.' };
+body.enabled = opts.enabled;
+}
+if (opts.channelId !== undefined) {
+const raw = clean(opts.channelId);
+if (!raw || raw === 'none') {
+body.channel_id = null;
+} else {
+const cid = snowflake(raw);
+if (!cid) return { ok: false, error: 'Widget channel ID is not valid.' };
+body.channel_id = cid;
+}
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a widget change first.' };
+const result = await jsonRequest(opts, 'PATCH', url, body, null, {
+403: 'No permission to edit the widget.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, widget: widgetSettingsFromJson(result.json) };
+}
+function widgetFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const channels = Array.isArray(row.channels) ? row.channels : [];
+const members = Array.isArray(row.members) ? row.members : [];
+return {
+id: messageId(row.id),
+name: clean(row.name),
+instantInvite: clean(row.instant_invite),
+presenceCount: Math.max(0, Math.round(Number(row.presence_count) || 0)),
+channels: channels.map((item) => ({
+id: messageId(item && item.id),
+name: clean(item && item.name),
+position: Math.round(Number(item && item.position) || 0),
+})).filter((item) => item.id),
+members: members.map((item) => ({
+id: clean(item && item.id),
+username: clean(item && item.username),
+status: clean(item && item.status),
+})),
+};
+}
+async function getGuildWidgetJson(options) {
+const opts = options || {};
+let url;
+try {
+url = guildWidgetJsonUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'GET', cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 403) return { ok: false, status: 403, error: 'Widget is off or the server is not found.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Server not found.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+return { ok: true, widget: widgetFromJson(json) };
+}
+function guildOnboardingUrl(guildIdValue, origin) {
+return guildUrl(guildIdValue, origin) + '/onboarding';
+}
+function onboardingPromptFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const options = Array.isArray(row.options) ? row.options : [];
+const type = Number(row.type) === 1 ? 1 : 0;
+return {
+id: messageId(row.id),
+title: clean(row.title),
+type,
+typeName: type === 1 ? 'dropdown' : 'multiple choice',
+singleSelect: row.single_select === true,
+required: row.required === true,
+inOnboarding: row.in_onboarding !== false,
+options: options.map((item) => {
+const opt = item && typeof item === 'object' ? item : {};
+return {
+id: messageId(opt.id),
+title: clean(opt.title),
+description: clean(opt.description),
+channelIds: Array.isArray(opt.channel_ids) ? opt.channel_ids.map((id) => messageId(id)).filter(Boolean) : [],
+roleIds: Array.isArray(opt.role_ids) ? opt.role_ids.map((id) => messageId(id)).filter(Boolean) : [],
+emojiName: clean(opt.emoji_name),
+emojiId: messageId(opt.emoji_id),
+emojiAnimated: opt.emoji_animated === true,
+};
+}),
+};
+}
+function onboardingFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const mode = Number(row.mode) === 1 ? 1 : 0;
+const prompts = Array.isArray(row.prompts) ? row.prompts : [];
+return {
+guildId: messageId(row.guild_id),
+enabled: row.enabled === true,
+mode,
+modeName: ONBOARDING_MODE_NAMES[mode],
+defaultChannelIds: Array.isArray(row.default_channel_ids) ? row.default_channel_ids.map((id) => messageId(id)).filter(Boolean) : [],
+prompts: prompts.map(onboardingPromptFromJson),
+rawPrompts: prompts.map((item) => JSON.parse(JSON.stringify(item && typeof item === 'object' ? item : {}))),
+};
+}
+async function getGuildOnboarding(options) {
+const opts = options || {};
+let url;
+try {
+url = guildOnboardingUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read onboarding.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, onboarding: onboardingFromJson(result.json) };
+}
+async function modifyGuildOnboarding(options) {
+const opts = options || {};
+let url;
+try {
+url = guildOnboardingUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.enabled !== undefined) {
+if (opts.enabled !== true && opts.enabled !== false) return { ok: false, error: 'Enabled must be true or false.' };
+body.enabled = opts.enabled;
+}
+if (opts.mode !== undefined) {
+const mode = Number(opts.mode);
+if (mode !== 0 && mode !== 1) return { ok: false, error: 'Mode must be 0 or 1.' };
+body.mode = mode;
+}
+if (opts.defaultChannelIds !== undefined) {
+const parsed = parseIdList(opts.defaultChannelIds, 100);
+if (!parsed.ok) return { ok: false, error: parsed.error === 'max' ? 'Use up to 100 default channels.' : 'Default channel IDs must be 15 to 22 digits.' };
+body.default_channel_ids = parsed.ids;
+}
+if (opts.prompts !== undefined) {
+if (!Array.isArray(opts.prompts)) return { ok: false, error: 'Prompts must be a list.' };
+body.prompts = opts.prompts;
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add an onboarding change first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PUT', url, body, headers, {
+403: 'No permission to edit onboarding.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, onboarding: onboardingFromJson(result.json) };
+}
+function guildIntegrationsUrl(guildIdValue, origin) {
+return guildUrl(guildIdValue, origin) + '/integrations';
+}
+function guildIntegrationUrl(guildIdValue, integrationIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const iid = snowflake(integrationIdValue);
+if (!iid) throw new Error('Integration ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/integrations/' + iid;
+}
+function integrationFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const account = row.account && typeof row.account === 'object' ? row.account : {};
+const application = row.application && typeof row.application === 'object' ? row.application : {};
+const user = row.user && typeof row.user === 'object' ? row.user : {};
+const expire = Number(row.expire_behavior);
+return {
+id: messageId(row.id),
+name: clean(row.name),
+type: clean(row.type),
+enabled: row.enabled === true,
+syncing: row.syncing === true,
+roleId: messageId(row.role_id),
+expireBehavior: expire === 1 ? 'kick' : expire === 0 ? 'remove role' : '',
+expireGracePeriod: Math.max(0, Math.round(Number(row.expire_grace_period) || 0)),
+accountId: clean(account.id),
+accountName: clean(account.name),
+applicationName: clean(application.name),
+applicationDescription: clean(application.description),
+userName: clean(user.username),
+subscriberCount: Math.max(0, Math.round(Number(row.subscriber_count) || 0)),
+revoked: row.revoked === true,
+scopes: Array.isArray(row.scopes) ? row.scopes.map((item) => clean(item)).filter(Boolean) : [],
+};
+}
+async function listGuildIntegrations(options) {
+const opts = options || {};
+let url;
+try {
+url = guildIntegrationsUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read integrations.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const integrations = raw.map(integrationFromJson).filter((item) => item.id);
+return { ok: true, integrations, count: integrations.length };
+}
+async function deleteGuildIntegration(options) {
+const opts = options || {};
+let url;
+try {
+url = guildIntegrationUrl(opts.guildId, opts.integrationId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+403: 'No permission to delete that integration.',
+404: 'Integration not found.',
+});
+if (!result.ok) return result;
+return { ok: true, id: snowflake(opts.integrationId) };
+}
+function stageInstancesUrl(origin) {
+return baseFor(origin) + '/stage-instances';
+}
+function stageInstanceUrl(channelIdValue, origin) {
+const id = channelId(channelIdValue);
+if (!id) throw new Error('Channel ID is not valid.');
+return baseFor(origin) + '/stage-instances/' + id;
+}
+function stageInstanceFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const privacy = Number(row.privacy_level) === 1 ? 1 : 2;
+return {
+id: messageId(row.id),
+guildId: messageId(row.guild_id),
+channelId: messageId(row.channel_id),
+topic: clean(row.topic),
+privacyLevel: privacy,
+privacyName: STAGE_PRIVACY_NAMES[privacy],
+discoverableDisabled: row.discoverable_disabled === true,
+guildScheduledEventId: messageId(row.guild_scheduled_event_id),
+};
+}
+function stageTopic(value) {
+const topic = clean(value);
+if (!topic) return { ok: false, error: 'Add a stage topic.' };
+if (topic.length > 120) return { ok: false, error: 'Stage topic must be 1 to 120 characters.' };
+return { ok: true, topic };
+}
+function stagePrivacy(value) {
+if (value === '' || value == null) return { ok: true, level: 2 };
+const raw = clean(value).toLowerCase();
+if (raw === 'public' || raw === '1') return { ok: true, level: 1 };
+if (raw === 'guild' || raw === 'guild only' || raw === '2') return { ok: true, level: 2 };
+return { ok: false, error: 'Privacy must be guild or public.' };
+}
+async function getStageInstance(options) {
+const opts = options || {};
+let url;
+try {
+url = stageInstanceUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read the stage.',
+404: 'No stage instance in that channel.',
+});
+if (!result.ok) return result;
+return { ok: true, stage: stageInstanceFromJson(result.json) };
+}
+async function createStageInstance(options) {
+const opts = options || {};
+let url;
+try {
+url = stageInstancesUrl(opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const cid = channelId(opts.channelId);
+if (!cid) return { ok: false, error: 'Channel ID is not valid.' };
+const topic = stageTopic(opts.topic);
+if (!topic.ok) return { ok: false, error: topic.error };
+const privacy = stagePrivacy(opts.privacy);
+if (!privacy.ok) return { ok: false, error: privacy.error };
+const body = { channel_id: cid, topic: topic.topic, privacy_level: privacy.level };
+if (opts.sendStartNotification === true) body.send_start_notification = true;
+const eventRaw = clean(opts.eventId);
+if (eventRaw) {
+const eid = snowflake(eventRaw);
+if (!eid) return { ok: false, error: 'Event ID is not valid.' };
+body.guild_scheduled_event_id = eid;
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'POST', url, body, headers, {
+403: 'No permission to start a stage here.',
+404: 'Stage channel not found.',
+});
+if (!result.ok) return result;
+return { ok: true, stage: stageInstanceFromJson(result.json) };
+}
+async function modifyStageInstance(options) {
+const opts = options || {};
+let url;
+try {
+url = stageInstanceUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.topic !== undefined) {
+const topic = stageTopic(opts.topic);
+if (!topic.ok) return { ok: false, error: topic.error };
+body.topic = topic.topic;
+}
+if (opts.privacy !== undefined) {
+const privacy = stagePrivacy(opts.privacy);
+if (!privacy.ok) return { ok: false, error: privacy.error };
+body.privacy_level = privacy.level;
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a stage change first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+403: 'No permission to edit the stage.',
+404: 'No stage instance in that channel.',
+});
+if (!result.ok) return result;
+return { ok: true, stage: stageInstanceFromJson(result.json) };
+}
+async function deleteStageInstance(options) {
+const opts = options || {};
+let url;
+try {
+url = stageInstanceUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+403: 'No permission to end the stage.',
+404: 'No stage instance in that channel.',
+});
+if (!result.ok) return result;
+return { ok: true, channelId: channelId(opts.channelId) };
+}
+function guildVoiceRegionsUrl(guildIdValue, origin) {
+return guildUrl(guildIdValue, origin) + '/regions';
+}
+function voiceRegionFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+return {
+id: clean(row.id),
+name: clean(row.name) || clean(row.id),
+optimal: row.optimal === true,
+deprecated: row.deprecated === true,
+custom: row.custom === true,
+};
+}
+async function listGuildVoiceRegions(options) {
+const opts = options || {};
+let url;
+try {
+url = guildVoiceRegionsUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read voice regions.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const regions = raw.map(voiceRegionFromJson).filter((item) => item.id);
+return { ok: true, regions, count: regions.length };
+}
+function voiceStatusUrl(channelIdValue, origin) {
+const id = channelId(channelIdValue);
+if (!id) throw new Error('Channel ID is not valid.');
+return baseFor(origin) + '/channels/' + id + '/voice-status';
+}
+async function setVoiceChannelStatus(options) {
+const opts = options || {};
+let url;
+try {
+url = voiceStatusUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const status = clean(opts.status);
+if (status.length > VOICE_STATUS_MAX) return { ok: false, error: 'Voice status must be 500 characters or less.' };
+const body = { status: status || null };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PUT', url, body, headers, {
+403: 'No permission to set the voice status.',
+404: 'Voice channel not found.',
+});
+if (!result.ok) return result;
+return { ok: true, status };
+}
+async function getGuildRole(options) {
+const opts = options || {};
+let url;
+try {
+url = guildRoleUrl(opts.guildId, opts.roleId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that role.',
+404: 'Role not found. Check the role ID.',
+});
+if (!result.ok) return result;
+const json = result.json && typeof result.json === 'object' ? result.json : {};
+const id = messageId(json.id) || snowflake(opts.roleId);
+return {
+ok: true,
+role: {
+id,
+name: clean(json.name) || id,
+color: Math.max(0, Math.round(Number(json.color) || 0)),
+hoist: json.hoist === true,
+mentionable: json.mentionable === true,
+permissions: clean(json.permissions) || '0',
+position: Math.round(Number(json.position) || 0),
+managed: json.managed === true,
+everyone: id === snowflake(opts.guildId),
+},
+};
+}
+async function modifyGuildRole(options) {
+const opts = options || {};
+let url;
+try {
+url = guildRoleUrl(opts.guildId, opts.roleId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.name !== undefined) {
+const name = clean(opts.name);
+if (!name) return { ok: false, error: 'Add a role name.' };
+if (name.length > 100) return { ok: false, error: 'Role name must be 1 to 100 characters.' };
+body.name = name;
+}
+if (opts.color !== undefined) {
+const color = parseRoleColor(opts.color);
+if (!color.ok) return { ok: false, error: color.error };
+body.color = color.color === undefined ? 0 : color.color;
+}
+if (opts.hoist !== undefined) {
+if (opts.hoist !== true && opts.hoist !== false) return { ok: false, error: 'Hoist must be true or false.' };
+body.hoist = opts.hoist;
+}
+if (opts.mentionable !== undefined) {
+if (opts.mentionable !== true && opts.mentionable !== false) return { ok: false, error: 'Mentionable must be true or false.' };
+body.mentionable = opts.mentionable;
+}
+if (opts.permissions !== undefined) {
+const parsed = parsePermissionBits(opts.permissions);
+if (!parsed.ok) return { ok: false, error: parsed.error };
+body.permissions = parsed.bits;
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a role change first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+403: 'No permission to edit that role.',
+404: 'Role not found. Check the role ID.',
+});
+if (!result.ok) return result;
+const json = result.json && typeof result.json === 'object' ? result.json : {};
+const id = messageId(json.id) || snowflake(opts.roleId);
+return {
+ok: true,
+role: {
+id,
+name: clean(json.name) || clean(opts.name) || id,
+color: Math.max(0, Math.round(Number(json.color) || 0)),
+hoist: json.hoist === true,
+mentionable: json.mentionable === true,
+permissions: clean(json.permissions) || '0',
+position: Math.round(Number(json.position) || 0),
+managed: json.managed === true,
+everyone: id === snowflake(opts.guildId),
+},
+};
+}
+function parsePermissionBits(value) {
+const text = clean(value);
+if (!text) return { ok: true, bits: '0' };
+if (typeof BigInt !== 'function') return { ok: false, error: 'Big numbers are not supported here.' };
+if (/^\d+$/.test(text)) {
+try {
+const raw = BigInt(text);
+if (raw < BigInt(0)) return { ok: false, error: 'Permissions must be a positive number.' };
+return { ok: true, bits: raw.toString() };
+} catch (_) {
+return { ok: false, error: 'Permissions must be a number or permission names.' };
+}
+}
+const parts = text.split(/[,\s]+/).map((item) => item.trim()).filter(Boolean);
+if (!parts.length) return { ok: true, bits: '0' };
+let bits = BigInt(0);
+for (const part of parts) {
+const key = part.toUpperCase().replace(/[\s-]+/g, '_');
+const flag = PERMISSION_FLAGS.find((item) => item.name === key);
+if (!flag) return { ok: false, error: 'Unknown permission: ' + part + '.' };
+bits = bits | (BigInt(1) << BigInt(flag.bit));
+}
+return { ok: true, bits: bits.toString() };
+}
+async function guildMemberDetails(options) {
+const opts = options || {};
+let url;
+try {
+url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read members.',
+404: 'Member not found. Check the user ID.',
+});
+if (!result.ok) return result;
+const json = result.json && typeof result.json === 'object' ? result.json : {};
+const user = json.user && typeof json.user === 'object' ? json.user : {};
+const id = messageId(user.id) || snowflake(opts.userId);
+const username = clean(user.username);
+const globalName = clean(user.global_name);
+const nick = clean(json.nick);
+return {
+ok: true,
+member: {
+id,
+name: nick || globalName || username || ('user ' + id),
+username,
+nick,
+bot: user.bot === true,
+mute: json.mute === true,
+deaf: json.deaf === true,
+roles: Array.isArray(json.roles) ? json.roles.map((item) => messageId(item)).filter(Boolean) : [],
+timeoutUntil: clean(json.communication_disabled_until),
+joinedAt: clean(json.joined_at),
+},
+};
+}
+async function modifyGuildMember(options) {
+const opts = options || {};
+let url;
+try {
+url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.nick !== undefined) {
+const nick = clean(opts.nick);
+if (nick.length > 32) return { ok: false, error: 'Nick must be 32 characters or less.' };
+body.nick = nick || null;
+}
+if (opts.mute !== undefined) {
+if (opts.mute !== true && opts.mute !== false) return { ok: false, error: 'Mute must be true or false.' };
+body.mute = opts.mute;
+}
+if (opts.deaf !== undefined) {
+if (opts.deaf !== true && opts.deaf !== false) return { ok: false, error: 'Deaf must be true or false.' };
+body.deaf = opts.deaf;
+}
+if (opts.channelId !== undefined) {
+const raw = clean(opts.channelId);
+if (!raw || raw === 'none') {
+body.channel_id = null;
+} else {
+const cid = snowflake(raw);
+if (!cid) return { ok: false, error: 'Voice channel ID is not valid.' };
+body.channel_id = cid;
+}
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a member change first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+403: 'No permission to edit that member.',
+404: 'Member not found. Check the user ID.',
+});
+if (!result.ok) return result;
+const json = result.json && typeof result.json === 'object' ? result.json : {};
+const user = json.user && typeof json.user === 'object' ? json.user : {};
+const id = messageId(user.id) || snowflake(opts.userId);
+return {
+ok: true,
+member: {
+id,
+nick: clean(json.nick),
+mute: json.mute === true,
+deaf: json.deaf === true,
+roles: Array.isArray(json.roles) ? json.roles.map((item) => messageId(item)).filter(Boolean) : [],
+},
+};
+}
+function channelPermissionUrl(channelIdValue, overwriteIdValue, origin) {
+const cid = channelId(channelIdValue);
+if (!cid) throw new Error('Channel ID is not valid.');
+const oid = snowflake(overwriteIdValue);
+if (!oid) throw new Error('Target ID is not valid.');
+return baseFor(origin) + '/channels/' + cid + '/permissions/' + oid;
+}
+function overwriteFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const type = Number(row.type) === 1 ? 1 : 0;
+const allow = clean(row.allow) || '0';
+const deny = clean(row.deny) || '0';
+return {
+id: messageId(row.id),
+type,
+typeName: OVERWRITE_TYPE_NAMES[type],
+allow,
+deny,
+allowNames: permissionNames(allow),
+denyNames: permissionNames(deny),
+};
+}
+async function listChannelOverwrites(options) {
+const opts = options || {};
+let url;
+try {
+url = channelUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that channel.',
+404: 'Channel not found. Check the channel ID.',
+});
+if (!result.ok) return result;
+const json = result.json && typeof result.json === 'object' ? result.json : {};
+const raw = Array.isArray(json.permission_overwrites) ? json.permission_overwrites : [];
+const overwrites = raw.map(overwriteFromJson).filter((item) => item.id);
+return { ok: true, overwrites, count: overwrites.length };
+}
+async function setChannelOverwrite(options) {
+const opts = options || {};
+let url;
+try {
+url = channelPermissionUrl(opts.channelId, opts.overwriteId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const typeRaw = clean(opts.type).toLowerCase() || 'role';
+const type = OVERWRITE_TYPES[typeRaw];
+if (type === undefined) return { ok: false, error: 'Type must be role or member.' };
+const allow = parsePermissionBits(opts.allow);
+if (!allow.ok) return { ok: false, error: allow.error };
+const deny = parsePermissionBits(opts.deny);
+if (!deny.ok) return { ok: false, error: deny.error };
+const body = { allow: allow.bits, deny: deny.bits, type };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PUT', url, body, headers, {
+403: 'No permission to edit channel permissions.',
+404: 'Channel or target not found.',
+});
+if (!result.ok) return result;
+return {
+ok: true,
+overwrite: {
+id: snowflake(opts.overwriteId),
+type,
+typeName: OVERWRITE_TYPE_NAMES[type],
+allow: allow.bits,
+deny: deny.bits,
+allowNames: permissionNames(allow.bits),
+denyNames: permissionNames(deny.bits),
+},
+};
+}
+async function deleteChannelOverwrite(options) {
+const opts = options || {};
+let url;
+try {
+url = channelPermissionUrl(opts.channelId, opts.overwriteId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+403: 'No permission to delete channel permissions.',
+404: 'Channel or target not found.',
+});
+if (!result.ok) return result;
+return { ok: true, id: snowflake(opts.overwriteId) };
+}
+async function modifyGuildChannelPositions(options) {
+const opts = options || {};
+let url;
+try {
+url = guildChannelsUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const cid = channelId(opts.channelId);
+if (!cid) return { ok: false, error: 'Channel ID is not valid.' };
+const entry = { id: cid };
+if (opts.position !== undefined && opts.position !== '' && opts.position != null) {
+const position = Number(opts.position);
+if (!Number.isInteger(position) || position < 0 || position > 1000) return { ok: false, error: 'Position must be 0 to 1000.' };
+entry.position = position;
+}
+if (opts.parentId !== undefined) {
+const raw = clean(opts.parentId);
+if (raw === 'none') entry.parent_id = null;
+else if (raw) {
+const pid = snowflake(raw);
+if (!pid) return { ok: false, error: 'Category ID is not valid.' };
+entry.parent_id = pid;
+}
+}
+if (opts.lockPermissions === true && entry.parent_id) entry.lock_permissions = true;
+if (Object.keys(entry).length === 1) return { ok: false, error: 'Add a position or category first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, [entry], headers, {
+403: 'No permission to move that channel.',
+404: 'Channel not found.',
+});
+if (!result.ok) return result;
+return { ok: true, channelId: cid };
+}
+async function followAnnouncementChannel(options) {
+const opts = options || {};
+let url;
+try {
+url = channelUrl(opts.channelId, opts.origin) + '/followers';
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const target = channelId(opts.targetChannelId);
+if (!target) return { ok: false, error: 'Target channel ID is not valid.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'POST', url, { webhook_channel_id: target }, headers, {
+403: 'No permission to follow that channel.',
+404: 'Channel not found.',
+});
+if (!result.ok) return result;
+const json = result.json && typeof result.json === 'object' ? result.json : {};
+return { ok: true, channelId: channelId(opts.channelId), webhookId: messageId(json.webhook_id) };
+}
 return {
 BASE,
 baseFor,
@@ -11972,6 +13109,81 @@ parseWelcomeChannelLines,
 welcomeChannelLines,
 getGuildWelcomeScreen,
 modifyGuildWelcomeScreen,
+GUILD_NAME_MIN,
+GUILD_NAME_MAX,
+GUILD_DESCRIPTION_MAX,
+AFK_TIMEOUTS,
+VERIFICATION_LEVELS,
+VERIFICATION_NAMES,
+NOTIFICATION_LEVELS,
+NOTIFICATION_NAMES,
+CONTENT_FILTERS,
+CONTENT_FILTER_NAMES,
+WIDGET_STYLES,
+ONBOARDING_MODES,
+ONBOARDING_MODE_NAMES,
+STAGE_PRIVACY,
+STAGE_PRIVACY_NAMES,
+INCIDENT_MAX_MINUTES,
+VOICE_STATUS_MAX,
+OVERWRITE_TYPES,
+OVERWRITE_TYPE_NAMES,
+guildUrl,
+guildPreviewUrl,
+guildVanityUrl,
+guildIncidentActionsUrl,
+guildFromJson,
+getGuild,
+modifyGuild,
+guildPreviewFromJson,
+getGuildPreview,
+getGuildVanityUrl,
+incidentMinutes,
+modifyGuildIncidentActions,
+guildWidgetUrl,
+guildWidgetJsonUrl,
+guildWidgetImageUrl,
+widgetSettingsFromJson,
+getGuildWidget,
+modifyGuildWidget,
+widgetFromJson,
+getGuildWidgetJson,
+guildOnboardingUrl,
+onboardingPromptFromJson,
+onboardingFromJson,
+getGuildOnboarding,
+modifyGuildOnboarding,
+guildIntegrationsUrl,
+guildIntegrationUrl,
+integrationFromJson,
+listGuildIntegrations,
+deleteGuildIntegration,
+stageInstancesUrl,
+stageInstanceUrl,
+stageInstanceFromJson,
+stageTopic,
+stagePrivacy,
+getStageInstance,
+createStageInstance,
+modifyStageInstance,
+deleteStageInstance,
+guildVoiceRegionsUrl,
+voiceRegionFromJson,
+listGuildVoiceRegions,
+voiceStatusUrl,
+setVoiceChannelStatus,
+getGuildRole,
+modifyGuildRole,
+parsePermissionBits,
+guildMemberDetails,
+modifyGuildMember,
+channelPermissionUrl,
+overwriteFromJson,
+listChannelOverwrites,
+setChannelOverwrite,
+deleteChannelOverwrite,
+modifyGuildChannelPositions,
+followAnnouncementChannel,
 createInvite,
 listInvites,
 deleteInvite,
@@ -11991,7 +13203,7 @@ target,
 const DS_UI_SHELL = (function () {
 function render(version) {
 return `
-<style>:host{all:initial;display:block}*{box-sizing:border-box}.shell{width:404px;max-width:calc(100vw - 28px);max-height:calc(100vh - 8px);overflow-x:hidden;overflow-y:auto;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:14px;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.4;color-scheme:dark;animation:ds-in .18s cubic-bezier(.2,.8,.2,1) both}.shell[data-theme="paper"]{color-scheme:light}.shell[data-theme="night"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-theme="paper"]{color-scheme:light;--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#656b62;--line:#d9d3c5;--line-strong:#bdb6a6;--accent:#2f6b4f;--on-accent:#f8fff9;--warn:#9e5d22;--bad:#a13e34;--track:#ded9cc}.shell[data-theme="rgb"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:hsl(var(--ds-hue,160) 24% 28%);--line-strong:hsl(var(--ds-hue,160) 42% 44%);--accent:hsl(var(--ds-hue,160) 86% 62%);--on-accent:#08130d;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c;border-color:hsl(var(--ds-hue,160) 86% 62%);animation:ds-in .18s cubic-bezier(.2,.8,.2,1) both,ds-rgb-hue 12s linear infinite}.shell[data-theme="rgb"] .name{color:hsl(var(--ds-hue,160) 88% 74%)}.shell[data-theme="rgb"] .logo{background:hsl(var(--ds-hue,160) 86% 62%)}.shell{--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-minimized="true"] .content{display:none}.shell[data-minimized="true"] .bar{border-bottom:0}.bar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:10px;padding:11px 11px 11px 13px;background:var(--card);border-bottom:1px solid var(--line);cursor:grab;user-select:none}.bar:active{cursor:grabbing}.brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.logo{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);border-radius:8px;font:800 10px/1 ui-monospace,monospace;letter-spacing:.03em}.logo svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.name{font:700 13px/1.2 Georgia,"Times New Roman",serif;letter-spacing:.04em;white-space:nowrap}.name em{font:600 9px/1 ui-monospace,monospace;color:var(--muted);letter-spacing:0}.sub{color:var(--muted);font-size:10px;letter-spacing:.04em}.sub .by{color:var(--accent);font-weight:600}.mini{display:none;margin-left:6px;color:var(--muted);font:600 11px ui-monospace,monospace}.shell[data-minimized="true"] .mini{display:inline}.top-actions{display:flex;gap:4px}.icon{width:29px;height:29px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center}.icon:hover{border-color:var(--line);color:var(--ink);background:var(--soft)}.bar-button{min-height:28px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--muted);padding:0 7px;font:700 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.04em;cursor:pointer}.bar-button:hover{background:var(--soft);color:var(--ink)}.bar-button[aria-pressed="true"]{color:var(--accent);border-color:var(--line-strong)}.shell[data-ui-mode="simple"] .cadence,.shell[data-ui-mode="simple"] .pace,.shell[data-ui-mode="simple"] .runway,.shell[data-ui-mode="simple"] .readiness{display:none}.shell[data-ui-mode="simple"] .field-group[data-advanced]{display:none}.shell[data-ui-mode="advanced"] .mode-note{display:none}.mode-note{margin:0 0 10px;color:var(--muted);font:600 10px/1.45 "Segoe UI",system-ui,sans-serif}.shell[data-ui-mode="advanced"] .content{animation:ds-mode-in 180ms ease-out both}@keyframes ds-mode-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.shell[data-ui-mode="advanced"] .content{animation:none}}.content{padding:14px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.status-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 11px 9px}.status-head{display:flex;align-items:baseline;gap:8px;margin:0 0 8px;padding-bottom:7px;border-bottom:1px solid var(--line)}.status-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.13em;color:var(--muted)}.status-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.receipt{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;background:var(--card);padding:9px 10px 8px;margin:0 0 9px}.receipt[hidden]{display:none}.receipt[data-state="warn"]{border-left-color:var(--warn)}.receipt-head{display:flex;align-items:baseline;gap:8px}.receipt-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}.receipt-head b{margin-left:auto;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;color:var(--accent)}.receipt[data-state="warn"] .receipt-head b{color:var(--warn)}.receipt-summary{margin:4px 0 6px;font:700 12px/1.3 "Segoe UI",system-ui,sans-serif;color:var(--ink)}.receipt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.receipt-grid div{border-left:2px solid var(--line);padding-left:6px;min-width:0}.receipt-grid span{display:block;font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em;color:var(--muted)}.receipt-grid b{display:block;margin-top:1px;font:700 11px ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.receipt-actions{display:flex;gap:5px;margin-top:7px}.receipt-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;padding:4px 7px;min-height:26px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.receipt-actions button:hover{background:var(--soft)}.receipt-actions button.danger{color:var(--bad)}.receipt-note{margin:5px 0 0;color:var(--muted);font-size:8px;line-height:1.35}.preflight{margin:0 0 8px;padding:8px 9px;border:1px solid var(--line);border-left:2px solid var(--muted);border-radius:8px;background:var(--card)}.preflight[data-state="ready"]{border-left-color:var(--accent)}.preflight[data-state="check"]{border-left-color:var(--warn)}.preflight-head{display:flex;align-items:baseline;gap:8px}.preflight-head span{font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.1em;color:var(--muted);text-transform:lowercase}.preflight-head b{margin-left:auto;font:700 10px ui-monospace,monospace;color:var(--ink);text-transform:lowercase}.preflight[data-state="ready"] .preflight-head b{color:var(--accent)}.preflight[data-state="check"] .preflight-head b{color:var(--warn)}.preflight-detail{margin:5px 0 0;color:var(--muted);font-size:10px;line-height:1.4}.preflight-fixes{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.preflight-fixes[hidden]{display:none}.preflight-fixes button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;padding:4px 8px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer;transition:color 140ms ease-out,background 140ms ease-out,transform 140ms ease-out}.preflight-fixes button:hover{background:var(--soft);color:var(--accent)}.preflight-fixes button:active{transform:translateY(1px)}.history{margin:0 0 8px;padding:8px 9px;border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:8px;background:var(--card)}.history[hidden]{display:none}.history-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:7px}.history-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.12em;color:var(--muted);text-transform:lowercase}.history-head b{font:700 9px ui-monospace,monospace;font-variant-numeric:tabular-nums;color:var(--accent)}.history-head button{margin-left:auto;border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:5px;padding:3px 7px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer;transition:color 140ms ease-out,transform 140ms ease-out,border-color 140ms ease-out}.history-head button:hover{color:var(--ink);border-color:var(--muted);transform:translateY(-1px)}.history-head button + button{margin-left:0}.history-head button:active{transform:translateY(0) scale(.97)}.history-head button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.history-summary{margin:4px 0 0;color:var(--muted);font:600 9px/1.35 ui-monospace,monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.history-summary[hidden]{display:none}.history-list{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:3px}.history-list li{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:600 10px/1.35 ui-monospace,monospace;font-variant-numeric:tabular-nums;color:var(--ink)}.history-list li[data-state="warn"]{color:var(--warn)}.history-note{margin:5px 0 0;color:var(--muted);font-size:8px;line-height:1.35}@media (prefers-reduced-motion:reduce){.history-head button{transition:none}.history-head button:hover,.history-head button:active{transform:none}}.readiness{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:8px;background:var(--card);margin:0 0 7px;overflow:hidden}.ready-step{min-width:0;min-height:44px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--ink);text-align:left;padding:6px 7px;cursor:pointer;font:inherit}.ready-step:last-child{border-right:0}.ready-step:hover{background:var(--soft)}.ready-step span{display:block;color:var(--muted);font:8px ui-monospace,monospace;letter-spacing:.06em}.ready-step b{display:block;margin-top:1px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.ready-step em{display:block;margin-top:1px;color:var(--muted);font:600 10px/1.2 ui-monospace,monospace;font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ready-step.ok em{color:var(--accent)}.ready-step.bad em{color:var(--bad)}.status-line{display:flex;align-items:center;gap:6px;min-width:0}.dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--muted)}.dot.running{background:var(--accent);animation:ds-pulse 1.3s ease-in-out infinite}.dot.paused{background:var(--warn)}.dot.done{background:var(--accent)}.dot.error{background:var(--bad)}.state{font-size:10px;font-weight:800;letter-spacing:.12em}.tag{font-size:9px;font-weight:800;letter-spacing:.08em;padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--muted)}.tag.live{color:var(--bad);border-color:var(--bad)}.chan{margin-left:auto;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44%}.count-row{display:flex;align-items:baseline;gap:6px;margin-top:7px}.count{font:800 40px/1 Georgia,"Times New Roman",serif;letter-spacing:-.03em}.of{color:var(--muted);font:600 12px ui-monospace,monospace}.eta{margin-left:auto;color:var(--muted);font-size:10px;text-align:right;max-width:45%}.track{height:4px;background:var(--track);border-radius:2px;margin:8px 0 9px;overflow:hidden}.track i{display:block;height:100%;width:100%;background:var(--accent);transform:scaleX(0);transform-origin:left center;transition:transform .18s ease}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.metrics div{border-left:2px solid var(--line);padding-left:7px}.metrics span{display:block;font-size:9px;font-weight:800;letter-spacing:.1em;color:var(--muted)}.metrics b{display:block;font:700 12px ui-monospace,monospace;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gap-range{margin:6px 0 0;color:var(--muted);font:600 9px/1.4 ui-monospace,monospace}.dry-run{margin:2px 0 0;color:var(--muted);font:600 9px/1.4 ui-monospace,monospace}.run-mix{margin:2px 0 0;color:var(--muted);font:600 9px/1.4 ui-monospace,monospace}.run-mix.bucket[data-state="ok"]{color:var(--accent)}.run-mix.bucket[data-state="empty"]{color:var(--bad)}.timeline{margin:2px 0 0;color:var(--muted);font:600 9px/1.4 ui-monospace,monospace}.start-line{margin:2px 0 0;color:var(--accent);font:600 9px/1.4 ui-monospace,monospace}.start-line[hidden]{display:none}.transport{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:6px;margin:9px 0 7px}.mode-row{display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}.mode-row>span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.mode-options{display:flex;gap:3px}.mode-option{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:4px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.05em;padding:4px 7px;min-height:24px;cursor:pointer}.mode-option[aria-pressed="true"]{border-color:var(--accent);color:var(--ink);background:var(--soft)}.mode-option.rage[aria-pressed="true"]{border-color:var(--bad);color:var(--bad)}.mode-hint{margin-left:auto;color:var(--muted);font:8px ui-monospace,monospace;text-align:right}.budget{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:6px;background:var(--card);margin:8px 0 0;overflow:hidden}.budget>div{min-width:0;padding:6px 7px;border-right:1px solid var(--line)}.budget>div:last-child{border-right:0}.budget span{display:block;color:var(--muted);font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.1em}.budget b{display:block;margin-top:1px;font:700 17px/1.1 ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.budget-state{margin:5px 0 0;color:var(--muted);font-size:9px;line-height:1.35}.budget-state b{color:var(--ink);font-weight:700}.budget[data-state="fits"] .budget-state b{color:var(--accent)}.budget[data-state="hot"] .budget-state b{color:var(--warn)}.budget[data-state="over"] .budget-state b{color:var(--bad)}.nextup{border-top:1px solid var(--line);margin-top:8px;padding-top:7px}.nextup-head{display:flex;align-items:baseline;gap:7px}.nextup-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}.nextup-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.nextup-text{margin:4px 0 0;font:600 11px/1.4 ui-monospace,monospace;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nextup-meta{margin:2px 0 0;color:var(--muted);font-size:9px;line-height:1.35}.nextup[data-state="empty"] .nextup-text{color:var(--muted);font-weight:400}.cadence{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px 5px;margin:0 0 9px}.cadence-head{display:flex;align-items:baseline;gap:7px}.cadence-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.cadence-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.cadence-bars{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:4px;border-bottom:1px solid var(--line);padding-bottom:2px}.cadence-bars i{flex:1;min-width:3px;background:var(--accent);border-radius:1px 1px 0 0}.cadence-bars i.empty{background:var(--track);height:3px}.cadence-bars.hot i{background:var(--bad)}.cadence-axis{display:flex;align-items:baseline;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.cadence-axis b{margin-left:auto;font-weight:600}.runway{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:7px 8px 6px;margin:0 0 9px}.runway-head{display:flex;align-items:baseline;gap:7px}.runway-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.runway-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.runway-track{position:relative;height:25px;margin:6px 1px 2px;border-bottom:1px solid var(--line);background:none}.runway-tick{position:absolute;bottom:2px;width:2px;height:11px;background:var(--accent);border-radius:1px 1px 0 0}.runway-tick.break{height:18px;width:3px;background:var(--warn)}.runway-track.empty{background:none}.runway-track.empty::after{content:"No sends planned";position:absolute;left:0;bottom:5px;color:var(--muted);font:9px ui-monospace,monospace}.runway-axis{display:flex;justify-content:space-between;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.runway-detail{color:var(--muted);font-size:9px;line-height:1.35;margin:4px 0 0}.btn{min-height:33px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:700 11px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}.btn svg{width:12px;height:12px;fill:currentColor}.btn:hover:not(:disabled){background:var(--soft)}.btn:disabled{opacity:.4;cursor:default}.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.btn.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.notice{border:1px solid var(--warn);border-left-width:3px;color:var(--ink);background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:11px}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}.api-box{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px;margin-bottom:10px}.api-head{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:6px}.seg.api-mode{grid-template-columns:1fr 1fr;margin:0 0 8px}.api-fields[hidden]{display:none}.api-actions button[hidden],.token-row button[hidden]{display:none}.recent-channels{display:flex;flex-wrap:wrap;gap:4px;margin:-4px 0 8px}.recent-channels[hidden]{display:none}.recent-channels button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 8px;min-height:24px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;font:600 9px "Segoe UI",system-ui,sans-serif;transition:color .14s ease,background .14s ease,transform .14s ease}.recent-channels button:hover{color:var(--ink);background:var(--soft)}.recent-channels button:active{transform:translateY(1px)}.recent-channels button[aria-pressed="true"]{color:var(--ink);border-color:var(--line-strong);background:var(--soft)}@media (prefers-reduced-motion:reduce){.recent-channels button{transition:none}}.token-state{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--muted);font-size:9px;line-height:1.35}.token-state.ok{color:var(--accent)}.token-state.bad{color:var(--bad)}.token-state button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:4px;padding:3px 5px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.token-state button:hover{background:var(--soft)}.update-bar{display:flex;align-items:center;flex-wrap:wrap;gap:7px;border:1px solid var(--accent);border-left-width:3px;background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:10px}.update-bar[hidden]{display:none}.update-bar span{min-width:0}.update-bar b{display:block;font-size:10px}.update-bar small{display:block;color:var(--muted);font-size:8px}.update-bar a{margin-left:auto;flex:0 0 auto;color:var(--on-accent);background:var(--accent);border-radius:4px;padding:4px 6px;min-height:24px;display:inline-flex;align-items:center;font-weight:700;text-decoration:none}.update-bar .update-acts{margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex:0 0 auto}.update-bar .update-acts a{margin-left:0}.update-bar button{flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:4px;padding:4px 6px;min-height:24px;font:700 10px "Segoe UI",system-ui,sans-serif;cursor:pointer}.update-bar button:hover:not(:disabled){background:var(--soft)}.update-bar button:disabled{opacity:.5;cursor:default}.preset-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:7px}.preset-head b{display:block;font-size:12px}.preset-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.preset-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.preset-head button:hover:not(:disabled){background:var(--soft)}.preset-head button:disabled{opacity:.4}.preset-group{margin:0 0 9px}.preset-group>span{display:block;color:var(--muted);font-size:8px;font-weight:800;letter-spacing:.1em;margin-bottom:4px}.preset-find{display:flex;align-items:flex-end;gap:8px;margin-bottom:9px}.preset-find .field{flex:1;min-width:0;margin-bottom:0}.preset-find>span{flex:0 0 auto;color:var(--muted);font:9px ui-monospace,monospace;padding-bottom:7px}.preset-grid{display:grid;grid-template-columns:1fr;gap:5px}.preset{display:block;width:100%;min-width:0;text-align:left;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink);padding:7px 8px;cursor:pointer}.preset:hover{border-color:var(--line-strong);background:var(--soft)}.preset b{display:flex;align-items:baseline;gap:6px;color:var(--muted);font-size:9px;font-weight:700;margin-bottom:3px}.preset b span{margin-left:auto;font-weight:500;font-size:8px;letter-spacing:0}.preset code,.preset pre{display:block;margin:0;color:var(--ink);font:10px/1.5 ui-monospace,"SFMono-Regular",Consolas,monospace;white-space:pre;overflow-x:auto;overflow-y:hidden;max-width:100%}.preset pre{max-height:none}.preset-empty{border:1px dashed var(--line-strong);border-radius:5px;color:var(--muted);font-size:10px;padding:12px 8px;text-align:center;margin:0}.preset-empty[hidden]{display:none}.preset-note{color:var(--muted);font-size:8px;line-height:1.4;margin:7px 0 0}.token-row{display:flex;gap:4px;margin-top:4px}.token-row input{flex:1;min-width:0;margin-top:0}.token-row button,.api-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;font:600 10px "Segoe UI",system-ui,sans-serif;padding:5px 7px;min-height:26px;cursor:pointer}.token-row button:hover,.api-actions button:hover{background:var(--soft)}.api-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:2px 0 6px}.api-name{margin:0;font-size:10px;color:var(--muted)}.api-name.ok{color:var(--accent)}.api-name.bad{color:var(--bad)}.api-user{margin:0 0 6px;font-size:10px;color:var(--muted)}.api-user.ok{color:var(--accent)}.api-user.warn{color:var(--warn)}.api-user.bad{color:var(--bad)}.api-user[hidden]{display:none}.channel-pick{margin:0 0 8px}.channel-pick[hidden]{display:none}.channel-pick input,.channel-pick select{width:100%}.channel-pick input{margin-bottom:5px}.channel-pick-hint{margin:4px 0 0;color:var(--muted);font-size:9px;line-height:1.35}.channel-pick-hint[hidden]{display:none}.thread-box{margin:8px 0 0;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--soft)}.thread-box[hidden]{display:none}.thread-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px;font-size:10px;color:var(--muted)}.thread-head span{color:var(--ink);font-weight:700;letter-spacing:.04em;text-transform:lowercase}.thread-head small{text-align:right}.thread-box .field{margin-bottom:6px}.thread-box .field[hidden]{display:none}.thread-box button{width:100%;min-height:30px;padding:0 10px;font:inherit;font-size:10px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;cursor:pointer}.thread-box button:hover{background:var(--soft)}.thread-box button:disabled{opacity:.6;cursor:default}.api-note{margin:5px 0 0;font-size:9px;color:var(--muted)}.slowmode-match{display:flex;align-items:center;gap:8px;margin:2px 0 9px;padding:7px 9px;border:1px solid var(--warn);border-radius:7px;background:var(--card);color:var(--muted);font-size:11px;line-height:1.35}.slowmode-match[hidden]{display:none}.slowmode-match span{flex:1;min-width:0}.slowmode-match b{color:var(--ink);font-weight:700}.slowmode-match button{flex:0 0 auto;min-height:28px;border:1px solid var(--line-strong);background:var(--soft);color:var(--ink);border-radius:6px;padding:4px 9px;font:700 10px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer;transition:background .16s ease,transform .16s ease}.slowmode-match button:hover{background:var(--card);transform:translateY(-1px)}@media (prefers-reduced-motion:reduce){.slowmode-match button{transition:none}}.tabs{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line);gap:2px}.tab{width:100%;min-height:38px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:700 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:8px 4px 7px;cursor:pointer}.tab:hover{color:var(--ink);background:var(--soft)}.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}.pane{padding-top:10px}.pane[hidden]{display:none}.field{display:block;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:8px}.field[hidden]{display:none}.field>span{float:right;font-weight:500;letter-spacing:0;color:var(--muted);text-transform:none}.field,.field>span,label.field{user-select:text;-webkit-user-select:text}#apiChannel,#apiToken,#messages,#variables{user-select:text;-webkit-user-select:text;pointer-events:auto;cursor:text}.field select{display:block;width:100%;min-width:0;max-width:100%;margin-top:4px}textarea,input[type="number"],input[type="text"],input[type="password"],input[type="search"]{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:7px 8px}textarea{resize:vertical;min-height:96px;max-height:190px}textarea.vars-box{min-height:48px;max-height:120px}textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:29px}.meta-row{display:flex;justify-content:space-between;color:var(--muted);font:10px ui-monospace,monospace;margin:-3px 0 7px}.tpl-row{margin:0 0 8px}.tpl-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;align-items:center;margin-top:3px}.tpl-tools select{min-width:0;height:26px;padding:0 6px;font:inherit;font-size:10px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px}.tpl-tools button,.tpl-io button{height:26px;padding:0 8px;font:inherit;font-size:10px;cursor:pointer;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:6px;transition:transform 160ms ease,opacity 160ms ease}.tpl-tools button:hover,.tpl-io button:hover{color:inherit;transform:translateY(-1px)}.tpl-tools button:active,.tpl-io button:active{transform:translateY(0) scale(.98)}.tpl-io{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end;margin-top:4px}.tpl-line{margin:4px 0 0;color:var(--muted);font:600 9px/1.4 ui-monospace,monospace}@media (prefers-reduced-motion:reduce){.tpl-tools button,.tpl-io button{transition:none}}.attach-box{border:1px solid var(--line);border-radius:6px;background:var(--card);margin:0 0 9px;padding:7px 8px}.attach-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:5px;font-size:10px;color:var(--muted)}.attach-head span{color:var(--ink);font-weight:700;letter-spacing:.04em;text-transform:lowercase}.attach-head small{text-align:right}.attach-row{display:flex;gap:6px;align-items:center}.attach-row input[type="file"]{flex:1;min-width:0;font-size:10px;color:var(--muted)}.attach-row button{flex:0 0 auto;min-height:26px;padding:0 8px;font:inherit;font-size:10px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:6px;cursor:pointer}.attach-row button:hover{color:inherit;background:var(--soft)}.attach-row button[hidden]{display:none}.attach-list{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px}.attach-list li{display:block;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--soft);font-size:10px}.attach-main{display:flex;align-items:center;gap:6px}.attach-alt{width:100%;margin:4px 0 0;min-height:24px;padding:2px 6px;font:inherit;font-size:10px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:5px}.attach-alt::placeholder{color:var(--muted)}.attach-alt:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.attach-spoiler{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;font-size:9px;color:var(--muted);cursor:pointer}.attach-spoiler input{width:12px;height:12px;margin:0;accent-color:var(--accent)}.format-row{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 5px}.format-row button{min-height:24px;padding:0 7px;font:inherit;font-size:10px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:5px;cursor:pointer}.format-row button:hover{color:var(--ink);background:var(--soft)}.format-row button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.attach-list .attach-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}.attach-list .attach-size{color:var(--muted);font:600 9px ui-monospace,monospace}.attach-list button{flex:0 0 auto;min-height:22px;padding:0 6px;font:inherit;font-size:9px;color:var(--bad);background:transparent;border:1px solid var(--line);border-radius:5px;cursor:pointer}.attach-list button:hover{background:var(--card)}.attach-box.dragging{border-color:var(--accent);background:var(--soft)}.attach-box.dragging .attach-head span{color:var(--accent)}.attach-thumb{width:26px;height:26px;flex:0 0 auto;object-fit:cover;border:1px solid var(--line);border-radius:4px;background:var(--card)}.attach-kind{width:26px;height:26px;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--muted);font:700 8px ui-monospace,monospace;letter-spacing:.02em}.poll-box{border:1px solid var(--line);border-radius:6px;background:var(--card);margin:0 0 9px}.poll-box summary{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:7px 8px;cursor:pointer;list-style:none;font-size:10px;color:var(--muted)}.poll-box summary::-webkit-details-marker{display:none}.poll-box summary span{color:var(--ink);font-weight:700;letter-spacing:.04em;text-transform:lowercase}.poll-box summary span::before{content:'▸ ';color:var(--muted)}.poll-box[open] summary span::before{content:'▾ '}.poll-box summary small{text-align:right}.poll-box[data-state="on"] summary small{color:var(--accent)}.poll-box[data-state="bad"] summary small{color:var(--bad)}.poll-box summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}.poll-body{padding:0 8px 8px;display:grid;gap:7px}.poll-body .field{margin-bottom:0}.poll-body textarea{min-height:58px;max-height:120px}.embed-box{border:1px solid var(--line);border-radius:6px;background:var(--card);margin:0 0 9px}.embed-box summary{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:7px 8px;cursor:pointer;list-style:none;font-size:10px;color:var(--muted)}.embed-box summary::-webkit-details-marker{display:none}.embed-box summary span{color:var(--ink);font-weight:700;letter-spacing:.04em;text-transform:lowercase}.embed-box summary span::before{content:'▸ ';color:var(--muted)}.embed-box[open] summary span::before{content:'▾ '}.embed-box summary small{text-align:right}.embed-box[data-state="on"] summary small{color:var(--accent)}.embed-box[data-state="bad"] summary small{color:var(--bad)}.embed-box summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}.embed-body{padding:0 8px 8px;display:grid;gap:7px}.embed-body .field{margin-bottom:0}.embed-body textarea{min-height:58px;max-height:120px}.embed-preview{display:flex;gap:8px;border:1px solid var(--line);border-radius:6px;background:var(--soft);padding:8px;overflow:hidden}.embed-preview[hidden]{display:none}.embed-color-bar{width:4px;border-radius:2px;background:var(--line);flex:none}.embed-preview-body{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'title thumb' 'desc thumb' 'fields thumb' 'footer thumb';gap:3px 8px;min-width:0;flex:1}.embed-preview-body b{grid-area:title;font-size:11px;color:var(--ink);overflow-wrap:anywhere}.embed-preview-body p{grid-area:desc;margin:0;font-size:10px;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}.embed-preview-fields{grid-area:fields;font-size:9px;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}.embed-preview-fields[hidden]{display:none}.embed-preview-footer{grid-area:footer;display:flex;align-items:center;gap:4px;min-width:0}.embed-preview-footer[hidden]{display:none}.embed-preview-footer small{font-size:9px;color:var(--muted);overflow-wrap:anywhere}.embed-preview-footer small[hidden]{display:none}.embed-preview-icon{width:14px;height:14px;object-fit:cover;border-radius:3px;flex:none}.embed-preview-icon[hidden]{display:none}.embed-preview-thumb{grid-area:thumb;align-self:start;width:44px;height:44px;object-fit:cover;border-radius:4px}.embed-preview-thumb[hidden]{display:none}.embed-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}.embed-actions button{font:inherit;font-size:10px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:4px;padding:3px 8px;cursor:pointer}.embed-actions button:hover{color:var(--ink);border-color:var(--muted)}.embed-actions button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.embed-fields{display:grid;gap:5px}.embed-fields-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:10px;color:var(--muted)}.embed-fields-head span{color:var(--ink);font-weight:700;letter-spacing:.04em;text-transform:lowercase}.embed-fields-list{display:grid;gap:5px}.embed-field-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;border:1px solid var(--line);border-radius:5px;background:var(--soft);padding:5px}.embed-field-row input[type="text"]{width:100%;min-width:0;margin:0;min-height:28px;padding:4px 6px;font-size:10px}.embed-field-row button{font:inherit;font-size:12px;line-height:1;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:4px;padding:4px 7px;cursor:pointer}.embed-field-row button:hover{color:var(--bad);border-color:var(--bad)}.embed-field-row button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.embed-field-row [data-embed-field="value"]{grid-column:1 / -1}.embed-inline{grid-column:1 / -1;display:inline-flex;align-items:center;gap:5px;font-size:9px;color:var(--muted);cursor:pointer}.embed-inline input{width:12px;height:12px;margin:0;accent-color:var(--accent)}.embed-fields>button{justify-self:start;font:inherit;font-size:10px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:4px;padding:3px 8px;cursor:pointer}.embed-fields>button:hover{color:var(--ink);border-color:var(--muted)}.embed-fields>button:disabled{opacity:.45;cursor:not-allowed}.embed-fields>button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.button-row [data-button-field="url"]{grid-column:1 / -1}.buttons-preview{display:flex;flex-wrap:wrap;gap:5px}.buttons-preview span{display:inline-flex;align-items:center;min-height:24px;max-width:100%;padding:0 10px;border:1px solid var(--line);border-radius:4px;background:var(--soft);color:var(--ink);font-size:10px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.theme-preview{display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid var(--line);border-radius:6px;overflow:hidden}.theme-preview[hidden]{display:none}.theme-preview span{font-size:10px;font-weight:700;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.45)}.theme-preview[data-base="2"] span{color:#111;text-shadow:none}.tag-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px}.tag-row[hidden]{display:none}.tag-row button{font:inherit;font-size:10px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:4px;padding:3px 8px;cursor:pointer}.tag-row button:hover{color:var(--ink);border-color:var(--muted)}.tag-row button:disabled{opacity:.6;cursor:default}.tag-row button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.tag-row button[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:var(--card)}.tag-note{font-size:9px;color:var(--muted)}.tag-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}.tag-chips[hidden]{display:none}.tag-chip{font:inherit;font-size:9px;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:2px 8px;cursor:pointer}.tag-chip:hover{color:var(--ink);border-color:var(--muted)}.tag-chip[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:var(--card)}.tag-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.forward-box{margin:8px 0 0}.pin-list{display:flex;flex-direction:column;gap:4px;margin-top:6px;min-width:0}.pin-list[hidden]{display:none}.pin-row{display:flex;align-items:center;gap:6px;padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--soft)}.pin-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.pin-main b{font-size:10px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pin-main span{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pin-main small{font-size:9px;color:var(--muted)}.pin-row button{flex:0 0 auto;min-height:24px;padding:0 7px;font:inherit;font-size:9px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:6px;cursor:pointer}.pin-row button:hover{color:inherit;background:var(--card)}.pin-row button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.pin-row button[data-armed="1"]{color:var(--bad);border-color:var(--bad)}.pin-row button:disabled{opacity:.6;cursor:default}.pin-row[hidden]{display:none}.recent-pick{flex:0 0 auto;width:14px;height:14px;margin:0;accent-color:var(--accent);cursor:pointer}.recent-actions{display:flex;gap:4px;flex:0 0 auto}.embed-time{margin:0}.queue-board{border:1px solid var(--line);border-radius:6px;background:var(--card);margin:0 0 9px}.queue-head{display:flex;align-items:baseline;gap:7px;padding:6px 8px 5px;border-bottom:1px solid var(--line)}.queue-head span{color:var(--muted);font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.queue-head b{margin-left:auto;color:var(--muted);font:600 9px ui-monospace,monospace}.queue-list{list-style:none;margin:0;padding:0;max-height:96px;overflow:auto}.queue-row{display:grid;grid-template-columns:22px minmax(0,1fr) auto 38px auto;gap:6px;align-items:baseline;padding:4px 8px;border-bottom:1px solid var(--line)}.queue-row:last-child{border-bottom:0}.queue-state{font:700 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.04em;color:var(--muted);text-transform:lowercase;opacity:0;transform:translateY(2px);transition:opacity .14s ease,transform .14s ease}.queue-row[data-line-state] .queue-state{opacity:1;transform:none}.queue-row[data-line-state="sent"] .queue-state{color:var(--accent)}.queue-row[data-line-state="dry"] .queue-state{color:var(--muted)}.queue-row[data-line-state="failed"] .queue-state{color:var(--bad)}.queue-row[data-line-state="sending"] .queue-state{color:var(--warn)}.queue-row[data-line-state="skipped repeat"] .queue-state{color:var(--warn)}.queue-actions{display:inline-flex;align-items:baseline;gap:1px}.queue-move{border:0;background:none;color:var(--muted);cursor:pointer;font:600 11px/1 ui-monospace,monospace;padding:2px 2px;border-radius:4px;min-height:20px;min-width:14px;text-align:center;transition:color .14s ease,background .14s ease,transform .14s ease}.queue-move:hover{color:var(--accent);background:var(--soft)}.queue-move:active{transform:scale(.92)}.queue-move:focus-visible{outline:2px solid var(--accent);outline-offset:1px}@media (prefers-reduced-motion:reduce){.queue-move,.queue-del{transition:none}}.queue-del{border:0;background:none;color:var(--muted);cursor:pointer;font:600 12px/1 ui-monospace,monospace;padding:2px 3px;border-radius:4px;min-height:20px;transition:color .14s ease,background .14s ease,transform .14s ease}.queue-del:hover{color:var(--bad);background:var(--soft)}.queue-del:active{transform:scale(.92)}.queue-del:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.queue-tools{display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px;border-top:1px solid var(--line)}.queue-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 8px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer;transition:color .14s ease,background .14s ease,transform .14s ease}.queue-tools button:hover{color:var(--ink);background:var(--soft)}.queue-tools button:active{transform:translateY(1px)}.queue-filter{display:flex;align-items:center;gap:5px;padding:5px 8px;border-bottom:1px solid var(--line)}.queue-filter input{flex:1 1 auto;min-width:0;min-height:26px;font:600 10px "Segoe UI",system-ui,sans-serif}.queue-filter button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 8px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer;transition:color .14s ease,background .14s ease,transform .14s ease}.queue-filter button:hover{color:var(--ink);background:var(--soft)}.queue-filter button:active{transform:translateY(1px)}.queue-filter button[hidden]{display:none}@media (prefers-reduced-motion:reduce){.queue-del,.queue-tools button,.queue-filter button{transition:none}}@media (prefers-reduced-motion:reduce){.preflight-fixes button{transition:none}.preflight-fixes button:active{transform:none}}.draft-save{display:flex;gap:5px;padding:0 8px 6px}.draft-save input{flex:1 1 auto;min-width:0;min-height:28px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:5px;padding:4px 7px;font:600 10px "Segoe UI",system-ui,sans-serif}.draft-save input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.draft-save button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 8px;min-height:28px;font:600 10px "Segoe UI",system-ui,sans-serif;cursor:pointer;transition:color 140ms ease-out,transform 140ms ease-out,border-color 140ms ease-out}.draft-save button:hover{color:var(--ink);background:var(--soft);border-color:var(--muted);transform:translateY(-1px)}.draft-save button:active{transform:translateY(0) scale(.97)}.tpl-row .tpl-save{padding:5px 0 0}.drafts{border-top:1px solid var(--line);padding:6px 8px}.drafts[hidden]{display:none}.drafts-head{display:flex;align-items:baseline;gap:7px}.drafts-head span{color:var(--muted);font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.drafts-head b{margin-left:auto;color:var(--muted);font:600 9px ui-monospace,monospace}.draft-list{list-style:none;margin:5px 0 0;padding:0;display:grid;gap:4px}.draft-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:5px;align-items:center}.draft-row b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 10px "Segoe UI",system-ui,sans-serif}.draft-row small{color:var(--muted);font:600 9px ui-monospace,monospace;white-space:nowrap}.draft-row button{border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:4px;padding:3px 6px;min-height:24px;cursor:pointer;font:600 9px "Segoe UI",system-ui,sans-serif;transition:color 140ms ease-out,transform 140ms ease-out,border-color 140ms ease-out}.draft-row button:hover{color:var(--ink);border-color:var(--muted);transform:translateY(-1px)}.draft-row button:active{transform:translateY(0) scale(.97)}.draft-row button:focus-visible,.draft-save button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}@media (prefers-reduced-motion:reduce){.draft-save button,.draft-row button{transition:none}.draft-save button:hover,.draft-save button:active,.draft-row button:hover,.draft-row button:active{transform:none}}.queue-num{color:var(--muted);font:600 8px ui-monospace,monospace}.queue-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10px/1.4 ui-monospace,monospace}.queue-len{color:var(--muted);font:600 9px ui-monospace,monospace;text-align:right}.queue-row.long .queue-len{color:var(--warn)}.queue-row.long .queue-text{color:var(--warn)}.queue-empty{color:var(--muted);font-size:9px;line-height:1.4;margin:0;padding:7px 8px}.queue-empty[hidden]{display:none}.queue-error{color:var(--bad);font-size:9px;line-height:1.4;margin:0;padding:0 8px 6px}.queue-error[hidden]{display:none}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.two>*{min-width:0}.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin-top:4px;float:none}.seg button{border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 9px "Segoe UI",system-ui,sans-serif;border-radius:5px;padding:5px 2px;min-height:26px;cursor:pointer}.seg button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.tokens{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:1px 0 9px}.tokens>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px}.tokens button{border:1px dashed var(--line-strong);background:transparent;color:var(--muted);border-radius:4px;font:9px ui-monospace,monospace;padding:3px 5px;min-height:24px;cursor:pointer}.tokens button:hover{color:var(--ink);border-style:solid}.preview{margin-top:4px;height:58px;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:4px 6px;font:10px/1.5 ui-monospace,monospace;color:var(--muted)}.preview p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview b{color:var(--ink);font-weight:600}.switch{display:flex;align-items:center;gap:7px;margin:2px 0 9px;cursor:pointer}.switch input{position:absolute;opacity:0;width:1px;height:1px}.switch i{width:29px;height:16px;flex:0 0 29px;border-radius:8px;background:var(--track);border:1px solid var(--line-strong);position:relative}.switch i::after{content:"";position:absolute;width:10px;height:10px;left:2px;top:2px;border-radius:50%;background:var(--muted);transition:transform .16s ease}.switch input:checked + i{background:var(--accent);border-color:var(--accent)}.switch input:checked + i::after{transform:translateX(13px);background:var(--on-accent)}.switch input:focus-visible + i{outline:2px solid var(--accent);outline-offset:2px}.switch b{display:block;font-size:11px;color:var(--ink)}.switch small{display:block;font-size:9px;color:var(--muted)}.theme-row{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.theme-row span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto}.theme-row .bar-button{min-height:26px;padding:0 9px;text-transform:lowercase}.themes{border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.themes-head{display:flex;align-items:center;gap:6px;margin-bottom:7px}.themes-head span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto;text-transform:lowercase}.themes-head .bar-button{min-height:26px;padding:0 9px;text-transform:lowercase}.theme-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.swatch{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--muted);padding:6px 7px;min-height:48px;cursor:pointer;text-align:left;font:600 9px "Segoe UI",system-ui,sans-serif;transition:transform .16s ease,background .16s ease,border-color .16s ease}.swatch:hover{background:var(--soft);color:var(--ink);transform:translateY(-1px)}.swatch:active{transform:translateY(0) scale(.98)}.swatch[aria-pressed="true"]{border-color:var(--accent);background:var(--soft)}.swatch b{font-size:10px;font-weight:700;color:var(--ink)}.swatch small{font-size:8px;color:var(--muted);line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.swatch .sw{position:relative;display:block;width:20px;height:11px;border-radius:4px;border:1px solid var(--line-strong);overflow:hidden}.swatch .sw-night{background:#171a18;border-color:#485149}.swatch .sw-night::after{content:"";position:absolute;inset:2px;border-radius:2px;background:#63d69b}.swatch .sw-paper{background:#f2efe6;border-color:#bdb6a6}.swatch .sw-paper::after{content:"";position:absolute;inset:2px;border-radius:2px;background:#2f6b4f}.swatch .sw-rgb{border-color:transparent}.swatch .sw-rgb em{position:absolute;top:0;left:0;bottom:0;width:300%;background:linear-gradient(90deg,hsl(0 86% 62%),hsl(60 86% 62%),hsl(120 86% 62%),hsl(180 86% 62%),hsl(240 86% 62%),hsl(300 86% 62%),hsl(360 86% 62%));animation:ds-rgb-slide 2.4s linear infinite}@keyframes ds-rgb-slide{from{transform:translateX(0)}to{transform:translateX(-66.6667%)}}@media (prefers-reduced-motion:reduce){.swatch,.swatch .sw-rgb em{transition:none;animation:none}.swatch:hover,.swatch:active{transform:none}}.window-note{color:var(--muted);font-size:10px;line-height:1.4;margin:0 0 9px}.window-note.on{color:var(--ink)}.fineprint{color:var(--muted);font-size:9px;line-height:1.45;margin:8px 0 0;border-left:2px solid var(--line);padding-left:7px}.status-head span,.metrics span,.mode-row>span,.theme-row span,.ready-step span,.field,.nextup-head span,.budget span{text-transform:lowercase}.log-tools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:5px 7px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.log-tools button:hover{color:var(--ink);background:var(--soft)}.log-filter{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-filter>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px;text-transform:lowercase}.log-filter button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 7px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer}.log-filter button:hover{color:var(--ink);background:var(--soft)}.log-filter button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.log-filter b{margin-left:auto;color:var(--muted);font:600 9px ui-monospace,monospace;font-variant-numeric:tabular-nums}.log{list-style:none;margin:0;padding:0;max-height:176px;overflow:auto;border-top:1px solid var(--line)}.log li{display:grid;grid-template-columns:36px 30px 1fr;gap:5px;padding:5px 1px;border-bottom:1px solid var(--line);align-items:start}.log time{color:var(--muted);font:9px ui-monospace,monospace;padding-top:1px}.log b{font-size:8px;letter-spacing:.05em;text-transform:uppercase;padding-top:2px}.log b.ok{color:var(--accent)}.log b.err{color:var(--bad)}.log b.warn{color:var(--warn)}.log p{margin:0;font-size:10px;overflow-wrap:anywhere}.log .empty{display:block;color:var(--muted);padding:10px 0;font-size:10px}.doctor-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}.doctor-head b{display:block;font-size:12px}.doctor-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.doctor-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.doctor-head button:hover:not(:disabled){background:var(--soft)}.doctor-head button:disabled{opacity:.45;cursor:default}.mount-switch{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:6px 8px;margin:0 0 7px}.mount-switch b{display:block;font-size:10px}.mount-switch small{display:block;color:var(--muted);font-size:9px;line-height:1.35}.mount-switch button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.mount-switch button:hover{background:var(--soft)}.doctor-summary{border-left:2px solid var(--accent);padding-left:7px;color:var(--muted);font-size:10px;margin:0 0 5px}.doctor-next{color:var(--ink);font-size:9px;line-height:1.4;margin:0 0 7px}.doctor-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.doc-row{display:grid;grid-template-columns:31px minmax(0,1fr) minmax(72px,40%);gap:6px;align-items:start;padding:6px 1px;border-bottom:1px solid var(--line)}.doc-flag{font:800 8px ui-monospace,monospace;letter-spacing:.07em;border:1px solid currentColor;border-radius:3px;padding:2px 2px;text-align:center}.doc-flag.ok{color:var(--accent)}.doc-flag.warn{color:var(--warn)}.doc-flag.bad{color:var(--bad)}.doc-flag.info{color:var(--muted)}.doc-row b{display:block;font-size:10px;font-weight:700}.doc-row small{display:block;color:var(--muted);font-size:9px;line-height:1.35;margin-top:1px}.doc-value{color:var(--ink);font:600 9px/1.35 ui-monospace,monospace;overflow-wrap:anywhere;text-align:right}.doctor-foot{color:var(--muted);font-size:9px;line-height:1.4;margin:7px 0 0}footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:10px;padding-top:7px;color:var(--muted);font-size:9px}footer b{color:var(--ink);font-weight:600}footer span:last-child{margin-left:auto;font-family:ui-monospace,monospace}@keyframes ds-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes ds-rgb-hue{from{--ds-hue:0}to{--ds-hue:360}}@keyframes ds-pulse{0%,100%{opacity:1}50%{opacity:.35}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:10px}.preset code,.preset pre{font-size:9px}}@media (max-width:380px){.content{padding:9px}.name{font-size:12px}.count{font-size:34px}.metrics b{font-size:11px}.receipt-grid{grid-template-columns:1fr 1fr}.receipt-actions{display:grid;grid-template-columns:1fr 1fr}.ready-step{padding:6px 5px}.ready-step b{font-size:8px}.ready-step em{font-size:9px}.two{grid-template-columns:1fr;gap:0}.seg button{min-height:28px}}@media (prefers-reduced-motion:reduce){.shell,.dot{animation:none !important}.track i,.switch i,.switch i::after,.queue-state{transition:none}}.queue-repeats{margin:5px 0 0;color:var(--warn);font:600 10px/1.35 ui-monospace,monospace}.queue-render{border-top:1px solid var(--line)}.queue-render[hidden]{display:none}.render-head{display:flex;align-items:baseline;gap:7px;padding:6px 8px 4px;color:var(--muted);font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.render-head b{margin-left:auto;color:var(--muted);font:600 9px ui-monospace,monospace;letter-spacing:0}.render-list{list-style:none;margin:0;padding:0 8px 4px;display:grid;gap:3px}.render-row{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:6px;align-items:baseline}.render-row .r-num{color:var(--muted);font:600 8px ui-monospace,monospace}.render-row .r-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10px/1.4 ui-monospace,monospace;color:var(--ink)}.render-row .r-len{color:var(--muted);font:600 9px ui-monospace,monospace;text-align:right}.render-row[data-flag="empty"] .r-text,.render-row[data-flag="empty"] .r-len{color:var(--bad)}.render-row[data-flag="long"] .r-text,.render-row[data-flag="long"] .r-len{color:var(--warn)}.render-row[data-flag="empty"] .r-text,.render-row[data-flag="long"] .r-text{font-style:italic}.render-note{margin:0 8px 7px;color:var(--muted);font:600 9px/1.4 "Segoe UI",system-ui,sans-serif}.render-stats{margin:0 8px 7px;color:var(--fg,#e6e6ef);opacity:.82;font:700 9px/1.4 ui-monospace,monospace;letter-spacing:.01em}.render-sched{margin-top:-5px;opacity:.92}.render-sched:not(:empty){animation:sched-in 160ms ease-out both}@keyframes sched-in{from{opacity:0;transform:translateY(3px)}to{opacity:.92;transform:none}}@media (prefers-reduced-motion:reduce){.render-sched:not(:empty){animation:none}}.render-tools{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px 7px}.render-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 8px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer;transition:color .14s ease,background .14s ease,transform .14s ease}.render-tools button:hover{color:var(--ink);background:var(--soft)}.render-tools button:active{transform:translateY(1px)}.render-tools button[hidden]{display:none}.render-row{animation:ds-row-in 140ms ease-out both}@keyframes ds-row-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.render-tools button{transition:none}.render-tools button:active{transform:none}.render-row{animation:none}}.queue-row .queue-text{font-size:12px}.ready-step em{font-weight:700;letter-spacing:.02em}.shell{width:420px;font-size:14px;line-height:1.45;border-radius:16px}.bar{padding:13px 14px;gap:12px}.logo{width:34px;height:34px;flex-basis:34px;border-radius:10px;font-size:11px}.name{font-size:15px;letter-spacing:.02em}.name em{font-size:10px}.sub{font-size:11px}.bar-button{min-height:30px;padding:0 9px;font-size:10px;border-radius:8px}.icon{width:32px;height:32px;border-radius:9px}.content{padding:16px}.status-card,.receipt,.history,.readiness,.api-box,.cadence,.pace,.runway,.budget,.preset,.queue-board,.doctor,.log-box{border-radius:12px}.status-card{padding:13px 14px 12px}.status-head{margin-bottom:10px;padding-bottom:9px}.status-head span,.receipt-head span,.receipt-grid span,.metrics span,.mode-row>span,.runway-head span,.cadence-head span,.history-head span,.api-head,.ready-step span,.budget span,.field label,.set-lbl{font-size:10px;font-weight:600;letter-spacing:.02em;text-transform:lowercase}.status-head b{font-size:10px}.state{font-size:12px;letter-spacing:.04em}.tag{font-size:10px;padding:3px 7px;border-radius:6px}.chan{font-size:11px}.count{font-size:46px}.of{font-size:13px}.metrics b,.budget b{font-size:14px;font-variant-numeric:tabular-nums}.receipt{padding:12px 13px 11px}.receipt-summary{font-size:13px}.receipt-grid{gap:8px}.receipt-grid div{padding-left:8px}.receipt-grid b{font-size:12px;font-variant-numeric:tabular-nums}.receipt-actions{gap:7px;margin-top:10px}.receipt-actions button,.history-head button,.token-state button{min-height:30px;padding:5px 10px;font-size:11px;border-radius:7px;transition:transform 160ms ease,opacity 160ms ease,background-color 160ms ease}.receipt-actions button.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.receipt-actions button:hover,.history-head button:hover,.token-state button:hover{transform:translateY(-1px)}.receipt-actions button:active,.history-head button:active,.token-state button:active{transform:translateY(0) scale(.985)}.receipt-note,.history-note{font-size:10px}.history{padding:11px 12px}.history-list{gap:5px;margin-top:8px}.history-list li{font-size:11px}.ready-step{min-height:52px;padding:8px 9px}.ready-step b{font-size:10px;letter-spacing:.02em}.ready-step em{font-size:11px}.btn{min-height:38px;font-size:12px;border-radius:9px;transition:transform 160ms ease,opacity 160ms ease,background-color 160ms ease}.btn:hover:not(:disabled){transform:translateY(-1px)}.btn:active:not(:disabled){transform:translateY(0) scale(.985)}.notice{font-size:12px;padding:9px 10px;border-radius:8px}.api-box{padding:11px 12px}.api-head{margin-bottom:8px}.token-state{font-size:11px}.update-bar{padding:9px 10px;font-size:11px;border-radius:8px}.update-bar b{font-size:11px}.update-bar small{font-size:10px}.preset-head b{font-size:13px}.preset-head small{font-size:10px}.budget-state,.nextup-meta,.queue-meta,.runway-detail,.cadence-note,.pace-note{font-size:11px;line-height:1.4;color:var(--muted)}.nextup-text,.queue-row .queue-text{font-size:13px}.nextup-head b,.queue-head b{font-size:11px}.queue-board{padding:11px 12px}.budget{padding:10px 11px}.cadence,.pace,.runway{padding:10px 11px}footer{font-size:10px;padding-top:9px;margin-top:12px}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:12px}.bar{gap:6px;padding:10px 10px}.bar-button{padding:0 6px}.name{font-size:12px;letter-spacing:0}.name em{display:none}.sub{display:none}}@media (prefers-reduced-motion:reduce){.receipt-actions button,.history-head button,.token-state button,.btn{transition:none}.receipt-actions button:hover,.history-head button:hover,.token-state button:hover,.btn:hover:not(:disabled),.btn:active:not(:disabled){transform:none}}.shell,.shell[data-theme="night"]{--paper:#151816;--card:#1c211e;--soft:#242a26;--ink:#eef3ee;--muted:#a3aea5;--line:#303833;--line-strong:#47544b;--track:#2a312c}.shell[data-theme="paper"]{--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#5d635a;--line:#d9d3c5;--line-strong:#bdb6a6;--track:#ded9cc}.shell[data-theme="rgb"]{--paper:#151816;--card:#1c211e;--soft:#242a26;--ink:#eef3ee;--muted:#a3aea5;--track:#2a312c}.shell{scroll-padding-bottom:72px;overscroll-behavior:contain}.shell[data-minimized="true"] .notice{display:none}.bar{padding:12px 12px 12px 14px;gap:10px}.bar-progress{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--accent);transform:scaleX(0);transform-origin:left center;transition:transform .25s ease;pointer-events:none}.shell[data-state="paused"] .bar-progress{background:var(--warn)}.shell[data-state="error"] .bar-progress{background:var(--bad)}.sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;letter-spacing:.02em}.brand>div{min-width:0}.name{letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis}.top-actions{flex:0 0 auto}.bar-button{min-height:30px;padding:0 9px;border-radius:8px;border-color:var(--line);background:transparent;color:var(--muted);font-weight:600;font-size:10px;letter-spacing:.02em;transition:color .14s ease,background .14s ease,border-color .14s ease,transform .14s ease}.bar-button:hover{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.bar-button:active{transform:translateY(1px)}.bar-button[aria-pressed="true"]{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 10%,transparent)}.status-card{position:relative;padding:14px 14px 12px;transition:border-color .2s ease,box-shadow .2s ease}.shell[data-state="running"] .status-card,.shell[data-state="waiting"] .status-card,.shell[data-state="window"] .status-card{border-color:color-mix(in srgb,var(--accent) 50%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 16%,transparent),0 16px 36px -24px var(--accent)}.shell[data-state="paused"] .status-card{border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}.shell[data-state="error"] .status-card{border-color:color-mix(in srgb,var(--bad) 55%,var(--line))}.shell[data-state="done"] .status-card{border-color:color-mix(in srgb,var(--accent) 38%,var(--line))}.shell[data-state="running"] .state,.shell[data-state="waiting"] .state,.shell[data-state="window"] .state,.shell[data-state="done"] .state{color:var(--accent)}.shell[data-state="paused"] .state{color:var(--warn)}.shell[data-state="error"] .state{color:var(--bad)}.status-head{margin-bottom:10px;padding-bottom:9px}.status-head span,.status-head b{letter-spacing:.04em}.count-row{align-items:baseline;gap:8px;margin-top:8px}.count{font-size:48px;line-height:.9;font-variant-numeric:tabular-nums}.of{font-size:13px}.eta{font-size:11px;line-height:1.35}.track{height:6px;border-radius:999px;margin:10px 0}.track i{border-radius:999px}.shell[data-state="running"] .track i{box-shadow:0 0 12px -2px var(--accent)}.mode-row{margin-top:8px;padding-top:9px}.mode-option{min-height:28px;padding:4px 10px;font-size:10px;border-radius:6px;transition:color .14s ease,background .14s ease,border-color .14s ease}.mode-option:hover{color:var(--ink);border-color:var(--line-strong)}.mode-hint{font-size:10px}.budget{margin-top:9px;border-radius:10px}.budget>div{padding:8px 9px}.budget span{font-size:10px;letter-spacing:.03em}.budget b{font-size:15px}.budget-state{margin-top:6px;font-size:11px}.nextup{margin-top:10px;padding-top:9px}.nextup-head span{font-size:10px;letter-spacing:.04em}.nextup-head b{font-size:11px}.nextup-text{margin-top:5px;font-size:13px;line-height:1.45}.nextup-meta{margin-top:3px;font-size:11px}.metrics{gap:6px;margin-top:10px}.metrics div{padding-left:8px}.metrics span{font-size:10px;letter-spacing:.03em}.metrics b{font-size:14px;margin-top:2px}.plan-more{margin-top:10px;padding-top:9px;border-top:1px dashed var(--line)}.plan-more summary{display:flex;align-items:center;gap:7px;cursor:pointer;list-style:none;color:var(--muted);font:600 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.04em;text-transform:lowercase;user-select:none}.plan-more summary::-webkit-details-marker{display:none}.plan-more summary::before{content:"";width:0;height:0;flex:0 0 auto;border-left:4px solid currentColor;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent;transform-origin:2px 50%;transition:transform .14s ease}.plan-more[open] summary::before{transform:rotate(90deg)}.plan-more summary:hover{color:var(--ink)}.plan-more summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}.plan-lines{margin-top:8px;display:grid;gap:3px}.plan-lines p,.status-card>.run-mix,.status-card>.start-line{margin:0;font:600 11px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;color:var(--muted);overflow-wrap:anywhere}.status-card>.run-mix,.status-card>.start-line{margin-top:6px}.status-card>.start-line{color:var(--accent)}.status-card>.run-mix.storm{color:var(--warn)}.status-card>.run-mix.bucket[data-state="ok"]{color:var(--accent)}.status-card>.run-mix.bucket[data-state="empty"]{color:var(--bad)}.setup-hint{display:block;width:100%;margin:8px 0 0;padding:6px 9px;text-align:left;border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--warn) 10%,transparent);color:var(--warn);font:600 11px/1.35 "Segoe UI",system-ui,sans-serif;cursor:pointer;transition:background .14s ease,border-color .14s ease}.setup-hint:hover{background:color-mix(in srgb,var(--warn) 16%,transparent);border-color:var(--warn)}.setup-hint[hidden]{display:none}.setup-hint:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.shell[data-ui-mode="advanced"] .setup-hint{display:none}.readiness{margin:0 0 9px;border-radius:10px}.ready-step{min-height:50px;padding:8px 10px;transition:background .14s ease}.ready-step span{font-size:10px;letter-spacing:.02em}.ready-step b{font-size:10px;letter-spacing:.03em}.ready-step em{font-size:11px}.ready-step em::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:5px;vertical-align:1px}.preflight{margin:0 0 9px;padding:10px 11px;border-radius:10px}.preflight-head span{font-size:10px;letter-spacing:.04em}.preflight-head b{font-size:11px}.preflight-detail{margin-top:5px;font-size:11px;line-height:1.45}.preflight-fixes{margin-top:7px;gap:5px}.preflight-fixes button{min-height:28px;padding:4px 9px;font-size:10px;border-radius:6px}.transport{gap:8px;margin:10px 0 9px}.btn{min-height:40px;font-size:12.5px;border-radius:10px}.btn.primary{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 10px 20px -14px var(--accent)}.tabs{gap:0}.tab{position:relative;min-height:40px;font-size:10px;letter-spacing:.08em;padding:9px 4px 8px;transition:color .14s ease,background .14s ease}.tab-badge{display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 4px;margin-left:5px;border-radius:999px;vertical-align:1px;background:color-mix(in srgb,var(--bad) 20%,transparent);color:var(--bad);border:1px solid color-mix(in srgb,var(--bad) 40%,transparent);font:700 9px/1 ui-monospace,monospace}.tab-badge[hidden]{display:none}.pane{padding-top:12px}.field{font-size:10px;letter-spacing:.03em;margin-bottom:10px}.field>span{font-size:10px}textarea,input[type="number"],input[type="text"],input[type="password"],input[type="search"],input[type="time"],select{border-radius:8px;border-color:var(--line);background:var(--card);color:var(--ink);font:12.5px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:8px 9px;min-height:34px;transition:border-color .14s ease,box-shadow .14s ease}input[type="time"]{display:block;width:100%;margin-top:4px;height:34px;color-scheme:dark;background-color:var(--card);color:var(--ink)}.shell[data-theme="paper"] input[type="time"]{color-scheme:light}input[type="time"]::-webkit-calendar-picker-indicator{opacity:.7;cursor:pointer}.shell[data-theme="night"] input[type="time"]::-webkit-calendar-picker-indicator,.shell[data-theme="rgb"] input[type="time"]::-webkit-calendar-picker-indicator{filter:invert(.82)}textarea:hover,input:hover,select:hover{border-color:var(--line-strong)}textarea:focus,input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:34px}textarea{min-height:104px}.meta-row{font-size:11px;margin:-4px 0 9px}.field-group{margin:0 0 12px}.group-head{display:flex;align-items:center;gap:8px;margin:0 0 9px;padding-top:10px;border-top:1px solid var(--line)}.field-group:first-child .group-head{padding-top:0;border-top:0}.group-head span{color:var(--muted);font:600 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.04em;text-transform:lowercase}.group-head::after{content:"";flex:1;height:1px;background:var(--line);opacity:.6}.switch{margin:0 0 10px;gap:9px}.switch b{font-size:12px;font-weight:600}.switch small{font-size:10px;line-height:1.4;margin-top:1px}.switch i{width:32px;height:18px;flex-basis:32px;border-radius:999px}.switch i::after{width:12px;height:12px;left:2px;top:2px}.switch input:checked + i::after{transform:translateX(14px)}.tpl-tools{gap:6px;margin-top:4px}.tpl-tools select{height:34px;min-height:34px;padding:0 8px;font-size:11px;background:var(--card);border-radius:8px}.tpl-tools button,.tpl-io button{height:34px;font-size:10px;border-radius:8px}.tpl-io{gap:6px;margin-top:5px}.tpl-line{font-size:10px}.queue-board{padding:0;overflow:hidden;border-radius:12px}.queue-head{padding:9px 11px 8px}.queue-head span{font-size:10px;letter-spacing:.04em}.queue-head b{font-size:11px}.queue-filter{padding:7px 11px}.queue-filter input{min-height:30px;font-size:11px}.queue-list{max-height:140px}.queue-row{padding:5px 11px;align-items:center;transition:background .12s ease}.queue-row:hover{background:var(--soft)}.queue-num{font-size:10px}.queue-text{font-size:12.5px}.queue-len{font-size:10px}.queue-state{font-size:10px;font-weight:700;letter-spacing:.01em;text-transform:lowercase;padding:1px 6px;border-radius:999px;border:1px solid transparent;line-height:1.5}.queue-row[data-line-state="sent"] .queue-state{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:color-mix(in srgb,var(--accent) 32%,transparent)}.queue-row[data-line-state="dry"] .queue-state{color:var(--muted);background:color-mix(in srgb,var(--muted) 12%,transparent);border-color:var(--line)}.queue-row[data-line-state="failed"] .queue-state{color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent);border-color:color-mix(in srgb,var(--bad) 34%,transparent)}.queue-row[data-line-state="sending"] .queue-state,.queue-row[data-line-state="skipped repeat"] .queue-state{color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent);border-color:color-mix(in srgb,var(--warn) 34%,transparent)}.queue-tools{padding:7px 11px;gap:5px}.queue-tools button,.queue-filter button{min-height:28px;padding:4px 9px;font-size:10px;border-radius:6px}.queue-empty{font-size:11px;padding:9px 11px}.queue-error{font-size:11px;padding:0 11px 8px}.queue-repeats{font-size:11px;margin:6px 0 0;padding:0 11px}.render-head{padding:8px 11px 5px;font-size:10px}.render-head b{font-size:11px}.render-list{padding:0 11px 5px;gap:4px}.render-row .r-num{font-size:10px}.render-row .r-text{font-size:11.5px}.render-row .r-len{font-size:10px}.render-note,.render-stats{margin-left:11px;margin-right:11px;font-size:10.5px}.render-tools{padding:0 11px 9px;gap:5px}.render-tools button{min-height:28px;padding:4px 9px;font-size:10px;border-radius:6px}.draft-save{padding:0 11px 8px}.draft-save input{min-height:32px;font-size:11px;border-radius:7px}.draft-save button{min-height:32px;font-size:10px;border-radius:7px}.drafts{padding:8px 11px}.drafts-head span{font-size:10px}.drafts-head b{font-size:11px}.draft-row b{font-size:11px}.draft-row small{font-size:10px}.draft-row button{min-height:28px;font-size:10px}.seg button{min-height:32px;font-size:10px;border-radius:7px}.tokens>span{font-size:10px}.tokens button{min-height:28px;font-size:10px;padding:3px 7px;border-radius:6px}.tokens button:hover{background:var(--soft)}.api-box{padding:12px 13px;border-radius:12px;margin:12px 0 0}.api-head{font-size:10px;letter-spacing:.04em;margin-bottom:9px}.token-state{font-size:11px;margin-bottom:7px}.token-row button,.api-actions button{min-height:32px;font-size:11px;border-radius:7px}.api-actions{gap:6px;margin:6px 0 7px}.api-name{font-size:11px}.api-user{font-size:11px}.thread-box{padding:10px}.thread-box button{min-height:32px;font-size:11px}.api-note{font-size:10px;line-height:1.45}.recent-channels{margin:-2px 0 9px;gap:5px}.recent-channels button{min-height:28px;font-size:10px;border-radius:6px}.log-tools{gap:5px;margin-bottom:8px}.log-tools button{min-height:30px;padding:5px 9px;font-size:10px;border-radius:6px}.log-filter{gap:5px;margin-bottom:8px}.log-filter>span{font-size:10px}.log-filter button{min-height:28px;padding:4px 8px;font-size:10px;border-radius:6px}.log-filter b{font-size:10px}.log{max-height:220px}.log li{grid-template-columns:40px 38px 1fr;gap:6px;padding:7px 2px}.log time{font-size:10px}.log b{font-size:10px;letter-spacing:.02em}.log p{font-size:11.5px;line-height:1.45}.log .empty{font-size:11px}.doctor-head b{font-size:13px}.doctor-head small{font-size:10px}.doctor-head button{min-height:30px;font-size:10px;border-radius:6px}.mount-switch{padding:8px 10px;border-radius:8px}.mount-switch b{font-size:11px}.mount-switch small{font-size:10px}.mount-switch button{min-height:30px;font-size:10px;border-radius:6px}.doctor-summary{font-size:11px}.doctor-next{font-size:10.5px}.doc-row{grid-template-columns:38px minmax(0,1fr) minmax(72px,40%);gap:7px;padding:7px 1px}.doc-flag{font-size:9px;padding:2px 3px}.doc-row b{font-size:11px}.doc-row small{font-size:10px;line-height:1.4}.doc-value{font-size:10px}.doctor-foot{font-size:10px}.preset-head b{font-size:13px}.preset-head small{font-size:10px}.preset-head button{min-height:30px;font-size:10px;border-radius:6px}.preset-find>span{font-size:10px}.preset{border-radius:8px;padding:8px 10px}.preset b{font-size:10px}.preset code,.preset pre{font-size:11px}.preset-empty{font-size:11px}.preset-note{font-size:10px}.receipt{padding:12px 13px 11px}.receipt-head span,.receipt-head b{font-size:10px}.receipt-summary{font-size:13px}.receipt-grid span{font-size:10px}.receipt-grid b{font-size:12px}.receipt-actions button{min-height:32px;font-size:11px;border-radius:7px}.receipt-note{font-size:10px}.history{padding:11px 12px}.history-head span,.history-head b{font-size:10px}.history-head button{min-height:30px;font-size:10px;border-radius:6px}.history-list li{font-size:11px}.history-note{font-size:10px}.cadence-head span,.runway-head span{font-size:10px;letter-spacing:.04em}.cadence-head b,.runway-head b{font-size:11px}.cadence-axis,.runway-axis{font-size:10px}.runway-detail{font-size:11px}.slowmode-match{padding:9px 10px;border-radius:9px;font-size:11px}.slowmode-match button{min-height:30px;font-size:10px;border-radius:7px}.window-note{font-size:11px;margin:0 0 10px}.fineprint{font-size:10px;line-height:1.5}.update-bar{padding:10px 11px;font-size:11px;border-radius:10px}.update-bar b{font-size:11px}.update-bar small{font-size:10px}.update-bar a,.update-bar button{min-height:28px;font-size:10px;border-radius:6px}footer{font-size:10px;padding-top:10px;margin-top:12px;gap:8px}.notice{position:sticky;bottom:10px;z-index:6;margin:0 12px 12px;padding:10px 12px;border-radius:10px;border:1px solid var(--warn);border-left-width:3px;background:var(--card);color:var(--ink);font-size:12px;line-height:1.4;box-shadow:0 12px 30px -10px rgba(0,0,0,.55),0 2px 6px rgba(0,0,0,.25);animation:ds-toast-in .18s cubic-bezier(.2,.8,.2,1) both}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}@keyframes ds-toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:12px}.bar{padding:10px 9px;gap:5px}.brand{gap:7px}.logo{width:30px;height:30px;flex-basis:30px;border-radius:9px;font-size:10px}.name{font-size:11px;letter-spacing:0}.bar-button{padding:0 6px;min-height:28px;font-size:9px}.top-actions{gap:3px}.sub{display:none}.count{font-size:42px}.notice{margin:0 8px 8px}}@media (prefers-reduced-motion:reduce){.bar-progress,.status-card,.queue-row,.tab,.bar-button,.mode-option,textarea,input,select,.ready-step{transition:none}.notice{animation:none}.bar-button:active{transform:none}}.queue-tools button[hidden]{display:none}.queue-tools button[aria-pressed="true"]{color:var(--accent);border-color:var(--line-strong)}.queue-replace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:5px;padding:7px 11px;border-top:1px solid var(--line)}.queue-replace[hidden]{display:none}.queue-replace input[type="search"],.queue-replace input[type="text"]{width:100%;min-width:0;margin-top:0;min-height:30px;padding:5px 7px;font:600 11px "Segoe UI",system-ui,sans-serif}.queue-replace button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:6px;padding:4px 9px;min-height:30px;font:600 10px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer;transition:color .14s ease,background .14s ease,transform .14s ease}.queue-replace button:hover:not(:disabled){color:var(--ink);background:var(--soft)}.queue-replace button:active:not(:disabled){transform:translateY(1px)}.queue-replace button:disabled{opacity:.45;cursor:default}.queue-replace button[aria-pressed="true"]{color:var(--accent);border-color:var(--line-strong)}.queue-replace button[data-act="replaceCase"]{text-transform:none}.replace-hint{align-self:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:600 10px ui-monospace,monospace}.render-tools button[aria-pressed="true"]{color:var(--accent);border-color:var(--line-strong)}.render-row[data-format="discord"]{align-items:start}.render-row[data-format="discord"] .r-text{white-space:normal;overflow:visible;text-overflow:clip;font:11.5px/1.45 "Segoe UI",system-ui,sans-serif;overflow-wrap:anywhere}.md-line,.md-head,.md-sub,.md-quote,.md-item,.md-pre{display:block}.md-b{font-weight:700}.md-i{font-style:italic}.md-u{text-decoration:underline}.md-s{text-decoration:line-through}.md-u.md-s{text-decoration:underline line-through}.md-code{font:10.5px/1.35 ui-monospace,monospace;background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:0 3px}.md-sp{background:var(--line-strong);color:transparent;border-radius:3px;padding:0 2px}.md-sp:hover{background:var(--soft);color:var(--ink)}.md-link{color:var(--accent);text-decoration:underline}.md-pre{margin:2px 0;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:var(--soft);font:10.5px/1.4 ui-monospace,monospace;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:96px;overflow:auto}.md-quote{margin:1px 0;padding-left:6px;border-left:3px solid var(--line-strong);color:var(--muted)}.md-head{font-weight:700;color:var(--ink)}.md-h1{font-size:14px}.md-h2{font-size:13px}.md-h3{font-size:12px}.md-sub{font-size:10px;color:var(--muted)}.md-bullet{color:var(--muted)}@media (prefers-reduced-motion:reduce){.queue-replace button{transition:none}.queue-replace button:active:not(:disabled){transform:none}}</style>
+<style>:host{all:initial;display:block}*{box-sizing:border-box}.shell{width:404px;max-width:calc(100vw - 28px);max-height:calc(100vh - 8px);overflow-x:hidden;overflow-y:auto;color:var(--ink);background:var(--paper);border:1px solid var(--line-strong);border-radius:14px;font-family:"Segoe UI",system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.4;color-scheme:dark;animation:ds-in .18s cubic-bezier(.2,.8,.2,1) both}.shell[data-theme="paper"]{color-scheme:light}.shell[data-theme="night"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-theme="paper"]{color-scheme:light;--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#656b62;--line:#d9d3c5;--line-strong:#bdb6a6;--accent:#2f6b4f;--on-accent:#f8fff9;--warn:#9e5d22;--bad:#a13e34;--track:#ded9cc}.shell[data-theme="rgb"]{color-scheme:dark;--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:hsl(var(--ds-hue,160) 24% 28%);--line-strong:hsl(var(--ds-hue,160) 42% 44%);--accent:hsl(var(--ds-hue,160) 86% 62%);--on-accent:#08130d;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c;border-color:hsl(var(--ds-hue,160) 86% 62%);animation:ds-in .18s cubic-bezier(.2,.8,.2,1) both,ds-rgb-hue 12s linear infinite}.shell[data-theme="rgb"] .name{color:hsl(var(--ds-hue,160) 88% 74%)}.shell[data-theme="rgb"] .logo{background:hsl(var(--ds-hue,160) 86% 62%)}.shell{--paper:#171a18;--card:#1e2220;--soft:#242925;--ink:#edf2ec;--muted:#9ca59d;--line:#333a35;--line-strong:#485149;--accent:#63d69b;--on-accent:#0b1a11;--warn:#e6ad63;--bad:#ef8b80;--track:#2a302c}.shell[data-minimized="true"] .content{display:none}.shell[data-minimized="true"] .bar{border-bottom:0}.bar{position:sticky;top:0;z-index:4;display:flex;align-items:center;gap:10px;padding:11px 11px 11px 13px;background:var(--card);border-bottom:1px solid var(--line);cursor:grab;user-select:none}.bar:active{cursor:grabbing}.brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}.logo{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;background:var(--accent);color:var(--on-accent);border-radius:8px;font:800 10px/1 ui-monospace,monospace;letter-spacing:.03em}.logo svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}.name{font:700 13px/1.2 Georgia,"Times New Roman",serif;letter-spacing:.04em;white-space:nowrap}.name em{font:600 9px/1 ui-monospace,monospace;color:var(--muted);letter-spacing:0}.sub{color:var(--muted);font-size:10px;letter-spacing:.04em}.sub .by{color:var(--accent);font-weight:600}.mini{display:none;margin-left:6px;color:var(--muted);font:600 11px ui-monospace,monospace}.shell[data-minimized="true"] .mini{display:inline}.top-actions{display:flex;gap:4px}.icon{width:29px;height:29px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);font:inherit;font-size:15px;cursor:pointer;display:grid;place-items:center}.icon:hover{border-color:var(--line);color:var(--ink);background:var(--soft)}.bar-button{min-height:28px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--muted);padding:0 7px;font:700 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.04em;cursor:pointer}.bar-button:hover{background:var(--soft);color:var(--ink)}.bar-button[aria-pressed="true"]{color:var(--accent);border-color:var(--line-strong)}.shell[data-ui-mode="simple"] .cadence,.shell[data-ui-mode="simple"] .pace,.shell[data-ui-mode="simple"] .runway,.shell[data-ui-mode="simple"] .readiness{display:none}.shell[data-ui-mode="simple"] .field-group[data-advanced]{display:none}.shell[data-ui-mode="advanced"] .mode-note{display:none}.mode-note{margin:0 0 10px;color:var(--muted);font:600 10px/1.45 "Segoe UI",system-ui,sans-serif}.shell[data-ui-mode="advanced"] .content{animation:ds-mode-in 180ms ease-out both}@keyframes ds-mode-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.shell[data-ui-mode="advanced"] .content{animation:none}}.content{padding:14px}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.status-card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 11px 9px}.status-head{display:flex;align-items:baseline;gap:8px;margin:0 0 8px;padding-bottom:7px;border-bottom:1px solid var(--line)}.status-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.13em;color:var(--muted)}.status-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.receipt{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;background:var(--card);padding:9px 10px 8px;margin:0 0 9px}.receipt[hidden]{display:none}.receipt[data-state="warn"]{border-left-color:var(--warn)}.receipt-head{display:flex;align-items:baseline;gap:8px}.receipt-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}.receipt-head b{margin-left:auto;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;color:var(--accent)}.receipt[data-state="warn"] .receipt-head b{color:var(--warn)}.receipt-summary{margin:4px 0 6px;font:700 12px/1.3 "Segoe UI",system-ui,sans-serif;color:var(--ink)}.receipt-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.receipt-grid div{border-left:2px solid var(--line);padding-left:6px;min-width:0}.receipt-grid span{display:block;font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em;color:var(--muted)}.receipt-grid b{display:block;margin-top:1px;font:700 11px ui-monospace,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.receipt-actions{display:flex;gap:5px;margin-top:7px}.receipt-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;padding:4px 7px;min-height:26px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.receipt-actions button:hover{background:var(--soft)}.receipt-actions button.danger{color:var(--bad)}.receipt-note{margin:5px 0 0;color:var(--muted);font-size:8px;line-height:1.35}.preflight{margin:0 0 8px;padding:8px 9px;border:1px solid var(--line);border-left:2px solid var(--muted);border-radius:8px;background:var(--card)}.preflight[data-state="ready"]{border-left-color:var(--accent)}.preflight[data-state="check"]{border-left-color:var(--warn)}.preflight-head{display:flex;align-items:baseline;gap:8px}.preflight-head span{font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.1em;color:var(--muted);text-transform:lowercase}.preflight-head b{margin-left:auto;font:700 10px ui-monospace,monospace;color:var(--ink);text-transform:lowercase}.preflight[data-state="ready"] .preflight-head b{color:var(--accent)}.preflight[data-state="check"] .preflight-head b{color:var(--warn)}.preflight-detail{margin:5px 0 0;color:var(--muted);font-size:10px;line-height:1.4}.preflight-fixes{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.preflight-fixes[hidden]{display:none}.preflight-fixes button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;padding:4px 8px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer;transition:color 140ms ease-out,background 140ms ease-out,transform 140ms ease-out}.preflight-fixes button:hover{background:var(--soft);color:var(--accent)}.preflight-fixes button:active{transform:translateY(1px)}.history{margin:0 0 8px;padding:8px 9px;border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:8px;background:var(--card)}.history[hidden]{display:none}.history-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:7px}.history-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.12em;color:var(--muted);text-transform:lowercase}.history-head b{font:700 9px ui-monospace,monospace;font-variant-numeric:tabular-nums;color:var(--accent)}.history-head button{margin-left:auto;border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:5px;padding:3px 7px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer;transition:color 140ms ease-out,transform 140ms ease-out,border-color 140ms ease-out}.history-head button:hover{color:var(--ink);border-color:var(--muted);transform:translateY(-1px)}.history-head button + button{margin-left:0}.history-head button:active{transform:translateY(0) scale(.97)}.history-head button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.history-summary{margin:4px 0 0;color:var(--muted);font:600 9px/1.35 ui-monospace,monospace;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.history-summary[hidden]{display:none}.history-list{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:3px}.history-list li{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:600 10px/1.35 ui-monospace,monospace;font-variant-numeric:tabular-nums;color:var(--ink)}.history-list li[data-state="warn"]{color:var(--warn)}.history-note{margin:5px 0 0;color:var(--muted);font-size:8px;line-height:1.35}@media (prefers-reduced-motion:reduce){.history-head button{transition:none}.history-head button:hover,.history-head button:active{transform:none}}.readiness{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:8px;background:var(--card);margin:0 0 7px;overflow:hidden}.ready-step{min-width:0;min-height:44px;border:0;border-right:1px solid var(--line);background:transparent;color:var(--ink);text-align:left;padding:6px 7px;cursor:pointer;font:inherit}.ready-step:last-child{border-right:0}.ready-step:hover{background:var(--soft)}.ready-step span{display:block;color:var(--muted);font:8px ui-monospace,monospace;letter-spacing:.06em}.ready-step b{display:block;margin-top:1px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.ready-step em{display:block;margin-top:1px;color:var(--muted);font:600 10px/1.2 ui-monospace,monospace;font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ready-step.ok em{color:var(--accent)}.ready-step.bad em{color:var(--bad)}.status-line{display:flex;align-items:center;gap:6px;min-width:0}.dot{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--muted)}.dot.running{background:var(--accent);animation:ds-pulse 1.3s ease-in-out infinite}.dot.paused{background:var(--warn)}.dot.done{background:var(--accent)}.dot.error{background:var(--bad)}.state{font-size:10px;font-weight:800;letter-spacing:.12em}.tag{font-size:9px;font-weight:800;letter-spacing:.08em;padding:2px 5px;border:1px solid var(--line);border-radius:4px;color:var(--muted)}.tag.live{color:var(--bad);border-color:var(--bad)}.chan{margin-left:auto;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:44%}.count-row{display:flex;align-items:baseline;gap:6px;margin-top:7px}.count{font:800 40px/1 Georgia,"Times New Roman",serif;letter-spacing:-.03em}.of{color:var(--muted);font:600 12px ui-monospace,monospace}.eta{margin-left:auto;color:var(--muted);font-size:10px;text-align:right;max-width:45%}.track{height:4px;background:var(--track);border-radius:2px;margin:8px 0 9px;overflow:hidden}.track i{display:block;height:100%;width:100%;background:var(--accent);transform:scaleX(0);transform-origin:left center;transition:transform .18s ease}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}.metrics div{border-left:2px solid var(--line);padding-left:7px}.metrics span{display:block;font-size:9px;font-weight:800;letter-spacing:.1em;color:var(--muted)}.metrics b{display:block;font:700 12px ui-monospace,monospace;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.gap-range{margin:6px 0 0;color:var(--muted);font:600 9px/1.4 ui-monospace,monospace}.dry-run{margin:2px 0 0;color:var(--muted);font:600 9px/1.4 ui-monospace,monospace}.run-mix{margin:2px 0 0;color:var(--muted);font:600 9px/1.4 ui-monospace,monospace}.run-mix.bucket[data-state="ok"]{color:var(--accent)}.run-mix.bucket[data-state="empty"]{color:var(--bad)}.timeline{margin:2px 0 0;color:var(--muted);font:600 9px/1.4 ui-monospace,monospace}.start-line{margin:2px 0 0;color:var(--accent);font:600 9px/1.4 ui-monospace,monospace}.start-line[hidden]{display:none}.transport{display:grid;grid-template-columns:1.15fr 1fr 1fr;gap:6px;margin:9px 0 7px}.mode-row{display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}.mode-row>span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.mode-options{display:flex;gap:3px}.mode-option{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:4px;font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.05em;padding:4px 7px;min-height:24px;cursor:pointer}.mode-option[aria-pressed="true"]{border-color:var(--accent);color:var(--ink);background:var(--soft)}.mode-option.rage[aria-pressed="true"]{border-color:var(--bad);color:var(--bad)}.mode-hint{margin-left:auto;color:var(--muted);font:8px ui-monospace,monospace;text-align:right}.budget{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--line);border-radius:6px;background:var(--card);margin:8px 0 0;overflow:hidden}.budget>div{min-width:0;padding:6px 7px;border-right:1px solid var(--line)}.budget>div:last-child{border-right:0}.budget span{display:block;color:var(--muted);font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.1em}.budget b{display:block;margin-top:1px;font:700 17px/1.1 ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.budget-state{margin:5px 0 0;color:var(--muted);font-size:9px;line-height:1.35}.budget-state b{color:var(--ink);font-weight:700}.budget[data-state="fits"] .budget-state b{color:var(--accent)}.budget[data-state="hot"] .budget-state b{color:var(--warn)}.budget[data-state="over"] .budget-state b{color:var(--bad)}.nextup{border-top:1px solid var(--line);margin-top:8px;padding-top:7px}.nextup-head{display:flex;align-items:baseline;gap:7px}.nextup-head span{font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}.nextup-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.nextup-text{margin:4px 0 0;font:600 11px/1.4 ui-monospace,monospace;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nextup-meta{margin:2px 0 0;color:var(--muted);font-size:9px;line-height:1.35}.nextup[data-state="empty"] .nextup-text{color:var(--muted);font-weight:400}.cadence{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:6px 8px 5px;margin:0 0 9px}.cadence-head{display:flex;align-items:baseline;gap:7px}.cadence-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.cadence-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--muted)}.cadence-bars{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:4px;border-bottom:1px solid var(--line);padding-bottom:2px}.cadence-bars i{flex:1;min-width:3px;background:var(--accent);border-radius:1px 1px 0 0}.cadence-bars i.empty{background:var(--track);height:3px}.cadence-bars.hot i{background:var(--bad)}.cadence-axis{display:flex;align-items:baseline;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.cadence-axis b{margin-left:auto;font-weight:600}.runway{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:7px 8px 6px;margin:0 0 9px}.runway-head{display:flex;align-items:baseline;gap:7px}.runway-head span{font-size:8px;font-weight:800;letter-spacing:.12em;color:var(--muted)}.runway-head b{margin-left:auto;font:600 9px ui-monospace,monospace;color:var(--ink)}.runway-track{position:relative;height:25px;margin:6px 1px 2px;border-bottom:1px solid var(--line);background:none}.runway-tick{position:absolute;bottom:2px;width:2px;height:11px;background:var(--accent);border-radius:1px 1px 0 0}.runway-tick.break{height:18px;width:3px;background:var(--warn)}.runway-track.empty{background:none}.runway-track.empty::after{content:"No sends planned";position:absolute;left:0;bottom:5px;color:var(--muted);font:9px ui-monospace,monospace}.runway-axis{display:flex;justify-content:space-between;gap:6px;color:var(--muted);font:8px ui-monospace,monospace;margin-top:3px}.runway-detail{color:var(--muted);font-size:9px;line-height:1.35;margin:4px 0 0}.btn{min-height:33px;border:1px solid var(--line-strong);border-radius:7px;background:var(--card);color:var(--ink);font:700 11px "Segoe UI",system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}.btn svg{width:12px;height:12px;fill:currentColor}.btn:hover:not(:disabled){background:var(--soft)}.btn:disabled{opacity:.4;cursor:default}.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.btn.primary:hover:not(:disabled){filter:brightness(1.08);background:var(--accent)}.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}.notice{border:1px solid var(--warn);border-left-width:3px;color:var(--ink);background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:11px}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}.api-box{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px;margin-bottom:10px}.api-head{display:flex;justify-content:space-between;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:6px}.seg.api-mode{grid-template-columns:1fr 1fr;margin:0 0 8px}.api-fields[hidden]{display:none}.api-actions button[hidden],.token-row button[hidden]{display:none}.recent-channels{display:flex;flex-wrap:wrap;gap:4px;margin:-4px 0 8px}.recent-channels[hidden]{display:none}.recent-channels button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 8px;min-height:24px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;font:600 9px "Segoe UI",system-ui,sans-serif;transition:color .14s ease,background .14s ease,transform .14s ease}.recent-channels button:hover{color:var(--ink);background:var(--soft)}.recent-channels button:active{transform:translateY(1px)}.recent-channels button[aria-pressed="true"]{color:var(--ink);border-color:var(--line-strong);background:var(--soft)}@media (prefers-reduced-motion:reduce){.recent-channels button{transition:none}}.token-state{display:flex;align-items:center;gap:6px;margin:0 0 6px;color:var(--muted);font-size:9px;line-height:1.35}.token-state.ok{color:var(--accent)}.token-state.bad{color:var(--bad)}.token-state button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:4px;padding:3px 5px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.token-state button:hover{background:var(--soft)}.update-bar{display:flex;align-items:center;flex-wrap:wrap;gap:7px;border:1px solid var(--accent);border-left-width:3px;background:var(--card);border-radius:6px;padding:7px 8px;margin-bottom:9px;font-size:10px}.update-bar[hidden]{display:none}.update-bar span{min-width:0}.update-bar b{display:block;font-size:10px}.update-bar small{display:block;color:var(--muted);font-size:8px}.update-bar a{margin-left:auto;flex:0 0 auto;color:var(--on-accent);background:var(--accent);border-radius:4px;padding:4px 6px;min-height:24px;display:inline-flex;align-items:center;font-weight:700;text-decoration:none}.update-bar .update-acts{margin-left:auto;display:inline-flex;align-items:center;gap:6px;flex:0 0 auto}.update-bar .update-acts a{margin-left:0}.update-bar button{flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:4px;padding:4px 6px;min-height:24px;font:700 10px "Segoe UI",system-ui,sans-serif;cursor:pointer}.update-bar button:hover:not(:disabled){background:var(--soft)}.update-bar button:disabled{opacity:.5;cursor:default}.preset-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:7px}.preset-head b{display:block;font-size:12px}.preset-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.preset-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.preset-head button:hover:not(:disabled){background:var(--soft)}.preset-head button:disabled{opacity:.4}.preset-group{margin:0 0 9px}.preset-group>span{display:block;color:var(--muted);font-size:8px;font-weight:800;letter-spacing:.1em;margin-bottom:4px}.preset-find{display:flex;align-items:flex-end;gap:8px;margin-bottom:9px}.preset-find .field{flex:1;min-width:0;margin-bottom:0}.preset-find>span{flex:0 0 auto;color:var(--muted);font:9px ui-monospace,monospace;padding-bottom:7px}.preset-grid{display:grid;grid-template-columns:1fr;gap:5px}.preset{display:block;width:100%;min-width:0;text-align:left;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink);padding:7px 8px;cursor:pointer}.preset:hover{border-color:var(--line-strong);background:var(--soft)}.preset b{display:flex;align-items:baseline;gap:6px;color:var(--muted);font-size:9px;font-weight:700;margin-bottom:3px}.preset b span{margin-left:auto;font-weight:500;font-size:8px;letter-spacing:0}.preset code,.preset pre{display:block;margin:0;color:var(--ink);font:10px/1.5 ui-monospace,"SFMono-Regular",Consolas,monospace;white-space:pre;overflow-x:auto;overflow-y:hidden;max-width:100%}.preset pre{max-height:none}.preset-empty{border:1px dashed var(--line-strong);border-radius:5px;color:var(--muted);font-size:10px;padding:12px 8px;text-align:center;margin:0}.preset-empty[hidden]{display:none}.preset-note{color:var(--muted);font-size:8px;line-height:1.4;margin:7px 0 0}.token-row{display:flex;gap:4px;margin-top:4px}.token-row input{flex:1;min-width:0;margin-top:0}.token-row button,.api-actions button{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:5px;font:600 10px "Segoe UI",system-ui,sans-serif;padding:5px 7px;min-height:26px;cursor:pointer}.token-row button:hover,.api-actions button:hover{background:var(--soft)}.api-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:2px 0 6px}.api-name{margin:0;font-size:10px;color:var(--muted)}.api-name.ok{color:var(--accent)}.api-name.bad{color:var(--bad)}.api-user{margin:0 0 6px;font-size:10px;color:var(--muted)}.api-user.ok{color:var(--accent)}.api-user.warn{color:var(--warn)}.api-user.bad{color:var(--bad)}.api-user[hidden]{display:none}.channel-pick{margin:0 0 8px}.channel-pick[hidden]{display:none}.channel-pick input,.channel-pick select{width:100%}.channel-pick input{margin-bottom:5px}.channel-pick-hint{margin:4px 0 0;color:var(--muted);font-size:9px;line-height:1.35}.channel-pick-hint[hidden]{display:none}.thread-box{margin:8px 0 0;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--soft)}.thread-box[hidden]{display:none}.thread-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:6px;font-size:10px;color:var(--muted)}.thread-head span{color:var(--ink);font-weight:700;letter-spacing:.04em;text-transform:lowercase}.thread-head small{text-align:right}.thread-box .field{margin-bottom:6px}.thread-box .field[hidden]{display:none}.thread-box button{width:100%;min-height:30px;padding:0 10px;font:inherit;font-size:10px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:7px;cursor:pointer}.thread-box button:hover{background:var(--soft)}.thread-box button:disabled{opacity:.6;cursor:default}.api-note{margin:5px 0 0;font-size:9px;color:var(--muted)}.slowmode-match{display:flex;align-items:center;gap:8px;margin:2px 0 9px;padding:7px 9px;border:1px solid var(--warn);border-radius:7px;background:var(--card);color:var(--muted);font-size:11px;line-height:1.35}.slowmode-match[hidden]{display:none}.slowmode-match span{flex:1;min-width:0}.slowmode-match b{color:var(--ink);font-weight:700}.slowmode-match button{flex:0 0 auto;min-height:28px;border:1px solid var(--line-strong);background:var(--soft);color:var(--ink);border-radius:6px;padding:4px 9px;font:700 10px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer;transition:background .16s ease,transform .16s ease}.slowmode-match button:hover{background:var(--card);transform:translateY(-1px)}@media (prefers-reduced-motion:reduce){.slowmode-match button{transition:none}}.tabs{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line);gap:2px}.tab{width:100%;min-height:38px;border:0;border-bottom:2px solid transparent;background:transparent;color:var(--muted);font:700 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.06em;padding:8px 4px 7px;cursor:pointer}.tab:hover{color:var(--ink);background:var(--soft)}.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}.pane{padding-top:10px}.pane[hidden]{display:none}.field{display:block;color:var(--muted);font-size:9px;font-weight:800;letter-spacing:.08em;margin-bottom:8px}.field[hidden]{display:none}.field>span{float:right;font-weight:500;letter-spacing:0;color:var(--muted);text-transform:none}.field,.field>span,label.field{user-select:text;-webkit-user-select:text}#apiChannel,#apiToken,#messages,#variables{user-select:text;-webkit-user-select:text;pointer-events:auto;cursor:text}.field select{display:block;width:100%;min-width:0;max-width:100%;margin-top:4px}textarea,input[type="number"],input[type="text"],input[type="password"],input[type="search"]{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:7px 8px}textarea{resize:vertical;min-height:96px;max-height:190px}textarea.vars-box{min-height:48px;max-height:120px}textarea:focus,input:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:29px}.meta-row{display:flex;justify-content:space-between;color:var(--muted);font:10px ui-monospace,monospace;margin:-3px 0 7px}.tpl-row{margin:0 0 8px}.tpl-tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;align-items:center;margin-top:3px}.tpl-tools select{min-width:0;height:26px;padding:0 6px;font:inherit;font-size:10px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px}.tpl-tools button,.tpl-io button{height:26px;padding:0 8px;font:inherit;font-size:10px;cursor:pointer;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:6px;transition:transform 160ms ease,opacity 160ms ease}.tpl-tools button:hover,.tpl-io button:hover{color:inherit;transform:translateY(-1px)}.tpl-tools button:active,.tpl-io button:active{transform:translateY(0) scale(.98)}.tpl-io{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end;margin-top:4px}.tpl-line{margin:4px 0 0;color:var(--muted);font:600 9px/1.4 ui-monospace,monospace}@media (prefers-reduced-motion:reduce){.tpl-tools button,.tpl-io button{transition:none}}.attach-box{border:1px solid var(--line);border-radius:6px;background:var(--card);margin:0 0 9px;padding:7px 8px}.attach-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:5px;font-size:10px;color:var(--muted)}.attach-head span{color:var(--ink);font-weight:700;letter-spacing:.04em;text-transform:lowercase}.attach-head small{text-align:right}.attach-row{display:flex;gap:6px;align-items:center}.attach-row input[type="file"]{flex:1;min-width:0;font-size:10px;color:var(--muted)}.attach-row button{flex:0 0 auto;min-height:26px;padding:0 8px;font:inherit;font-size:10px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:6px;cursor:pointer}.attach-row button:hover{color:inherit;background:var(--soft)}.attach-row button[hidden]{display:none}.attach-list{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px}.attach-list li{display:block;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--soft);font-size:10px}.attach-main{display:flex;align-items:center;gap:6px}.attach-alt{width:100%;margin:4px 0 0;min-height:24px;padding:2px 6px;font:inherit;font-size:10px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:5px}.attach-alt::placeholder{color:var(--muted)}.attach-alt:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.attach-spoiler{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;font-size:9px;color:var(--muted);cursor:pointer}.attach-spoiler input{width:12px;height:12px;margin:0;accent-color:var(--accent)}.format-row{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 5px}.format-row button{min-height:24px;padding:0 7px;font:inherit;font-size:10px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:5px;cursor:pointer}.format-row button:hover{color:var(--ink);background:var(--soft)}.format-row button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.attach-list .attach-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}.attach-list .attach-size{color:var(--muted);font:600 9px ui-monospace,monospace}.attach-list button{flex:0 0 auto;min-height:22px;padding:0 6px;font:inherit;font-size:9px;color:var(--bad);background:transparent;border:1px solid var(--line);border-radius:5px;cursor:pointer}.attach-list button:hover{background:var(--card)}.attach-box.dragging{border-color:var(--accent);background:var(--soft)}.attach-box.dragging .attach-head span{color:var(--accent)}.attach-thumb{width:26px;height:26px;flex:0 0 auto;object-fit:cover;border:1px solid var(--line);border-radius:4px;background:var(--card)}.attach-kind{width:26px;height:26px;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--muted);font:700 8px ui-monospace,monospace;letter-spacing:.02em}.poll-box{border:1px solid var(--line);border-radius:6px;background:var(--card);margin:0 0 9px}.poll-box summary{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:7px 8px;cursor:pointer;list-style:none;font-size:10px;color:var(--muted)}.poll-box summary::-webkit-details-marker{display:none}.poll-box summary span{color:var(--ink);font-weight:700;letter-spacing:.04em;text-transform:lowercase}.poll-box summary span::before{content:'▸ ';color:var(--muted)}.poll-box[open] summary span::before{content:'▾ '}.poll-box summary small{text-align:right}.poll-box[data-state="on"] summary small{color:var(--accent)}.poll-box[data-state="bad"] summary small{color:var(--bad)}.poll-box summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}.poll-body{padding:0 8px 8px;display:grid;gap:7px}.poll-body .field{margin-bottom:0}.poll-body textarea{min-height:58px;max-height:120px}.embed-box{border:1px solid var(--line);border-radius:6px;background:var(--card);margin:0 0 9px}.embed-box summary{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:7px 8px;cursor:pointer;list-style:none;font-size:10px;color:var(--muted)}.embed-box summary::-webkit-details-marker{display:none}.embed-box summary span{color:var(--ink);font-weight:700;letter-spacing:.04em;text-transform:lowercase}.embed-box summary span::before{content:'▸ ';color:var(--muted)}.embed-box[open] summary span::before{content:'▾ '}.embed-box summary small{text-align:right}.embed-box[data-state="on"] summary small{color:var(--accent)}.embed-box[data-state="bad"] summary small{color:var(--bad)}.embed-box summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}.embed-body{padding:0 8px 8px;display:grid;gap:7px}.embed-body .field{margin-bottom:0}.embed-body textarea{min-height:58px;max-height:120px}.embed-preview{display:flex;gap:8px;border:1px solid var(--line);border-radius:6px;background:var(--soft);padding:8px;overflow:hidden}.embed-preview[hidden]{display:none}.embed-color-bar{width:4px;border-radius:2px;background:var(--line);flex:none}.embed-preview-body{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'title thumb' 'desc thumb' 'fields thumb' 'footer thumb';gap:3px 8px;min-width:0;flex:1}.embed-preview-body b{grid-area:title;font-size:11px;color:var(--ink);overflow-wrap:anywhere}.embed-preview-body p{grid-area:desc;margin:0;font-size:10px;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}.embed-preview-fields{grid-area:fields;font-size:9px;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}.embed-preview-fields[hidden]{display:none}.embed-preview-footer{grid-area:footer;display:flex;align-items:center;gap:4px;min-width:0}.embed-preview-footer[hidden]{display:none}.embed-preview-footer small{font-size:9px;color:var(--muted);overflow-wrap:anywhere}.embed-preview-footer small[hidden]{display:none}.embed-preview-icon{width:14px;height:14px;object-fit:cover;border-radius:3px;flex:none}.embed-preview-icon[hidden]{display:none}.embed-preview-thumb{grid-area:thumb;align-self:start;width:44px;height:44px;object-fit:cover;border-radius:4px}.embed-preview-thumb[hidden]{display:none}.embed-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px}.embed-actions button{font:inherit;font-size:10px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:4px;padding:3px 8px;cursor:pointer}.embed-actions button:hover{color:var(--ink);border-color:var(--muted)}.embed-actions button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.embed-fields{display:grid;gap:5px}.embed-fields-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:10px;color:var(--muted)}.embed-fields-head span{color:var(--ink);font-weight:700;letter-spacing:.04em;text-transform:lowercase}.embed-fields-list{display:grid;gap:5px}.embed-field-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;border:1px solid var(--line);border-radius:5px;background:var(--soft);padding:5px}.embed-field-row input[type="text"]{width:100%;min-width:0;margin:0;min-height:28px;padding:4px 6px;font-size:10px}.embed-field-row button{font:inherit;font-size:12px;line-height:1;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:4px;padding:4px 7px;cursor:pointer}.embed-field-row button:hover{color:var(--bad);border-color:var(--bad)}.embed-field-row button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.embed-field-row [data-embed-field="value"]{grid-column:1 / -1}.embed-inline{grid-column:1 / -1;display:inline-flex;align-items:center;gap:5px;font-size:9px;color:var(--muted);cursor:pointer}.embed-inline input{width:12px;height:12px;margin:0;accent-color:var(--accent)}.embed-fields>button{justify-self:start;font:inherit;font-size:10px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:4px;padding:3px 8px;cursor:pointer}.embed-fields>button:hover{color:var(--ink);border-color:var(--muted)}.embed-fields>button:disabled{opacity:.45;cursor:not-allowed}.embed-fields>button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.button-row [data-button-field="url"]{grid-column:1 / -1}.buttons-preview{display:flex;flex-wrap:wrap;gap:5px}.buttons-preview span{display:inline-flex;align-items:center;min-height:24px;max-width:100%;padding:0 10px;border:1px solid var(--line);border-radius:4px;background:var(--soft);color:var(--ink);font-size:10px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.theme-preview{display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid var(--line);border-radius:6px;overflow:hidden}.theme-preview[hidden]{display:none}.theme-preview span{font-size:10px;font-weight:700;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.45)}.theme-preview[data-base="2"] span{color:#111;text-shadow:none}.tag-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px}.tag-row[hidden]{display:none}.tag-row button{font:inherit;font-size:10px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:4px;padding:3px 8px;cursor:pointer}.tag-row button:hover{color:var(--ink);border-color:var(--muted)}.tag-row button:disabled{opacity:.6;cursor:default}.tag-row button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.tag-row button[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:var(--card)}.tag-note{font-size:9px;color:var(--muted)}.tag-chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}.tag-chips[hidden]{display:none}.tag-chip{font:inherit;font-size:9px;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:2px 8px;cursor:pointer}.tag-chip:hover{color:var(--ink);border-color:var(--muted)}.tag-chip[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:var(--card)}.tag-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.forward-box{margin:8px 0 0}.pin-list{display:flex;flex-direction:column;gap:4px;margin-top:6px;min-width:0}.pin-list[hidden]{display:none}.pin-row{display:flex;align-items:center;gap:6px;padding:5px 6px;border:1px solid var(--line);border-radius:6px;background:var(--soft)}.pin-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.pin-main b{font-size:10px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pin-main span{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pin-main small{font-size:9px;color:var(--muted)}.pin-row button{flex:0 0 auto;min-height:24px;padding:0 7px;font:inherit;font-size:9px;color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:6px;cursor:pointer}.pin-row button:hover{color:inherit;background:var(--card)}.pin-row button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.pin-row button[data-armed="1"]{color:var(--bad);border-color:var(--bad)}.pin-row button:disabled{opacity:.6;cursor:default}.pin-row[hidden]{display:none}.widget-image{display:block;max-width:100%;height:auto;margin-top:8px;border-radius:8px}.widget-image[hidden]{display:none}.recent-pick{flex:0 0 auto;width:14px;height:14px;margin:0;accent-color:var(--accent);cursor:pointer}.recent-actions{display:flex;gap:4px;flex:0 0 auto}.embed-time{margin:0}.queue-board{border:1px solid var(--line);border-radius:6px;background:var(--card);margin:0 0 9px}.queue-head{display:flex;align-items:baseline;gap:7px;padding:6px 8px 5px;border-bottom:1px solid var(--line)}.queue-head span{color:var(--muted);font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.queue-head b{margin-left:auto;color:var(--muted);font:600 9px ui-monospace,monospace}.queue-list{list-style:none;margin:0;padding:0;max-height:96px;overflow:auto}.queue-row{display:grid;grid-template-columns:22px minmax(0,1fr) auto 38px auto;gap:6px;align-items:baseline;padding:4px 8px;border-bottom:1px solid var(--line)}.queue-row:last-child{border-bottom:0}.queue-state{font:700 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.04em;color:var(--muted);text-transform:lowercase;opacity:0;transform:translateY(2px);transition:opacity .14s ease,transform .14s ease}.queue-row[data-line-state] .queue-state{opacity:1;transform:none}.queue-row[data-line-state="sent"] .queue-state{color:var(--accent)}.queue-row[data-line-state="dry"] .queue-state{color:var(--muted)}.queue-row[data-line-state="failed"] .queue-state{color:var(--bad)}.queue-row[data-line-state="sending"] .queue-state{color:var(--warn)}.queue-row[data-line-state="skipped repeat"] .queue-state{color:var(--warn)}.queue-actions{display:inline-flex;align-items:baseline;gap:1px}.queue-move{border:0;background:none;color:var(--muted);cursor:pointer;font:600 11px/1 ui-monospace,monospace;padding:2px 2px;border-radius:4px;min-height:20px;min-width:14px;text-align:center;transition:color .14s ease,background .14s ease,transform .14s ease}.queue-move:hover{color:var(--accent);background:var(--soft)}.queue-move:active{transform:scale(.92)}.queue-move:focus-visible{outline:2px solid var(--accent);outline-offset:1px}@media (prefers-reduced-motion:reduce){.queue-move,.queue-del{transition:none}}.queue-del{border:0;background:none;color:var(--muted);cursor:pointer;font:600 12px/1 ui-monospace,monospace;padding:2px 3px;border-radius:4px;min-height:20px;transition:color .14s ease,background .14s ease,transform .14s ease}.queue-del:hover{color:var(--bad);background:var(--soft)}.queue-del:active{transform:scale(.92)}.queue-del:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.queue-tools{display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px;border-top:1px solid var(--line)}.queue-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 8px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer;transition:color .14s ease,background .14s ease,transform .14s ease}.queue-tools button:hover{color:var(--ink);background:var(--soft)}.queue-tools button:active{transform:translateY(1px)}.queue-filter{display:flex;align-items:center;gap:5px;padding:5px 8px;border-bottom:1px solid var(--line)}.queue-filter input{flex:1 1 auto;min-width:0;min-height:26px;font:600 10px "Segoe UI",system-ui,sans-serif}.queue-filter button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 8px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer;transition:color .14s ease,background .14s ease,transform .14s ease}.queue-filter button:hover{color:var(--ink);background:var(--soft)}.queue-filter button:active{transform:translateY(1px)}.queue-filter button[hidden]{display:none}@media (prefers-reduced-motion:reduce){.queue-del,.queue-tools button,.queue-filter button{transition:none}}@media (prefers-reduced-motion:reduce){.preflight-fixes button{transition:none}.preflight-fixes button:active{transform:none}}.draft-save{display:flex;gap:5px;padding:0 8px 6px}.draft-save input{flex:1 1 auto;min-width:0;min-height:28px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:5px;padding:4px 7px;font:600 10px "Segoe UI",system-ui,sans-serif}.draft-save input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}.draft-save button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 8px;min-height:28px;font:600 10px "Segoe UI",system-ui,sans-serif;cursor:pointer;transition:color 140ms ease-out,transform 140ms ease-out,border-color 140ms ease-out}.draft-save button:hover{color:var(--ink);background:var(--soft);border-color:var(--muted);transform:translateY(-1px)}.draft-save button:active{transform:translateY(0) scale(.97)}.tpl-row .tpl-save{padding:5px 0 0}.drafts{border-top:1px solid var(--line);padding:6px 8px}.drafts[hidden]{display:none}.drafts-head{display:flex;align-items:baseline;gap:7px}.drafts-head span{color:var(--muted);font:800 8px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.drafts-head b{margin-left:auto;color:var(--muted);font:600 9px ui-monospace,monospace}.draft-list{list-style:none;margin:5px 0 0;padding:0;display:grid;gap:4px}.draft-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:5px;align-items:center}.draft-row b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 10px "Segoe UI",system-ui,sans-serif}.draft-row small{color:var(--muted);font:600 9px ui-monospace,monospace;white-space:nowrap}.draft-row button{border:1px solid var(--line);background:transparent;color:var(--muted);border-radius:4px;padding:3px 6px;min-height:24px;cursor:pointer;font:600 9px "Segoe UI",system-ui,sans-serif;transition:color 140ms ease-out,transform 140ms ease-out,border-color 140ms ease-out}.draft-row button:hover{color:var(--ink);border-color:var(--muted);transform:translateY(-1px)}.draft-row button:active{transform:translateY(0) scale(.97)}.draft-row button:focus-visible,.draft-save button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}@media (prefers-reduced-motion:reduce){.draft-save button,.draft-row button{transition:none}.draft-save button:hover,.draft-save button:active,.draft-row button:hover,.draft-row button:active{transform:none}}.queue-num{color:var(--muted);font:600 8px ui-monospace,monospace}.queue-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10px/1.4 ui-monospace,monospace}.queue-len{color:var(--muted);font:600 9px ui-monospace,monospace;text-align:right}.queue-row.long .queue-len{color:var(--warn)}.queue-row.long .queue-text{color:var(--warn)}.queue-empty{color:var(--muted);font-size:9px;line-height:1.4;margin:0;padding:7px 8px}.queue-empty[hidden]{display:none}.queue-error{color:var(--bad);font-size:9px;line-height:1.4;margin:0;padding:0 8px 6px}.queue-error[hidden]{display:none}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.two>*{min-width:0}.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:3px;margin-top:4px;float:none}.seg button{border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 9px "Segoe UI",system-ui,sans-serif;border-radius:5px;padding:5px 2px;min-height:26px;cursor:pointer}.seg button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.tokens{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:1px 0 9px}.tokens>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px}.tokens button{border:1px dashed var(--line-strong);background:transparent;color:var(--muted);border-radius:4px;font:9px ui-monospace,monospace;padding:3px 5px;min-height:24px;cursor:pointer}.tokens button:hover{color:var(--ink);border-style:solid}.preview{margin-top:4px;height:58px;overflow:hidden;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:4px 6px;font:10px/1.5 ui-monospace,monospace;color:var(--muted)}.preview p{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.preview b{color:var(--ink);font-weight:600}.switch{display:flex;align-items:center;gap:7px;margin:2px 0 9px;cursor:pointer}.switch input{position:absolute;opacity:0;width:1px;height:1px}.switch i{width:29px;height:16px;flex:0 0 29px;border-radius:8px;background:var(--track);border:1px solid var(--line-strong);position:relative}.switch i::after{content:"";position:absolute;width:10px;height:10px;left:2px;top:2px;border-radius:50%;background:var(--muted);transition:transform .16s ease}.switch input:checked + i{background:var(--accent);border-color:var(--accent)}.switch input:checked + i::after{transform:translateX(13px);background:var(--on-accent)}.switch input:focus-visible + i{outline:2px solid var(--accent);outline-offset:2px}.switch b{display:block;font-size:11px;color:var(--ink)}.switch small{display:block;font-size:9px;color:var(--muted)}.theme-row{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.theme-row span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto}.theme-row .bar-button{min-height:26px;padding:0 9px;text-transform:lowercase}.themes{border-top:1px solid var(--line);padding-top:9px;margin-top:2px}.themes-head{display:flex;align-items:center;gap:6px;margin-bottom:7px}.themes-head span{font-size:9px;font-weight:800;letter-spacing:.08em;color:var(--muted);margin-right:auto;text-transform:lowercase}.themes-head .bar-button{min-height:26px;padding:0 9px;text-transform:lowercase}.theme-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.swatch{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--muted);padding:6px 7px;min-height:48px;cursor:pointer;text-align:left;font:600 9px "Segoe UI",system-ui,sans-serif;transition:transform .16s ease,background .16s ease,border-color .16s ease}.swatch:hover{background:var(--soft);color:var(--ink);transform:translateY(-1px)}.swatch:active{transform:translateY(0) scale(.98)}.swatch[aria-pressed="true"]{border-color:var(--accent);background:var(--soft)}.swatch b{font-size:10px;font-weight:700;color:var(--ink)}.swatch small{font-size:8px;color:var(--muted);line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}.swatch .sw{position:relative;display:block;width:20px;height:11px;border-radius:4px;border:1px solid var(--line-strong);overflow:hidden}.swatch .sw-night{background:#171a18;border-color:#485149}.swatch .sw-night::after{content:"";position:absolute;inset:2px;border-radius:2px;background:#63d69b}.swatch .sw-paper{background:#f2efe6;border-color:#bdb6a6}.swatch .sw-paper::after{content:"";position:absolute;inset:2px;border-radius:2px;background:#2f6b4f}.swatch .sw-rgb{border-color:transparent}.swatch .sw-rgb em{position:absolute;top:0;left:0;bottom:0;width:300%;background:linear-gradient(90deg,hsl(0 86% 62%),hsl(60 86% 62%),hsl(120 86% 62%),hsl(180 86% 62%),hsl(240 86% 62%),hsl(300 86% 62%),hsl(360 86% 62%));animation:ds-rgb-slide 2.4s linear infinite}@keyframes ds-rgb-slide{from{transform:translateX(0)}to{transform:translateX(-66.6667%)}}@media (prefers-reduced-motion:reduce){.swatch,.swatch .sw-rgb em{transition:none;animation:none}.swatch:hover,.swatch:active{transform:none}}.window-note{color:var(--muted);font-size:10px;line-height:1.4;margin:0 0 9px}.window-note.on{color:var(--ink)}.fineprint{color:var(--muted);font-size:9px;line-height:1.45;margin:8px 0 0;border-left:2px solid var(--line);padding-left:7px}.status-head span,.metrics span,.mode-row>span,.theme-row span,.ready-step span,.field,.nextup-head span,.budget span{text-transform:lowercase}.log-tools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:5px 7px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.log-tools button:hover{color:var(--ink);background:var(--soft)}.log-filter{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-bottom:7px}.log-filter>span{font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--muted);margin-right:2px;text-transform:lowercase}.log-filter button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 7px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer}.log-filter button:hover{color:var(--ink);background:var(--soft)}.log-filter button[aria-pressed="true"]{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.log-filter b{margin-left:auto;color:var(--muted);font:600 9px ui-monospace,monospace;font-variant-numeric:tabular-nums}.log{list-style:none;margin:0;padding:0;max-height:176px;overflow:auto;border-top:1px solid var(--line)}.log li{display:grid;grid-template-columns:36px 30px 1fr;gap:5px;padding:5px 1px;border-bottom:1px solid var(--line);align-items:start}.log time{color:var(--muted);font:9px ui-monospace,monospace;padding-top:1px}.log b{font-size:8px;letter-spacing:.05em;text-transform:uppercase;padding-top:2px}.log b.ok{color:var(--accent)}.log b.err{color:var(--bad)}.log b.warn{color:var(--warn)}.log p{margin:0;font-size:10px;overflow-wrap:anywhere}.log .empty{display:block;color:var(--muted);padding:10px 0;font-size:10px}.doctor-head{display:flex;align-items:flex-start;gap:8px;margin-bottom:8px}.doctor-head b{display:block;font-size:12px}.doctor-head small{display:block;color:var(--muted);font-size:9px;margin-top:1px}.doctor-head button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.doctor-head button:hover:not(:disabled){background:var(--soft)}.doctor-head button:disabled{opacity:.45;cursor:default}.mount-switch{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);padding:6px 8px;margin:0 0 7px}.mount-switch b{display:block;font-size:10px}.mount-switch small{display:block;color:var(--muted);font-size:9px;line-height:1.35}.mount-switch button{margin-left:auto;flex:0 0 auto;border:1px solid var(--line-strong);background:var(--card);color:var(--ink);border-radius:5px;padding:5px 7px;min-height:24px;font:700 9px "Segoe UI",system-ui,sans-serif;cursor:pointer}.mount-switch button:hover{background:var(--soft)}.doctor-summary{border-left:2px solid var(--accent);padding-left:7px;color:var(--muted);font-size:10px;margin:0 0 5px}.doctor-next{color:var(--ink);font-size:9px;line-height:1.4;margin:0 0 7px}.doctor-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}.doc-row{display:grid;grid-template-columns:31px minmax(0,1fr) minmax(72px,40%);gap:6px;align-items:start;padding:6px 1px;border-bottom:1px solid var(--line)}.doc-flag{font:800 8px ui-monospace,monospace;letter-spacing:.07em;border:1px solid currentColor;border-radius:3px;padding:2px 2px;text-align:center}.doc-flag.ok{color:var(--accent)}.doc-flag.warn{color:var(--warn)}.doc-flag.bad{color:var(--bad)}.doc-flag.info{color:var(--muted)}.doc-row b{display:block;font-size:10px;font-weight:700}.doc-row small{display:block;color:var(--muted);font-size:9px;line-height:1.35;margin-top:1px}.doc-value{color:var(--ink);font:600 9px/1.35 ui-monospace,monospace;overflow-wrap:anywhere;text-align:right}.doctor-foot{color:var(--muted);font-size:9px;line-height:1.4;margin:7px 0 0}footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);margin-top:10px;padding-top:7px;color:var(--muted);font-size:9px}footer b{color:var(--ink);font-weight:600}footer span:last-child{margin-left:auto;font-family:ui-monospace,monospace}@keyframes ds-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@keyframes ds-rgb-hue{from{--ds-hue:0}to{--ds-hue:360}}@keyframes ds-pulse{0%,100%{opacity:1}50%{opacity:.35}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:10px}.preset code,.preset pre{font-size:9px}}@media (max-width:380px){.content{padding:9px}.name{font-size:12px}.count{font-size:34px}.metrics b{font-size:11px}.receipt-grid{grid-template-columns:1fr 1fr}.receipt-actions{display:grid;grid-template-columns:1fr 1fr}.ready-step{padding:6px 5px}.ready-step b{font-size:8px}.ready-step em{font-size:9px}.two{grid-template-columns:1fr;gap:0}.seg button{min-height:28px}}@media (prefers-reduced-motion:reduce){.shell,.dot{animation:none !important}.track i,.switch i,.switch i::after,.queue-state{transition:none}}.queue-repeats{margin:5px 0 0;color:var(--warn);font:600 10px/1.35 ui-monospace,monospace}.queue-render{border-top:1px solid var(--line)}.queue-render[hidden]{display:none}.render-head{display:flex;align-items:baseline;gap:7px;padding:6px 8px 4px;color:var(--muted);font:800 9px "Segoe UI",system-ui,sans-serif;letter-spacing:.08em}.render-head b{margin-left:auto;color:var(--muted);font:600 9px ui-monospace,monospace;letter-spacing:0}.render-list{list-style:none;margin:0;padding:0 8px 4px;display:grid;gap:3px}.render-row{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:6px;align-items:baseline}.render-row .r-num{color:var(--muted);font:600 8px ui-monospace,monospace}.render-row .r-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:10px/1.4 ui-monospace,monospace;color:var(--ink)}.render-row .r-len{color:var(--muted);font:600 9px ui-monospace,monospace;text-align:right}.render-row[data-flag="empty"] .r-text,.render-row[data-flag="empty"] .r-len{color:var(--bad)}.render-row[data-flag="long"] .r-text,.render-row[data-flag="long"] .r-len{color:var(--warn)}.render-row[data-flag="empty"] .r-text,.render-row[data-flag="long"] .r-text{font-style:italic}.render-note{margin:0 8px 7px;color:var(--muted);font:600 9px/1.4 "Segoe UI",system-ui,sans-serif}.render-stats{margin:0 8px 7px;color:var(--fg,#e6e6ef);opacity:.82;font:700 9px/1.4 ui-monospace,monospace;letter-spacing:.01em}.render-sched{margin-top:-5px;opacity:.92}.render-sched:not(:empty){animation:sched-in 160ms ease-out both}@keyframes sched-in{from{opacity:0;transform:translateY(3px)}to{opacity:.92;transform:none}}@media (prefers-reduced-motion:reduce){.render-sched:not(:empty){animation:none}}.render-tools{display:flex;flex-wrap:wrap;gap:4px;padding:0 8px 7px}.render-tools button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:5px;padding:4px 8px;min-height:24px;font:600 9px "Segoe UI",system-ui,sans-serif;cursor:pointer;transition:color .14s ease,background .14s ease,transform .14s ease}.render-tools button:hover{color:var(--ink);background:var(--soft)}.render-tools button:active{transform:translateY(1px)}.render-tools button[hidden]{display:none}.render-row{animation:ds-row-in 140ms ease-out both}@keyframes ds-row-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.render-tools button{transition:none}.render-tools button:active{transform:none}.render-row{animation:none}}.queue-row .queue-text{font-size:12px}.ready-step em{font-weight:700;letter-spacing:.02em}.shell{width:420px;font-size:14px;line-height:1.45;border-radius:16px}.bar{padding:13px 14px;gap:12px}.logo{width:34px;height:34px;flex-basis:34px;border-radius:10px;font-size:11px}.name{font-size:15px;letter-spacing:.02em}.name em{font-size:10px}.sub{font-size:11px}.bar-button{min-height:30px;padding:0 9px;font-size:10px;border-radius:8px}.icon{width:32px;height:32px;border-radius:9px}.content{padding:16px}.status-card,.receipt,.history,.readiness,.api-box,.cadence,.pace,.runway,.budget,.preset,.queue-board,.doctor,.log-box{border-radius:12px}.status-card{padding:13px 14px 12px}.status-head{margin-bottom:10px;padding-bottom:9px}.status-head span,.receipt-head span,.receipt-grid span,.metrics span,.mode-row>span,.runway-head span,.cadence-head span,.history-head span,.api-head,.ready-step span,.budget span,.field label,.set-lbl{font-size:10px;font-weight:600;letter-spacing:.02em;text-transform:lowercase}.status-head b{font-size:10px}.state{font-size:12px;letter-spacing:.04em}.tag{font-size:10px;padding:3px 7px;border-radius:6px}.chan{font-size:11px}.count{font-size:46px}.of{font-size:13px}.metrics b,.budget b{font-size:14px;font-variant-numeric:tabular-nums}.receipt{padding:12px 13px 11px}.receipt-summary{font-size:13px}.receipt-grid{gap:8px}.receipt-grid div{padding-left:8px}.receipt-grid b{font-size:12px;font-variant-numeric:tabular-nums}.receipt-actions{gap:7px;margin-top:10px}.receipt-actions button,.history-head button,.token-state button{min-height:30px;padding:5px 10px;font-size:11px;border-radius:7px;transition:transform 160ms ease,opacity 160ms ease,background-color 160ms ease}.receipt-actions button.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.receipt-actions button:hover,.history-head button:hover,.token-state button:hover{transform:translateY(-1px)}.receipt-actions button:active,.history-head button:active,.token-state button:active{transform:translateY(0) scale(.985)}.receipt-note,.history-note{font-size:10px}.history{padding:11px 12px}.history-list{gap:5px;margin-top:8px}.history-list li{font-size:11px}.ready-step{min-height:52px;padding:8px 9px}.ready-step b{font-size:10px;letter-spacing:.02em}.ready-step em{font-size:11px}.btn{min-height:38px;font-size:12px;border-radius:9px;transition:transform 160ms ease,opacity 160ms ease,background-color 160ms ease}.btn:hover:not(:disabled){transform:translateY(-1px)}.btn:active:not(:disabled){transform:translateY(0) scale(.985)}.notice{font-size:12px;padding:9px 10px;border-radius:8px}.api-box{padding:11px 12px}.api-head{margin-bottom:8px}.token-state{font-size:11px}.update-bar{padding:9px 10px;font-size:11px;border-radius:8px}.update-bar b{font-size:11px}.update-bar small{font-size:10px}.preset-head b{font-size:13px}.preset-head small{font-size:10px}.budget-state,.nextup-meta,.queue-meta,.runway-detail,.cadence-note,.pace-note{font-size:11px;line-height:1.4;color:var(--muted)}.nextup-text,.queue-row .queue-text{font-size:13px}.nextup-head b,.queue-head b{font-size:11px}.queue-board{padding:11px 12px}.budget{padding:10px 11px}.cadence,.pace,.runway{padding:10px 11px}footer{font-size:10px;padding-top:9px;margin-top:12px}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:12px}.bar{gap:6px;padding:10px 10px}.bar-button{padding:0 6px}.name{font-size:12px;letter-spacing:0}.name em{display:none}.sub{display:none}}@media (prefers-reduced-motion:reduce){.receipt-actions button,.history-head button,.token-state button,.btn{transition:none}.receipt-actions button:hover,.history-head button:hover,.token-state button:hover,.btn:hover:not(:disabled),.btn:active:not(:disabled){transform:none}}.shell,.shell[data-theme="night"]{--paper:#151816;--card:#1c211e;--soft:#242a26;--ink:#eef3ee;--muted:#a3aea5;--line:#303833;--line-strong:#47544b;--track:#2a312c}.shell[data-theme="paper"]{--paper:#f2efe6;--card:#fffdf7;--soft:#e9e4d8;--ink:#1b201c;--muted:#5d635a;--line:#d9d3c5;--line-strong:#bdb6a6;--track:#ded9cc}.shell[data-theme="rgb"]{--paper:#151816;--card:#1c211e;--soft:#242a26;--ink:#eef3ee;--muted:#a3aea5;--track:#2a312c}.shell{scroll-padding-bottom:72px;overscroll-behavior:contain}.shell[data-minimized="true"] .notice{display:none}.bar{padding:12px 12px 12px 14px;gap:10px}.bar-progress{position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--accent);transform:scaleX(0);transform-origin:left center;transition:transform .25s ease;pointer-events:none}.shell[data-state="paused"] .bar-progress{background:var(--warn)}.shell[data-state="error"] .bar-progress{background:var(--bad)}.sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;letter-spacing:.02em}.brand>div{min-width:0}.name{letter-spacing:.01em;overflow:hidden;text-overflow:ellipsis}.top-actions{flex:0 0 auto}.bar-button{min-height:30px;padding:0 9px;border-radius:8px;border-color:var(--line);background:transparent;color:var(--muted);font-weight:600;font-size:10px;letter-spacing:.02em;transition:color .14s ease,background .14s ease,border-color .14s ease,transform .14s ease}.bar-button:hover{background:var(--soft);color:var(--ink);border-color:var(--line-strong)}.bar-button:active{transform:translateY(1px)}.bar-button[aria-pressed="true"]{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 10%,transparent)}.status-card{position:relative;padding:14px 14px 12px;transition:border-color .2s ease,box-shadow .2s ease}.shell[data-state="running"] .status-card,.shell[data-state="waiting"] .status-card,.shell[data-state="window"] .status-card{border-color:color-mix(in srgb,var(--accent) 50%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 16%,transparent),0 16px 36px -24px var(--accent)}.shell[data-state="paused"] .status-card{border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}.shell[data-state="error"] .status-card{border-color:color-mix(in srgb,var(--bad) 55%,var(--line))}.shell[data-state="done"] .status-card{border-color:color-mix(in srgb,var(--accent) 38%,var(--line))}.shell[data-state="running"] .state,.shell[data-state="waiting"] .state,.shell[data-state="window"] .state,.shell[data-state="done"] .state{color:var(--accent)}.shell[data-state="paused"] .state{color:var(--warn)}.shell[data-state="error"] .state{color:var(--bad)}.status-head{margin-bottom:10px;padding-bottom:9px}.status-head span,.status-head b{letter-spacing:.04em}.count-row{align-items:baseline;gap:8px;margin-top:8px}.count{font-size:48px;line-height:.9;font-variant-numeric:tabular-nums}.of{font-size:13px}.eta{font-size:11px;line-height:1.35}.track{height:6px;border-radius:999px;margin:10px 0}.track i{border-radius:999px}.shell[data-state="running"] .track i{box-shadow:0 0 12px -2px var(--accent)}.mode-row{margin-top:8px;padding-top:9px}.mode-option{min-height:28px;padding:4px 10px;font-size:10px;border-radius:6px;transition:color .14s ease,background .14s ease,border-color .14s ease}.mode-option:hover{color:var(--ink);border-color:var(--line-strong)}.mode-hint{font-size:10px}.budget{margin-top:9px;border-radius:10px}.budget>div{padding:8px 9px}.budget span{font-size:10px;letter-spacing:.03em}.budget b{font-size:15px}.budget-state{margin-top:6px;font-size:11px}.nextup{margin-top:10px;padding-top:9px}.nextup-head span{font-size:10px;letter-spacing:.04em}.nextup-head b{font-size:11px}.nextup-text{margin-top:5px;font-size:13px;line-height:1.45}.nextup-meta{margin-top:3px;font-size:11px}.metrics{gap:6px;margin-top:10px}.metrics div{padding-left:8px}.metrics span{font-size:10px;letter-spacing:.03em}.metrics b{font-size:14px;margin-top:2px}.plan-more{margin-top:10px;padding-top:9px;border-top:1px dashed var(--line)}.plan-more summary{display:flex;align-items:center;gap:7px;cursor:pointer;list-style:none;color:var(--muted);font:600 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.04em;text-transform:lowercase;user-select:none}.plan-more summary::-webkit-details-marker{display:none}.plan-more summary::before{content:"";width:0;height:0;flex:0 0 auto;border-left:4px solid currentColor;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent;transform-origin:2px 50%;transition:transform .14s ease}.plan-more[open] summary::before{transform:rotate(90deg)}.plan-more summary:hover{color:var(--ink)}.plan-more summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}.plan-lines{margin-top:8px;display:grid;gap:3px}.plan-lines p,.status-card>.run-mix,.status-card>.start-line{margin:0;font:600 11px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;color:var(--muted);overflow-wrap:anywhere}.status-card>.run-mix,.status-card>.start-line{margin-top:6px}.status-card>.start-line{color:var(--accent)}.status-card>.run-mix.storm{color:var(--warn)}.status-card>.run-mix.bucket[data-state="ok"]{color:var(--accent)}.status-card>.run-mix.bucket[data-state="empty"]{color:var(--bad)}.setup-hint{display:block;width:100%;margin:8px 0 0;padding:6px 9px;text-align:left;border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--warn) 10%,transparent);color:var(--warn);font:600 11px/1.35 "Segoe UI",system-ui,sans-serif;cursor:pointer;transition:background .14s ease,border-color .14s ease}.setup-hint:hover{background:color-mix(in srgb,var(--warn) 16%,transparent);border-color:var(--warn)}.setup-hint[hidden]{display:none}.setup-hint:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.shell[data-ui-mode="advanced"] .setup-hint{display:none}.readiness{margin:0 0 9px;border-radius:10px}.ready-step{min-height:50px;padding:8px 10px;transition:background .14s ease}.ready-step span{font-size:10px;letter-spacing:.02em}.ready-step b{font-size:10px;letter-spacing:.03em}.ready-step em{font-size:11px}.ready-step em::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:5px;vertical-align:1px}.preflight{margin:0 0 9px;padding:10px 11px;border-radius:10px}.preflight-head span{font-size:10px;letter-spacing:.04em}.preflight-head b{font-size:11px}.preflight-detail{margin-top:5px;font-size:11px;line-height:1.45}.preflight-fixes{margin-top:7px;gap:5px}.preflight-fixes button{min-height:28px;padding:4px 9px;font-size:10px;border-radius:6px}.transport{gap:8px;margin:10px 0 9px}.btn{min-height:40px;font-size:12.5px;border-radius:10px}.btn.primary{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 10px 20px -14px var(--accent)}.tabs{gap:0}.tab{position:relative;min-height:40px;font-size:10px;letter-spacing:.08em;padding:9px 4px 8px;transition:color .14s ease,background .14s ease}.tab-badge{display:inline-grid;place-items:center;min-width:16px;height:16px;padding:0 4px;margin-left:5px;border-radius:999px;vertical-align:1px;background:color-mix(in srgb,var(--bad) 20%,transparent);color:var(--bad);border:1px solid color-mix(in srgb,var(--bad) 40%,transparent);font:700 9px/1 ui-monospace,monospace}.tab-badge[hidden]{display:none}.pane{padding-top:12px}.field{font-size:10px;letter-spacing:.03em;margin-bottom:10px}.field>span{font-size:10px}textarea,input[type="number"],input[type="text"],input[type="password"],input[type="search"],input[type="time"],select{border-radius:8px;border-color:var(--line);background:var(--card);color:var(--ink);font:12.5px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace;padding:8px 9px;min-height:34px;transition:border-color .14s ease,box-shadow .14s ease}input[type="time"]{display:block;width:100%;margin-top:4px;height:34px;color-scheme:dark;background-color:var(--card);color:var(--ink)}.shell[data-theme="paper"] input[type="time"]{color-scheme:light}input[type="time"]::-webkit-calendar-picker-indicator{opacity:.7;cursor:pointer}.shell[data-theme="night"] input[type="time"]::-webkit-calendar-picker-indicator,.shell[data-theme="rgb"] input[type="time"]::-webkit-calendar-picker-indicator{filter:invert(.82)}textarea:hover,input:hover,select:hover{border-color:var(--line-strong)}textarea:focus,input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}input[type="number"]{height:34px}textarea{min-height:104px}.meta-row{font-size:11px;margin:-4px 0 9px}.field-group{margin:0 0 12px}.group-head{display:flex;align-items:center;gap:8px;margin:0 0 9px;padding-top:10px;border-top:1px solid var(--line)}.field-group:first-child .group-head{padding-top:0;border-top:0}.group-head span{color:var(--muted);font:600 10px "Segoe UI",system-ui,sans-serif;letter-spacing:.04em;text-transform:lowercase}.group-head::after{content:"";flex:1;height:1px;background:var(--line);opacity:.6}.switch{margin:0 0 10px;gap:9px}.switch b{font-size:12px;font-weight:600}.switch small{font-size:10px;line-height:1.4;margin-top:1px}.switch i{width:32px;height:18px;flex-basis:32px;border-radius:999px}.switch i::after{width:12px;height:12px;left:2px;top:2px}.switch input:checked + i::after{transform:translateX(14px)}.tpl-tools{gap:6px;margin-top:4px}.tpl-tools select{height:34px;min-height:34px;padding:0 8px;font-size:11px;background:var(--card);border-radius:8px}.tpl-tools button,.tpl-io button{height:34px;font-size:10px;border-radius:8px}.tpl-io{gap:6px;margin-top:5px}.tpl-line{font-size:10px}.queue-board{padding:0;overflow:hidden;border-radius:12px}.queue-head{padding:9px 11px 8px}.queue-head span{font-size:10px;letter-spacing:.04em}.queue-head b{font-size:11px}.queue-filter{padding:7px 11px}.queue-filter input{min-height:30px;font-size:11px}.queue-list{max-height:140px}.queue-row{padding:5px 11px;align-items:center;transition:background .12s ease}.queue-row:hover{background:var(--soft)}.queue-num{font-size:10px}.queue-text{font-size:12.5px}.queue-len{font-size:10px}.queue-state{font-size:10px;font-weight:700;letter-spacing:.01em;text-transform:lowercase;padding:1px 6px;border-radius:999px;border:1px solid transparent;line-height:1.5}.queue-row[data-line-state="sent"] .queue-state{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:color-mix(in srgb,var(--accent) 32%,transparent)}.queue-row[data-line-state="dry"] .queue-state{color:var(--muted);background:color-mix(in srgb,var(--muted) 12%,transparent);border-color:var(--line)}.queue-row[data-line-state="failed"] .queue-state{color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,transparent);border-color:color-mix(in srgb,var(--bad) 34%,transparent)}.queue-row[data-line-state="sending"] .queue-state,.queue-row[data-line-state="skipped repeat"] .queue-state{color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,transparent);border-color:color-mix(in srgb,var(--warn) 34%,transparent)}.queue-tools{padding:7px 11px;gap:5px}.queue-tools button,.queue-filter button{min-height:28px;padding:4px 9px;font-size:10px;border-radius:6px}.queue-empty{font-size:11px;padding:9px 11px}.queue-error{font-size:11px;padding:0 11px 8px}.queue-repeats{font-size:11px;margin:6px 0 0;padding:0 11px}.render-head{padding:8px 11px 5px;font-size:10px}.render-head b{font-size:11px}.render-list{padding:0 11px 5px;gap:4px}.render-row .r-num{font-size:10px}.render-row .r-text{font-size:11.5px}.render-row .r-len{font-size:10px}.render-note,.render-stats{margin-left:11px;margin-right:11px;font-size:10.5px}.render-tools{padding:0 11px 9px;gap:5px}.render-tools button{min-height:28px;padding:4px 9px;font-size:10px;border-radius:6px}.draft-save{padding:0 11px 8px}.draft-save input{min-height:32px;font-size:11px;border-radius:7px}.draft-save button{min-height:32px;font-size:10px;border-radius:7px}.drafts{padding:8px 11px}.drafts-head span{font-size:10px}.drafts-head b{font-size:11px}.draft-row b{font-size:11px}.draft-row small{font-size:10px}.draft-row button{min-height:28px;font-size:10px}.seg button{min-height:32px;font-size:10px;border-radius:7px}.tokens>span{font-size:10px}.tokens button{min-height:28px;font-size:10px;padding:3px 7px;border-radius:6px}.tokens button:hover{background:var(--soft)}.api-box{padding:12px 13px;border-radius:12px;margin:12px 0 0}.api-head{font-size:10px;letter-spacing:.04em;margin-bottom:9px}.token-state{font-size:11px;margin-bottom:7px}.token-row button,.api-actions button{min-height:32px;font-size:11px;border-radius:7px}.api-actions{gap:6px;margin:6px 0 7px}.api-name{font-size:11px}.api-user{font-size:11px}.thread-box{padding:10px}.thread-box button{min-height:32px;font-size:11px}.api-note{font-size:10px;line-height:1.45}.recent-channels{margin:-2px 0 9px;gap:5px}.recent-channels button{min-height:28px;font-size:10px;border-radius:6px}.log-tools{gap:5px;margin-bottom:8px}.log-tools button{min-height:30px;padding:5px 9px;font-size:10px;border-radius:6px}.log-filter{gap:5px;margin-bottom:8px}.log-filter>span{font-size:10px}.log-filter button{min-height:28px;padding:4px 8px;font-size:10px;border-radius:6px}.log-filter b{font-size:10px}.log{max-height:220px}.log li{grid-template-columns:40px 38px 1fr;gap:6px;padding:7px 2px}.log time{font-size:10px}.log b{font-size:10px;letter-spacing:.02em}.log p{font-size:11.5px;line-height:1.45}.log .empty{font-size:11px}.doctor-head b{font-size:13px}.doctor-head small{font-size:10px}.doctor-head button{min-height:30px;font-size:10px;border-radius:6px}.mount-switch{padding:8px 10px;border-radius:8px}.mount-switch b{font-size:11px}.mount-switch small{font-size:10px}.mount-switch button{min-height:30px;font-size:10px;border-radius:6px}.doctor-summary{font-size:11px}.doctor-next{font-size:10.5px}.doc-row{grid-template-columns:38px minmax(0,1fr) minmax(72px,40%);gap:7px;padding:7px 1px}.doc-flag{font-size:9px;padding:2px 3px}.doc-row b{font-size:11px}.doc-row small{font-size:10px;line-height:1.4}.doc-value{font-size:10px}.doctor-foot{font-size:10px}.preset-head b{font-size:13px}.preset-head small{font-size:10px}.preset-head button{min-height:30px;font-size:10px;border-radius:6px}.preset-find>span{font-size:10px}.preset{border-radius:8px;padding:8px 10px}.preset b{font-size:10px}.preset code,.preset pre{font-size:11px}.preset-empty{font-size:11px}.preset-note{font-size:10px}.receipt{padding:12px 13px 11px}.receipt-head span,.receipt-head b{font-size:10px}.receipt-summary{font-size:13px}.receipt-grid span{font-size:10px}.receipt-grid b{font-size:12px}.receipt-actions button{min-height:32px;font-size:11px;border-radius:7px}.receipt-note{font-size:10px}.history{padding:11px 12px}.history-head span,.history-head b{font-size:10px}.history-head button{min-height:30px;font-size:10px;border-radius:6px}.history-list li{font-size:11px}.history-note{font-size:10px}.cadence-head span,.runway-head span{font-size:10px;letter-spacing:.04em}.cadence-head b,.runway-head b{font-size:11px}.cadence-axis,.runway-axis{font-size:10px}.runway-detail{font-size:11px}.slowmode-match{padding:9px 10px;border-radius:9px;font-size:11px}.slowmode-match button{min-height:30px;font-size:10px;border-radius:7px}.window-note{font-size:11px;margin:0 0 10px}.fineprint{font-size:10px;line-height:1.5}.update-bar{padding:10px 11px;font-size:11px;border-radius:10px}.update-bar b{font-size:11px}.update-bar small{font-size:10px}.update-bar a,.update-bar button{min-height:28px;font-size:10px;border-radius:6px}footer{font-size:10px;padding-top:10px;margin-top:12px;gap:8px}.notice{position:sticky;bottom:10px;z-index:6;margin:0 12px 12px;padding:10px 12px;border-radius:10px;border:1px solid var(--warn);border-left-width:3px;background:var(--card);color:var(--ink);font-size:12px;line-height:1.4;box-shadow:0 12px 30px -10px rgba(0,0,0,.55),0 2px 6px rgba(0,0,0,.25);animation:ds-toast-in .18s cubic-bezier(.2,.8,.2,1) both}.notice.bad{border-color:var(--bad)}.notice[hidden]{display:none}@keyframes ds-toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}@media (max-width:460px){.shell{width:calc(100vw - 20px)}.content{padding:12px}.bar{padding:10px 9px;gap:5px}.brand{gap:7px}.logo{width:30px;height:30px;flex-basis:30px;border-radius:9px;font-size:10px}.name{font-size:11px;letter-spacing:0}.bar-button{padding:0 6px;min-height:28px;font-size:9px}.top-actions{gap:3px}.sub{display:none}.count{font-size:42px}.notice{margin:0 8px 8px}}@media (prefers-reduced-motion:reduce){.bar-progress,.status-card,.queue-row,.tab,.bar-button,.mode-option,textarea,input,select,.ready-step{transition:none}.notice{animation:none}.bar-button:active{transform:none}}.queue-tools button[hidden]{display:none}.queue-tools button[aria-pressed="true"]{color:var(--accent);border-color:var(--line-strong)}.queue-replace{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:5px;padding:7px 11px;border-top:1px solid var(--line)}.queue-replace[hidden]{display:none}.queue-replace input[type="search"],.queue-replace input[type="text"]{width:100%;min-width:0;margin-top:0;min-height:30px;padding:5px 7px;font:600 11px "Segoe UI",system-ui,sans-serif}.queue-replace button{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:6px;padding:4px 9px;min-height:30px;font:600 10px "Segoe UI",system-ui,sans-serif;text-transform:lowercase;cursor:pointer;transition:color .14s ease,background .14s ease,transform .14s ease}.queue-replace button:hover:not(:disabled){color:var(--ink);background:var(--soft)}.queue-replace button:active:not(:disabled){transform:translateY(1px)}.queue-replace button:disabled{opacity:.45;cursor:default}.queue-replace button[aria-pressed="true"]{color:var(--accent);border-color:var(--line-strong)}.queue-replace button[data-act="replaceCase"]{text-transform:none}.replace-hint{align-self:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:600 10px ui-monospace,monospace}.render-tools button[aria-pressed="true"]{color:var(--accent);border-color:var(--line-strong)}.render-row[data-format="discord"]{align-items:start}.render-row[data-format="discord"] .r-text{white-space:normal;overflow:visible;text-overflow:clip;font:11.5px/1.45 "Segoe UI",system-ui,sans-serif;overflow-wrap:anywhere}.md-line,.md-head,.md-sub,.md-quote,.md-item,.md-pre{display:block}.md-b{font-weight:700}.md-i{font-style:italic}.md-u{text-decoration:underline}.md-s{text-decoration:line-through}.md-u.md-s{text-decoration:underline line-through}.md-code{font:10.5px/1.35 ui-monospace,monospace;background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:0 3px}.md-sp{background:var(--line-strong);color:transparent;border-radius:3px;padding:0 2px}.md-sp:hover{background:var(--soft);color:var(--ink)}.md-link{color:var(--accent);text-decoration:underline}.md-pre{margin:2px 0;padding:4px 6px;border:1px solid var(--line);border-radius:5px;background:var(--soft);font:10.5px/1.4 ui-monospace,monospace;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:96px;overflow:auto}.md-quote{margin:1px 0;padding-left:6px;border-left:3px solid var(--line-strong);color:var(--muted)}.md-head{font-weight:700;color:var(--ink)}.md-h1{font-size:14px}.md-h2{font-size:13px}.md-h3{font-size:12px}.md-sub{font-size:10px;color:var(--muted)}.md-bullet{color:var(--muted)}@media (prefers-reduced-motion:reduce){.queue-replace button{transition:none}.queue-replace button:active:not(:disabled){transform:none}}</style>
 <div class="shell" data-theme="night" data-minimized="false" role="region" aria-label="Discord Spammer panel">
 <header class="bar" data-drag>
 <div class="brand">
@@ -12599,6 +13811,26 @@ return `
 <label class="switch"><input id="roleNewMentionable" type="checkbox"><i></i><span><b>mentionable</b><small>Anyone can mention this role.</small></span></label>
 </div>
 <div class="embed-actions"><button data-act="createRole" type="button">create role</button></div>
+<div class="group-head"><span>edit role</span></div>
+<div class="two">
+<label class="field" for="roleEditId">ROLE ID <span>15 to 22 digits</span><input id="roleEditId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="roleEditName">ROLE NAME <span>1–100 chars</span><input id="roleEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Mods"></label>
+</div>
+<div class="two">
+<label class="field" for="roleEditColor">COLOR <span>optional · #rrggbb</span><input id="roleEditColor" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#ff0000"></label>
+<label class="field" for="roleEditPerms">PERMISSIONS <span>optional · names or number</span><input id="roleEditPerms" type="text" autocomplete="off" spellcheck="false" placeholder="view_channel, send_messages"></label>
+</div>
+<div class="two">
+<label class="switch"><input id="roleEditHoist" type="checkbox"><i></i><span><b>hoist</b><small>Show this role on its own in the member list.</small></span></label>
+<label class="switch"><input id="roleEditMentionable" type="checkbox"><i></i><span><b>mentionable</b><small>Anyone can mention this role.</small></span></label>
+</div>
+<div class="embed-actions">
+<button data-act="loadRole" type="button">load role</button>
+<button data-act="saveRole" type="button">save role</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="roleEditNote">Press edit on a role or load one by ID.</span>
+</div>
 <div class="group-head"><span>member roles</span></div>
 <div class="two">
 <label class="field" for="roleMemberUser">USER ID <span>15 to 22 digits</span><input id="roleMemberUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
@@ -12627,7 +13859,20 @@ return `
 <div class="tag-row">
 <span class="tag-note" id="channelEditNote">Load the target channel to edit it.</span>
 </div>
-<p class="api-note" id="channelEditHelp">Edits the target channel name, topic, slowmode or age-restricted flag. Load first, then save. Needs Manage Channels. Token mode only.</p>
+<div class="group-head"><span>move channel</span></div>
+<div class="two">
+<label class="field" for="channelMovePosition">POSITION <span>optional · 0–1000</span><input id="channelMovePosition" type="number" min="0" max="1000" step="1" placeholder="0"></label>
+<label class="field" for="channelMoveParent">CATEGORY ID <span>optional · none removes</span><input id="channelMoveParent" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<label class="switch"><input id="channelMoveLock" type="checkbox"><i></i><span><b>lock permissions</b><small>Sync overwrites with the new category.</small></span></label>
+<div class="embed-actions"><button data-act="moveChannel" type="button">move channel</button></div>
+<div class="group-head"><span>follow channel</span></div>
+<label class="field" for="channelFollowTarget">TARGET CHANNEL ID <span>15 to 22 digits</span><input id="channelFollowTarget" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions"><button data-act="followChannel" type="button">follow channel</button></div>
+<div class="tag-row">
+<span class="tag-note" id="channelMoveNote">Move the target channel or follow an announcement channel.</span>
+</div>
+<p class="api-note" id="channelEditHelp">Edits the target channel name, topic, slowmode or age-restricted flag. Load first, then save. move channel changes the position or category; follow channel sends an announcement channel to a target channel. Needs Manage Channels. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="channelsBox" data-token-only>
@@ -12691,7 +13936,32 @@ return `
 <span class="tag-note" id="permsNote">Check a member or role with a saved token.</span>
 </div>
 <div class="pin-list perm-list" id="permsList" role="group" aria-label="Permissions" hidden></div>
-<p class="api-note" id="permsHelp">Checks what a member or role can do in the target channel or the whole server. Uses the new permission endpoints. Token mode only.</p>
+<div class="group-head"><span>channel overwrite</span></div>
+<div class="two">
+<label class="field" for="overwriteChannel">CHANNEL ID <span>empty = target channel</span><input id="overwriteChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="overwriteTarget">TARGET ID <span>user or role ID</span><input id="overwriteTarget" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="two">
+<label class="field" for="overwriteType">TYPE<select id="overwriteType" aria-label="Overwrite type">
+<option value="role" selected>role</option>
+<option value="member">member</option>
+</select></label>
+<label class="field" for="overwriteReason">REASON <span>optional · max 512 chars</span><input id="overwriteReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+</div>
+<div class="two">
+<label class="field" for="overwriteAllow">ALLOW <span>names or number · comma separated</span><input id="overwriteAllow" type="text" autocomplete="off" spellcheck="false" placeholder="view_channel, send_messages"></label>
+<label class="field" for="overwriteDeny">DENY <span>names or number · comma separated</span><input id="overwriteDeny" type="text" autocomplete="off" spellcheck="false" placeholder="send_messages"></label>
+</div>
+<div class="embed-actions">
+<button data-act="loadOverwrites" type="button">load overwrites</button>
+<button data-act="saveOverwrite" type="button">save overwrite</button>
+<button data-act="deleteOverwrite" type="button">delete overwrite</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="overwriteNote">Load the channel overwrites with a saved token.</span>
+</div>
+<div class="pin-list overwrite-list" id="overwriteList" role="group" aria-label="Channel overwrites" hidden></div>
+<p class="api-note" id="permsHelp">Checks what a member or role can do in the target channel or the whole server. Uses the new permission endpoints. channel overwrite lists the channel overwrites, saves one with allow and deny permission names or numbers, and deletes one after a second press. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="modBox" data-token-only>
@@ -12735,7 +14005,27 @@ return `
 <button data-act="countPrune" type="button">count prune</button>
 <button data-act="runPrune" type="button">run prune</button>
 </div>
-<p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. bulk ban bans up to 200 user IDs after a second press; prune counts or removes inactive members. Needs the right permissions. Token mode only.</p>
+<div class="group-head"><span>edit member</span></div>
+<div class="two">
+<label class="field" for="memberEditUser">USER ID <span>15 to 22 digits</span><input id="memberEditUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="memberEditNick">NICK <span>optional · max 32 chars</span><input id="memberEditNick" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="New nick"></label>
+</div>
+<div class="two">
+<label class="field" for="memberEditChannel">VOICE CHANNEL ID <span>optional · none disconnects</span><input id="memberEditChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="memberEditReason">REASON <span>optional · max 512 chars</span><input id="memberEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+</div>
+<div class="two">
+<label class="switch"><input id="memberEditMute" type="checkbox"><i></i><span><b>mute</b><small>Server mute in voice.</small></span></label>
+<label class="switch"><input id="memberEditDeaf" type="checkbox"><i></i><span><b>deaf</b><small>Server deafen in voice.</small></span></label>
+</div>
+<div class="embed-actions">
+<button data-act="loadMemberEdit" type="button">load member</button>
+<button data-act="saveMemberEdit" type="button">save member</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="memberEditNote">Load a member first, then save.</span>
+</div>
+<p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. bulk ban bans up to 200 user IDs after a second press; prune counts or removes inactive members. edit member loads one member and saves a new nick, mute, deaf or voice channel. Needs the right permissions. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="autoModBox" data-token-only>
@@ -12908,6 +14198,202 @@ return `
 <label class="switch"><input id="welcomeEnabled" type="checkbox"><i></i><span><b>enabled</b><small>Only sent when you flip it. Discord does not say if it is on now.</small></span></label>
 <div class="embed-actions"><button data-act="saveWelcome" type="button">save welcome</button></div>
 <p class="api-note" id="welcomeHelp">Loads and saves the server welcome screen: description, enabled switch and up to 5 channels. Each channel line is channel ID, text and emoji, separated by |. Needs Manage Server. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="serverBox" data-token-only>
+<summary><span>SERVER</span><small id="serverHint">optional · server info and settings</small></summary>
+<div class="embed-body">
+<div class="embed-actions">
+<button data-act="loadServer" type="button">load server</button>
+<button data-act="loadPreview" type="button">load preview</button>
+<button data-act="loadVanity" type="button">load vanity</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="serverNote">Load the server info with a saved token.</span>
+</div>
+<div class="pin-list server-list" id="serverList" role="group" aria-label="Server info" hidden></div>
+<div class="pin-list server-list" id="serverPreviewList" role="group" aria-label="Server preview" hidden></div>
+<div class="pin-row server-row" id="vanityRow" hidden>
+<div class="pin-main server-main"><b id="vanityCode"></b><span id="vanityMeta"></span></div>
+<div class="recent-actions"><button data-act="copyVanity" type="button">copy</button></div>
+</div>
+<div class="group-head"><span>edit settings</span></div>
+<label class="field" for="serverName">SERVER NAME <span>2–100 chars</span><input id="serverName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="My server"></label>
+<label class="field" for="serverDesc">DESCRIPTION <span>0–120 chars</span><textarea id="serverDesc" rows="2" maxlength="120" spellcheck="false" placeholder="What is the server about?"></textarea></label>
+<div class="two">
+<label class="field" for="serverVerification">VERIFICATION<select id="serverVerification" aria-label="Verification level">
+<option value="0">none</option>
+<option value="1">low</option>
+<option value="2">medium</option>
+<option value="3">high</option>
+<option value="4">very high</option>
+</select></label>
+<label class="field" for="serverNotifications">NOTIFICATIONS<select id="serverNotifications" aria-label="Default notifications">
+<option value="0">all messages</option>
+<option value="1">only mentions</option>
+</select></label>
+</div>
+<div class="two">
+<label class="field" for="serverFilter">CONTENT FILTER<select id="serverFilter" aria-label="Content filter">
+<option value="0">disabled</option>
+<option value="1">members without roles</option>
+<option value="2">all members</option>
+</select></label>
+<label class="field" for="serverAfkTimeout">AFK TIMEOUT<select id="serverAfkTimeout" aria-label="AFK timeout">
+<option value="60">1 min</option>
+<option value="300">5 min</option>
+<option value="900">15 min</option>
+<option value="1800">30 min</option>
+<option value="3600">1 hour</option>
+</select></label>
+</div>
+<div class="two">
+<label class="field" for="serverAfkChannel">AFK CHANNEL ID <span>optional · none clears</span><input id="serverAfkChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="serverSystemChannel">SYSTEM CHANNEL ID <span>optional · none clears</span><input id="serverSystemChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="two">
+<label class="field" for="serverRulesChannel">RULES CHANNEL ID <span>optional · none clears</span><input id="serverRulesChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="serverUpdatesChannel">PUBLIC UPDATES CHANNEL ID <span>optional · none clears</span><input id="serverUpdatesChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="two">
+<label class="field" for="serverSafetyChannel">SAFETY ALERTS CHANNEL ID <span>optional · none clears</span><input id="serverSafetyChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="serverReason">REASON <span>optional · max 512 chars</span><input id="serverReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+</div>
+<label class="switch"><input id="serverBoostBar" type="checkbox"><i></i><span><b>boost bar</b><small>Show the boost progress bar.</small></span></label>
+<div class="embed-actions"><button data-act="saveServer" type="button">save server</button></div>
+<div class="group-head"><span>incident actions</span></div>
+<div class="two">
+<label class="field" for="incidentInvites">INVITES OFF (MIN) <span>0–1440 · 0 clears</span><input id="incidentInvites" type="number" min="0" max="1440" step="1" value="0"></label>
+<label class="field" for="incidentDms">DMS OFF (MIN) <span>0–1440 · 0 clears</span><input id="incidentDms" type="number" min="0" max="1440" step="1" value="0"></label>
+</div>
+<div class="embed-actions"><button data-act="applyIncidents" type="button">apply incidents</button></div>
+<div class="tag-row">
+<span class="tag-note" id="incidentNote">0 minutes clears that lock. Max 1440 minutes (24 h).</span>
+</div>
+<p class="api-note" id="serverHelp">Loads the server info and edits the name, description, verification level, notifications, content filter, AFK, system channels and boost bar. Load first, then save. load preview shows public counts; load vanity shows the vanity invite. incident actions turn invites or DMs off for a while. Needs Manage Server. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="widgetBox" data-token-only>
+<summary><span>WIDGET</span><small id="widgetHint">optional · server widget and invite</small></summary>
+<div class="embed-body">
+<div class="embed-actions">
+<button data-act="loadWidget" type="button">load widget</button>
+<button data-act="loadWidgetJson" type="button">load widget json</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="widgetNote">Load the widget settings with a saved token.</span>
+</div>
+<label class="switch"><input id="widgetEnabled" type="checkbox"><i></i><span><b>enabled</b><small>Show the server widget.</small></span></label>
+<label class="field" for="widgetChannel">WIDGET CHANNEL ID <span>optional · none clears</span><input id="widgetChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions"><button data-act="saveWidget" type="button">save widget</button></div>
+<div class="pin-list widget-list" id="widgetList" role="group" aria-label="Widget info" hidden></div>
+<div class="group-head"><span>widget image</span></div>
+<div class="two">
+<label class="field" for="widgetStyle">STYLE<select id="widgetStyle" aria-label="Widget image style">
+<option value="shield">shield</option>
+<option value="banner1">banner1</option>
+<option value="banner2">banner2</option>
+<option value="banner3">banner3</option>
+<option value="banner4">banner4</option>
+</select></label>
+</div>
+<div class="embed-actions">
+<button data-act="copyWidgetImage" type="button">copy image link</button>
+<button data-act="showWidgetImage" type="button">show image</button>
+</div>
+<img class="widget-image" id="widgetImage" alt="Server widget image" hidden>
+<div class="tag-row">
+<span class="tag-note" id="widgetImageNote">Copy or show the public widget image link. No token needed.</span>
+</div>
+<p class="api-note" id="widgetHelp">Loads and saves the server widget settings: on or off and the invite channel. load widget json shows the public online count, voice channels and invite. copy image link copies the public widget image link; show image loads it here. Needs Manage Server. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="onboardingBox" data-token-only>
+<summary><span>ONBOARDING</span><small id="onboardingHint">optional · new member onboarding</small></summary>
+<div class="embed-body">
+<div class="embed-actions"><button data-act="loadOnboarding" type="button">load onboarding</button></div>
+<div class="tag-row">
+<span class="tag-note" id="onboardingNote">Load the server onboarding with a saved token.</span>
+</div>
+<div class="pin-list onboarding-list" id="onboardingList" role="group" aria-label="Onboarding prompts" hidden></div>
+<div class="group-head"><span>edit onboarding</span></div>
+<label class="switch"><input id="onboardingEnabled" type="checkbox"><i></i><span><b>enabled</b><small>Turn onboarding on.</small></span></label>
+<div class="two">
+<label class="field" for="onboardingMode">MODE<select id="onboardingMode" aria-label="Onboarding mode">
+<option value="0">default</option>
+<option value="1">advanced</option>
+</select></label>
+<label class="field" for="onboardingChannels">DEFAULT CHANNEL IDS <span>comma separated</span><input id="onboardingChannels" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="embed-actions"><button data-act="saveOnboarding" type="button">save onboarding</button></div>
+<div class="tag-row">
+<span class="tag-note" id="onboardingSaveNote">Load first. Save keeps the current prompts.</span>
+</div>
+<p class="api-note" id="onboardingHelp">Loads the server onboarding: on or off, mode, default channels and prompts. Save changes the switch, mode and default channels and keeps the prompts. Needs Manage Server and Manage Roles. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="integrationsBox" data-token-only>
+<summary><span>INTEGRATIONS</span><small id="integrationsHint">optional · list or remove integrations</small></summary>
+<div class="embed-body">
+<div class="embed-actions"><button data-act="loadIntegrations" type="button">load integrations</button></div>
+<div class="tag-row">
+<span class="tag-note" id="integrationsNote">Load the server integrations with a saved token.</span>
+</div>
+<div class="pin-list integration-list" id="integrationList" role="group" aria-label="Server integrations" hidden></div>
+<label class="field" for="integrationReason">REASON <span>optional · max 512 chars</span><input id="integrationReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+<p class="api-note" id="integrationsHelp">Lists the server integrations (bots, Twitch, YouTube and more). copy copies the integration ID; delete removes one after a second press. Needs Manage Server. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="stageBox" data-token-only>
+<summary><span>STAGE</span><small id="stageHint">optional · start or edit a stage</small></summary>
+<div class="embed-body">
+<div class="two">
+<label class="field" for="stageChannel">CHANNEL ID <span>empty = target channel</span><input id="stageChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="stageTopic">TOPIC <span>1–120 chars</span><input id="stageTopic" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="Game night"></label>
+</div>
+<div class="two">
+<label class="field" for="stagePrivacy">PRIVACY<select id="stagePrivacy" aria-label="Stage privacy">
+<option value="guild" selected>guild only</option>
+<option value="public">public</option>
+</select></label>
+<label class="field" for="stageEvent">EVENT ID <span>optional · 15 to 22 digits</span><input id="stageEvent" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<label class="field" for="stageReason">REASON <span>optional · max 512 chars</span><input id="stageReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+<label class="switch"><input id="stageNotify" type="checkbox"><i></i><span><b>send start notification</b><small>Ping @everyone when the stage starts.</small></span></label>
+<div class="embed-actions">
+<button data-act="getStage" type="button">get stage</button>
+<button data-act="startStage" type="button">start stage</button>
+<button data-act="updateStage" type="button">update stage</button>
+<button data-act="endStage" type="button">end stage</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="stageNote">Load the stage or start one with a saved token.</span>
+</div>
+<div class="pin-list stage-list" id="stageList" role="group" aria-label="Stage instance" hidden></div>
+<p class="api-note" id="stageHelp">Gets, starts, updates or ends a stage instance in a stage channel. start needs a topic; update changes the topic or privacy; end needs a second press. Needs to be a stage moderator. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="voiceBox" data-token-only>
+<summary><span>VOICE</span><small id="voiceHint">optional · voice regions and channel status</small></summary>
+<div class="embed-body">
+<div class="embed-actions"><button data-act="loadRegions" type="button">load regions</button></div>
+<div class="tag-row">
+<span class="tag-note" id="voiceNote">Load the server voice regions with a saved token.</span>
+</div>
+<div class="pin-list region-list" id="regionList" role="group" aria-label="Voice regions" hidden></div>
+<div class="group-head"><span>voice channel status</span></div>
+<div class="two">
+<label class="field" for="voiceChannel">CHANNEL ID <span>empty = target channel</span><input id="voiceChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="voiceStatus">STATUS <span>max 500 chars</span><input id="voiceStatus" type="text" maxlength="500" autocomplete="off" spellcheck="false" placeholder="Playing games"></label>
+</div>
+<div class="embed-actions">
+<button data-act="setVoiceStatus" type="button">set status</button>
+<button data-act="clearVoiceStatus" type="button">clear status</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="voiceStatusNote">Set a short status on a voice channel. Empty clears it.</span>
+</div>
+<p class="api-note" id="voiceHelp">Lists the server voice regions. set status sets the status on a voice channel (max 500 chars); clear status removes it. Needs Set Voice Channel Status and Manage Channels if you are not in the channel. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="inviteBox" data-token-only>
@@ -13178,7 +14664,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.76.0';
+const VERSION = '1.77.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -13314,6 +14800,30 @@ let soundFileData = null;
 let welcomeScreen = null;
 let welcomeLoaded = false;
 let welcomeEnabledTouched = false;
+let serverInfo = null;
+let serverLoaded = false;
+let previewInfo = null;
+let vanityInfo = null;
+let widgetSettings = null;
+let widgetInfo = null;
+let onboardingInfo = null;
+let onboardingLoaded = false;
+let integrationList = [];
+let integrationsLoaded = false;
+let integrationArmed = '';
+let integrationTimer = null;
+let stageInfo = null;
+let stageArmed = '';
+let stageTimer = null;
+let regionList = [];
+let regionsLoaded = false;
+let roleEditLoaded = null;
+let memberEditLoaded = null;
+let overwriteList = [];
+let overwritesLoaded = false;
+let overwritesChannel = '';
+let overwriteArmed = '';
+let overwriteTimer = null;
 let webhookList = [];
 let webhooksLoaded = false;
 let webhookDeleteArmed = '';
@@ -17898,6 +19408,15 @@ mentionButton.textContent = 'mention';
 mentionButton.addEventListener('click', () => insertRoleMention(row));
 actions.appendChild(copyButton);
 actions.appendChild(mentionButton);
+if (!row.everyone) {
+const editButton = document.createElement('button');
+editButton.type = 'button';
+editButton.dataset.act = 'editRole';
+editButton.dataset.id = row.id;
+editButton.textContent = 'edit';
+editButton.addEventListener('click', () => loadRoleEdit(row.id));
+actions.appendChild(editButton);
+}
 if (!row.everyone && !row.managed) {
 const deleteButton = document.createElement('button');
 deleteButton.type = 'button';
@@ -21335,6 +22854,1856 @@ button.textContent = 'save welcome';
 }
 }
 }
+// Round 135: server settings, widget, onboarding, integrations, stage,
+// voice, role edit, member edit, channel overwrites and channel move.
+function channelLogLabel() {
+if (apiChannel && apiChannel.name) return '#' + apiChannel.name;
+return API.channelId(apiState.channelId) ? 'channel ' + API.channelId(apiState.channelId) : 'panel';
+}
+async function serverGuild(noteEl, tokenMessage, serverMessage) {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+const text = 'Add a token in token mode to ' + tokenMessage + '.';
+if (noteEl) noteEl.textContent = text;
+setNotice(text, 'bad');
+return null;
+}
+if (!API.channelId(apiState.channelId)) {
+if (noteEl) noteEl.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return null;
+}
+if (apiChannel && apiChannel.direct) {
+if (noteEl) noteEl.textContent = serverMessage;
+setNotice(serverMessage, 'bad');
+return null;
+}
+const guild = await resolveGuildId(serverMessage);
+if (!guild.ok) {
+if (noteEl) noteEl.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return null;
+}
+return guild.guildId;
+}
+function paintServerHint() {
+if (!refs.serverHint) return;
+const name = field('serverName') ? field('serverName').value.trim() : '';
+refs.serverHint.textContent = name ? 'saves server · ' + name : 'optional · server info and settings';
+}
+function paintServer() {
+const box = refs.serverList;
+if (!box) return;
+box.textContent = '';
+const info = serverInfo;
+if (!info || !info.id) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+const rows = [];
+const addRow = (title, meta, small) => {
+const row = document.createElement('div');
+row.className = 'pin-row server-row';
+const main = document.createElement('div');
+main.className = 'pin-main server-main';
+if (title) {
+const b = document.createElement('b');
+b.textContent = title;
+main.appendChild(b);
+}
+if (meta) {
+const span = document.createElement('span');
+span.textContent = meta;
+main.appendChild(span);
+}
+if (small) {
+const note = document.createElement('small');
+note.textContent = small;
+main.appendChild(note);
+}
+row.appendChild(main);
+rows.push(row);
+};
+addRow(info.name || 'server', 'ID ' + info.id + ' · owner ' + (info.ownerId || 'unknown'));
+addRow(info.memberCount + ' members · ' + info.presenceCount + ' online', 'verification ' + info.verificationName + ' · boost tier ' + info.premiumTier + ' · ' + info.boostCount + (info.boostCount === 1 ? ' boost' : ' boosts'));
+if (info.features.length) addRow('', '', 'features: ' + info.features.join(', '));
+if (info.description) addRow('', '', info.description);
+const incidents = info.incidents || {};
+if (incidents.invitesDisabledUntil || incidents.dmsDisabledUntil) {
+const bits = [];
+if (incidents.invitesDisabledUntil) bits.push('invites off until ' + incidents.invitesDisabledUntil);
+if (incidents.dmsDisabledUntil) bits.push('dms off until ' + incidents.dmsDisabledUntil);
+addRow('', '', bits.join(' · '));
+}
+for (const row of rows) box.appendChild(row);
+}
+function paintServerPreview() {
+const box = refs.serverPreviewList;
+if (!box) return;
+box.textContent = '';
+const info = previewInfo;
+if (!info || !info.id) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+const row = document.createElement('div');
+row.className = 'pin-row server-row';
+const main = document.createElement('div');
+main.className = 'pin-main server-main';
+const title = document.createElement('b');
+title.textContent = info.name || 'server preview';
+const meta = document.createElement('span');
+meta.textContent = info.memberCount + ' members · ' + info.presenceCount + ' online · ' + info.emojiCount + ' emojis · ' + info.stickerCount + ' stickers';
+main.appendChild(title);
+main.appendChild(meta);
+if (info.features.length) {
+const feat = document.createElement('small');
+feat.textContent = 'features: ' + info.features.join(', ');
+main.appendChild(feat);
+}
+if (info.description) {
+const desc = document.createElement('small');
+desc.textContent = info.description;
+main.appendChild(desc);
+}
+row.appendChild(main);
+box.appendChild(row);
+}
+function paintVanity() {
+const row = refs.vanityRow;
+if (!row) return;
+const info = vanityInfo;
+if (!info) {
+row.hidden = true;
+return;
+}
+row.hidden = false;
+if (refs.vanityCode) refs.vanityCode.textContent = info.code ? 'discord.gg/' + info.code : 'no vanity URL';
+if (refs.vanityMeta) refs.vanityMeta.textContent = info.code ? info.uses + (info.uses === 1 ? ' use' : ' uses') : 'Set a vanity URL in server settings first.';
+}
+async function loadServer() {
+const guildId = await serverGuild(refs.serverNote, 'load the server info', 'Server settings work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadServer"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getGuild({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.serverNote) refs.serverNote.textContent = result.error || 'Load server failed.';
+setNotice(result.error || 'Load server failed.', 'bad');
+logEntry('err', 'Load server failed: ' + (result.error || 'unknown error'));
+return;
+}
+serverInfo = result.guild;
+serverLoaded = true;
+if (field('serverName')) field('serverName').value = serverInfo.name;
+if (field('serverDesc')) field('serverDesc').value = serverInfo.description;
+if (field('serverVerification')) field('serverVerification').value = String(serverInfo.verificationLevel);
+if (field('serverNotifications')) field('serverNotifications').value = String(serverInfo.notifications);
+if (field('serverFilter')) field('serverFilter').value = String(serverInfo.contentFilter);
+if (field('serverAfkTimeout')) field('serverAfkTimeout').value = String(serverInfo.afkTimeout);
+if (field('serverAfkChannel')) field('serverAfkChannel').value = serverInfo.afkChannelId;
+if (field('serverSystemChannel')) field('serverSystemChannel').value = serverInfo.systemChannelId;
+if (field('serverRulesChannel')) field('serverRulesChannel').value = serverInfo.rulesChannelId;
+if (field('serverUpdatesChannel')) field('serverUpdatesChannel').value = serverInfo.publicUpdatesChannelId;
+if (field('serverSafetyChannel')) field('serverSafetyChannel').value = serverInfo.safetyAlertsChannelId;
+if (field('serverBoostBar')) field('serverBoostBar').checked = serverInfo.boostBar;
+paintServer();
+paintServerHint();
+const text = 'Loaded server "' + (serverInfo.name || guildId) + '".';
+if (refs.serverNote) refs.serverNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded server info');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load server';
+}
+}
+}
+async function saveServer() {
+const guildId = await serverGuild(refs.serverNote, 'save the server', 'Server settings work in a server channel.');
+if (!guildId) return;
+if (!serverLoaded) {
+if (refs.serverNote) refs.serverNote.textContent = 'Load the server first.';
+setNotice('Load the server first.', 'bad');
+return;
+}
+const name = field('serverName') ? field('serverName').value.trim() : '';
+if (name.length < API.GUILD_NAME_MIN || name.length > API.GUILD_NAME_MAX) {
+if (refs.serverNote) refs.serverNote.textContent = 'Server name must be 2 to 100 characters.';
+setNotice('Server name must be 2 to 100 characters.', 'bad');
+return;
+}
+const description = field('serverDesc') ? field('serverDesc').value.trim() : '';
+if (description.length > API.GUILD_DESCRIPTION_MAX) {
+if (refs.serverNote) refs.serverNote.textContent = 'Description must be 120 characters or less.';
+setNotice('Description must be 120 characters or less.', 'bad');
+return;
+}
+const reason = field('serverReason') ? field('serverReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.serverNote) refs.serverNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+const options = {
+guildId,
+name,
+description,
+verificationLevel: Number(field('serverVerification') ? field('serverVerification').value : 0),
+notifications: Number(field('serverNotifications') ? field('serverNotifications').value : 0),
+contentFilter: Number(field('serverFilter') ? field('serverFilter').value : 0),
+afkTimeout: Number(field('serverAfkTimeout') ? field('serverAfkTimeout').value : 300),
+afkChannelId: field('serverAfkChannel') ? field('serverAfkChannel').value.trim() : '',
+systemChannelId: field('serverSystemChannel') ? field('serverSystemChannel').value.trim() : '',
+rulesChannelId: field('serverRulesChannel') ? field('serverRulesChannel').value.trim() : '',
+publicUpdatesChannelId: field('serverUpdatesChannel') ? field('serverUpdatesChannel').value.trim() : '',
+safetyAlertsChannelId: field('serverSafetyChannel') ? field('serverSafetyChannel').value.trim() : '',
+boostBar: field('serverBoostBar') ? field('serverBoostBar').checked : false,
+reason,
+token: apiState.token,
+origin: apiOrigin(),
+};
+const button = shell.querySelector('[data-act="saveServer"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyGuild(options);
+if (!result.ok) {
+if (refs.serverNote) refs.serverNote.textContent = result.error || 'Save server failed.';
+setNotice(result.error || 'Save server failed.', 'bad');
+logEntry('err', 'Save server failed: ' + (result.error || 'unknown error'));
+return;
+}
+serverInfo = result.guild;
+serverLoaded = true;
+paintServer();
+paintServerHint();
+const text = 'Saved server "' + (serverInfo.name || guildId) + '".';
+if (refs.serverNote) refs.serverNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved server settings');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save server';
+}
+}
+}
+async function loadPreview() {
+const guildId = await serverGuild(refs.serverNote, 'load the server preview', 'Server settings work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadPreview"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getGuildPreview({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.serverNote) refs.serverNote.textContent = result.error || 'Load preview failed.';
+setNotice(result.error || 'Load preview failed.', 'bad');
+logEntry('err', 'Load preview failed: ' + (result.error || 'unknown error'));
+return;
+}
+previewInfo = result.preview;
+paintServerPreview();
+const text = 'Loaded preview for "' + (previewInfo.name || guildId) + '".';
+if (refs.serverNote) refs.serverNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded server preview');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load preview';
+}
+}
+}
+async function loadVanity() {
+const guildId = await serverGuild(refs.serverNote, 'load the vanity URL', 'Server settings work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadVanity"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getGuildVanityUrl({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.serverNote) refs.serverNote.textContent = result.error || 'Load vanity URL failed.';
+setNotice(result.error || 'Load vanity URL failed.', 'bad');
+logEntry('err', 'Load vanity URL failed: ' + (result.error || 'unknown error'));
+return;
+}
+vanityInfo = { code: result.code, uses: result.uses, url: result.url };
+paintVanity();
+const text = result.code ? 'Vanity URL: discord.gg/' + result.code + ' · ' + result.uses + (result.uses === 1 ? ' use.' : ' uses.') : 'No vanity URL set.';
+if (refs.serverNote) refs.serverNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded vanity URL');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load vanity';
+}
+}
+}
+async function copyVanity() {
+if (!vanityInfo || !vanityInfo.url) {
+if (refs.serverNote) refs.serverNote.textContent = 'Load a vanity URL first.';
+setNotice('Load a vanity URL first.', 'bad');
+return;
+}
+try {
+await navigator.clipboard.writeText(vanityInfo.url);
+setNotice('Vanity link copied.');
+} catch (_) {
+setNotice('Copy failed. The link stays in the panel.', 'bad');
+}
+}
+async function applyIncidents() {
+const guildId = await serverGuild(refs.serverNote, 'change incident actions', 'Server settings work in a server channel.');
+if (!guildId) return;
+const invitesRaw = field('incidentInvites') ? field('incidentInvites').value.trim() : '';
+const dmsRaw = field('incidentDms') ? field('incidentDms').value.trim() : '';
+const invites = invitesRaw === '' ? 0 : Number(invitesRaw);
+const dms = dmsRaw === '' ? 0 : Number(dmsRaw);
+if (!Number.isInteger(invites) || invites < 0 || invites > API.INCIDENT_MAX_MINUTES) {
+if (refs.incidentNote) refs.incidentNote.textContent = 'Invites off must be 0 to 1440 minutes.';
+setNotice('Invites off must be 0 to 1440 minutes.', 'bad');
+return;
+}
+if (!Number.isInteger(dms) || dms < 0 || dms > API.INCIDENT_MAX_MINUTES) {
+if (refs.incidentNote) refs.incidentNote.textContent = 'DMs off must be 0 to 1440 minutes.';
+setNotice('DMs off must be 0 to 1440 minutes.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="applyIncidents"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Working...';
+}
+try {
+const result = await API.modifyGuildIncidentActions({ guildId, invitesMinutes: invites, dmsMinutes: dms, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.incidentNote) refs.incidentNote.textContent = result.error || 'Incident actions failed.';
+setNotice(result.error || 'Incident actions failed.', 'bad');
+logEntry('err', 'Incident actions failed: ' + (result.error || 'unknown error'));
+return;
+}
+if (serverInfo) {
+serverInfo.incidents = result.incidents;
+paintServer();
+}
+const bits = [];
+if (result.incidents.invitesDisabledUntil) bits.push('invites off until ' + result.incidents.invitesDisabledUntil);
+if (result.incidents.dmsDisabledUntil) bits.push('dms off until ' + result.incidents.dmsDisabledUntil);
+const text = bits.length ? bits.join(' · ') : 'Incident locks cleared.';
+if (refs.incidentNote) refs.incidentNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · ' + text.toLowerCase());
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'apply incidents';
+}
+}
+}
+function paintWidgetHint() {
+if (!refs.widgetHint) return;
+const channel = field('widgetChannel') ? field('widgetChannel').value.trim() : '';
+refs.widgetHint.textContent = channel ? 'saves widget · channel ' + channel : 'optional · server widget and invite';
+}
+function paintWidget() {
+const box = refs.widgetList;
+if (!box) return;
+box.textContent = '';
+const info = widgetInfo;
+if (!info || !info.id) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+const row1 = document.createElement('div');
+row1.className = 'pin-row widget-row';
+const main1 = document.createElement('div');
+main1.className = 'pin-main widget-main';
+const title = document.createElement('b');
+title.textContent = info.name || 'widget';
+const meta = document.createElement('span');
+meta.textContent = info.presenceCount + ' online · ' + info.channels.length + (info.channels.length === 1 ? ' voice channel' : ' voice channels') + ' · ' + info.members.length + (info.members.length === 1 ? ' member' : ' members');
+main1.appendChild(title);
+main1.appendChild(meta);
+row1.appendChild(main1);
+if (info.instantInvite) {
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyWidgetInvite';
+copy.textContent = 'copy invite';
+copy.addEventListener('click', copyWidgetInvite);
+row1.appendChild(copy);
+}
+box.appendChild(row1);
+if (info.channels.length) {
+const row2 = document.createElement('div');
+row2.className = 'pin-row widget-row';
+const main2 = document.createElement('div');
+main2.className = 'pin-main widget-main';
+const ch = document.createElement('small');
+ch.textContent = 'channels: ' + info.channels.map((item) => item.name || item.id).join(', ');
+main2.appendChild(ch);
+row2.appendChild(main2);
+box.appendChild(row2);
+}
+if (info.members.length) {
+const row3 = document.createElement('div');
+row3.className = 'pin-row widget-row';
+const main3 = document.createElement('div');
+main3.className = 'pin-main widget-main';
+const mem = document.createElement('small');
+mem.textContent = 'online: ' + info.members.slice(0, 10).map((item) => item.username || item.id).join(', ') + (info.members.length > 10 ? ' +' + (info.members.length - 10) + ' more' : '');
+main3.appendChild(mem);
+row3.appendChild(main3);
+box.appendChild(row3);
+}
+}
+async function copyWidgetInvite() {
+if (!widgetInfo || !widgetInfo.instantInvite) {
+setNotice('Load the widget json first.', 'bad');
+return;
+}
+try {
+await navigator.clipboard.writeText(widgetInfo.instantInvite);
+setNotice('Widget invite copied.');
+} catch (_) {
+setNotice('Copy failed. The invite stays in the panel.', 'bad');
+}
+}
+async function loadWidget() {
+const guildId = await serverGuild(refs.widgetNote, 'load the widget', 'Widget settings work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadWidget"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getGuildWidget({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.widgetNote) refs.widgetNote.textContent = result.error || 'Load widget failed.';
+setNotice(result.error || 'Load widget failed.', 'bad');
+logEntry('err', 'Load widget failed: ' + (result.error || 'unknown error'));
+return;
+}
+widgetSettings = result.widget;
+if (field('widgetEnabled')) field('widgetEnabled').checked = widgetSettings.enabled;
+if (field('widgetChannel')) field('widgetChannel').value = widgetSettings.channelId;
+paintWidgetHint();
+const text = 'Widget is ' + (widgetSettings.enabled ? 'on' : 'off') + (widgetSettings.channelId ? ' · invite channel ' + widgetSettings.channelId : '') + '.';
+if (refs.widgetNote) refs.widgetNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded widget settings');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load widget';
+}
+}
+}
+async function saveWidget() {
+const guildId = await serverGuild(refs.widgetNote, 'save the widget', 'Widget settings work in a server channel.');
+if (!guildId) return;
+const enabled = field('widgetEnabled') ? field('widgetEnabled').checked : false;
+const channelId = field('widgetChannel') ? field('widgetChannel').value.trim() : '';
+if (channelId && channelId !== 'none' && !API.channelId(channelId)) {
+if (refs.widgetNote) refs.widgetNote.textContent = 'Widget channel ID must be 15 to 22 digits.';
+setNotice('Widget channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="saveWidget"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyGuildWidget({ guildId, enabled, channelId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.widgetNote) refs.widgetNote.textContent = result.error || 'Save widget failed.';
+setNotice(result.error || 'Save widget failed.', 'bad');
+logEntry('err', 'Save widget failed: ' + (result.error || 'unknown error'));
+return;
+}
+widgetSettings = result.widget;
+if (field('widgetEnabled')) field('widgetEnabled').checked = widgetSettings.enabled;
+if (field('widgetChannel')) field('widgetChannel').value = widgetSettings.channelId;
+paintWidgetHint();
+const text = 'Saved widget: ' + (widgetSettings.enabled ? 'on' : 'off') + (widgetSettings.channelId ? ' · invite channel ' + widgetSettings.channelId : '') + '.';
+if (refs.widgetNote) refs.widgetNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved widget settings');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save widget';
+}
+}
+}
+async function loadWidgetJson() {
+const guildId = await serverGuild(refs.widgetNote, 'load the widget json', 'Widget settings work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadWidgetJson"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getGuildWidgetJson({ guildId, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.widgetNote) refs.widgetNote.textContent = result.error || 'Load widget json failed.';
+setNotice(result.error || 'Load widget json failed.', 'bad');
+logEntry('err', 'Load widget json failed: ' + (result.error || 'unknown error'));
+return;
+}
+widgetInfo = result.widget;
+paintWidget();
+const text = 'Widget: ' + widgetInfo.presenceCount + ' online · ' + widgetInfo.channels.length + (widgetInfo.channels.length === 1 ? ' voice channel.' : ' voice channels.');
+if (refs.widgetNote) refs.widgetNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded widget json');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load widget json';
+}
+}
+}
+async function widgetGuildId(noteEl) {
+if (serverInfo && serverInfo.id) return serverInfo.id;
+if (apiChannel && apiChannel.guildId) return apiChannel.guildId;
+return await serverGuild(noteEl, 'copy the widget image link', 'Widget settings work in a server channel.');
+}
+async function copyWidgetImage() {
+const guildId = await widgetGuildId(refs.widgetImageNote);
+if (!guildId) return;
+const style = field('widgetStyle') ? field('widgetStyle').value : 'shield';
+let url;
+try {
+url = API.guildWidgetImageUrl(guildId, style, apiOrigin());
+} catch (error) {
+if (refs.widgetImageNote) refs.widgetImageNote.textContent = error.message;
+setNotice(error.message, 'bad');
+return;
+}
+try {
+await navigator.clipboard.writeText(url);
+if (refs.widgetImageNote) refs.widgetImageNote.textContent = 'Copied ' + style + ' image link.';
+setNotice('Widget image link copied.');
+} catch (_) {
+setNotice('Copy failed. The link stays in the panel.', 'bad');
+}
+}
+async function showWidgetImage() {
+const guildId = await widgetGuildId(refs.widgetImageNote);
+if (!guildId) return;
+const style = field('widgetStyle') ? field('widgetStyle').value : 'shield';
+let url;
+try {
+url = API.guildWidgetImageUrl(guildId, style, apiOrigin());
+} catch (error) {
+if (refs.widgetImageNote) refs.widgetImageNote.textContent = error.message;
+setNotice(error.message, 'bad');
+return;
+}
+const img = refs.widgetImage;
+if (!img) return;
+img.hidden = false;
+img.dataset.style = style;
+img.src = url;
+if (refs.widgetImageNote) refs.widgetImageNote.textContent = 'Loading ' + style + ' image...';
+setNotice('Loading widget image.');
+}
+function paintOnboardingHint() {
+if (!refs.onboardingHint) return;
+let hint = 'optional · new member onboarding';
+if (onboardingLoaded) {
+const on = field('onboardingEnabled') ? field('onboardingEnabled').checked : false;
+const mode = field('onboardingMode') && field('onboardingMode').value === '1' ? 'advanced' : 'default';
+hint = 'saves onboarding · ' + (on ? 'on' : 'off') + ' · ' + mode;
+}
+refs.onboardingHint.textContent = hint;
+}
+function paintOnboarding() {
+const box = refs.onboardingList;
+if (!box) return;
+box.textContent = '';
+const info = onboardingInfo;
+if (!info) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+const row1 = document.createElement('div');
+row1.className = 'pin-row onboarding-row';
+const main1 = document.createElement('div');
+main1.className = 'pin-main onboarding-main';
+const title = document.createElement('b');
+title.textContent = 'onboarding ' + (info.enabled ? 'on' : 'off') + ' · ' + info.modeName;
+const meta = document.createElement('span');
+meta.textContent = info.defaultChannelIds.length + (info.defaultChannelIds.length === 1 ? ' default channel' : ' default channels') + ' · ' + info.prompts.length + (info.prompts.length === 1 ? ' prompt' : ' prompts');
+main1.appendChild(title);
+main1.appendChild(meta);
+row1.appendChild(main1);
+box.appendChild(row1);
+for (const prompt of info.prompts) {
+const row = document.createElement('div');
+row.className = 'pin-row onboarding-row';
+const main = document.createElement('div');
+main.className = 'pin-main onboarding-main';
+const name = document.createElement('b');
+name.textContent = prompt.title || 'prompt';
+const bits = [prompt.typeName];
+if (prompt.required) bits.push('required');
+if (prompt.singleSelect) bits.push('single pick');
+if (!prompt.inOnboarding) bits.push('not in flow');
+bits.push(prompt.options.length + (prompt.options.length === 1 ? ' option' : ' options'));
+const line = document.createElement('span');
+line.textContent = bits.join(' · ');
+main.appendChild(name);
+main.appendChild(line);
+for (const opt of prompt.options) {
+const small = document.createElement('small');
+const parts = [opt.title || 'option'];
+if (opt.roleIds.length) parts.push('roles: ' + opt.roleIds.join(', '));
+if (opt.channelIds.length) parts.push('channels: ' + opt.channelIds.join(', '));
+if (opt.emojiName) parts.push('emoji: ' + opt.emojiName);
+else if (opt.emojiId) parts.push('emoji: ' + opt.emojiId);
+small.textContent = parts.join(' · ');
+main.appendChild(small);
+}
+row.appendChild(main);
+box.appendChild(row);
+}
+}
+async function loadOnboarding() {
+const guildId = await serverGuild(refs.onboardingNote, 'load onboarding', 'Onboarding works in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadOnboarding"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getGuildOnboarding({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.onboardingNote) refs.onboardingNote.textContent = result.error || 'Load onboarding failed.';
+setNotice(result.error || 'Load onboarding failed.', 'bad');
+logEntry('err', 'Load onboarding failed: ' + (result.error || 'unknown error'));
+return;
+}
+onboardingInfo = result.onboarding;
+onboardingLoaded = true;
+if (field('onboardingEnabled')) field('onboardingEnabled').checked = onboardingInfo.enabled;
+if (field('onboardingMode')) field('onboardingMode').value = String(onboardingInfo.mode);
+if (field('onboardingChannels')) field('onboardingChannels').value = onboardingInfo.defaultChannelIds.join(', ');
+paintOnboarding();
+paintOnboardingHint();
+const text = 'Loaded onboarding: ' + (onboardingInfo.enabled ? 'on' : 'off') + ' · ' + onboardingInfo.modeName + ' · ' + onboardingInfo.prompts.length + (onboardingInfo.prompts.length === 1 ? ' prompt.' : ' prompts.');
+if (refs.onboardingNote) refs.onboardingNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded onboarding');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load onboarding';
+}
+}
+}
+async function saveOnboarding() {
+const guildId = await serverGuild(refs.onboardingNote, 'save onboarding', 'Onboarding works in a server channel.');
+if (!guildId) return;
+if (!onboardingLoaded || !onboardingInfo) {
+if (refs.onboardingNote) refs.onboardingNote.textContent = 'Load onboarding first.';
+setNotice('Load onboarding first.', 'bad');
+return;
+}
+const channelsRaw = field('onboardingChannels') ? field('onboardingChannels').value.trim() : '';
+const parsed = API.parseIdList(channelsRaw, 100);
+if (!parsed.ok) {
+const text = parsed.error === 'max' ? 'Use up to 100 default channels.' : 'Default channel IDs must be 15 to 22 digits.';
+if (refs.onboardingNote) refs.onboardingNote.textContent = text;
+setNotice(text, 'bad');
+return;
+}
+const enabled = field('onboardingEnabled') ? field('onboardingEnabled').checked : false;
+const mode = Number(field('onboardingMode') ? field('onboardingMode').value : 0);
+const button = shell.querySelector('[data-act="saveOnboarding"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyGuildOnboarding({
+guildId,
+enabled,
+mode,
+defaultChannelIds: parsed.ids,
+prompts: onboardingInfo.rawPrompts,
+token: apiState.token,
+origin: apiOrigin(),
+});
+if (!result.ok) {
+if (refs.onboardingNote) refs.onboardingNote.textContent = result.error || 'Save onboarding failed.';
+setNotice(result.error || 'Save onboarding failed.', 'bad');
+logEntry('err', 'Save onboarding failed: ' + (result.error || 'unknown error'));
+return;
+}
+onboardingInfo = result.onboarding;
+onboardingLoaded = true;
+if (field('onboardingEnabled')) field('onboardingEnabled').checked = onboardingInfo.enabled;
+if (field('onboardingMode')) field('onboardingMode').value = String(onboardingInfo.mode);
+if (field('onboardingChannels')) field('onboardingChannels').value = onboardingInfo.defaultChannelIds.join(', ');
+paintOnboarding();
+paintOnboardingHint();
+const text = 'Saved onboarding: ' + (onboardingInfo.enabled ? 'on' : 'off') + ' · ' + onboardingInfo.modeName + '.';
+if (refs.onboardingNote) refs.onboardingNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved onboarding');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save onboarding';
+}
+}
+}
+function paintIntegrations() {
+const box = refs.integrationList;
+if (!box) return;
+box.textContent = '';
+const rows = Array.isArray(integrationList) ? integrationList : [];
+if (!rows.length) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row integration-row';
+const main = document.createElement('div');
+main.className = 'pin-main integration-main';
+const name = document.createElement('b');
+name.textContent = row.name || row.applicationName || row.id;
+const meta = document.createElement('span');
+const bits = [row.type || 'integration', row.enabled ? 'on' : 'off'];
+if (row.accountName) bits.push('account ' + row.accountName);
+if (row.syncing) bits.push('syncing');
+if (row.subscriberCount) bits.push(row.subscriberCount + (row.subscriberCount === 1 ? ' subscriber' : ' subscribers'));
+meta.textContent = bits.join(' · ');
+const small = document.createElement('small');
+small.textContent = 'ID ' + row.id + (row.applicationName ? ' · app ' + row.applicationName : '');
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyIntegrationId';
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyIntegrationId(row.id));
+actions.appendChild(copy);
+const del = document.createElement('button');
+del.type = 'button';
+del.dataset.act = 'deleteIntegration';
+del.textContent = 'delete';
+del.addEventListener('click', () => deleteIntegration(row, del));
+actions.appendChild(del);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyIntegrationId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('Integration ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+function disarmIntegration(button) {
+integrationArmed = '';
+if (integrationTimer) {
+clearTimeout(integrationTimer);
+integrationTimer = null;
+}
+const target = button || shell.querySelector('[data-act="deleteIntegration"][data-armed="1"]');
+if (target) {
+delete target.dataset.armed;
+target.textContent = 'delete';
+}
+}
+async function deleteIntegration(row, button) {
+const key = row.id;
+if (integrationArmed === key) {
+disarmIntegration(button);
+const guildId = await serverGuild(refs.integrationsNote, 'delete an integration', 'Integrations work in a server channel.');
+if (!guildId) return;
+const reason = field('integrationReason') ? field('integrationReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.integrationsNote) refs.integrationsNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+if (button) {
+button.disabled = true;
+button.textContent = 'Deleting...';
+}
+try {
+const result = await API.deleteGuildIntegration({ guildId, integrationId: row.id, reason, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.integrationsNote) refs.integrationsNote.textContent = result.error || 'Delete integration failed.';
+setNotice(result.error || 'Delete integration failed.', 'bad');
+logEntry('err', 'Delete integration failed: ' + (result.error || 'unknown error'));
+return;
+}
+integrationList = integrationList.filter((item) => item.id !== row.id);
+paintIntegrations();
+const text = 'Deleted integration "' + (row.name || row.id) + '".';
+if (refs.integrationsNote) refs.integrationsNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · deleted integration ' + row.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'delete';
+}
+}
+return;
+}
+integrationArmed = key;
+if (button) {
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+}
+setNotice('Press delete again to remove integration "' + (row.name || row.id) + '".');
+if (integrationTimer) clearTimeout(integrationTimer);
+integrationTimer = setTimeout(() => {
+if (integrationArmed === key) disarmIntegration(button);
+}, 4000);
+}
+async function loadIntegrations() {
+const guildId = await serverGuild(refs.integrationsNote, 'load integrations', 'Integrations work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadIntegrations"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listGuildIntegrations({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.integrationsNote) refs.integrationsNote.textContent = result.error || 'Load integrations failed.';
+setNotice(result.error || 'Load integrations failed.', 'bad');
+logEntry('err', 'Load integrations failed: ' + (result.error || 'unknown error'));
+return;
+}
+integrationList = result.integrations;
+integrationsLoaded = true;
+paintIntegrations();
+const text = integrationList.length ? 'Loaded ' + integrationList.length + (integrationList.length === 1 ? ' integration.' : ' integrations.') : 'No integrations found.';
+if (refs.integrationsNote) refs.integrationsNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded ' + integrationList.length + (integrationList.length === 1 ? ' integration' : ' integrations'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load integrations';
+}
+}
+}
+function paintStageHint() {
+if (!refs.stageHint) return;
+const topic = field('stageTopic') ? field('stageTopic').value.trim() : '';
+const channel = field('stageChannel') ? field('stageChannel').value.trim() : '';
+let hint = 'optional · start or edit a stage';
+if (topic) hint = 'stage · ' + topic;
+else if (channel) hint = 'stage · channel ' + channel;
+refs.stageHint.textContent = hint;
+}
+function paintStage() {
+const box = refs.stageList;
+if (!box) return;
+box.textContent = '';
+const info = stageInfo;
+if (!info || !info.id) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+const row = document.createElement('div');
+row.className = 'pin-row stage-row';
+const main = document.createElement('div');
+main.className = 'pin-main stage-main';
+const title = document.createElement('b');
+title.textContent = info.topic || 'stage';
+const meta = document.createElement('span');
+meta.textContent = 'ID ' + info.id + ' · channel ' + info.channelId + ' · ' + info.privacyName;
+main.appendChild(title);
+main.appendChild(meta);
+if (info.guildScheduledEventId) {
+const small = document.createElement('small');
+small.textContent = 'event ' + info.guildScheduledEventId;
+main.appendChild(small);
+}
+row.appendChild(main);
+box.appendChild(row);
+}
+function stageChannelValue() {
+const raw = field('stageChannel') ? field('stageChannel').value.trim() : '';
+return raw || (apiState.channelId || '');
+}
+async function getStage() {
+const guildId = await serverGuild(refs.stageNote, 'get the stage', 'Stage works in a server channel.');
+if (!guildId) return;
+const channelId = stageChannelValue();
+if (!API.channelId(channelId)) {
+if (refs.stageNote) refs.stageNote.textContent = 'Channel ID must be 15 to 22 digits.';
+setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="getStage"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getStageInstance({ channelId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.stageNote) refs.stageNote.textContent = result.error || 'Get stage failed.';
+setNotice(result.error || 'Get stage failed.', 'bad');
+logEntry('err', 'Get stage failed: ' + (result.error || 'unknown error'));
+return;
+}
+stageInfo = result.stage;
+paintStage();
+const text = 'Stage: ' + (stageInfo.topic || 'no topic') + ' · ' + stageInfo.privacyName + '.';
+if (refs.stageNote) refs.stageNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded stage');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'get stage';
+}
+}
+}
+async function startStage() {
+const guildId = await serverGuild(refs.stageNote, 'start a stage', 'Stage works in a server channel.');
+if (!guildId) return;
+const channelId = stageChannelValue();
+if (!API.channelId(channelId)) {
+if (refs.stageNote) refs.stageNote.textContent = 'Channel ID must be 15 to 22 digits.';
+setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const topic = field('stageTopic') ? field('stageTopic').value.trim() : '';
+if (!topic) {
+if (refs.stageNote) refs.stageNote.textContent = 'Add a stage topic.';
+setNotice('Add a stage topic.', 'bad');
+return;
+}
+if (topic.length > 120) {
+if (refs.stageNote) refs.stageNote.textContent = 'Stage topic must be 1 to 120 characters.';
+setNotice('Stage topic must be 1 to 120 characters.', 'bad');
+return;
+}
+const eventId = field('stageEvent') ? field('stageEvent').value.trim() : '';
+if (eventId && !API.messageId(eventId)) {
+if (refs.stageNote) refs.stageNote.textContent = 'Event ID must be 15 to 22 digits.';
+setNotice('Event ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const reason = field('stageReason') ? field('stageReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.stageNote) refs.stageNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+const privacy = field('stagePrivacy') ? field('stagePrivacy').value : 'guild';
+const notify = field('stageNotify') ? field('stageNotify').checked : false;
+const button = shell.querySelector('[data-act="startStage"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Starting...';
+}
+try {
+const result = await API.createStageInstance({ channelId, topic, privacy, eventId, sendStartNotification: notify, reason, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.stageNote) refs.stageNote.textContent = result.error || 'Start stage failed.';
+setNotice(result.error || 'Start stage failed.', 'bad');
+logEntry('err', 'Start stage failed: ' + (result.error || 'unknown error'));
+return;
+}
+stageInfo = result.stage;
+paintStage();
+const text = 'Started stage "' + (stageInfo.topic || topic) + '".';
+if (refs.stageNote) refs.stageNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · started stage in channel ' + channelId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'start stage';
+}
+}
+}
+async function updateStage() {
+const guildId = await serverGuild(refs.stageNote, 'update the stage', 'Stage works in a server channel.');
+if (!guildId) return;
+const channelId = stageChannelValue();
+if (!API.channelId(channelId)) {
+if (refs.stageNote) refs.stageNote.textContent = 'Channel ID must be 15 to 22 digits.';
+setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const topic = field('stageTopic') ? field('stageTopic').value.trim() : '';
+if (!topic) {
+if (refs.stageNote) refs.stageNote.textContent = 'Add a stage topic.';
+setNotice('Add a stage topic.', 'bad');
+return;
+}
+if (topic.length > 120) {
+if (refs.stageNote) refs.stageNote.textContent = 'Stage topic must be 1 to 120 characters.';
+setNotice('Stage topic must be 1 to 120 characters.', 'bad');
+return;
+}
+const reason = field('stageReason') ? field('stageReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.stageNote) refs.stageNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+const privacy = field('stagePrivacy') ? field('stagePrivacy').value : 'guild';
+const button = shell.querySelector('[data-act="updateStage"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyStageInstance({ channelId, topic, privacy, reason, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.stageNote) refs.stageNote.textContent = result.error || 'Update stage failed.';
+setNotice(result.error || 'Update stage failed.', 'bad');
+logEntry('err', 'Update stage failed: ' + (result.error || 'unknown error'));
+return;
+}
+stageInfo = result.stage;
+paintStage();
+const text = 'Updated stage "' + (stageInfo.topic || topic) + '".';
+if (refs.stageNote) refs.stageNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · updated stage in channel ' + channelId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'update stage';
+}
+}
+}
+function disarmStage(button) {
+stageArmed = '';
+if (stageTimer) {
+clearTimeout(stageTimer);
+stageTimer = null;
+}
+const target = button || shell.querySelector('[data-act="endStage"][data-armed="1"]');
+if (target) {
+delete target.dataset.armed;
+target.textContent = 'end stage';
+}
+}
+async function endStage() {
+const button = shell.querySelector('[data-act="endStage"]');
+const channelId = stageChannelValue();
+if (!API.channelId(channelId)) {
+if (refs.stageNote) refs.stageNote.textContent = 'Channel ID must be 15 to 22 digits.';
+setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const key = channelId;
+if (stageArmed === key) {
+disarmStage(button);
+const guildId = await serverGuild(refs.stageNote, 'end the stage', 'Stage works in a server channel.');
+if (!guildId) return;
+const reason = field('stageReason') ? field('stageReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.stageNote) refs.stageNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+if (button) {
+button.disabled = true;
+button.textContent = 'Ending...';
+}
+try {
+const result = await API.deleteStageInstance({ channelId, reason, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.stageNote) refs.stageNote.textContent = result.error || 'End stage failed.';
+setNotice(result.error || 'End stage failed.', 'bad');
+logEntry('err', 'End stage failed: ' + (result.error || 'unknown error'));
+return;
+}
+stageInfo = null;
+paintStage();
+const text = 'Ended stage in channel ' + channelId + '.';
+if (refs.stageNote) refs.stageNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · ended stage in channel ' + channelId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'end stage';
+}
+}
+return;
+}
+stageArmed = key;
+if (button) {
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+}
+setNotice('Press end stage again to end the stage in channel ' + channelId + '.');
+if (stageTimer) clearTimeout(stageTimer);
+stageTimer = setTimeout(() => {
+if (stageArmed === key) disarmStage(button);
+}, 4000);
+}
+function paintRegions() {
+const box = refs.regionList;
+if (!box) return;
+box.textContent = '';
+const rows = Array.isArray(regionList) ? regionList : [];
+if (!rows.length) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row region-row';
+const main = document.createElement('div');
+main.className = 'pin-main region-main';
+const name = document.createElement('b');
+name.textContent = row.name || row.id;
+const meta = document.createElement('span');
+const bits = [row.id];
+if (row.optimal) bits.push('best');
+if (row.deprecated) bits.push('deprecated');
+if (row.custom) bits.push('custom');
+meta.textContent = bits.join(' · ');
+main.appendChild(name);
+main.appendChild(meta);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyRegionId';
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyRegionId(row.id));
+actions.appendChild(copy);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyRegionId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('Region ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+async function loadRegions() {
+const guildId = await serverGuild(refs.voiceNote, 'load voice regions', 'Voice works in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadRegions"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listGuildVoiceRegions({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.voiceNote) refs.voiceNote.textContent = result.error || 'Load regions failed.';
+setNotice(result.error || 'Load regions failed.', 'bad');
+logEntry('err', 'Load regions failed: ' + (result.error || 'unknown error'));
+return;
+}
+regionList = result.regions;
+regionsLoaded = true;
+paintRegions();
+const text = regionList.length ? 'Loaded ' + regionList.length + (regionList.length === 1 ? ' voice region.' : ' voice regions.') : 'No voice regions found.';
+if (refs.voiceNote) refs.voiceNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded ' + regionList.length + (regionList.length === 1 ? ' voice region' : ' voice regions'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load regions';
+}
+}
+}
+function voiceChannelValue() {
+const raw = field('voiceChannel') ? field('voiceChannel').value.trim() : '';
+return raw || (apiState.channelId || '');
+}
+async function setVoiceStatus(clear) {
+const guildId = await serverGuild(refs.voiceStatusNote, clear ? 'clear the voice status' : 'set the voice status', 'Voice works in a server channel.');
+if (!guildId) return;
+const channelId = voiceChannelValue();
+if (!API.channelId(channelId)) {
+if (refs.voiceStatusNote) refs.voiceStatusNote.textContent = 'Channel ID must be 15 to 22 digits.';
+setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const status = clear ? '' : (field('voiceStatus') ? field('voiceStatus').value.trim() : '');
+if (status.length > API.VOICE_STATUS_MAX) {
+if (refs.voiceStatusNote) refs.voiceStatusNote.textContent = 'Voice status must be 500 characters or less.';
+setNotice('Voice status must be 500 characters or less.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="' + (clear ? 'clearVoiceStatus' : 'setVoiceStatus') + '"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.setVoiceChannelStatus({ channelId, status, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.voiceStatusNote) refs.voiceStatusNote.textContent = result.error || 'Voice status failed.';
+setNotice(result.error || 'Voice status failed.', 'bad');
+logEntry('err', 'Voice status failed: ' + (result.error || 'unknown error'));
+return;
+}
+const text = status ? 'Voice status set: ' + status + '.' : 'Voice status cleared.';
+if (refs.voiceStatusNote) refs.voiceStatusNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · ' + (status ? 'set voice status' : 'cleared voice status'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = clear ? 'clear status' : 'set status';
+}
+}
+}
+function fillRoleEdit(role) {
+roleEditLoaded = role;
+if (field('roleEditId')) field('roleEditId').value = role.id;
+if (field('roleEditName')) field('roleEditName').value = role.name || '';
+if (field('roleEditColor')) field('roleEditColor').value = role.color ? '#' + role.color.toString(16).padStart(6, '0') : '';
+if (field('roleEditHoist')) field('roleEditHoist').checked = role.hoist === true;
+if (field('roleEditMentionable')) field('roleEditMentionable').checked = role.mentionable === true;
+if (field('roleEditPerms')) field('roleEditPerms').value = role.permissions || '';
+}
+async function loadRoleEdit(roleIdValue) {
+const guildId = await serverGuild(refs.roleEditNote, 'load a role', 'Roles work in a server channel.');
+if (!guildId) return;
+const roleId = API.messageId(roleIdValue || (field('roleEditId') ? field('roleEditId').value.trim() : ''));
+if (!roleId) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = 'Role ID must be 15 to 22 digits.';
+setNotice('Role ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadRole"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getGuildRole({ guildId, roleId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = result.error || 'Load role failed.';
+setNotice(result.error || 'Load role failed.', 'bad');
+logEntry('err', 'Load role failed: ' + (result.error || 'unknown error'));
+return;
+}
+fillRoleEdit(result.role);
+const text = 'Loaded role "' + (result.role.name || roleId) + '". Change fields and save.';
+if (refs.roleEditNote) refs.roleEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded role ' + roleId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load role';
+}
+}
+}
+async function saveRoleEdit() {
+const guildId = await serverGuild(refs.roleEditNote, 'save a role', 'Roles work in a server channel.');
+if (!guildId) return;
+const roleId = API.messageId(field('roleEditId') ? field('roleEditId').value.trim() : '');
+if (!roleId) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = 'Role ID must be 15 to 22 digits.';
+setNotice('Role ID must be 15 to 22 digits.', 'bad');
+return;
+}
+if (!roleEditLoaded || roleEditLoaded.id !== roleId) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = 'Load the role first.';
+setNotice('Load the role first.', 'bad');
+return;
+}
+const name = field('roleEditName') ? field('roleEditName').value.trim() : '';
+if (!name) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = 'Add a role name.';
+setNotice('Add a role name.', 'bad');
+return;
+}
+if (name.length > 100) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = 'Role name must be 1 to 100 characters.';
+setNotice('Role name must be 1 to 100 characters.', 'bad');
+return;
+}
+const colorRaw = field('roleEditColor') ? field('roleEditColor').value.trim() : '';
+if (colorRaw && !/^#?[0-9a-fA-F]{6}$/.test(colorRaw)) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = 'Color must be a hex color like #ff0000.';
+setNotice('Color must be a hex color like #ff0000.', 'bad');
+return;
+}
+const permsRaw = field('roleEditPerms') ? field('roleEditPerms').value.trim() : '';
+if (permsRaw) {
+const parsed = API.parsePermissionBits(permsRaw);
+if (!parsed.ok) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = parsed.error;
+setNotice(parsed.error, 'bad');
+return;
+}
+}
+const options = {
+guildId,
+roleId,
+name,
+color: colorRaw,
+hoist: field('roleEditHoist') ? field('roleEditHoist').checked : false,
+mentionable: field('roleEditMentionable') ? field('roleEditMentionable').checked : false,
+token: apiState.token,
+origin: apiOrigin(),
+};
+if (permsRaw) options.permissions = permsRaw;
+const button = shell.querySelector('[data-act="saveRole"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyGuildRole(options);
+if (!result.ok) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = result.error || 'Save role failed.';
+setNotice(result.error || 'Save role failed.', 'bad');
+logEntry('err', 'Save role failed: ' + (result.error || 'unknown error'));
+return;
+}
+roleEditLoaded = result.role;
+fillRoleEdit(result.role);
+roleList = roleList.map((item) => item.id === result.role.id ? { ...item, name: result.role.name, color: result.role.color, mentionable: result.role.mentionable } : item);
+paintRoles();
+const text = 'Saved role "' + (result.role.name || roleId) + '".';
+if (refs.roleEditNote) refs.roleEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved role ' + roleId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save role';
+}
+}
+}
+function fillMemberEdit(member) {
+memberEditLoaded = member;
+if (field('memberEditUser')) field('memberEditUser').value = member.id;
+if (field('memberEditNick')) field('memberEditNick').value = member.nick || '';
+if (field('memberEditMute')) field('memberEditMute').checked = member.mute === true;
+if (field('memberEditDeaf')) field('memberEditDeaf').checked = member.deaf === true;
+}
+async function loadMemberEdit() {
+const guildId = await serverGuild(refs.memberEditNote, 'load a member', 'Member edit works in a server channel.');
+if (!guildId) return;
+const userId = API.messageId(field('memberEditUser') ? field('memberEditUser').value.trim() : '');
+if (!userId) {
+if (refs.memberEditNote) refs.memberEditNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadMemberEdit"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.guildMemberDetails({ guildId, userId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.memberEditNote) refs.memberEditNote.textContent = result.error || 'Load member failed.';
+setNotice(result.error || 'Load member failed.', 'bad');
+logEntry('err', 'Load member failed: ' + (result.error || 'unknown error'));
+return;
+}
+fillMemberEdit(result.member);
+const text = 'Loaded member "' + (result.member.name || userId) + '". Change fields and save.';
+if (refs.memberEditNote) refs.memberEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded member ' + userId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load member';
+}
+}
+}
+async function saveMemberEdit() {
+const guildId = await serverGuild(refs.memberEditNote, 'save a member', 'Member edit works in a server channel.');
+if (!guildId) return;
+const userId = API.messageId(field('memberEditUser') ? field('memberEditUser').value.trim() : '');
+if (!userId) {
+if (refs.memberEditNote) refs.memberEditNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+if (!memberEditLoaded || memberEditLoaded.id !== userId) {
+if (refs.memberEditNote) refs.memberEditNote.textContent = 'Load the member first.';
+setNotice('Load the member first.', 'bad');
+return;
+}
+const nick = field('memberEditNick') ? field('memberEditNick').value.trim() : '';
+if (nick.length > 32) {
+if (refs.memberEditNote) refs.memberEditNote.textContent = 'Nick must be 32 characters or less.';
+setNotice('Nick must be 32 characters or less.', 'bad');
+return;
+}
+const channelRaw = field('memberEditChannel') ? field('memberEditChannel').value.trim() : '';
+if (channelRaw && channelRaw !== 'none' && !API.channelId(channelRaw)) {
+if (refs.memberEditNote) refs.memberEditNote.textContent = 'Voice channel ID must be 15 to 22 digits.';
+setNotice('Voice channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const reason = field('memberEditReason') ? field('memberEditReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.memberEditNote) refs.memberEditNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+const options = {
+guildId,
+userId,
+nick,
+mute: field('memberEditMute') ? field('memberEditMute').checked : false,
+deaf: field('memberEditDeaf') ? field('memberEditDeaf').checked : false,
+reason,
+token: apiState.token,
+origin: apiOrigin(),
+};
+if (channelRaw) options.channelId = channelRaw;
+const button = shell.querySelector('[data-act="saveMemberEdit"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyGuildMember(options);
+if (!result.ok) {
+if (refs.memberEditNote) refs.memberEditNote.textContent = result.error || 'Save member failed.';
+setNotice(result.error || 'Save member failed.', 'bad');
+logEntry('err', 'Save member failed: ' + (result.error || 'unknown error'));
+return;
+}
+memberEditLoaded = { ...memberEditLoaded, ...result.member };
+fillMemberEdit(memberEditLoaded);
+const text = 'Saved member "' + (memberEditLoaded.name || userId) + '".';
+if (refs.memberEditNote) refs.memberEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved member ' + userId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save member';
+}
+}
+}
+function paintOverwrites() {
+const box = refs.overwriteList;
+if (!box) return;
+box.textContent = '';
+const rows = Array.isArray(overwriteList) ? overwriteList : [];
+if (!rows.length) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row overwrite-row';
+const main = document.createElement('div');
+main.className = 'pin-main overwrite-main';
+const name = document.createElement('b');
+name.textContent = row.typeName + ' ' + row.id;
+const meta = document.createElement('span');
+meta.textContent = 'allow: ' + (row.allowNames.length ? row.allowNames.join(', ') : 'none') + ' · deny: ' + (row.denyNames.length ? row.denyNames.join(', ') : 'none');
+const small = document.createElement('small');
+small.textContent = 'allow ' + row.allow + ' · deny ' + row.deny;
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyOverwriteId';
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyOverwriteId(row.id));
+actions.appendChild(copy);
+const use = document.createElement('button');
+use.type = 'button';
+use.dataset.act = 'useOverwrite';
+use.textContent = 'edit';
+use.addEventListener('click', () => useOverwrite(row));
+actions.appendChild(use);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyOverwriteId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('Overwrite target ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+function useOverwrite(row) {
+if (field('overwriteChannel')) field('overwriteChannel').value = overwritesChannel || '';
+if (field('overwriteTarget')) field('overwriteTarget').value = row.id;
+if (field('overwriteType')) field('overwriteType').value = row.typeName;
+if (field('overwriteAllow')) field('overwriteAllow').value = row.allowNames.length ? row.allowNames.join(', ') : row.allow;
+if (field('overwriteDeny')) field('overwriteDeny').value = row.denyNames.length ? row.denyNames.join(', ') : row.deny;
+if (refs.overwriteNote) refs.overwriteNote.textContent = 'Editing ' + row.typeName + ' ' + row.id + '. Change allow or deny and save.';
+setNotice('Loaded overwrite for ' + row.id + '.');
+}
+async function loadOverwrites() {
+const guildId = await serverGuild(refs.overwriteNote, 'load channel overwrites', 'Channel overwrites work in a server channel.');
+if (!guildId) return;
+const channelRaw = field('overwriteChannel') ? field('overwriteChannel').value.trim() : '';
+const channelId = channelRaw || (apiState.channelId || '');
+if (!API.channelId(channelId)) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = 'Channel ID must be 15 to 22 digits.';
+setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadOverwrites"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listChannelOverwrites({ channelId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = result.error || 'Load overwrites failed.';
+setNotice(result.error || 'Load overwrites failed.', 'bad');
+logEntry('err', 'Load overwrites failed: ' + (result.error || 'unknown error'));
+return;
+}
+overwriteList = result.overwrites;
+overwritesLoaded = true;
+overwritesChannel = channelId;
+paintOverwrites();
+const text = overwriteList.length ? 'Loaded ' + overwriteList.length + (overwriteList.length === 1 ? ' overwrite.' : ' overwrites.') : 'No overwrites in that channel.';
+if (refs.overwriteNote) refs.overwriteNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded ' + overwriteList.length + (overwriteList.length === 1 ? ' overwrite' : ' overwrites'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load overwrites';
+}
+}
+}
+async function saveOverwrite() {
+const guildId = await serverGuild(refs.overwriteNote, 'save an overwrite', 'Channel overwrites work in a server channel.');
+if (!guildId) return;
+const channelRaw = field('overwriteChannel') ? field('overwriteChannel').value.trim() : '';
+const channelId = channelRaw || (apiState.channelId || '');
+if (!API.channelId(channelId)) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = 'Channel ID must be 15 to 22 digits.';
+setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const targetId = field('overwriteTarget') ? field('overwriteTarget').value.trim() : '';
+if (!API.messageId(targetId)) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = 'Target ID must be 15 to 22 digits.';
+setNotice('Target ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const type = field('overwriteType') ? field('overwriteType').value : 'role';
+const allowRaw = field('overwriteAllow') ? field('overwriteAllow').value.trim() : '';
+const denyRaw = field('overwriteDeny') ? field('overwriteDeny').value.trim() : '';
+const allow = API.parsePermissionBits(allowRaw);
+if (!allow.ok) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = allow.error;
+setNotice(allow.error, 'bad');
+return;
+}
+const deny = API.parsePermissionBits(denyRaw);
+if (!deny.ok) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = deny.error;
+setNotice(deny.error, 'bad');
+return;
+}
+const reason = field('overwriteReason') ? field('overwriteReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="saveOverwrite"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.setChannelOverwrite({ channelId, overwriteId: targetId, type, allow: allowRaw, deny: denyRaw, reason, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = result.error || 'Save overwrite failed.';
+setNotice(result.error || 'Save overwrite failed.', 'bad');
+logEntry('err', 'Save overwrite failed: ' + (result.error || 'unknown error'));
+return;
+}
+overwriteList = overwriteList.filter((item) => item.id !== result.overwrite.id).concat([result.overwrite]);
+overwritesLoaded = true;
+overwritesChannel = channelId;
+paintOverwrites();
+const text = 'Saved ' + result.overwrite.typeName + ' overwrite for ' + result.overwrite.id + '.';
+if (refs.overwriteNote) refs.overwriteNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved overwrite for ' + result.overwrite.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save overwrite';
+}
+}
+}
+function disarmOverwrite(button) {
+overwriteArmed = '';
+if (overwriteTimer) {
+clearTimeout(overwriteTimer);
+overwriteTimer = null;
+}
+const target = button || shell.querySelector('[data-act="deleteOverwrite"][data-armed="1"]');
+if (target) {
+delete target.dataset.armed;
+target.textContent = 'delete overwrite';
+}
+}
+async function deleteOverwrite() {
+const button = shell.querySelector('[data-act="deleteOverwrite"]');
+const channelRaw = field('overwriteChannel') ? field('overwriteChannel').value.trim() : '';
+const channelId = channelRaw || (apiState.channelId || '');
+const targetId = field('overwriteTarget') ? field('overwriteTarget').value.trim() : '';
+if (!API.channelId(channelId)) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = 'Channel ID must be 15 to 22 digits.';
+setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+if (!API.messageId(targetId)) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = 'Target ID must be 15 to 22 digits.';
+setNotice('Target ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const key = channelId + ':' + targetId;
+if (overwriteArmed === key) {
+disarmOverwrite(button);
+const guildId = await serverGuild(refs.overwriteNote, 'delete an overwrite', 'Channel overwrites work in a server channel.');
+if (!guildId) return;
+const reason = field('overwriteReason') ? field('overwriteReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+if (button) {
+button.disabled = true;
+button.textContent = 'Deleting...';
+}
+try {
+const result = await API.deleteChannelOverwrite({ channelId, overwriteId: targetId, reason, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.overwriteNote) refs.overwriteNote.textContent = result.error || 'Delete overwrite failed.';
+setNotice(result.error || 'Delete overwrite failed.', 'bad');
+logEntry('err', 'Delete overwrite failed: ' + (result.error || 'unknown error'));
+return;
+}
+overwriteList = overwriteList.filter((item) => item.id !== targetId);
+paintOverwrites();
+const text = 'Deleted overwrite for ' + targetId + '.';
+if (refs.overwriteNote) refs.overwriteNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · deleted overwrite for ' + targetId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'delete overwrite';
+}
+}
+return;
+}
+overwriteArmed = key;
+if (button) {
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+}
+setNotice('Press delete overwrite again to remove the overwrite for ' + targetId + '.');
+if (overwriteTimer) clearTimeout(overwriteTimer);
+overwriteTimer = setTimeout(() => {
+if (overwriteArmed === key) disarmOverwrite(button);
+}, 4000);
+}
+async function moveChannel() {
+const guildId = await serverGuild(refs.channelMoveNote, 'move the channel', 'Channel tools work in a server channel.');
+if (!guildId) return;
+const channelId = apiState.channelId || '';
+if (!API.channelId(channelId)) {
+if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const positionRaw = field('channelMovePosition') ? field('channelMovePosition').value.trim() : '';
+const parentRaw = field('channelMoveParent') ? field('channelMoveParent').value.trim() : '';
+if (positionRaw === '' && parentRaw === '') {
+if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Add a position or category first.';
+setNotice('Add a position or category first.', 'bad');
+return;
+}
+if (positionRaw !== '' && (!Number.isInteger(Number(positionRaw)) || Number(positionRaw) < 0 || Number(positionRaw) > 1000)) {
+if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Position must be 0 to 1000.';
+setNotice('Position must be 0 to 1000.', 'bad');
+return;
+}
+if (parentRaw && parentRaw !== 'none' && !API.channelId(parentRaw)) {
+if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Category ID must be 15 to 22 digits or none.';
+setNotice('Category ID must be 15 to 22 digits or none.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="moveChannel"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Moving...';
+}
+try {
+const options = {
+guildId,
+channelId,
+lockPermissions: field('channelMoveLock') ? field('channelMoveLock').checked : false,
+token: apiState.token,
+origin: apiOrigin(),
+};
+if (positionRaw !== '') options.position = positionRaw;
+if (parentRaw !== '') options.parentId = parentRaw;
+const result = await API.modifyGuildChannelPositions(options);
+if (!result.ok) {
+if (refs.channelMoveNote) refs.channelMoveNote.textContent = result.error || 'Move channel failed.';
+setNotice(result.error || 'Move channel failed.', 'bad');
+logEntry('err', 'Move channel failed: ' + (result.error || 'unknown error'));
+return;
+}
+const bits = [];
+if (positionRaw !== '') bits.push('position ' + positionRaw);
+if (parentRaw !== '') bits.push(parentRaw === 'none' ? 'no category' : 'category ' + parentRaw);
+const text = 'Moved channel: ' + bits.join(' · ') + '.';
+if (refs.channelMoveNote) refs.channelMoveNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · moved channel ' + channelId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'move channel';
+}
+}
+}
+async function followChannel() {
+const guildId = await serverGuild(refs.channelMoveNote, 'follow a channel', 'Channel tools work in a server channel.');
+if (!guildId) return;
+const channelId = apiState.channelId || '';
+if (!API.channelId(channelId)) {
+if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const target = field('channelFollowTarget') ? field('channelFollowTarget').value.trim() : '';
+if (!API.channelId(target)) {
+if (refs.channelMoveNote) refs.channelMoveNote.textContent = 'Target channel ID must be 15 to 22 digits.';
+setNotice('Target channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="followChannel"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Following...';
+}
+try {
+const result = await API.followAnnouncementChannel({ channelId, targetChannelId: target, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.channelMoveNote) refs.channelMoveNote.textContent = result.error || 'Follow channel failed.';
+setNotice(result.error || 'Follow channel failed.', 'bad');
+logEntry('err', 'Follow channel failed: ' + (result.error || 'unknown error'));
+return;
+}
+const text = 'Following channel ' + channelId + ' to ' + target + (result.webhookId ? ' · webhook ' + result.webhookId : '') + '.';
+if (refs.channelMoveNote) refs.channelMoveNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · followed channel ' + channelId + ' to ' + target);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'follow channel';
+}
+}
+}
 // Round 128: channel webhook manager. The webhook token is a secret; the
 // panel only uses it to fill the webhook URL field and never logs it.
 function paintWebhooksHint() {
@@ -22397,6 +25766,27 @@ soundFileData = null;
 welcomeScreen = null;
 welcomeLoaded = false;
 welcomeEnabledTouched = false;
+serverInfo = null;
+serverLoaded = false;
+previewInfo = null;
+vanityInfo = null;
+widgetSettings = null;
+widgetInfo = null;
+onboardingInfo = null;
+onboardingLoaded = false;
+integrationList = [];
+integrationsLoaded = false;
+disarmIntegration();
+stageInfo = null;
+disarmStage();
+regionList = [];
+regionsLoaded = false;
+roleEditLoaded = null;
+memberEditLoaded = null;
+overwriteList = [];
+overwritesLoaded = false;
+overwritesChannel = '';
+disarmOverwrite();
 threadEditLoaded = null;
 threadMembers = [];
 threadMembersLoaded = false;
@@ -22475,6 +25865,62 @@ if (field('soundEmoji')) field('soundEmoji').value = '';
 if (field('welcomeDesc')) field('welcomeDesc').value = '';
 if (field('welcomeChannels')) field('welcomeChannels').value = '';
 if (field('welcomeEnabled')) field('welcomeEnabled').checked = false;
+if (field('serverName')) field('serverName').value = '';
+if (field('serverDesc')) field('serverDesc').value = '';
+if (field('serverVerification')) field('serverVerification').value = '0';
+if (field('serverNotifications')) field('serverNotifications').value = '0';
+if (field('serverFilter')) field('serverFilter').value = '0';
+if (field('serverAfkTimeout')) field('serverAfkTimeout').value = '300';
+if (field('serverAfkChannel')) field('serverAfkChannel').value = '';
+if (field('serverSystemChannel')) field('serverSystemChannel').value = '';
+if (field('serverRulesChannel')) field('serverRulesChannel').value = '';
+if (field('serverUpdatesChannel')) field('serverUpdatesChannel').value = '';
+if (field('serverSafetyChannel')) field('serverSafetyChannel').value = '';
+if (field('serverReason')) field('serverReason').value = '';
+if (field('serverBoostBar')) field('serverBoostBar').checked = false;
+if (field('incidentInvites')) field('incidentInvites').value = '0';
+if (field('incidentDms')) field('incidentDms').value = '0';
+if (field('widgetEnabled')) field('widgetEnabled').checked = false;
+if (field('widgetChannel')) field('widgetChannel').value = '';
+if (field('widgetStyle')) field('widgetStyle').value = 'shield';
+if (field('widgetImage')) {
+field('widgetImage').hidden = true;
+field('widgetImage').removeAttribute('src');
+}
+if (field('onboardingEnabled')) field('onboardingEnabled').checked = false;
+if (field('onboardingMode')) field('onboardingMode').value = '0';
+if (field('onboardingChannels')) field('onboardingChannels').value = '';
+if (field('integrationReason')) field('integrationReason').value = '';
+if (field('stageChannel')) field('stageChannel').value = '';
+if (field('stageTopic')) field('stageTopic').value = '';
+if (field('stagePrivacy')) field('stagePrivacy').value = 'guild';
+if (field('stageEvent')) field('stageEvent').value = '';
+if (field('stageReason')) field('stageReason').value = '';
+if (field('stageNotify')) field('stageNotify').checked = false;
+if (field('voiceChannel')) field('voiceChannel').value = '';
+if (field('voiceStatus')) field('voiceStatus').value = '';
+if (field('roleEditId')) field('roleEditId').value = '';
+if (field('roleEditName')) field('roleEditName').value = '';
+if (field('roleEditColor')) field('roleEditColor').value = '';
+if (field('roleEditPerms')) field('roleEditPerms').value = '';
+if (field('roleEditHoist')) field('roleEditHoist').checked = false;
+if (field('roleEditMentionable')) field('roleEditMentionable').checked = false;
+if (field('memberEditUser')) field('memberEditUser').value = '';
+if (field('memberEditNick')) field('memberEditNick').value = '';
+if (field('memberEditChannel')) field('memberEditChannel').value = '';
+if (field('memberEditReason')) field('memberEditReason').value = '';
+if (field('memberEditMute')) field('memberEditMute').checked = false;
+if (field('memberEditDeaf')) field('memberEditDeaf').checked = false;
+if (field('overwriteChannel')) field('overwriteChannel').value = '';
+if (field('overwriteTarget')) field('overwriteTarget').value = '';
+if (field('overwriteType')) field('overwriteType').value = 'role';
+if (field('overwriteReason')) field('overwriteReason').value = '';
+if (field('overwriteAllow')) field('overwriteAllow').value = '';
+if (field('overwriteDeny')) field('overwriteDeny').value = '';
+if (field('channelMovePosition')) field('channelMovePosition').value = '';
+if (field('channelMoveParent')) field('channelMoveParent').value = '';
+if (field('channelMoveLock')) field('channelMoveLock').checked = false;
+if (field('channelFollowTarget')) field('channelFollowTarget').value = '';
 if (field('searchEveryone')) field('searchEveryone').value = '';
 if (field('searchNsfw')) field('searchNsfw').checked = false;
 if (field('searchHost')) field('searchHost').value = '';
@@ -22517,6 +25963,19 @@ paintSoundFileNote();
 paintSounds();
 paintDefaultSounds();
 paintWelcomeHint();
+paintServerHint();
+paintServer();
+paintServerPreview();
+paintVanity();
+paintWidgetHint();
+paintWidget();
+paintOnboardingHint();
+paintOnboarding();
+paintIntegrations();
+paintStageHint();
+paintStage();
+paintRegions();
+paintOverwrites();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -25949,6 +29408,32 @@ return node === field('apiChannel') || node === field('apiExtra')
 || node === field('soundVolume') || node === field('soundEmoji')
 || node === field('welcomeDesc') || node === field('welcomeChannels')
 || node === field('welcomeEnabled')
+|| node === field('serverName') || node === field('serverDesc')
+|| node === field('serverVerification') || node === field('serverNotifications')
+|| node === field('serverFilter') || node === field('serverAfkTimeout')
+|| node === field('serverAfkChannel') || node === field('serverSystemChannel')
+|| node === field('serverRulesChannel') || node === field('serverUpdatesChannel')
+|| node === field('serverSafetyChannel') || node === field('serverReason')
+|| node === field('serverBoostBar') || node === field('incidentInvites')
+|| node === field('incidentDms') || node === field('widgetEnabled')
+|| node === field('widgetChannel') || node === field('widgetStyle')
+|| node === field('onboardingEnabled') || node === field('onboardingMode')
+|| node === field('onboardingChannels') || node === field('integrationReason')
+|| node === field('stageChannel') || node === field('stageTopic')
+|| node === field('stagePrivacy') || node === field('stageEvent')
+|| node === field('stageReason') || node === field('stageNotify')
+|| node === field('voiceChannel') || node === field('voiceStatus')
+|| node === field('roleEditId') || node === field('roleEditName')
+|| node === field('roleEditColor') || node === field('roleEditPerms')
+|| node === field('roleEditHoist') || node === field('roleEditMentionable')
+|| node === field('memberEditUser') || node === field('memberEditNick')
+|| node === field('memberEditChannel') || node === field('memberEditReason')
+|| node === field('memberEditMute') || node === field('memberEditDeaf')
+|| node === field('overwriteChannel') || node === field('overwriteTarget')
+|| node === field('overwriteType') || node === field('overwriteReason')
+|| node === field('overwriteAllow') || node === field('overwriteDeny')
+|| node === field('channelMovePosition') || node === field('channelMoveParent')
+|| node === field('channelMoveLock') || node === field('channelFollowTarget')
 || node === field('messages')
 || node === field('variables') || node === field('channelPickFilter')
 ? node
@@ -26025,6 +29510,22 @@ return;
 }
 if (input.id === 'welcomeEnabled') {
 welcomeEnabledTouched = true;
+return;
+}
+if (input.id === 'serverName') {
+paintServerHint();
+return;
+}
+if (input.id === 'widgetChannel') {
+paintWidgetHint();
+return;
+}
+if (input.id === 'onboardingEnabled' || input.id === 'onboardingMode') {
+paintOnboardingHint();
+return;
+}
+if (input.id === 'stageTopic' || input.id === 'stageChannel') {
+paintStageHint();
 return;
 }
 if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -26646,12 +30147,95 @@ const loadWelcomeButton = shell.querySelector('[data-act="loadWelcome"]');
 if (loadWelcomeButton) loadWelcomeButton.addEventListener('click', loadWelcome);
 const saveWelcomeButton = shell.querySelector('[data-act="saveWelcome"]');
 if (saveWelcomeButton) saveWelcomeButton.addEventListener('click', saveWelcome);
-for (const id of ['welcomeDesc', 'welcomeChannels']) {
+for (const id of ['welcomeDesc', 'welcomeChannels', 'serverName', 'serverDesc', 'serverAfkChannel', 'serverSystemChannel', 'serverRulesChannel', 'serverUpdatesChannel', 'serverSafetyChannel', 'serverReason', 'incidentInvites', 'incidentDms', 'widgetChannel', 'onboardingChannels', 'integrationReason', 'stageChannel', 'stageTopic', 'stageEvent', 'stageReason', 'voiceChannel', 'voiceStatus', 'roleEditId', 'roleEditName', 'roleEditColor', 'roleEditPerms', 'memberEditUser', 'memberEditNick', 'memberEditChannel', 'memberEditReason', 'overwriteChannel', 'overwriteTarget', 'overwriteReason', 'overwriteAllow', 'overwriteDeny', 'channelMovePosition', 'channelMoveParent', 'channelFollowTarget']) {
 if (field(id)) {
 field(id).addEventListener('input', paintWelcomeHint);
 field(id).addEventListener('change', paintWelcomeHint);
 }
 }
+const loadServerButton = shell.querySelector('[data-act="loadServer"]');
+if (loadServerButton) loadServerButton.addEventListener('click', loadServer);
+const saveServerButton = shell.querySelector('[data-act="saveServer"]');
+if (saveServerButton) saveServerButton.addEventListener('click', saveServer);
+const loadPreviewButton = shell.querySelector('[data-act="loadPreview"]');
+if (loadPreviewButton) loadPreviewButton.addEventListener('click', loadPreview);
+const loadVanityButton = shell.querySelector('[data-act="loadVanity"]');
+if (loadVanityButton) loadVanityButton.addEventListener('click', loadVanity);
+const copyVanityButton = shell.querySelector('[data-act="copyVanity"]');
+if (copyVanityButton) copyVanityButton.addEventListener('click', copyVanity);
+const applyIncidentsButton = shell.querySelector('[data-act="applyIncidents"]');
+if (applyIncidentsButton) applyIncidentsButton.addEventListener('click', applyIncidents);
+if (field('serverName')) field('serverName').addEventListener('input', paintServerHint);
+const loadWidgetButton = shell.querySelector('[data-act="loadWidget"]');
+if (loadWidgetButton) loadWidgetButton.addEventListener('click', loadWidget);
+const saveWidgetButton = shell.querySelector('[data-act="saveWidget"]');
+if (saveWidgetButton) saveWidgetButton.addEventListener('click', saveWidget);
+const loadWidgetJsonButton = shell.querySelector('[data-act="loadWidgetJson"]');
+if (loadWidgetJsonButton) loadWidgetJsonButton.addEventListener('click', loadWidgetJson);
+const copyWidgetImageButton = shell.querySelector('[data-act="copyWidgetImage"]');
+if (copyWidgetImageButton) copyWidgetImageButton.addEventListener('click', copyWidgetImage);
+const showWidgetImageButton = shell.querySelector('[data-act="showWidgetImage"]');
+if (showWidgetImageButton) showWidgetImageButton.addEventListener('click', showWidgetImage);
+if (field('widgetChannel')) field('widgetChannel').addEventListener('input', paintWidgetHint);
+if (refs.widgetImage) {
+refs.widgetImage.addEventListener('load', () => {
+if (refs.widgetImageNote) refs.widgetImageNote.textContent = 'Widget image loaded.';
+});
+refs.widgetImage.addEventListener('error', () => {
+refs.widgetImage.hidden = true;
+if (refs.widgetImageNote) refs.widgetImageNote.textContent = 'Image did not load. Check the server ID and style.';
+});
+}
+const loadOnboardingButton = shell.querySelector('[data-act="loadOnboarding"]');
+if (loadOnboardingButton) loadOnboardingButton.addEventListener('click', loadOnboarding);
+const saveOnboardingButton = shell.querySelector('[data-act="saveOnboarding"]');
+if (saveOnboardingButton) saveOnboardingButton.addEventListener('click', saveOnboarding);
+for (const id of ['onboardingEnabled', 'onboardingMode']) {
+if (field(id)) {
+field(id).addEventListener('input', paintOnboardingHint);
+field(id).addEventListener('change', paintOnboardingHint);
+}
+}
+const loadIntegrationsButton = shell.querySelector('[data-act="loadIntegrations"]');
+if (loadIntegrationsButton) loadIntegrationsButton.addEventListener('click', loadIntegrations);
+const getStageButton = shell.querySelector('[data-act="getStage"]');
+if (getStageButton) getStageButton.addEventListener('click', getStage);
+const startStageButton = shell.querySelector('[data-act="startStage"]');
+if (startStageButton) startStageButton.addEventListener('click', startStage);
+const updateStageButton = shell.querySelector('[data-act="updateStage"]');
+if (updateStageButton) updateStageButton.addEventListener('click', updateStage);
+const endStageButton = shell.querySelector('[data-act="endStage"]');
+if (endStageButton) endStageButton.addEventListener('click', endStage);
+for (const id of ['stageTopic', 'stageChannel']) {
+if (field(id)) {
+field(id).addEventListener('input', paintStageHint);
+field(id).addEventListener('change', paintStageHint);
+}
+}
+const loadRegionsButton = shell.querySelector('[data-act="loadRegions"]');
+if (loadRegionsButton) loadRegionsButton.addEventListener('click', loadRegions);
+const setVoiceStatusButton = shell.querySelector('[data-act="setVoiceStatus"]');
+if (setVoiceStatusButton) setVoiceStatusButton.addEventListener('click', () => setVoiceStatus(false));
+const clearVoiceStatusButton = shell.querySelector('[data-act="clearVoiceStatus"]');
+if (clearVoiceStatusButton) clearVoiceStatusButton.addEventListener('click', () => setVoiceStatus(true));
+const loadRoleButton = shell.querySelector('[data-act="loadRole"]');
+if (loadRoleButton) loadRoleButton.addEventListener('click', () => loadRoleEdit());
+const saveRoleButton = shell.querySelector('[data-act="saveRole"]');
+if (saveRoleButton) saveRoleButton.addEventListener('click', saveRoleEdit);
+const loadMemberEditButton = shell.querySelector('[data-act="loadMemberEdit"]');
+if (loadMemberEditButton) loadMemberEditButton.addEventListener('click', loadMemberEdit);
+const saveMemberEditButton = shell.querySelector('[data-act="saveMemberEdit"]');
+if (saveMemberEditButton) saveMemberEditButton.addEventListener('click', saveMemberEdit);
+const loadOverwritesButton = shell.querySelector('[data-act="loadOverwrites"]');
+if (loadOverwritesButton) loadOverwritesButton.addEventListener('click', loadOverwrites);
+const saveOverwriteButton = shell.querySelector('[data-act="saveOverwrite"]');
+if (saveOverwriteButton) saveOverwriteButton.addEventListener('click', saveOverwrite);
+const deleteOverwriteButton = shell.querySelector('[data-act="deleteOverwrite"]');
+if (deleteOverwriteButton) deleteOverwriteButton.addEventListener('click', deleteOverwrite);
+const moveChannelButton = shell.querySelector('[data-act="moveChannel"]');
+if (moveChannelButton) moveChannelButton.addEventListener('click', moveChannel);
+const followChannelButton = shell.querySelector('[data-act="followChannel"]');
+if (followChannelButton) followChannelButton.addEventListener('click', followChannel);
 const checkInviteButton = shell.querySelector('[data-act="checkInvite"]');
 if (checkInviteButton) checkInviteButton.addEventListener('click', checkInvite);
 const createInviteButton = shell.querySelector('[data-act="createInvite"]');
@@ -26741,7 +30325,7 @@ if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -27042,6 +30626,44 @@ soundFileNote: $('#soundFileNote'),
 welcomeBox: $('#welcomeBox'),
 welcomeHint: $('#welcomeHint'),
 welcomeNote: $('#welcomeNote'),
+serverBox: $('#serverBox'),
+serverHint: $('#serverHint'),
+serverNote: $('#serverNote'),
+serverList: $('#serverList'),
+serverPreviewList: $('#serverPreviewList'),
+vanityRow: $('#vanityRow'),
+vanityCode: $('#vanityCode'),
+vanityMeta: $('#vanityMeta'),
+incidentNote: $('#incidentNote'),
+widgetBox: $('#widgetBox'),
+widgetHint: $('#widgetHint'),
+widgetNote: $('#widgetNote'),
+widgetList: $('#widgetList'),
+widgetImage: $('#widgetImage'),
+widgetImageNote: $('#widgetImageNote'),
+onboardingBox: $('#onboardingBox'),
+onboardingHint: $('#onboardingHint'),
+onboardingNote: $('#onboardingNote'),
+onboardingList: $('#onboardingList'),
+onboardingSaveNote: $('#onboardingSaveNote'),
+integrationsBox: $('#integrationsBox'),
+integrationsHint: $('#integrationsHint'),
+integrationsNote: $('#integrationsNote'),
+integrationList: $('#integrationList'),
+stageBox: $('#stageBox'),
+stageHint: $('#stageHint'),
+stageNote: $('#stageNote'),
+stageList: $('#stageList'),
+voiceBox: $('#voiceBox'),
+voiceHint: $('#voiceHint'),
+voiceNote: $('#voiceNote'),
+regionList: $('#regionList'),
+voiceStatusNote: $('#voiceStatusNote'),
+roleEditNote: $('#roleEditNote'),
+memberEditNote: $('#memberEditNote'),
+overwriteNote: $('#overwriteNote'),
+overwriteList: $('#overwriteList'),
+channelMoveNote: $('#channelMoveNote'),
 inviteBox: $('#inviteBox'),
 inviteHint: $('#inviteHint'),
 inviteResult: $('#inviteResult'),

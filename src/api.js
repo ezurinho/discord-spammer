@@ -7259,6 +7259,1200 @@
     return { ok: true, screen: welcomeScreenFromJson(result.json) };
   }
 
+  // Round 135: server settings, widget, onboarding, integrations, stage,
+  // voice, role edit, member edit, channel overwrites and channel move.
+  const GUILD_NAME_MIN = 2;
+  const GUILD_NAME_MAX = 100;
+  const GUILD_DESCRIPTION_MAX = 120;
+  const AFK_TIMEOUTS = [60, 300, 900, 1800, 3600];
+  const VERIFICATION_LEVELS = { none: 0, low: 1, medium: 2, high: 3, very_high: 4 };
+  const VERIFICATION_NAMES = { 0: 'none', 1: 'low', 2: 'medium', 3: 'high', 4: 'very high' };
+  const NOTIFICATION_LEVELS = { all: 0, mentions: 1 };
+  const NOTIFICATION_NAMES = { 0: 'all messages', 1: 'only mentions' };
+  const CONTENT_FILTERS = { disabled: 0, roles: 1, all: 2 };
+  const CONTENT_FILTER_NAMES = { 0: 'disabled', 1: 'members without roles', 2: 'all members' };
+  const WIDGET_STYLES = ['shield', 'banner1', 'banner2', 'banner3', 'banner4'];
+  const ONBOARDING_MODES = { default: 0, advanced: 1 };
+  const ONBOARDING_MODE_NAMES = { 0: 'default', 1: 'advanced' };
+  const STAGE_PRIVACY = { public: 1, guild: 2 };
+  const STAGE_PRIVACY_NAMES = { 1: 'public', 2: 'guild only' };
+  const INCIDENT_MAX_MINUTES = 1440;
+  const VOICE_STATUS_MAX = 500;
+  const OVERWRITE_TYPES = { role: 0, member: 1 };
+  const OVERWRITE_TYPE_NAMES = { 0: 'role', 1: 'member' };
+
+  function guildUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid;
+  }
+
+  function guildPreviewUrl(guildIdValue, origin) {
+    return guildUrl(guildIdValue, origin) + '/preview';
+  }
+
+  function guildVanityUrl(guildIdValue, origin) {
+    return guildUrl(guildIdValue, origin) + '/vanity-url';
+  }
+
+  function guildIncidentActionsUrl(guildIdValue, origin) {
+    return guildUrl(guildIdValue, origin) + '/incident-actions';
+  }
+
+  function guildFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const verification = Number(row.verification_level);
+    const notifications = Number(row.default_message_notifications);
+    const filter = Number(row.explicit_content_filter);
+    const incidents = row.incidents_data && typeof row.incidents_data === 'object' ? row.incidents_data : {};
+    return {
+      id: messageId(row.id),
+      name: clean(row.name),
+      description: clean(row.description),
+      ownerId: messageId(row.owner_id),
+      icon: clean(row.icon),
+      verificationLevel: VERIFICATION_NAMES[verification] ? verification : 0,
+      verificationName: VERIFICATION_NAMES[verification] || 'none',
+      notifications: NOTIFICATION_NAMES[notifications] ? notifications : 0,
+      notificationName: NOTIFICATION_NAMES[notifications] || 'all messages',
+      contentFilter: CONTENT_FILTER_NAMES[filter] ? filter : 0,
+      contentFilterName: CONTENT_FILTER_NAMES[filter] || 'disabled',
+      afkChannelId: messageId(row.afk_channel_id),
+      afkTimeout: AFK_TIMEOUTS.includes(Number(row.afk_timeout)) ? Number(row.afk_timeout) : 300,
+      systemChannelId: messageId(row.system_channel_id),
+      rulesChannelId: messageId(row.rules_channel_id),
+      publicUpdatesChannelId: messageId(row.public_updates_channel_id),
+      safetyAlertsChannelId: messageId(row.safety_alerts_channel_id),
+      boostBar: row.premium_progress_bar_enabled === true,
+      premiumTier: Math.max(0, Math.round(Number(row.premium_tier) || 0)),
+      boostCount: Math.max(0, Math.round(Number(row.premium_subscription_count) || 0)),
+      features: Array.isArray(row.features) ? row.features.map((item) => clean(item)).filter(Boolean) : [],
+      memberCount: Math.max(0, Math.round(Number(row.approximate_member_count) || 0)),
+      presenceCount: Math.max(0, Math.round(Number(row.approximate_presence_count) || 0)),
+      vanityCode: clean(row.vanity_url_code),
+      incidents: {
+        invitesDisabledUntil: clean(incidents.invites_disabled_until),
+        dmsDisabledUntil: clean(incidents.dms_disabled_until),
+      },
+    };
+  }
+
+  async function getGuild(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildUrl(opts.guildId, opts.origin) + '?with_counts=true';
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that server.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, guild: guildFromJson(result.json) };
+  }
+
+  async function modifyGuild(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.name !== undefined) {
+      const name = clean(opts.name);
+      if (name.length < GUILD_NAME_MIN || name.length > GUILD_NAME_MAX) return { ok: false, error: 'Server name must be 2 to 100 characters.' };
+      body.name = name;
+    }
+    if (opts.description !== undefined) {
+      const description = clean(opts.description);
+      if (description.length > GUILD_DESCRIPTION_MAX) return { ok: false, error: 'Description must be 120 characters or less.' };
+      body.description = description || null;
+    }
+    if (opts.verificationLevel !== undefined) {
+      const level = Number(opts.verificationLevel);
+      if (!Number.isInteger(level) || level < 0 || level > 4) return { ok: false, error: 'Verification level must be 0 to 4.' };
+      body.verification_level = level;
+    }
+    if (opts.notifications !== undefined) {
+      const level = Number(opts.notifications);
+      if (!Number.isInteger(level) || level < 0 || level > 1) return { ok: false, error: 'Notifications must be 0 or 1.' };
+      body.default_message_notifications = level;
+    }
+    if (opts.contentFilter !== undefined) {
+      const level = Number(opts.contentFilter);
+      if (!Number.isInteger(level) || level < 0 || level > 2) return { ok: false, error: 'Content filter must be 0 to 2.' };
+      body.explicit_content_filter = level;
+    }
+    if (opts.afkTimeout !== undefined) {
+      const timeout = Number(opts.afkTimeout);
+      if (!AFK_TIMEOUTS.includes(timeout)) return { ok: false, error: 'AFK timeout must be 60, 300, 900, 1800 or 3600 seconds.' };
+      body.afk_timeout = timeout;
+    }
+    const channelFields = [
+      ['afkChannelId', 'afk_channel_id', 'AFK channel ID'],
+      ['systemChannelId', 'system_channel_id', 'System channel ID'],
+      ['rulesChannelId', 'rules_channel_id', 'Rules channel ID'],
+      ['publicUpdatesChannelId', 'public_updates_channel_id', 'Public updates channel ID'],
+      ['safetyAlertsChannelId', 'safety_alerts_channel_id', 'Safety alerts channel ID'],
+    ];
+    for (const [key, field, label] of channelFields) {
+      if (opts[key] === undefined) continue;
+      const raw = clean(opts[key]);
+      if (!raw || raw === 'none') {
+        body[field] = null;
+        continue;
+      }
+      const id = snowflake(raw);
+      if (!id) return { ok: false, error: label + ' is not valid.' };
+      body[field] = id;
+    }
+    if (opts.boostBar !== undefined) {
+      if (opts.boostBar !== true && opts.boostBar !== false) return { ok: false, error: 'Boost bar must be true or false.' };
+      body.premium_progress_bar_enabled = opts.boostBar;
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a server change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit the server.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, guild: guildFromJson(result.json) };
+  }
+
+  function guildPreviewFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    return {
+      id: messageId(row.id),
+      name: clean(row.name),
+      description: clean(row.description),
+      icon: clean(row.icon),
+      features: Array.isArray(row.features) ? row.features.map((item) => clean(item)).filter(Boolean) : [],
+      memberCount: Math.max(0, Math.round(Number(row.approximate_member_count) || 0)),
+      presenceCount: Math.max(0, Math.round(Number(row.approximate_presence_count) || 0)),
+      emojiCount: Array.isArray(row.emojis) ? row.emojis.length : 0,
+      stickerCount: Array.isArray(row.stickers) ? row.stickers.length : 0,
+    };
+  }
+
+  async function getGuildPreview(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildPreviewUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read the server preview.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, preview: guildPreviewFromJson(result.json) };
+  }
+
+  async function getGuildVanityUrl(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildVanityUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read the vanity URL.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    const code = clean(json.code);
+    return {
+      ok: true,
+      code,
+      uses: Math.max(0, Math.round(Number(json.uses) || 0)),
+      url: code ? 'https://discord.gg/' + code : '',
+    };
+  }
+
+  function incidentMinutes(value, label) {
+    if (value === '' || value == null) return { ok: true, minutes: 0 };
+    const minutes = Number(value);
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > INCIDENT_MAX_MINUTES) {
+      return { ok: false, error: label + ' must be 0 to 1440 minutes.' };
+    }
+    return { ok: true, minutes };
+  }
+
+  async function modifyGuildIncidentActions(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildIncidentActionsUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const invites = incidentMinutes(opts.invitesMinutes, 'Invites off');
+    if (!invites.ok) return { ok: false, error: invites.error };
+    const dms = incidentMinutes(opts.dmsMinutes, 'DMs off');
+    if (!dms.ok) return { ok: false, error: dms.error };
+    const now = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now();
+    const body = {
+      invites_disabled_until: invites.minutes ? new Date(now + invites.minutes * 60000).toISOString() : null,
+      dms_disabled_until: dms.minutes ? new Date(now + dms.minutes * 60000).toISOString() : null,
+    };
+    const result = await jsonRequest(opts, 'PUT', url, body, null, {
+      403: 'No permission to change incident actions.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    return {
+      ok: true,
+      incidents: {
+        invitesDisabledUntil: clean(json.invites_disabled_until),
+        dmsDisabledUntil: clean(json.dms_disabled_until),
+      },
+    };
+  }
+
+  function guildWidgetUrl(guildIdValue, origin) {
+    return guildUrl(guildIdValue, origin) + '/widget';
+  }
+
+  function guildWidgetJsonUrl(guildIdValue, origin) {
+    return guildUrl(guildIdValue, origin) + '/widget.json';
+  }
+
+  function guildWidgetImageUrl(guildIdValue, styleValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const style = clean(styleValue).toLowerCase() || 'shield';
+    if (!WIDGET_STYLES.includes(style)) throw new Error('Widget style must be shield, banner1, banner2, banner3 or banner4.');
+    return baseFor(origin).replace(/\/api\/v9$/, '/api') + '/guilds/' + gid + '/widget.png?style=' + style;
+  }
+
+  function widgetSettingsFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    return { enabled: row.enabled === true, channelId: messageId(row.channel_id) };
+  }
+
+  async function getGuildWidget(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildWidgetUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read the widget settings.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, widget: widgetSettingsFromJson(result.json) };
+  }
+
+  async function modifyGuildWidget(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildWidgetUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.enabled !== undefined) {
+      if (opts.enabled !== true && opts.enabled !== false) return { ok: false, error: 'Enabled must be true or false.' };
+      body.enabled = opts.enabled;
+    }
+    if (opts.channelId !== undefined) {
+      const raw = clean(opts.channelId);
+      if (!raw || raw === 'none') {
+        body.channel_id = null;
+      } else {
+        const cid = snowflake(raw);
+        if (!cid) return { ok: false, error: 'Widget channel ID is not valid.' };
+        body.channel_id = cid;
+      }
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a widget change first.' };
+    const result = await jsonRequest(opts, 'PATCH', url, body, null, {
+      403: 'No permission to edit the widget.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, widget: widgetSettingsFromJson(result.json) };
+  }
+
+  function widgetFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const channels = Array.isArray(row.channels) ? row.channels : [];
+    const members = Array.isArray(row.members) ? row.members : [];
+    return {
+      id: messageId(row.id),
+      name: clean(row.name),
+      instantInvite: clean(row.instant_invite),
+      presenceCount: Math.max(0, Math.round(Number(row.presence_count) || 0)),
+      channels: channels.map((item) => ({
+        id: messageId(item && item.id),
+        name: clean(item && item.name),
+        position: Math.round(Number(item && item.position) || 0),
+      })).filter((item) => item.id),
+      members: members.map((item) => ({
+        id: clean(item && item.id),
+        username: clean(item && item.username),
+        status: clean(item && item.status),
+      })),
+    };
+  }
+
+  async function getGuildWidgetJson(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildWidgetJsonUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 403) return { ok: false, status: 403, error: 'Widget is off or the server is not found.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Server not found.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    return { ok: true, widget: widgetFromJson(json) };
+  }
+
+  function guildOnboardingUrl(guildIdValue, origin) {
+    return guildUrl(guildIdValue, origin) + '/onboarding';
+  }
+
+  function onboardingPromptFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const options = Array.isArray(row.options) ? row.options : [];
+    const type = Number(row.type) === 1 ? 1 : 0;
+    return {
+      id: messageId(row.id),
+      title: clean(row.title),
+      type,
+      typeName: type === 1 ? 'dropdown' : 'multiple choice',
+      singleSelect: row.single_select === true,
+      required: row.required === true,
+      inOnboarding: row.in_onboarding !== false,
+      options: options.map((item) => {
+        const opt = item && typeof item === 'object' ? item : {};
+        return {
+          id: messageId(opt.id),
+          title: clean(opt.title),
+          description: clean(opt.description),
+          channelIds: Array.isArray(opt.channel_ids) ? opt.channel_ids.map((id) => messageId(id)).filter(Boolean) : [],
+          roleIds: Array.isArray(opt.role_ids) ? opt.role_ids.map((id) => messageId(id)).filter(Boolean) : [],
+          emojiName: clean(opt.emoji_name),
+          emojiId: messageId(opt.emoji_id),
+          emojiAnimated: opt.emoji_animated === true,
+        };
+      }),
+    };
+  }
+
+  function onboardingFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const mode = Number(row.mode) === 1 ? 1 : 0;
+    const prompts = Array.isArray(row.prompts) ? row.prompts : [];
+    return {
+      guildId: messageId(row.guild_id),
+      enabled: row.enabled === true,
+      mode,
+      modeName: ONBOARDING_MODE_NAMES[mode],
+      defaultChannelIds: Array.isArray(row.default_channel_ids) ? row.default_channel_ids.map((id) => messageId(id)).filter(Boolean) : [],
+      prompts: prompts.map(onboardingPromptFromJson),
+      rawPrompts: prompts.map((item) => JSON.parse(JSON.stringify(item && typeof item === 'object' ? item : {}))),
+    };
+  }
+
+  async function getGuildOnboarding(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildOnboardingUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read onboarding.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, onboarding: onboardingFromJson(result.json) };
+  }
+
+  async function modifyGuildOnboarding(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildOnboardingUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.enabled !== undefined) {
+      if (opts.enabled !== true && opts.enabled !== false) return { ok: false, error: 'Enabled must be true or false.' };
+      body.enabled = opts.enabled;
+    }
+    if (opts.mode !== undefined) {
+      const mode = Number(opts.mode);
+      if (mode !== 0 && mode !== 1) return { ok: false, error: 'Mode must be 0 or 1.' };
+      body.mode = mode;
+    }
+    if (opts.defaultChannelIds !== undefined) {
+      const parsed = parseIdList(opts.defaultChannelIds, 100);
+      if (!parsed.ok) return { ok: false, error: parsed.error === 'max' ? 'Use up to 100 default channels.' : 'Default channel IDs must be 15 to 22 digits.' };
+      body.default_channel_ids = parsed.ids;
+    }
+    if (opts.prompts !== undefined) {
+      if (!Array.isArray(opts.prompts)) return { ok: false, error: 'Prompts must be a list.' };
+      body.prompts = opts.prompts;
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add an onboarding change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PUT', url, body, headers, {
+      403: 'No permission to edit onboarding.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, onboarding: onboardingFromJson(result.json) };
+  }
+
+  function guildIntegrationsUrl(guildIdValue, origin) {
+    return guildUrl(guildIdValue, origin) + '/integrations';
+  }
+
+  function guildIntegrationUrl(guildIdValue, integrationIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const iid = snowflake(integrationIdValue);
+    if (!iid) throw new Error('Integration ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/integrations/' + iid;
+  }
+
+  function integrationFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const account = row.account && typeof row.account === 'object' ? row.account : {};
+    const application = row.application && typeof row.application === 'object' ? row.application : {};
+    const user = row.user && typeof row.user === 'object' ? row.user : {};
+    const expire = Number(row.expire_behavior);
+    return {
+      id: messageId(row.id),
+      name: clean(row.name),
+      type: clean(row.type),
+      enabled: row.enabled === true,
+      syncing: row.syncing === true,
+      roleId: messageId(row.role_id),
+      expireBehavior: expire === 1 ? 'kick' : expire === 0 ? 'remove role' : '',
+      expireGracePeriod: Math.max(0, Math.round(Number(row.expire_grace_period) || 0)),
+      accountId: clean(account.id),
+      accountName: clean(account.name),
+      applicationName: clean(application.name),
+      applicationDescription: clean(application.description),
+      userName: clean(user.username),
+      subscriberCount: Math.max(0, Math.round(Number(row.subscriber_count) || 0)),
+      revoked: row.revoked === true,
+      scopes: Array.isArray(row.scopes) ? row.scopes.map((item) => clean(item)).filter(Boolean) : [],
+    };
+  }
+
+  async function listGuildIntegrations(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildIntegrationsUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read integrations.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const integrations = raw.map(integrationFromJson).filter((item) => item.id);
+    return { ok: true, integrations, count: integrations.length };
+  }
+
+  async function deleteGuildIntegration(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildIntegrationUrl(opts.guildId, opts.integrationId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to delete that integration.',
+      404: 'Integration not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: snowflake(opts.integrationId) };
+  }
+
+  function stageInstancesUrl(origin) {
+    return baseFor(origin) + '/stage-instances';
+  }
+
+  function stageInstanceUrl(channelIdValue, origin) {
+    const id = channelId(channelIdValue);
+    if (!id) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/stage-instances/' + id;
+  }
+
+  function stageInstanceFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const privacy = Number(row.privacy_level) === 1 ? 1 : 2;
+    return {
+      id: messageId(row.id),
+      guildId: messageId(row.guild_id),
+      channelId: messageId(row.channel_id),
+      topic: clean(row.topic),
+      privacyLevel: privacy,
+      privacyName: STAGE_PRIVACY_NAMES[privacy],
+      discoverableDisabled: row.discoverable_disabled === true,
+      guildScheduledEventId: messageId(row.guild_scheduled_event_id),
+    };
+  }
+
+  function stageTopic(value) {
+    const topic = clean(value);
+    if (!topic) return { ok: false, error: 'Add a stage topic.' };
+    if (topic.length > 120) return { ok: false, error: 'Stage topic must be 1 to 120 characters.' };
+    return { ok: true, topic };
+  }
+
+  function stagePrivacy(value) {
+    if (value === '' || value == null) return { ok: true, level: 2 };
+    const raw = clean(value).toLowerCase();
+    if (raw === 'public' || raw === '1') return { ok: true, level: 1 };
+    if (raw === 'guild' || raw === 'guild only' || raw === '2') return { ok: true, level: 2 };
+    return { ok: false, error: 'Privacy must be guild or public.' };
+  }
+
+  async function getStageInstance(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = stageInstanceUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read the stage.',
+      404: 'No stage instance in that channel.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, stage: stageInstanceFromJson(result.json) };
+  }
+
+  async function createStageInstance(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = stageInstancesUrl(opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const cid = channelId(opts.channelId);
+    if (!cid) return { ok: false, error: 'Channel ID is not valid.' };
+    const topic = stageTopic(opts.topic);
+    if (!topic.ok) return { ok: false, error: topic.error };
+    const privacy = stagePrivacy(opts.privacy);
+    if (!privacy.ok) return { ok: false, error: privacy.error };
+    const body = { channel_id: cid, topic: topic.topic, privacy_level: privacy.level };
+    if (opts.sendStartNotification === true) body.send_start_notification = true;
+    const eventRaw = clean(opts.eventId);
+    if (eventRaw) {
+      const eid = snowflake(eventRaw);
+      if (!eid) return { ok: false, error: 'Event ID is not valid.' };
+      body.guild_scheduled_event_id = eid;
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'POST', url, body, headers, {
+      403: 'No permission to start a stage here.',
+      404: 'Stage channel not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, stage: stageInstanceFromJson(result.json) };
+  }
+
+  async function modifyStageInstance(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = stageInstanceUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.topic !== undefined) {
+      const topic = stageTopic(opts.topic);
+      if (!topic.ok) return { ok: false, error: topic.error };
+      body.topic = topic.topic;
+    }
+    if (opts.privacy !== undefined) {
+      const privacy = stagePrivacy(opts.privacy);
+      if (!privacy.ok) return { ok: false, error: privacy.error };
+      body.privacy_level = privacy.level;
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a stage change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit the stage.',
+      404: 'No stage instance in that channel.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, stage: stageInstanceFromJson(result.json) };
+  }
+
+  async function deleteStageInstance(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = stageInstanceUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to end the stage.',
+      404: 'No stage instance in that channel.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, channelId: channelId(opts.channelId) };
+  }
+
+  function guildVoiceRegionsUrl(guildIdValue, origin) {
+    return guildUrl(guildIdValue, origin) + '/regions';
+  }
+
+  function voiceRegionFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    return {
+      id: clean(row.id),
+      name: clean(row.name) || clean(row.id),
+      optimal: row.optimal === true,
+      deprecated: row.deprecated === true,
+      custom: row.custom === true,
+    };
+  }
+
+  async function listGuildVoiceRegions(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildVoiceRegionsUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read voice regions.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const regions = raw.map(voiceRegionFromJson).filter((item) => item.id);
+    return { ok: true, regions, count: regions.length };
+  }
+
+  function voiceStatusUrl(channelIdValue, origin) {
+    const id = channelId(channelIdValue);
+    if (!id) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + id + '/voice-status';
+  }
+
+  async function setVoiceChannelStatus(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = voiceStatusUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const status = clean(opts.status);
+    if (status.length > VOICE_STATUS_MAX) return { ok: false, error: 'Voice status must be 500 characters or less.' };
+    const body = { status: status || null };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PUT', url, body, headers, {
+      403: 'No permission to set the voice status.',
+      404: 'Voice channel not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, status };
+  }
+
+  async function getGuildRole(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildRoleUrl(opts.guildId, opts.roleId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that role.',
+      404: 'Role not found. Check the role ID.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    const id = messageId(json.id) || snowflake(opts.roleId);
+    return {
+      ok: true,
+      role: {
+        id,
+        name: clean(json.name) || id,
+        color: Math.max(0, Math.round(Number(json.color) || 0)),
+        hoist: json.hoist === true,
+        mentionable: json.mentionable === true,
+        permissions: clean(json.permissions) || '0',
+        position: Math.round(Number(json.position) || 0),
+        managed: json.managed === true,
+        everyone: id === snowflake(opts.guildId),
+      },
+    };
+  }
+
+  async function modifyGuildRole(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildRoleUrl(opts.guildId, opts.roleId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.name !== undefined) {
+      const name = clean(opts.name);
+      if (!name) return { ok: false, error: 'Add a role name.' };
+      if (name.length > 100) return { ok: false, error: 'Role name must be 1 to 100 characters.' };
+      body.name = name;
+    }
+    if (opts.color !== undefined) {
+      const color = parseRoleColor(opts.color);
+      if (!color.ok) return { ok: false, error: color.error };
+      body.color = color.color === undefined ? 0 : color.color;
+    }
+    if (opts.hoist !== undefined) {
+      if (opts.hoist !== true && opts.hoist !== false) return { ok: false, error: 'Hoist must be true or false.' };
+      body.hoist = opts.hoist;
+    }
+    if (opts.mentionable !== undefined) {
+      if (opts.mentionable !== true && opts.mentionable !== false) return { ok: false, error: 'Mentionable must be true or false.' };
+      body.mentionable = opts.mentionable;
+    }
+    if (opts.permissions !== undefined) {
+      const parsed = parsePermissionBits(opts.permissions);
+      if (!parsed.ok) return { ok: false, error: parsed.error };
+      body.permissions = parsed.bits;
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a role change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit that role.',
+      404: 'Role not found. Check the role ID.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    const id = messageId(json.id) || snowflake(opts.roleId);
+    return {
+      ok: true,
+      role: {
+        id,
+        name: clean(json.name) || clean(opts.name) || id,
+        color: Math.max(0, Math.round(Number(json.color) || 0)),
+        hoist: json.hoist === true,
+        mentionable: json.mentionable === true,
+        permissions: clean(json.permissions) || '0',
+        position: Math.round(Number(json.position) || 0),
+        managed: json.managed === true,
+        everyone: id === snowflake(opts.guildId),
+      },
+    };
+  }
+
+  function parsePermissionBits(value) {
+    const text = clean(value);
+    if (!text) return { ok: true, bits: '0' };
+    if (typeof BigInt !== 'function') return { ok: false, error: 'Big numbers are not supported here.' };
+    if (/^\d+$/.test(text)) {
+      try {
+        const raw = BigInt(text);
+        if (raw < BigInt(0)) return { ok: false, error: 'Permissions must be a positive number.' };
+        return { ok: true, bits: raw.toString() };
+      } catch (_) {
+        return { ok: false, error: 'Permissions must be a number or permission names.' };
+      }
+    }
+    const parts = text.split(/[,\s]+/).map((item) => item.trim()).filter(Boolean);
+    if (!parts.length) return { ok: true, bits: '0' };
+    let bits = BigInt(0);
+    for (const part of parts) {
+      const key = part.toUpperCase().replace(/[\s-]+/g, '_');
+      const flag = PERMISSION_FLAGS.find((item) => item.name === key);
+      if (!flag) return { ok: false, error: 'Unknown permission: ' + part + '.' };
+      bits = bits | (BigInt(1) << BigInt(flag.bit));
+    }
+    return { ok: true, bits: bits.toString() };
+  }
+
+  async function guildMemberDetails(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read members.',
+      404: 'Member not found. Check the user ID.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    const user = json.user && typeof json.user === 'object' ? json.user : {};
+    const id = messageId(user.id) || snowflake(opts.userId);
+    const username = clean(user.username);
+    const globalName = clean(user.global_name);
+    const nick = clean(json.nick);
+    return {
+      ok: true,
+      member: {
+        id,
+        name: nick || globalName || username || ('user ' + id),
+        username,
+        nick,
+        bot: user.bot === true,
+        mute: json.mute === true,
+        deaf: json.deaf === true,
+        roles: Array.isArray(json.roles) ? json.roles.map((item) => messageId(item)).filter(Boolean) : [],
+        timeoutUntil: clean(json.communication_disabled_until),
+        joinedAt: clean(json.joined_at),
+      },
+    };
+  }
+
+  async function modifyGuildMember(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.nick !== undefined) {
+      const nick = clean(opts.nick);
+      if (nick.length > 32) return { ok: false, error: 'Nick must be 32 characters or less.' };
+      body.nick = nick || null;
+    }
+    if (opts.mute !== undefined) {
+      if (opts.mute !== true && opts.mute !== false) return { ok: false, error: 'Mute must be true or false.' };
+      body.mute = opts.mute;
+    }
+    if (opts.deaf !== undefined) {
+      if (opts.deaf !== true && opts.deaf !== false) return { ok: false, error: 'Deaf must be true or false.' };
+      body.deaf = opts.deaf;
+    }
+    if (opts.channelId !== undefined) {
+      const raw = clean(opts.channelId);
+      if (!raw || raw === 'none') {
+        body.channel_id = null;
+      } else {
+        const cid = snowflake(raw);
+        if (!cid) return { ok: false, error: 'Voice channel ID is not valid.' };
+        body.channel_id = cid;
+      }
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a member change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit that member.',
+      404: 'Member not found. Check the user ID.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    const user = json.user && typeof json.user === 'object' ? json.user : {};
+    const id = messageId(user.id) || snowflake(opts.userId);
+    return {
+      ok: true,
+      member: {
+        id,
+        nick: clean(json.nick),
+        mute: json.mute === true,
+        deaf: json.deaf === true,
+        roles: Array.isArray(json.roles) ? json.roles.map((item) => messageId(item)).filter(Boolean) : [],
+      },
+    };
+  }
+
+  function channelPermissionUrl(channelIdValue, overwriteIdValue, origin) {
+    const cid = channelId(channelIdValue);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const oid = snowflake(overwriteIdValue);
+    if (!oid) throw new Error('Target ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/permissions/' + oid;
+  }
+
+  function overwriteFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const type = Number(row.type) === 1 ? 1 : 0;
+    const allow = clean(row.allow) || '0';
+    const deny = clean(row.deny) || '0';
+    return {
+      id: messageId(row.id),
+      type,
+      typeName: OVERWRITE_TYPE_NAMES[type],
+      allow,
+      deny,
+      allowNames: permissionNames(allow),
+      denyNames: permissionNames(deny),
+    };
+  }
+
+  async function listChannelOverwrites(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = channelUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that channel.',
+      404: 'Channel not found. Check the channel ID.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    const raw = Array.isArray(json.permission_overwrites) ? json.permission_overwrites : [];
+    const overwrites = raw.map(overwriteFromJson).filter((item) => item.id);
+    return { ok: true, overwrites, count: overwrites.length };
+  }
+
+  async function setChannelOverwrite(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = channelPermissionUrl(opts.channelId, opts.overwriteId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const typeRaw = clean(opts.type).toLowerCase() || 'role';
+    const type = OVERWRITE_TYPES[typeRaw];
+    if (type === undefined) return { ok: false, error: 'Type must be role or member.' };
+    const allow = parsePermissionBits(opts.allow);
+    if (!allow.ok) return { ok: false, error: allow.error };
+    const deny = parsePermissionBits(opts.deny);
+    if (!deny.ok) return { ok: false, error: deny.error };
+    const body = { allow: allow.bits, deny: deny.bits, type };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PUT', url, body, headers, {
+      403: 'No permission to edit channel permissions.',
+      404: 'Channel or target not found.',
+    });
+    if (!result.ok) return result;
+    return {
+      ok: true,
+      overwrite: {
+        id: snowflake(opts.overwriteId),
+        type,
+        typeName: OVERWRITE_TYPE_NAMES[type],
+        allow: allow.bits,
+        deny: deny.bits,
+        allowNames: permissionNames(allow.bits),
+        denyNames: permissionNames(deny.bits),
+      },
+    };
+  }
+
+  async function deleteChannelOverwrite(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = channelPermissionUrl(opts.channelId, opts.overwriteId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to delete channel permissions.',
+      404: 'Channel or target not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: snowflake(opts.overwriteId) };
+  }
+
+  async function modifyGuildChannelPositions(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildChannelsUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const cid = channelId(opts.channelId);
+    if (!cid) return { ok: false, error: 'Channel ID is not valid.' };
+    const entry = { id: cid };
+    if (opts.position !== undefined && opts.position !== '' && opts.position != null) {
+      const position = Number(opts.position);
+      if (!Number.isInteger(position) || position < 0 || position > 1000) return { ok: false, error: 'Position must be 0 to 1000.' };
+      entry.position = position;
+    }
+    if (opts.parentId !== undefined) {
+      const raw = clean(opts.parentId);
+      if (raw === 'none') entry.parent_id = null;
+      else if (raw) {
+        const pid = snowflake(raw);
+        if (!pid) return { ok: false, error: 'Category ID is not valid.' };
+        entry.parent_id = pid;
+      }
+    }
+    if (opts.lockPermissions === true && entry.parent_id) entry.lock_permissions = true;
+    if (Object.keys(entry).length === 1) return { ok: false, error: 'Add a position or category first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, [entry], headers, {
+      403: 'No permission to move that channel.',
+      404: 'Channel not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, channelId: cid };
+  }
+
+  async function followAnnouncementChannel(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = channelUrl(opts.channelId, opts.origin) + '/followers';
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const target = channelId(opts.targetChannelId);
+    if (!target) return { ok: false, error: 'Target channel ID is not valid.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'POST', url, { webhook_channel_id: target }, headers, {
+      403: 'No permission to follow that channel.',
+      404: 'Channel not found.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    return { ok: true, channelId: channelId(opts.channelId), webhookId: messageId(json.webhook_id) };
+  }
+
   return {
     BASE,
     baseFor,
@@ -7483,6 +8677,81 @@
     welcomeChannelLines,
     getGuildWelcomeScreen,
     modifyGuildWelcomeScreen,
+    GUILD_NAME_MIN,
+    GUILD_NAME_MAX,
+    GUILD_DESCRIPTION_MAX,
+    AFK_TIMEOUTS,
+    VERIFICATION_LEVELS,
+    VERIFICATION_NAMES,
+    NOTIFICATION_LEVELS,
+    NOTIFICATION_NAMES,
+    CONTENT_FILTERS,
+    CONTENT_FILTER_NAMES,
+    WIDGET_STYLES,
+    ONBOARDING_MODES,
+    ONBOARDING_MODE_NAMES,
+    STAGE_PRIVACY,
+    STAGE_PRIVACY_NAMES,
+    INCIDENT_MAX_MINUTES,
+    VOICE_STATUS_MAX,
+    OVERWRITE_TYPES,
+    OVERWRITE_TYPE_NAMES,
+    guildUrl,
+    guildPreviewUrl,
+    guildVanityUrl,
+    guildIncidentActionsUrl,
+    guildFromJson,
+    getGuild,
+    modifyGuild,
+    guildPreviewFromJson,
+    getGuildPreview,
+    getGuildVanityUrl,
+    incidentMinutes,
+    modifyGuildIncidentActions,
+    guildWidgetUrl,
+    guildWidgetJsonUrl,
+    guildWidgetImageUrl,
+    widgetSettingsFromJson,
+    getGuildWidget,
+    modifyGuildWidget,
+    widgetFromJson,
+    getGuildWidgetJson,
+    guildOnboardingUrl,
+    onboardingPromptFromJson,
+    onboardingFromJson,
+    getGuildOnboarding,
+    modifyGuildOnboarding,
+    guildIntegrationsUrl,
+    guildIntegrationUrl,
+    integrationFromJson,
+    listGuildIntegrations,
+    deleteGuildIntegration,
+    stageInstancesUrl,
+    stageInstanceUrl,
+    stageInstanceFromJson,
+    stageTopic,
+    stagePrivacy,
+    getStageInstance,
+    createStageInstance,
+    modifyStageInstance,
+    deleteStageInstance,
+    guildVoiceRegionsUrl,
+    voiceRegionFromJson,
+    listGuildVoiceRegions,
+    voiceStatusUrl,
+    setVoiceChannelStatus,
+    getGuildRole,
+    modifyGuildRole,
+    parsePermissionBits,
+    guildMemberDetails,
+    modifyGuildMember,
+    channelPermissionUrl,
+    overwriteFromJson,
+    listChannelOverwrites,
+    setChannelOverwrite,
+    deleteChannelOverwrite,
+    modifyGuildChannelPositions,
+    followAnnouncementChannel,
     createInvite,
     listInvites,
     deleteInvite,
