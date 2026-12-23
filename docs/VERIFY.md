@@ -774,3 +774,14 @@ Pass: no page errors, edited lines stay after reload, Pause during the check hol
 8. Live Legit run on a test channel. When a reply carries `X-RateLimit-Remaining: 0` and `X-RateLimit-Reset-After: 2.5`, the next send waits about 2.6 s before the request. The log says `bucket empty · wait 2s` and the notice says `Rate bucket empty. Waiting 2 seconds before the next send.` Rage does not wait.
 
 Pass: no page errors, blocked channels never send, the account line never shows the token, the reply and TTS body matches the switches, and the bucket wait holds before the next send. Run `node --test tests/round109.test.js` and `node tools/round109-check.js` (needs Playwright).
+
+## 64. Server channels, forum threads and announcement publish (1.52.0)
+
+1. Paste a valid token and a server channel ID. Press **Check channel**, then **List channels**. A picker appears under the channel ID field with the text channels, announcement channels, forums and media channels of that server. Pick one: the channel ID fills and Check channel runs. The notice says `Channel list loaded: N channels. Pick one.` and then `Channel checked: #name.`
+2. Put a forum channel ID in **Channel ID** and press **Check channel**. The notice says `Forum channel. Use a thread ID in the forum.` and a `new forum thread` box shows under the line. Put two lines in MESSAGES. Press **create thread** with no tag on a forum that needs a tag: the notice says `This forum needs a tag. Pick one.` Pick a tag, type a thread name and press **create thread**. The new thread opens in Discord with the first line as its starter message. The channel ID changes to the new thread ID, the first line leaves the queue, the notice says `Thread created: #name. First line sent as starter.` and the log says `Thread created in #forum: #name (ID).` Press **undo** to get the first line back if needed.
+3. Clear MESSAGES and press **create thread** on a forum: the notice says `Add a message first. The first line starts the thread.` No request is made. Try a media channel: the same thread box shows.
+4. Put an announcement channel ID in **Channel ID**, press **Check channel** and turn on **publish announcement** in TIMING. Send one live message. The message shows in the announcement channel and is published to the servers that follow it. The log says `#news · published · text`. On a normal text channel with the switch on, no crosspost request is made.
+5. Make the crosspost fail (for example, use a channel where you cannot publish): the log says `#news · publish failed: ...` and the send still counts as sent.
+6. Open CHECK: the Safety mode row says `Publish announcement is on.` while the switch is on.
+
+Pass: no page errors, the picker fills the channel ID, a forum thread starts from the first line and leaves the queue, and an announcement message is published without failing the send. Run `node --test tests/round110.test.js` and `node tools/round110-check.js` (needs Playwright).

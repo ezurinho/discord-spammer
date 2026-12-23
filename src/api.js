@@ -105,6 +105,28 @@
     return baseFor(origin) + '/users/@me';
   }
 
+  // Round 110: forum and media channels take threads, not messages. These
+  // helpers build the thread, guild channel list and crosspost URLs.
+  function threadsUrl(id, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/threads';
+  }
+
+  function guildChannelsUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/channels';
+  }
+
+  function crosspostUrl(id, messageIdValue, origin) {
+    const cid = channelId(id);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const mid = messageId(messageIdValue);
+    if (!mid) throw new Error('Message ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/messages/' + mid + '/crosspost';
+  }
+
   // A nonce is a short id for one send. Discord keeps it for a few minutes
   // and returns the first message when the same nonce arrives again, so a
   // retry after a timeout cannot post the message twice. Max 25 characters.
@@ -289,9 +311,11 @@
     const code = Number(status) || 0;
     if (code >= 200 && code < 300) {
       const rate = rateInfo(headers);
-      return rate
-        ? { ok: true, kind: 'sent', status: code, rate }
-        : { ok: true, kind: 'sent', status: code };
+      const id = clean(json && json.id);
+      const base = { ok: true, kind: 'sent', status: code };
+      if (id) base.id = id;
+      if (rate) base.rate = rate;
+      return base;
     }
     if (code === 429) {
       return {
@@ -492,6 +516,12 @@
       };
     }
     const kind = channelTypeInfo(json && json.type);
+    const tags = Array.isArray(json && json.available_tags)
+      ? json.available_tags
+        .map((tag) => ({ id: clean(tag && tag.id), name: clean(tag && tag.name) }))
+        .filter((tag) => tag.id)
+        .slice(0, 20)
+      : [];
     return {
       ok: true,
       id,
@@ -505,6 +535,8 @@
       parentId: clean(json && json.parent_id),
       topic: clean(json && json.topic).slice(0, 200),
       slowmode: slowmode(json && json.rate_limit_per_user),
+      flags: Number(json && json.flags) || 0,
+      availableTags: tags,
     };
   }
 
@@ -583,6 +615,278 @@
     };
   }
 
+  // Round 110: start a thread in a forum or media channel. The first queue
+  // line becomes the starter message. The token stays in the header.
+  async function createForumThread(options) {
+    const opts = options || {};
+    const cid = channelId(opts.channelId);
+    if (!cid) return { ok: false, error: 'Channel ID is not valid.' };
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const name = clean(opts.name).slice(0, 100);
+    if (!name) return { ok: false, error: 'Add a thread name.' };
+    const content = String(opts.content == null ? '' : opts.content);
+    if (!content.trim()) return { ok: false, error: 'Add a starter message.' };
+    if (content.length > 2000) return { ok: false, error: 'The starter message is over 2000 characters.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const body = { name, message: { content } };
+    const tags = (Array.isArray(opts.appliedTags) ? opts.appliedTags : [])
+      .map((tag) => clean(tag))
+      .filter(Boolean)
+      .slice(0, 5);
+    if (tags.length) body.applied_tags = tags;
+    const archive = Number(opts.autoArchiveDuration);
+    if ([60, 1440, 4320, 10080].includes(archive)) body.auto_archive_duration = archive;
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = {
+      method: 'POST',
+      headers: { Authorization: secret, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+    };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(threadsUrl(cid, opts.origin), requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to create a thread in that channel.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const id = clean(json && json.id);
+    if (!id) return { ok: false, error: 'Discord did not return the new thread.' };
+    const type = Number(json && json.type) || 11;
+    const kind = channelTypeInfo(type);
+    return {
+      ok: true,
+      id,
+      name: clean(json && json.name) || name,
+      type: kind.type,
+      typeName: kind.typeName,
+      direct: kind.direct,
+      sendable: kind.sendable,
+      nsfw: Boolean(json && json.nsfw === true),
+      guildId: clean(json && json.guild_id),
+      parentId: clean(json && json.parent_id) || cid,
+      topic: clean(json && json.topic).slice(0, 200),
+      slowmode: slowmode(json && json.rate_limit_per_user),
+      flags: Number(json && json.flags) || 0,
+      availableTags: [],
+      messageId: clean(json && json.message && json.message.id),
+    };
+  }
+
+  // Round 110: list the channels of a server so the panel can offer a picker
+  // instead of asking for a channel ID from memory. Threads are not included.
+  async function guildChannels(options) {
+    const opts = options || {};
+    const gid = snowflake(opts.guildId);
+    if (!gid) return { ok: false, error: 'Guild ID is not valid.' };
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(guildChannelsUrl(gid, opts.origin), requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read that server.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Server not found.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    if (!Array.isArray(json)) return { ok: false, error: 'Discord did not return a channel list.' };
+    const channels = json
+      .map((raw) => {
+        const kind = channelTypeInfo(raw && raw.type);
+        return {
+          id: clean(raw && raw.id),
+          name: clean(raw && raw.name),
+          type: kind.type,
+          typeName: kind.typeName,
+          sendable: kind.sendable,
+          nsfw: Boolean(raw && raw.nsfw === true),
+          position: Number(raw && raw.position) || 0,
+          parentId: clean(raw && raw.parent_id),
+          slowmode: slowmode(raw && raw.rate_limit_per_user),
+        };
+      })
+      .filter((channel) => channel.id)
+      .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
+    return { ok: true, channels };
+  }
+
+  // Round 110: publish a message in an announcement channel to every server
+  // that follows it. A message that is already published counts as done.
+  async function crosspostMessage(options) {
+    const opts = options || {};
+    const cid = channelId(opts.channelId);
+    if (!cid) return { ok: false, error: 'Channel ID is not valid.' };
+    const mid = messageId(opts.messageId);
+    if (!mid) return { ok: false, error: 'Message ID is not valid.' };
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'POST', headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(crosspostUrl(cid, mid, opts.origin), requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to publish in that channel.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Message or channel not found.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      if (Number(json && json.code) === 40033) return { ok: true, already: true, id: mid };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    return { ok: true, id: clean(json && json.id) || mid };
+  }
+
   // A live run must know the channel type. A checked channel is reused; an
   // unchecked one is read once before the first send.
   async function verifyChannel(options) {
@@ -645,6 +949,9 @@
     messageUrl,
     channelUrl,
     userUrl,
+    threadsUrl,
+    guildChannelsUrl,
+    crosspostUrl,
     slowmode,
     buildRequest,
     cleanNonce,
@@ -658,6 +965,9 @@
     send,
     channelInfo,
     currentUser,
+    createForumThread,
+    guildChannels,
+    crosspostMessage,
     verifyChannel,
     runKeyFor,
     runKeyAllows,

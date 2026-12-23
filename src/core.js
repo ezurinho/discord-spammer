@@ -88,6 +88,9 @@
     // channel; TTS needs the SEND_TTS_MESSAGES permission.
     replyTo: '',
     tts: false,
+    // Publish announcement: crosspost each sent message in an announcement
+    // channel. Off by default.
+    crosspost: false,
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -844,6 +847,7 @@
       noEmbeds: value.noEmbeds === true,
       replyTo: messageId(value.replyTo),
       tts: value.tts === true,
+      crosspost: value.crosspost === true,
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.52.0 - 2026-12-23
+
+- **Server channel list**: `api.guildChannels` calls `GET /guilds/{guild.id}/channels` with a 15 s timeout. The API box has a `List channels` button. It keeps sendable channels plus forum and media, sorts by position then name, and shows a picker under the channel ID field. Picking a channel fills the ID and runs Check channel. The notice says `Channel list loaded: N channels. Pick one.` The token stays in the header.
+- **Forum and media thread starter**: `api.createForumThread` calls `POST /channels/{channel.id}/threads` with `{ name, message: { content } }`, optional `applied_tags` and optional `auto_archive_duration`. Check channel on a forum or media channel shows a `new forum thread` box. The first queue line becomes the starter message, the thread name defaults to the first line (max 100 chars), and `available_tags` fill a tag select. A forum with `REQUIRE_TAG` blocks until a tag is picked. On success the new thread ID becomes the channel ID, the first line leaves the queue, and the panel checks the new thread. The notice says `Thread created: #name. First line sent as starter.` and the log says `Thread created in #forum: #name (ID).`
+- **Announcement publish**: `api.crosspostMessage` calls `POST /channels/{channel.id}/messages/{message.id}/crosspost`. TIMING has a `publish announcement` switch, off by default and saved as `crosspost`. After a live send in an announcement channel (type 5), the run publishes the message with the ID from the send reply. A success logs `#news · published · text`; a failure logs a warning and the send still counts as sent. A message that is already published counts as done. Other channel types skip the call. The doctor safety row names the switch.
+- `src/api.js`: `threadsUrl`, `guildChannelsUrl`, `crosspostUrl`, `createForumThread`, `guildChannels`, `crosspostMessage`, channel `flags` and `availableTags`, send result `id`; `src/core.js`: `crosspost`; `src/ui.js`: channel picker, thread starter, publish switch and run loop call; `src/ui-shell.js`: `List channels` button, picker row, thread box, publish switch; `src/doctor.js`: safety row note.
+- `tests/round110.test.js` and `tools/round110-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.52.0.md`; renders `docs/renders/panel-round110-*`.
+- Version 1.52.0.
+
 ## 1.51.0 - 2026-12-23
 
 - **Channel type checks**: `api.channelTypeInfo` names the channel type and marks the sendable types (text, announcement, announcement thread, public thread, private thread). `api.channelBlock` gives one short reason for direct messages, forum, media, voice, category, stage, directory and any other type. Check channel, Start, readiness and the doctor block a channel that cannot take messages before a run. The ready line names the type and the NSFW flag.

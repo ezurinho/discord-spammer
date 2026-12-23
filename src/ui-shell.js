@@ -456,6 +456,19 @@ const DS_UI_SHELL = (function () {
         .api-user.warn { color: var(--warn); }
         .api-user.bad { color: var(--bad); }
         .api-user[hidden] { display: none; }
+        .channel-pick { margin: 0 0 8px; }
+        .channel-pick[hidden] { display: none; }
+        .channel-pick select { width: 100%; }
+        .thread-box { margin: 8px 0 0; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); }
+        .thread-box[hidden] { display: none; }
+        .thread-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 6px; font-size: 10px; color: var(--muted); }
+        .thread-head span { color: var(--ink); font-weight: 700; letter-spacing: .04em; text-transform: lowercase; }
+        .thread-head small { text-align: right; }
+        .thread-box .field { margin-bottom: 6px; }
+        .thread-box .field[hidden] { display: none; }
+        .thread-box button { width: 100%; min-height: 30px; padding: 0 10px; font: inherit; font-size: 10px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 7px; cursor: pointer; }
+        .thread-box button:hover { background: var(--soft); }
+        .thread-box button:disabled { opacity: .6; cursor: default; }
         .api-note { margin: 5px 0 0; font-size: 9px; color: var(--muted); }
         .slowmode-match {
           display: flex; align-items: center; gap: 8px; margin: 2px 0 9px; padding: 7px 9px;
@@ -1165,6 +1178,8 @@ const DS_UI_SHELL = (function () {
         .api-actions { gap: 6px; margin: 6px 0 7px; }
         .api-name { font-size: 11px; }
         .api-user { font-size: 11px; }
+        .thread-box { padding: 10px; }
+        .thread-box button { min-height: 32px; font-size: 11px; }
         .api-note { font-size: 10px; line-height: 1.45; }
         .recent-channels { margin: -2px 0 9px; gap: 5px; }
         .recent-channels button { min-height: 28px; font-size: 10px; border-radius: 6px; }
@@ -1545,6 +1560,9 @@ const DS_UI_SHELL = (function () {
                 <div class="api-head"><span id="apiTitle">SEND BY API</span><span>Discord API v9</span></div>
                 <label class="field" for="apiChannel">CHANNEL ID<input id="apiChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                 <div class="recent-channels" id="recentChannels" role="group" aria-label="Recent channels" hidden></div>
+                <div class="channel-pick" id="channelPickRow" hidden>
+                  <select id="guildChannelPick" aria-label="Server channels"></select>
+                </div>
                 <label class="field" for="apiExtra">EXTRA CHANNELS <span>optional · rotates per send</span><input id="apiExtra" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="comma separated channel IDs"></label>
                 <label class="field" for="apiToken">TOKEN</label>
                 <p class="token-state" id="tokenState">No token detected. Paste one by hand or press Detect again.</p>
@@ -1557,10 +1575,17 @@ const DS_UI_SHELL = (function () {
                   <button data-act="detect" type="button">Detect again</button>
                   <button data-act="checkToken" type="button">Check token</button>
                   <button data-act="checkChannel" type="button">Check channel</button>
+                  <button data-act="listChannels" type="button">List channels</button>
                   <button data-act="useChannel" type="button">Use open channel</button>
                   <button data-act="clearApi" type="button">Clear saved</button>
                 </div>
                 <p class="api-name" id="apiName" aria-live="polite">Add a channel ID and a token.</p>
+                <div class="thread-box" id="threadBox" hidden>
+                  <div class="thread-head"><span>new forum thread</span><small class="thread-hint">The first queue line starts the thread.</small></div>
+                  <label class="field" for="threadName">THREAD NAME <span>1–100 chars · empty = first line</span><input id="threadName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="thread name"></label>
+                  <label class="field" for="threadTag" id="threadTagField" hidden>TAG<select id="threadTag" aria-label="Forum tag"></select></label>
+                  <button data-act="createThread" type="button">create thread</button>
+                </div>
                 <p class="api-note">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
               </section>
             </section>
@@ -1614,6 +1639,7 @@ const DS_UI_SHELL = (function () {
                 <label class="switch"><input id="skipRepeats" type="checkbox"><i></i><span><b>skip repeats for 60 s</b><small>Do not send the same line to the same channel twice inside a minute. Live runs only.</small></span></label>
                 <label class="switch"><input id="noPings" type="checkbox"><i></i><span><b>no pings</b><small>Do not ping users or roles. The mention text still shows.</small></span></label>
                 <label class="switch"><input id="silent" type="checkbox"><i></i><span><b>silent send</b><small>No push notifications. The message still shows in the channel.</small></span></label>
+                <label class="switch"><input id="crosspost" type="checkbox"><i></i><span><b>publish announcement</b><small>Crosspost each sent message in an announcement channel.</small></span></label>
                 <label class="switch"><input id="noEmbeds" type="checkbox"><i></i><span><b>no link previews</b><small>Links stay as text. Discord adds no embed card.</small></span></label>
                 <label class="switch"><input id="typing" type="checkbox"><i></i><span><b>Typing pause</b><small>Add a small human pause in Legit mode.</small></span></label>
                 <label class="switch"><input id="dryRun" type="checkbox"><i></i><span><b>Dry run</b><small>Log the plan. Do not call the API. Live mode is never saved: every reload starts in dry run.</small></span></label>

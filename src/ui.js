@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.51.0';
+  const VERSION = '1.52.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -758,6 +758,7 @@ const DS_UI = (function () {
     if (!row) return;
     const input = field('apiChannel');
     input.value = row.id;
+    if (refs.channelPickRow) refs.channelPickRow.hidden = true;
     apiState.channelId = row.id;
     apiState.token = String(field('apiToken').value || '').trim();
     apiState.extraChannels = String((field('apiExtra') && field('apiExtra').value) || '').trim();
@@ -920,8 +921,49 @@ const DS_UI = (function () {
     node.className = 'api-user bad';
   }
 
+  // Round 110: a forum or media channel takes threads, not messages. Show the
+  // thread starter box only for those two types and list the tags Discord
+  // returned. A forum that needs a tag asks for one before the request.
+  function paintThreadBox() {
+    const box = refs.threadBox;
+    if (!box) return;
+    const info = apiChannel;
+    const show = Boolean(info && (info.type === 15 || info.type === 16));
+    box.hidden = !show;
+    if (!show) return;
+    const tags = Array.isArray(info.availableTags) ? info.availableTags : [];
+    const required = (Number(info.flags) & 16) === 16;
+    const hint = box.querySelector('.thread-hint');
+    if (hint) {
+      hint.textContent = required
+        ? (tags.length
+          ? 'This forum needs a tag. The first queue line starts the thread.'
+          : 'This forum needs a tag, but Discord returned no tags.')
+        : 'The first queue line starts the thread.';
+    }
+    const tagField = refs.threadTagField;
+    const select = refs.threadTag;
+    if (!tagField || !select) return;
+    tagField.hidden = tags.length === 0;
+    if (!tags.length) return;
+    const current = select.value;
+    select.innerHTML = '';
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = required ? 'pick a tag' : 'no tag';
+    select.appendChild(none);
+    for (const tag of tags) {
+      const option = document.createElement('option');
+      option.value = tag.id;
+      option.textContent = tag.name || tag.id;
+      select.appendChild(option);
+    }
+    if (tags.some((tag) => tag.id === current)) select.value = current;
+  }
+
   function paintApi() {
     paintApiUser();
+    paintThreadBox();
     const node = refs.apiName;
     if (!node) return;
     const hasId = Boolean(API.channelId(apiState.channelId));
@@ -1074,6 +1116,176 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 110: list the channels of the server behind the checked channel and
+  // let the person pick one by name. The token stays in the header.
+  async function listChannels() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const guildId = apiChannel && apiChannel.guildId;
+    if (!guildId) {
+      setNotice('Check a server channel first. Then list channels.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="listChannels"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.guildChannels({ guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        setNotice(result.error, 'bad');
+        logEntry('err', 'Channel list failed: ' + result.error);
+        return;
+      }
+      const list = result.channels.filter((channel) => channel.sendable || channel.type === 15 || channel.type === 16);
+      if (!list.length) {
+        setNotice('No text channels found.', 'bad');
+        logEntry('info', 'Channel list is empty.');
+        return;
+      }
+      const select = refs.guildChannelPick;
+      if (!select) return;
+      select.innerHTML = '';
+      const first = document.createElement('option');
+      first.value = '';
+      first.textContent = 'pick a channel';
+      select.appendChild(first);
+      for (const channel of list) {
+        const option = document.createElement('option');
+        option.value = channel.id;
+        option.textContent = '#' + (channel.name || channel.id)
+          + (channel.typeName && channel.typeName !== 'text' ? ' · ' + channel.typeName : '')
+          + (channel.nsfw ? ' · nsfw' : '');
+        select.appendChild(option);
+      }
+      if (refs.channelPickRow) refs.channelPickRow.hidden = false;
+      setNotice('Channel list loaded: ' + list.length + ' channels. Pick one.');
+      logEntry('info', 'Channel list loaded: ' + list.length + ' channels.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'List channels';
+      }
+    }
+  }
+
+  async function pickGuildChannel() {
+    const select = refs.guildChannelPick;
+    const id = select ? select.value : '';
+    if (!id) return;
+    field('apiChannel').value = id;
+    apiChannel = null;
+    paintApi();
+    await checkChannel();
+  }
+
+  // Round 110: start a thread in a forum or media channel from the first queue
+  // line. The new thread ID becomes the channel ID and the first line leaves
+  // the queue, so the starter message is not sent twice.
+  async function createThread() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const info = apiChannel;
+    if (!info || (info.type !== 15 && info.type !== 16)) {
+      setNotice('Check a forum or media channel first.', 'bad');
+      return;
+    }
+    const board = parsed().board;
+    if (board.error && board.error !== 'Add at least one message.') {
+      setNotice(board.error, 'bad');
+      return;
+    }
+    if (!board.count) {
+      setNotice('Add a message first. The first line starts the thread.', 'bad');
+      return;
+    }
+    const candidate = readForm();
+    const first = board.items[0].text;
+    const text = C.renderMessage(first, {
+      index: 0,
+      total: board.count,
+      cycle: 0,
+      channel: info.name ? '#' + info.name : 'channel ' + info.id,
+      channelId: info.id,
+      variables: candidate.variables,
+    });
+    if (!C.normalizeText(text)) {
+      setNotice('The first line renders empty. Fix it first.', 'bad');
+      return;
+    }
+    if (text.length > 2000) {
+      setNotice('The first line is over 2000 chars after render. Shorten it first.', 'bad');
+      return;
+    }
+    const nameInput = field('threadName');
+    let name = nameInput ? nameInput.value.trim() : '';
+    if (!name) name = text.replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (!name) name = 'New thread';
+    if (name.length > 100) name = name.slice(0, 100);
+    const tagId = refs.threadTag ? refs.threadTag.value : '';
+    const required = (Number(info.flags) & 16) === 16;
+    const tags = Array.isArray(info.availableTags) ? info.availableTags : [];
+    if (required && !tagId) {
+      setNotice(tags.length ? 'This forum needs a tag. Pick one.' : 'This forum needs a tag, but Discord returned no tags.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="createThread"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Creating...';
+    }
+    try {
+      const result = await API.createForumThread({
+        channelId: info.id,
+        token: apiState.token,
+        name,
+        content: text,
+        appliedTags: tagId ? [tagId] : [],
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error, 'bad');
+        logEntry('err', 'Thread create failed: ' + result.error);
+        return;
+      }
+      const thread = result;
+      apiState.channelId = thread.id;
+      field('apiChannel').value = thread.id;
+      saveApi();
+      apiChannel = thread;
+      targetInfo[thread.id] = thread;
+      rememberChannel({ id: thread.id, name: thread.name });
+      if (nameInput) nameInput.value = '';
+      if (refs.threadTag) refs.threadTag.value = '';
+      const rest = board.items.slice(1).map((item) => item.text);
+      pushQueueUndo('create thread');
+      writeQueueText(C.formatQueueFile(rest, 'txt').replace(/\n$/, ''));
+      paintApi();
+      paint();
+      const label = thread.name ? '#' + thread.name : thread.id;
+      setNotice('Thread created: ' + label + '. First line sent as starter.');
+      logEntry('ok', 'Thread created in #' + (info.name || info.id) + ': ' + label + ' (' + thread.id + ').');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'create thread';
+      }
+    }
+  }
+
   function toggleToken() {
     const input = field('apiToken');
     const show = input.type === 'password';
@@ -1103,6 +1315,11 @@ const DS_UI = (function () {
     if (field('apiExtra')) field('apiExtra').value = '';
     field('apiToken').value = '';
     field('apiToken').type = 'password';
+    if (refs.channelPickRow) refs.channelPickRow.hidden = true;
+    if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
+    if (refs.threadName) refs.threadName.value = '';
+    if (refs.threadTag) refs.threadTag.innerHTML = '';
+    if (refs.threadBox) refs.threadBox.hidden = true;
     const button = shell.querySelector('[data-act="showToken"]');
     button.textContent = 'Show';
     button.setAttribute('aria-pressed', 'false');
@@ -1409,6 +1626,7 @@ const DS_UI = (function () {
       noEmbeds: field('noEmbeds').checked,
       replyTo: field('replyTo') ? field('replyTo').value : config.replyTo,
       tts: field('tts') ? field('tts').checked : config.tts === true,
+      crosspost: field('crosspost') ? field('crosspost').checked : config.crosspost === true,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -2192,6 +2410,7 @@ const DS_UI = (function () {
     field('noEmbeds').checked = config.noEmbeds === true;
     if (field('replyTo')) field('replyTo').value = config.replyTo || '';
     if (field('tts')) field('tts').checked = config.tts === true;
+    if (field('crosspost')) field('crosspost').checked = config.crosspost === true;
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -3009,6 +3228,26 @@ const DS_UI = (function () {
           setNotice('');
           setLineState(item.text, result.dry ? 'dry' : 'sent', slot);
           logEntry('ok', sendLabel + ' · ' + (result.dry ? 'dry run' : 'sent') + ' · ' + text);
+          // Round 110: publish announcement. Only an announcement channel can
+          // crosspost. A publish failure is a warning; the send still counts.
+          if (!result.dry && cfg.crosspost && result.id) {
+            const target = targetInfo[sendChannel]
+              || (sendChannel === API.channelId(apiState.channelId) ? apiChannel : null);
+            if (target && target.type === 5) {
+              const posted = await API.crosspostMessage({
+                channelId: sendChannel,
+                messageId: result.id,
+                token: sendToken,
+                origin: apiOrigin(),
+              });
+              if (id !== token) return;
+              if (posted.ok) {
+                logEntry('ok', sendLabel + ' · published · ' + text);
+              } else {
+                logEntry('warn', sendLabel + ' · publish failed: ' + posted.error);
+              }
+            }
+          }
           // Auto pause: stop at a round number of sends while more work is
           // left, then hold here until Resume (or Stop, which bumps token).
           const moreLeft = sent < sendCap && (endless || index < queue.length);
@@ -3957,6 +4196,7 @@ const DS_UI = (function () {
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
       readApiFields();
       if (input.id !== 'apiExtra') apiChannel = null;
+      if (input.id === 'apiChannel' && refs.channelPickRow) refs.channelPickRow.hidden = true;
       paintTokenAndApi();
       return;
     }
@@ -4284,6 +4524,19 @@ const DS_UI = (function () {
     }
     shell.querySelector('[data-act="showToken"]').addEventListener('click', toggleToken);
     shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
+    const listChannelsButton = shell.querySelector('[data-act="listChannels"]');
+    if (listChannelsButton) listChannelsButton.addEventListener('click', listChannels);
+    if (refs.guildChannelPick) refs.guildChannelPick.addEventListener('change', pickGuildChannel);
+    const createThreadButton = shell.querySelector('[data-act="createThread"]');
+    if (createThreadButton) createThreadButton.addEventListener('click', createThread);
+    if (refs.threadName) {
+      refs.threadName.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          createThread();
+        }
+      });
+    }
     const matchSlowmodeButton = shell.querySelector('[data-act="matchSlowmode"]');
     if (matchSlowmodeButton) matchSlowmodeButton.addEventListener('click', matchSlowmode);
     shell.querySelector('[data-act="useChannel"]').addEventListener('click', useOpenChannel);
@@ -4506,6 +4759,12 @@ const DS_UI = (function () {
       queueLong: $('[data-act="dropLong"]'),
       queueSplit: $('[data-act="splitLong"]'),
       recentChannels: $('#recentChannels'),
+      channelPickRow: $('#channelPickRow'),
+      guildChannelPick: $('#guildChannelPick'),
+      threadBox: $('#threadBox'),
+      threadName: $('#threadName'),
+      threadTag: $('#threadTag'),
+      threadTagField: $('#threadTagField'),
       checkChannel: $('[data-act="checkChannel"]'),
       slowmodeMatch: $('#slowmodeMatch'),
       slowmodeMatchText: $('#slowmodeMatchText'),

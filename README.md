@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.52.0 adds a **server channel list**, a **forum thread starter** and **announcement publish**. After Check channel on a server channel, `List channels` reads the server channels and shows a picker; picking one fills the channel ID and checks it. A forum or media channel now shows a `new forum thread` box: the first queue line becomes the starter message, the thread name defaults to the first line, and forum tags fill a select. A forum that needs a tag asks for one first. On success the new thread ID becomes the channel ID and the first line leaves the queue. TIMING has a `publish announcement` switch: after a live send in an announcement channel, the message is crossposted to the servers that follow it. A publish failure logs a warning and the send still counts as sent.
+
 Release 1.51.0 adds **target checks**, **account check**, **reply and TTS** and a **bucket wait**. Check channel now reads the channel type and blocks direct messages, forum, media, voice, category, stage and directory channels before a run; it also checks every rotation channel and names the type and the NSFW flag. The token row has a `Check token` button that calls `GET /users/@me` and shows `Account @name · ID 123` (plus `· bot` for a bot token), and the doctor adds a `Token account` row. Advanced has a `reply & tts` group: `replyTo` takes a message ID of 15 to 22 digits and adds `message_reference` with `fail_if_not_exists: false`, `tts` adds `tts: true`, a reply needs one channel, and `no pings` sets `allowed_mentions.replied_user: false`. In Legit mode, when a reply says `X-RateLimit-Remaining: 0`, the next send waits until the reset plus 100 ms and logs `bucket empty · wait Ns`. Rage keeps its no-wait rule.
 
 Release 1.50.0 fixes every finding from the independent review and adds a few useful extras. Edited lines now win over an active template on every edit path (typing, insert token, presets, drafts, queue tools), so Start and reload never bring old template lines back. Next up reads the real queue slot, the real rotation turn and the channel the next send lands on, so shuffle, random, failed lines and rotation all show the truth. Pause during the channel check holds the start until Resume, Start freezes the config, token, channel and targets before any network wait, and the run receipt reads those frozen facts instead of the live form. Rage with a repeat count sends the whole repeat. Scheduled runs are guarded in clearApi, setRunMode, start and random presets. The API follows the page host (discord.com, ptb, canary), the token lives in Tampermonkey storage (GM_setValue) when available and never in ds.api.v1, a different token seen in a header waits as pending for Detect again, timeouts cover the body read and the channel check, the template name is an inline field (no window.prompt), Install opens a background tab with GM_openInTab (window.open fallback), and the dead holdHidden/shouldHold code is gone. New in this round: TIMING switch `no link previews` (SUPPRESS_EMBEDS flag 4, combines with silent send), per-channel rate-limit buckets for rotation, Retry-After HTTP-date parsing, and Simple mode now hides the typing, limits and schedule groups (Advanced shows them). Live mode is never saved: every reload starts in dry run.
@@ -38,6 +40,9 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Server channel list**: `List channels` reads `GET /guilds/{guild.id}/channels` for the checked server and shows a picker with text, announcement, forum and media channels. Picking one fills the channel ID and runs Check channel.
+- **Forum thread starter**: Check channel on a forum or media channel shows a `new forum thread` box. The first queue line starts the thread, the thread name defaults to the first line (max 100 chars), and forum tags fill a select. A forum that needs a tag asks for one first. On success the new thread ID becomes the channel ID and the first line leaves the queue.
+- **Announcement publish**: TIMING has a `publish announcement` switch (off by default). After a live send in an announcement channel, the message is crossposted to the servers that follow it. A publish failure logs a warning and the send still counts as sent.
 - **Channel type checks**: Check channel, Start, readiness and the doctor block channels that cannot take messages (direct messages, forum, media, voice, category, stage, directory). A forum or media channel asks for a thread ID. The ready line names the channel type and the NSFW flag. Check channel checks every rotation channel.
 - **Token account check**: the `Check token` button calls `GET /users/@me` and shows `Account @name · ID 123` (plus `· bot` for a bot token). A 401 says `Token expired or invalid.` The doctor adds a `Token account` row. The token never shows in the line, the notice, the log or the doctor.
 - **Reply and TTS**: Advanced has a `reply & tts` group. `reply to message` takes a message ID of 15 to 22 digits and sends a reply with `fail_if_not_exists: false`. `TTS` sends the message as text-to-speech. A reply needs one channel. With `no pings` on, a reply does not ping the author. Both are off by default.
@@ -220,7 +225,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 470 tests, no dependencies
+npm test        # 487 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -236,6 +241,7 @@ npm run test:round104 # auto-update from releases in Chromium
 npm run test:round106 # start delay, clear queue and preview cache in Chromium
 npm run test:round108 # review fixes, no link previews and Simple mode in Chromium
 npm run test:round109 # target checks, account check, reply and TTS in Chromium
+npm run test:round110 # server channels, forum threads and announcement publish in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -269,6 +275,7 @@ Files:
 - `tests/round106.test.js`: empty queue persistence, start delay, save draft error, channel name in tokens, preview and preflight caches and the docs agreement.
 - `tests/round108.test.js`: review fixes (templates, Next up, pause during check, frozen start and receipt, Rage repeat, scheduled guards, API host, token storage, pending token, timeouts, inline template name, background update tab, dead hold code) and round extras (no link previews, per-channel buckets, Retry-After dates, Simple mode).
 - `tests/round109.test.js`: channel type checks, all-channel check, token account check, reply and TTS body, reply guards and the bucket wait.
+- `tests/round110.test.js`: server channel list, forum thread starter, announcement publish, crosspost config and the panel wiring.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -286,10 +293,12 @@ Files:
 - `docs/ROUND106.md`: sources and decisions for the start delay, clear queue and preview cache fixes.
 - `docs/ROUND108.md`: sources and decisions for the review fixes and the 1.50.0 extras.
 - `docs/ROUND109.md`: sources and decisions for the target checks, account check, reply and TTS and the bucket wait.
+- `docs/ROUND110.md`: sources and decisions for the server channel list, forum thread starter and announcement publish.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
 - `docs/research/round-1.51.0.md`: sources and notes behind 1.51.0.
+- `docs/research/round-1.52.0.md`: sources and notes behind 1.52.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

@@ -797,7 +797,8 @@
         ? 'Messages fill the box and clear. Nothing is sent.'
         : 'Live send is on. A run writes to the open channel.')
         + (config.noPings ? ' No pings is on.' : '')
-        + (config.silent ? ' Silent send is on.' : ''),
+        + (config.silent ? ' Silent send is on.' : '')
+        + (config.crosspost ? ' Publish announcement is on.' : ''),
       state: config.dryRun ? 'ok' : 'warn',
     });
 
