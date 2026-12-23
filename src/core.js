@@ -132,6 +132,7 @@
     embedFields: [],
     embedTimestamp: false,
     linkButtons: [],
+    stickerIds: '',
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -911,6 +912,7 @@
       embedFields: normalizeEmbedFields(value.embedFields),
       embedTimestamp: value.embedTimestamp === true,
       linkButtons: normalizeLinkButtons(value.linkButtons),
+      stickerIds: normalizeText(value.stickerIds).slice(0, 200),
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
@@ -988,6 +990,24 @@
   function parseTagIds(value) {
     const text = Array.isArray(value) ? value.join(',') : String(value == null ? '' : value);
     return text.split(/[,\s]+/).map((part) => part.trim()).filter(Boolean);
+  }
+
+  // Round 119: sticker IDs from a comma or space separated list. Up to 3
+  // stickers per message, each a snowflake of 15 to 22 digits.
+  function parseStickerIds(value) {
+    return parseTagIds(value);
+  }
+
+  function stickerIdsFromConfig(raw) {
+    const cfg = raw && typeof raw === 'object' ? raw : {};
+    const ids = parseStickerIds(cfg.stickerIds);
+    const count = ids.length;
+    const active = count > 0;
+    const fail = (error) => ({ active: true, valid: false, ids: [], error, count });
+    if (!active) return { active: false, valid: true, ids: [], error: '', count: 0 };
+    if (count > 3) return fail('Use up to 3 sticker IDs.');
+    if (ids.some((id) => !/^\d{15,22}$/.test(id))) return fail('Sticker IDs must be 15 to 22 digits.');
+    return { active: true, valid: true, ids: ids.slice(), error: '', count };
   }
 
   // Round 113: poll answers are one per line in the panel and a short list in
@@ -2532,6 +2552,7 @@
     const embedTitle = normalizeText(data.embedTitle);
     const embed = Boolean(data.embed) || Boolean(embedTitle);
     const buttons = Math.max(0, Math.round(Number(data.buttons) || 0));
+    const stickers = Math.max(0, Math.round(Number(data.stickers) || 0));
     const channel = normalizeText(data.channel) || 'No channel';
     const reason = normalizeText(data.reason)
       || (outcome === 'error' ? 'The run stopped with an error.' : outcome === 'stopped' ? 'You stopped the run.' : 'The run finished.');
@@ -2558,6 +2579,7 @@
       ...(pollAnswers ? ['Poll: ' + pollAnswers + (pollAnswers === 1 ? ' answer' : ' answers')] : []),
       ...(embed ? ['Embed: ' + (embedTitle || '1')] : []),
       ...(buttons ? ['Buttons: ' + buttons + (buttons === 1 ? ' link button' : ' link buttons')] : []),
+      ...(stickers ? ['Stickers: ' + stickers + (stickers === 1 ? ' sticker' : ' stickers')] : []),
       'Sent: ' + sent,
       'Failed: ' + failed,
       'Elapsed: ' + formatDuration(seconds),
@@ -2588,6 +2610,7 @@
       embed,
       embedTitle,
       buttons,
+      stickers,
       reason,
       channels: channelTally(data.channels),
       pacing: pacing.text,
@@ -3278,6 +3301,8 @@
     if (attachments > 0) notes.push('sends ' + attachments + (attachments === 1 ? ' attachment' : ' attachments'));
     const alts = Math.max(0, Math.round(Number(data.alts) || 0));
     if (alts > 0) notes.push(alts + (alts === 1 ? ' alt text' : ' alt texts'));
+    const spoilers = Math.max(0, Math.round(Number(data.spoilers) || 0));
+    if (spoilers > 0) notes.push('marks ' + spoilers + (spoilers === 1 ? ' file' : ' files') + ' as spoiler');
     const poll = data.poll && typeof data.poll === 'object' ? data.poll : null;
     const pollError = normalizeText(data.pollError);
     if (pollError) notes.push('poll: ' + pollError);
@@ -3293,6 +3318,10 @@
     const buttonsError = normalizeText(data.buttonsError);
     if (buttonsError) notes.push('buttons: ' + buttonsError);
     else if (buttons.length) notes.push('adds ' + buttons.length + (buttons.length === 1 ? ' link button' : ' link buttons'));
+    const stickers = Array.isArray(data.stickers) ? data.stickers : [];
+    const stickersError = normalizeText(data.stickersError);
+    if (stickersError) notes.push('stickers: ' + stickersError);
+    else if (stickers.length) notes.push('sends ' + stickers.length + (stickers.length === 1 ? ' sticker' : ' stickers'));
     const ready = board.count > 0 && !invalid;
     const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
     const mode = cfg.dryRun ? 'Dry run' : 'Live send';
@@ -3324,6 +3353,7 @@
       webhook: Boolean(data.webhook),
       attachments,
       alts,
+      spoilers,
       poll: Boolean(poll),
       pollAnswers: poll && Array.isArray(poll.answers) ? poll.answers.length : 0,
       pollError,
@@ -3332,6 +3362,8 @@
       embedError,
       buttons: buttons.length,
       buttonsError,
+      stickers: stickers.length,
+      stickersError,
       seconds: plan.totalSeconds,
       inWindow,
       nextOpen,
@@ -3412,6 +3444,8 @@
     normalizeEmbedFields,
     normalizeLinkButtons,
     parseTagIds,
+    parseStickerIds,
+    stickerIdsFromConfig,
     embedFromConfig,
     linkButtonsFromConfig,
     cleanVariableName,

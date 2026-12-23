@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.60.0';
+  const VERSION = '1.61.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -73,6 +73,7 @@ const DS_UI = (function () {
   let guildChannelList = [];
   let attachmentFiles = [];
   let attachmentAlts = [];
+  let attachmentSpoilers = [];
   let attachUrls = [];
   let targetInfo = {};
   let runTargets = [];
@@ -1345,9 +1346,11 @@ const DS_UI = (function () {
     const check = API.checkFiles ? API.checkFiles(attachmentFiles) : { count: attachmentFiles.length, bytes: 0 };
     const count = check.count || 0;
     const bytes = check.bytes || 0;
+    const spoilerCount = attachmentSpoilers.filter(Boolean).length;
     if (refs.attachHint) {
       refs.attachHint.textContent = count
         ? count + (count === 1 ? ' file' : ' files') + ' · ' + C.formatBytes(bytes) + ' of 25 MiB'
+          + (spoilerCount ? ' · ' + spoilerCount + ' spoiler' + (spoilerCount === 1 ? '' : 's') : '')
         : 'optional · up to 10 files · 20 MiB each · 25 MiB total';
     }
     const clear = shell ? shell.querySelector('[data-act="clearAttachments"]') : null;
@@ -1381,6 +1384,20 @@ const DS_UI = (function () {
       const size = document.createElement('span');
       size.className = 'attach-size';
       size.textContent = C.formatBytes(file && file.size);
+      const spoilerLabel = document.createElement('label');
+      spoilerLabel.className = 'attach-spoiler';
+      const spoiler = document.createElement('input');
+      spoiler.type = 'checkbox';
+      spoiler.dataset.attachSpoiler = String(index);
+      spoiler.checked = Boolean(attachmentSpoilers[index]);
+      spoiler.setAttribute('aria-label', 'Mark ' + label + ' as spoiler');
+      spoilerLabel.appendChild(spoiler);
+      spoilerLabel.appendChild(document.createTextNode('spoiler'));
+      spoiler.addEventListener('change', () => {
+        attachmentSpoilers[index] = spoiler.checked;
+        paintAttachments();
+        commitForm();
+      });
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.dataset.attachRemove = String(index);
@@ -1388,6 +1405,7 @@ const DS_UI = (function () {
       remove.setAttribute('aria-label', 'Remove ' + name.textContent);
       main.appendChild(name);
       main.appendChild(size);
+      main.appendChild(spoilerLabel);
       main.appendChild(remove);
       item.appendChild(main);
       const alt = document.createElement('input');
@@ -1425,6 +1443,7 @@ const DS_UI = (function () {
     }
     attachmentFiles = next;
     attachmentAlts = attachmentAlts.concat(incoming.map(() => ''));
+    attachmentSpoilers = attachmentSpoilers.concat(incoming.map(() => false));
     paintAttachments();
     setNotice('Attached ' + incoming.length + (incoming.length === 1 ? ' file.' : ' files.'));
   }
@@ -1434,6 +1453,7 @@ const DS_UI = (function () {
     if (!file) return;
     attachmentFiles = attachmentFiles.filter((_, at) => at !== index);
     attachmentAlts = attachmentAlts.filter((_, at) => at !== index);
+    attachmentSpoilers = attachmentSpoilers.filter((_, at) => at !== index);
     paintAttachments();
     setNotice('Removed ' + (file.name || 'file') + '.');
   }
@@ -1442,6 +1462,7 @@ const DS_UI = (function () {
     if (!attachmentFiles.length) return;
     attachmentFiles = [];
     attachmentAlts = [];
+    attachmentSpoilers = [];
     paintAttachments();
     setNotice('Attachments cleared.');
   }
@@ -2013,6 +2034,11 @@ const DS_UI = (function () {
       setNotice(buttonsCheck.error, 'bad');
       return;
     }
+    const stickerCheck = C.stickerIdsFromConfig ? C.stickerIdsFromConfig(candidate) : { active: false, valid: true, ids: [], error: '', count: 0 };
+    if (stickerCheck.active && !stickerCheck.valid) {
+      setNotice(stickerCheck.error, 'bad');
+      return;
+    }
     const first = board.items[0].text;
     const text = C.renderMessage(first, {
       index: 0,
@@ -2059,10 +2085,12 @@ const DS_UI = (function () {
         content: text,
         embed: embedCheck.embed,
         components: buttonsCheck.buttons,
+        stickerIds: stickerCheck.ids,
         appliedTags: tagId ? [tagId] : [],
         autoArchiveDuration,
         files: attachmentFiles.slice(),
         fileAlts: attachmentAlts.slice(),
+        fileSpoilers: attachmentSpoilers.slice(),
         origin: apiOrigin(),
       });
       if (!result.ok) {
@@ -2489,6 +2517,7 @@ const DS_UI = (function () {
       embedFields: readEmbedFields(),
       embedTimestamp: field('embedTimestamp') ? field('embedTimestamp').checked : config.embedTimestamp === true,
       linkButtons: readLinkButtons(),
+      stickerIds: field('stickerIds') ? field('stickerIds').value : config.stickerIds,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -3004,7 +3033,10 @@ const DS_UI = (function () {
     const embedKey = embedCheck.active ? (embedCheck.valid ? 'embed:' + (embedCheck.title || '1') + ':' + (embedCheck.fields || 0) + ':' + (embedCheck.timestamp ? '1' : '0') : 'embedbad:' + embedCheck.error) : '';
     const buttonsCheck = C.linkButtonsFromConfig ? C.linkButtonsFromConfig(config) : { active: false, valid: true, buttons: [], error: '', count: 0 };
     const buttonsKey = buttonsCheck.active ? (buttonsCheck.valid ? 'buttons:' + buttonsCheck.count : 'buttonsbad:' + buttonsCheck.error) : '';
+    const stickerCheck = C.stickerIdsFromConfig ? C.stickerIdsFromConfig(config) : { active: false, valid: true, ids: [], error: '', count: 0 };
+    const stickerKey = stickerCheck.active ? (stickerCheck.valid ? 'stickers:' + stickerCheck.count : 'stickersbad:' + stickerCheck.error) : '';
     const alts = attachmentAlts.filter((text) => String(text == null ? '' : text).trim()).length;
+    const spoilers = attachmentSpoilers.filter(Boolean).length;
     const webhookThreadName = webhook ? apiState.webhookThreadName || '' : '';
     const webhookTags = webhook && C.parseTagIds ? C.parseTagIds(apiState.webhookTags).length : 0;
     const key = [
@@ -3027,11 +3059,13 @@ const DS_UI = (function () {
       channels,
       attachments,
       alts,
+      spoilers,
       config.deleteAfter,
       config.reactWith,
       pollKey,
       embedKey,
       buttonsKey,
+      stickerKey,
       webhookThreadName,
       webhookTags,
       webhook ? 'webhook' : 'token',
@@ -3045,12 +3079,15 @@ const DS_UI = (function () {
       channels,
       attachments,
       alts,
+      spoilers,
       poll: pollCheck.poll,
       pollError: pollCheck.active && !pollCheck.valid ? pollCheck.error : '',
       embed: embedCheck.embed,
       embedError: embedCheck.active && !embedCheck.valid ? embedCheck.error : '',
       buttons: buttonsCheck.buttons,
       buttonsError: buttonsCheck.active && !buttonsCheck.valid ? buttonsCheck.error : '',
+      stickers: stickerCheck.ids,
+      stickersError: stickerCheck.active && !stickerCheck.valid ? stickerCheck.error : '',
       webhook,
       webhookThreadName,
       webhookTags,
@@ -3347,6 +3384,7 @@ const DS_UI = (function () {
     if (refs.embedBox) refs.embedBox.open = Boolean(config.embedTitle || config.embedUrl || config.embedDescription || config.embedColor || config.embedFooter || config.embedImage || config.embedThumbnail || config.embedAuthor || config.embedAuthorUrl || config.embedAuthorIcon || config.embedFooterIcon || (config.embedFields && config.embedFields.length) || config.embedTimestamp);
     paintLinkButtons(config.linkButtons || []);
     if (refs.buttonsBox) refs.buttonsBox.open = Boolean(config.linkButtons && config.linkButtons.length);
+    if (field('stickerIds')) field('stickerIds').value = config.stickerIds || '';
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -3733,6 +3771,7 @@ const DS_UI = (function () {
       embed: Boolean(meta.embed),
       embedTitle: meta.embedTitle || '',
       buttons: meta.buttons ? meta.buttons.length : 0,
+      stickers: meta.stickers ? meta.stickers.length : 0,
       channel: channelText,
       channels: sentByChannel,
       sendTimes: runSendTimes.slice(),
@@ -3969,6 +4008,15 @@ const DS_UI = (function () {
       setNotice(buttonsCheck.error, 'bad');
       return;
     }
+    const stickerCheck = C.stickerIdsFromConfig ? C.stickerIdsFromConfig(frozen) : { active: false, valid: true, ids: [], error: '', count: 0 };
+    if (stickerCheck.active && !stickerCheck.valid) {
+      setNotice(stickerCheck.error, 'bad');
+      return;
+    }
+    if (webhook && stickerCheck.active) {
+      setNotice('Stickers need token mode.', 'bad');
+      return;
+    }
     const runToken = apiState.token;
     const runChannelId = apiState.channelId;
     const runWebhookUrl = apiState.webhookUrl;
@@ -4103,10 +4151,12 @@ const DS_UI = (function () {
       deleteAfter: frozen.deleteAfter,
       attachments: attachmentFiles.slice(),
       fileAlts: attachmentAlts.slice(),
+      fileSpoilers: attachmentSpoilers.slice(),
       poll: pollCheck.poll,
       pollAnswers: pollCheck.poll ? pollCheck.answers : 0,
       embed: embedCheck.embed,
       buttons: buttonsCheck.buttons,
+      stickers: stickerCheck.ids,
       embedTitle: embedCheck.title,
       embedColor: embedCheck.color,
       repeat: frozen.repeat,
@@ -4226,7 +4276,9 @@ const DS_UI = (function () {
     const runPoll = runMeta && runMeta.poll ? runMeta.poll : null;
     const runEmbed = runMeta && runMeta.embed ? runMeta.embed : null;
     const runButtons = runMeta && Array.isArray(runMeta.buttons) ? runMeta.buttons : [];
+    const runStickers = runMeta && Array.isArray(runMeta.stickers) ? runMeta.stickers : [];
     const runFileAlts = runMeta && Array.isArray(runMeta.fileAlts) ? runMeta.fileAlts : [];
+    const runFileSpoilers = runMeta && Array.isArray(runMeta.fileSpoilers) ? runMeta.fileSpoilers : [];
     let turn = 0;
     runTurn = 0;
     // One id per run. With the queue index it makes the nonce for each send,
@@ -4417,8 +4469,10 @@ const DS_UI = (function () {
               poll: runPoll,
               embed: runEmbed,
               components: runButtons.slice(),
+              stickerIds: runStickers.slice(),
               files: runFiles.slice(),
               fileAlts: runFileAlts.slice(),
+              fileSpoilers: runFileSpoilers.slice(),
               webhookUrl: isWebhook ? webhookUrl : '',
               username: isWebhook ? webhookName : '',
               avatarUrl: isWebhook ? webhookAvatar : '',
@@ -5497,6 +5551,53 @@ const DS_UI = (function () {
     commitForm();
   }
 
+  // Round 119: small markdown helpers above the message box. They wrap the
+  // selected text or drop a placeholder that stays selected, then fire input
+  // so the queue board and the saved draft update.
+  function applyFormat(kind) {
+    const area = field('messages');
+    if (!area) return;
+    const value = area.value;
+    const start = area.selectionStart == null ? value.length : area.selectionStart;
+    const end = area.selectionEnd == null ? start : area.selectionEnd;
+    const selected = value.slice(start, end);
+    let next = value;
+    let selStart = start;
+    let selEnd = end;
+    if (kind === 'quote') {
+      const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+      const lineEnd = value.indexOf('\n', end);
+      const blockEnd = lineEnd === -1 ? value.length : lineEnd;
+      const block = value.slice(lineStart, blockEnd);
+      const quoted = block.split('\n').map((line) => (line.startsWith('> ') ? line : '> ' + line)).join('\n');
+      next = value.slice(0, lineStart) + quoted + value.slice(blockEnd);
+      selStart = lineStart;
+      selEnd = lineStart + quoted.length;
+    } else if (kind === 'link') {
+      const text = selected || 'text';
+      const url = 'https://';
+      next = value.slice(0, start) + '[' + text + '](' + url + ')' + value.slice(end);
+      if (selected) {
+        selStart = start + text.length + 3;
+        selEnd = selStart + url.length;
+      } else {
+        selStart = start + 1;
+        selEnd = selStart + text.length;
+      }
+    } else {
+      const marker = kind === 'bold' ? '**' : kind === 'italic' ? '*' : kind === 'code' ? '`' : kind === 'spoiler' ? '||' : '';
+      if (!marker) return;
+      const text = selected || 'text';
+      next = value.slice(0, start) + marker + text + marker + value.slice(end);
+      selStart = start + marker.length;
+      selEnd = selStart + text.length;
+    }
+    area.value = next;
+    area.focus();
+    area.setSelectionRange(selStart, selEnd);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
   function writePaste(input, raw) {
     const kind = input.id === 'apiChannel'
       ? 'channel'
@@ -5542,7 +5643,15 @@ const DS_UI = (function () {
       for (const type of ['keydown', 'keypress', 'keyup']) {
         window.addEventListener(type, (event) => {
           const input = panelFieldFrom(event.composedPath ? event.composedPath() : []);
-          if (input) event.stopPropagation();
+          if (!input) return;
+          if (type === 'keydown' && input.id === 'messages' && (event.ctrlKey || event.metaKey) && !event.altKey) {
+            const key = String(event.key || '').toLowerCase();
+            if (key === 'b' || key === 'i') {
+              event.preventDefault();
+              applyFormat(key === 'b' ? 'bold' : 'italic');
+            }
+          }
+          event.stopPropagation();
         }, true);
       }
       window.addEventListener('paste', pasteAtWindow, true);
@@ -5736,6 +5845,9 @@ const DS_UI = (function () {
     if (addButtonButton) addButtonButton.addEventListener('click', addLinkButton);
     const clearButtonsButton = shell.querySelector('[data-act="clearButtons"]');
     if (clearButtonsButton) clearButtonsButton.addEventListener('click', clearLinkButtons);
+    for (const formatButton of shell.querySelectorAll('.format-row [data-format]')) {
+      formatButton.addEventListener('click', () => applyFormat(formatButton.dataset.format));
+    }
     const attachBox = shell.querySelector('#attachBox');
     const hasFiles = (event) => Boolean(event.dataTransfer && Array.from(event.dataTransfer.types || []).indexOf('Files') >= 0);
     shell.addEventListener('dragover', (event) => {

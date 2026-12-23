@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.61.0 - 2026-12-23
+
+- **Attachment spoilers**: each row in the `ATTACHMENTS` list has a `spoiler` checkbox. When it is on, the upload name gets the `SPOILER_` prefix once. The prefix works in API v9 and in token, webhook and forum sends. The attachment hint adds `N spoiler(s)` and the preflight adds `marks N file(s) as spoiler`. The spoiler list is frozen at Start with the files.
+- **Sticker IDs**: the `STICKERS` field sits under the attachments box. It takes up to 3 sticker IDs, comma or space separated. `core.parseStickerIds` splits the list and `core.stickerIdsFromConfig` checks it: `Use up to 3 sticker IDs.` and `Sticker IDs must be 15 to 22 digits.` `api.cleanStickerIds` checks the request side. Token sends and forum thread starters carry `sticker_ids`. Webhook mode blocks stickers with `Stickers need token mode.` The preflight adds `sends N sticker(s)` or `stickers: <error>`. The receipt adds `Stickers: N sticker(s)`.
+- **Markdown format bar**: a small toolbar sits above the message box with buttons for bold, italic, inline code, spoiler, quote and link. Each button wraps the selected text or drops a placeholder that stays selected. Quote prefixes each selected line with `> `. Link wraps the text as `[text](https://)` and selects the URL. Ctrl+B and Ctrl+I run bold and italic. The edit fires an input event so the queue board, the saved draft and the preflight update at once.
+- `src/core.js`: `stickerIds` config, `parseStickerIds`, `stickerIdsFromConfig`, preflight notes and receipt line; `src/api.js`: `STICKERS_MAX`, `uploadName`, `cleanStickerIds`, `sticker_ids` in `buildBody` and `createForumThread`, `SPOILER_` names in `buildUploadRequest`, `sendWebhook` and `createForumThread`, webhook sticker guard; `src/boot.js`: passes `stickerIds` and `fileSpoilers`; `src/ui.js`: spoiler checkbox, sticker field, format bar, checks, run loop and preflight; `src/ui-shell.js`: format bar, sticker field, spoiler CSS.
+- `tests/round119.test.js` and `tools/round119-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.61.0.md`; renders `docs/renders/panel-round119-*`.
+- Version 1.61.0.
+
 ## 1.60.0 - 2026-12-23
 
 - **Attachment alt text**: each row in the `ATTACHMENTS` list has an `alt text` input under the file name (max 1024 chars). Files stay in memory only. `api.checkFileAlts` checks the length and names the file: `Alt text for pic.png is over 1024 characters.` `api.attachmentMeta` adds `attachments: [{ id, filename, description }]` to `payload_json` only when at least one file has alt text. Token multipart sends, webhook multipart sends and forum thread starters carry the array. The preflight adds `N alt text(s)`.

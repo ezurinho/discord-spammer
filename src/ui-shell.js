@@ -546,6 +546,12 @@ const DS_UI_SHELL = (function () {
         .attach-alt { width: 100%; margin: 4px 0 0; min-height: 24px; padding: 2px 6px; font: inherit; font-size: 10px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 5px; }
         .attach-alt::placeholder { color: var(--muted); }
         .attach-alt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+        .attach-spoiler { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; font-size: 9px; color: var(--muted); cursor: pointer; }
+        .attach-spoiler input { width: 12px; height: 12px; margin: 0; accent-color: var(--accent); }
+        .format-row { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 5px; }
+        .format-row button { min-height: 24px; padding: 0 7px; font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
+        .format-row button:hover { color: var(--ink); background: var(--soft); }
+        .format-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
         .attach-list .attach-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
         .attach-list .attach-size { color: var(--muted); font: 600 9px ui-monospace, monospace; }
         .attach-list button { flex: 0 0 auto; min-height: 22px; padding: 0 6px; font: inherit; font-size: 9px; color: var(--bad); background: transparent; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
@@ -1555,6 +1561,14 @@ const DS_UI_SHELL = (function () {
           <div class="panes">
             <section class="pane" data-pane="compose" id="pane-compose" role="tabpanel" aria-labelledby="tab-compose">
               <label class="field" for="messages">MESSAGES <span>one per line · 50 max</span></label>
+              <div class="format-row" role="toolbar" aria-label="Message formatting">
+                <button type="button" data-format="bold" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
+                <button type="button" data-format="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button>
+                <button type="button" data-format="code" title="Inline code" aria-label="Inline code">&lt;/&gt;</button>
+                <button type="button" data-format="spoiler" title="Spoiler" aria-label="Spoiler">||</button>
+                <button type="button" data-format="quote" title="Quote" aria-label="Quote">&gt;</button>
+                <button type="button" data-format="link" title="Link" aria-label="Link">link</button>
+              </div>
               <textarea id="messages" rows="5" spellcheck="false" placeholder="Hello chat.&#10;This is a test message."></textarea>
               <div class="meta-row"><span id="chars">0 chars</span><span id="queueCount">0 in queue</span></div>
               <div class="attach-box" id="attachBox" aria-labelledby="attachTitle" title="Drop files here or paste an image.">
@@ -1565,6 +1579,7 @@ const DS_UI_SHELL = (function () {
                 </div>
                 <ul class="attach-list" id="attachList" aria-label="Attached files"></ul>
               </div>
+              <label class="field" for="stickerIds">STICKERS <span>optional · up to 3 sticker IDs</span><input id="stickerIds" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="123456789012345678, 223456789012345678"></label>
               <details class="poll-box" id="pollBox">
                 <summary><span>POLL</span><small id="pollHint">optional · question and 2 to 10 answers</small></summary>
                 <div class="poll-body">

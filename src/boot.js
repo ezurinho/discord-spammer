@@ -73,8 +73,10 @@
           poll: api.poll || null,
           embed: api.embed || null,
           components: Array.isArray(api.components) ? api.components : [],
+          stickerIds: Array.isArray(api.stickerIds) ? api.stickerIds : [],
           files: Array.isArray(api.files) ? api.files : [],
           fileAlts: Array.isArray(api.fileAlts) ? api.fileAlts : [],
+          fileSpoilers: Array.isArray(api.fileSpoilers) ? api.fileSpoilers : [],
           origin: location.origin,
           dryRun: false,
         });
@@ -104,8 +106,10 @@
         poll: api.poll || null,
         embed: api.embed || null,
         components: Array.isArray(api.components) ? api.components : [],
+        stickerIds: Array.isArray(api.stickerIds) ? api.stickerIds : [],
         files: Array.isArray(api.files) ? api.files : [],
         fileAlts: Array.isArray(api.fileAlts) ? api.fileAlts : [],
+        fileSpoilers: Array.isArray(api.fileSpoilers) ? api.fileSpoilers : [],
         origin: location.origin,
         dryRun: false,
       });

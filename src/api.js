@@ -244,6 +244,27 @@
   const LINK_BUTTONS_MAX = 5;
   const BUTTON_LABEL_MAX = 80;
   const BUTTON_URL_MAX = 512;
+  const STICKERS_MAX = 3;
+
+  // Round 119: a spoiler file keeps the legacy SPOILER_ name prefix, which
+  // works in API v9. The prefix is added once, never twice.
+  function uploadName(file, spoiler) {
+    const raw = file && file.name ? file.name : 'file';
+    if (spoiler !== true) return raw;
+    return /^SPOILER_/i.test(raw) ? raw : 'SPOILER_' + raw;
+  }
+
+  // Sticker IDs come as a list or a comma/space separated string. Up to 3
+  // stickers per message, each a snowflake of 15 to 22 digits.
+  function cleanStickerIds(value) {
+    if (value == null) return null;
+    const list = Array.isArray(value) ? value : String(value).split(/[,\s]+/);
+    const ids = list.map((item) => clean(item)).filter(Boolean);
+    if (!ids.length) return null;
+    if (ids.length > STICKERS_MAX) throw new Error('Use up to 3 sticker IDs.');
+    if (ids.some((id) => !/^\d{15,22}$/.test(id))) throw new Error('Sticker IDs must be 15 to 22 digits.');
+    return ids;
+  }
 
   function checkFileAlts(files, fileAlts) {
     const list = (Array.isArray(files) ? files : []).filter(Boolean);
@@ -260,9 +281,10 @@
 
   // The attachments array for a multipart send. It goes in only when at least
   // one file has alt text, so a plain upload keeps the same body as before.
-  function attachmentMeta(files, fileAlts) {
+  function attachmentMeta(files, fileAlts, fileSpoilers) {
     const list = (Array.isArray(files) ? files : []).filter(Boolean);
     const alts = Array.isArray(fileAlts) ? fileAlts : [];
+    const spoilers = Array.isArray(fileSpoilers) ? fileSpoilers : [];
     let any = false;
     const meta = list.map((file, index) => {
       const description = clean(alts[index]);
@@ -271,7 +293,7 @@
         throw new Error('Alt text for ' + name + ' is over 1024 characters.');
       }
       if (description) any = true;
-      const item = { id: index, filename: file && file.name ? file.name : 'file' + index };
+      const item = { id: index, filename: uploadName(file, spoilers[index] === true) };
       if (description) item.description = description;
       return item;
     });
@@ -497,6 +519,8 @@
     if (embed) body.embeds = [embed];
     const components = cleanComponents(opts.components);
     if (components) body.components = components;
+    const stickers = cleanStickerIds(opts.stickerIds);
+    if (stickers) body.sticker_ids = stickers;
     return body;
   }
 
@@ -539,12 +563,13 @@
     const check = checkFiles(list);
     if (!check.ok) throw new Error(check.error);
     const body = buildBody(content, opts, cid);
-    const meta = attachmentMeta(list, opts.fileAlts);
+    const spoilers = Array.isArray(opts.fileSpoilers) ? opts.fileSpoilers : [];
+    const meta = attachmentMeta(list, opts.fileAlts, spoilers);
     if (meta) body.attachments = meta;
     const form = new FormData();
     form.append('payload_json', JSON.stringify(body));
     list.forEach((file, index) => {
-      form.append('files[' + index + ']', file, file && file.name ? file.name : 'file' + index);
+      form.append('files[' + index + ']', file, uploadName(file, spoilers[index] === true));
     });
     return {
       url: messageUrl(cid, opts.origin),
@@ -805,7 +830,9 @@
         poll: opts.poll,
         embed: opts.embed,
         components: opts.components,
+        stickerIds: opts.stickerIds,
         fileAlts: opts.fileAlts,
+        fileSpoilers: opts.fileSpoilers,
         origin: opts.origin,
       };
       request = files.length
@@ -966,6 +993,7 @@
     if (tags.length && !threadName) return { ok: false, kind: 'other', error: 'Tag IDs need a thread name.' };
     if (threadName && parsed && parsed.threadId) return { ok: false, kind: 'other', error: 'Use a thread ID in the URL or a thread name, not both.' };
     const files = (Array.isArray(opts.files) ? opts.files : []).filter(Boolean);
+    const spoilers = Array.isArray(opts.fileSpoilers) ? opts.fileSpoilers : [];
     let body;
     try {
       body = { content: String(opts.content == null ? '' : opts.content) };
@@ -987,7 +1015,9 @@
       if (embed) body.embeds = [embed];
       const components = cleanComponents(opts.components);
       if (components) body.components = components;
-      const meta = attachmentMeta(files, opts.fileAlts);
+      const stickers = cleanStickerIds(opts.stickerIds);
+      if (stickers) return { ok: false, kind: 'other', error: 'Stickers need token mode.' };
+      const meta = attachmentMeta(files, opts.fileAlts, spoilers);
       if (meta) body.attachments = meta;
     } catch (error) {
       return { ok: false, kind: 'other', error: error.message };
@@ -1000,7 +1030,7 @@
       const form = new FormData();
       form.append('payload_json', JSON.stringify(body));
       files.forEach((file, index) => {
-        form.append('files[' + index + ']', file, file && file.name ? file.name : 'file' + index);
+        form.append('files[' + index + ']', file, uploadName(file, spoilers[index] === true));
       });
       requestOptions = { method: 'POST', headers: {}, body: form, cache: 'no-store' };
     } else {
@@ -1321,17 +1351,21 @@
     if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
     let embed = null;
     let components = null;
+    let stickers = null;
     let meta = null;
+    const spoilers = Array.isArray(opts.fileSpoilers) ? opts.fileSpoilers : [];
     try {
       embed = cleanEmbed(opts.embed);
       components = cleanComponents(opts.components);
-      meta = attachmentMeta(files, opts.fileAlts);
+      stickers = cleanStickerIds(opts.stickerIds);
+      meta = attachmentMeta(files, opts.fileAlts, spoilers);
     } catch (error) {
       return { ok: false, error: error.message };
     }
     const body = { name, message: { content } };
     if (embed) body.message.embeds = [embed];
     if (components) body.message.components = components;
+    if (stickers) body.message.sticker_ids = stickers;
     if (meta) body.message.attachments = meta;
     const tags = (Array.isArray(opts.appliedTags) ? opts.appliedTags : [])
       .map((tag) => clean(tag))
@@ -1349,7 +1383,7 @@
       const form = new FormData();
       form.append('payload_json', JSON.stringify(body));
       files.forEach((file, index) => {
-        form.append('files[' + index + ']', file, file && file.name ? file.name : 'file' + index);
+        form.append('files[' + index + ']', file, uploadName(file, spoilers[index] === true));
       });
       requestOptions = { method: 'POST', headers: { Authorization: secret }, body: form, cache: 'no-store' };
     } else {
@@ -1830,6 +1864,9 @@
     LINK_BUTTONS_MAX,
     BUTTON_LABEL_MAX,
     BUTTON_URL_MAX,
+    STICKERS_MAX,
+    uploadName,
+    cleanStickerIds,
     checkFileAlts,
     cleanComponents,
     checkFiles,

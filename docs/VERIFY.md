@@ -887,3 +887,13 @@ Pass: no page errors, the preview shows the icons, bad author URLs and icons sto
 6. Press `clear buttons`: the rows leave, the preview hides and the notice says `Buttons cleared.` Reload the page: the button rows come back from storage and the fold opens by itself.
 
 Pass: no page errors, alt text rides in `attachments`, link buttons ride in `components`, webhook sends add `with_components=true`, bad rows stop Start with a clear notice, and `clear buttons` empties the list. Run `node --test tests/round118.test.js` and `node tools/round118-check.js` (needs Playwright).
+
+## 73. Attachment spoilers, sticker IDs and format bar (1.61.0)
+
+1. Open COMPOSE and attach a small image. Turn on the `spoiler` checkbox under the file name. The attachment hint adds `1 spoiler` and the preflight adds `marks 1 file as spoiler`. Turn off dry run and press Start with a token. In DevTools > Network the multipart `files[0]` name starts with `SPOILER_`, and the message shows the image blurred until clicked.
+2. Fill `STICKERS` with one sticker ID (15 to 22 digits). The preflight adds `sends 1 sticker`. Press Start with a token: the POST body has `sticker_ids: ["..."]` and the sticker shows in the message. Put `abc` in `STICKERS`: Start stops with `Sticker IDs must be 15 to 22 digits.` Put four IDs: Start stops with `Use up to 3 sticker IDs.`
+3. Switch to `WEBHOOK` with a sticker ID still in `STICKERS`: Start stops with `Stickers need token mode.`
+4. Select a word in the message box and press `B`: the word is wrapped in `**`. Try `I`, `</>`, `||`, `>` and `link`: each wraps the selection or drops a selected placeholder. Ctrl+B and Ctrl+I do bold and italic too.
+5. Reload the page: the sticker IDs come back from storage. Files and spoiler switches stay in memory only.
+
+Pass: no page errors, spoiler files upload with the `SPOILER_` prefix, stickers ride in `sticker_ids`, webhook mode blocks stickers, bad sticker IDs stop Start, and the format buttons wrap the selected text. Run `node --test tests/round119.test.js` and `node tools/round119-check.js` (needs Playwright).

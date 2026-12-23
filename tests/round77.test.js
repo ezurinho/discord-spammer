@@ -72,8 +72,8 @@ test('config keeps variables normalised and exports/imports them with the rest',
 });
 
 test('the panel ships the variables box, insert button, live preview and send context', () => {
-  assert.equal(pkg.version, '1.60.0');
-  assert.match(ui, /const VERSION = '1.60.0'/);
+  assert.equal(pkg.version, '1.61.0');
+  assert.match(ui, /const VERSION = '1.61.0'/);
   assert.ok(shell.includes('id="variables"'));
   assert.ok(shell.includes('for="variables"'));
   assert.ok(shell.includes('id="varsCount"'));
@@ -85,13 +85,13 @@ test('the panel ships the variables box, insert button, live preview and send co
   assert.ok(ui.includes("refs.varsHint.textContent = vars.length ? '{{name}} fills at send'"));
   assert.ok(ui.includes("|| node === field('variables')"));
   assert.equal(ui.includes('STORE_VARS'), false, 'variables live inside the existing config key');
-  assert.match(built, /@version\s+1.60.0/);
+  assert.match(built, /@version\s+1.61.0/);
   assert.ok(built.includes('id="variables"'));
   assert.ok(built.includes('data-token="{{name}}"'));
   assert.ok(built.includes('parseVariables'));
 });
 
-test('docs, package and built bundle agree on 1.60.0', () => {
+test('docs, package and built bundle agree on 1.61.0', () => {
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(readme.includes('VARIABLES'));
   assert.ok(readme.includes('{{name}}'));
