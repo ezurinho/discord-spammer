@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.73.0
+// @version      1.74.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.73.0
+* Discord Spammer 1.74.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -4858,6 +4858,88 @@ return snowflake(value);
 function token(value) {
 return clean(value);
 }
+// Round 132: audit log reason header. Discord takes a URL-encoded string
+// and caps it at 512 chars.
+function auditReason(value) {
+const reason = clean(value);
+if (!reason) return '';
+return encodeURIComponent(reason.slice(0, 512));
+}
+// Round 132: shared JSON request for the new moderation and role tools.
+// It keeps the same timeout, error and rate-limit shape as the older calls.
+async function jsonRequest(opts, method, url, body, headersExtra, errorMap) {
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const headers = Object.assign({ Authorization: secret }, headersExtra || {});
+const requestOptions = { method, headers, cache: 'no-store' };
+if (body !== undefined) {
+headers['Content-Type'] = 'application/json';
+requestOptions.body = JSON.stringify(body);
+}
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+const map = errorMap || {};
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: map[403] || 'No permission.' };
+if (response.status === 404) return { ok: false, status: 404, error: map[404] || 'Not found.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+return { ok: true, status: response.status, json };
+}
 function messageUrl(id, origin) {
 const cid = channelId(id);
 if (!cid) throw new Error('Channel ID is not valid.');
@@ -7275,6 +7357,151 @@ const code = inviteCode(codeValue);
 if (!code) throw new Error('Invite code is not valid.');
 return baseFor(origin) + '/invites/' + code;
 }
+// Round 132: read an invite code from a bare code or a full invite link.
+function inviteCodeFromInput(value) {
+const raw = clean(value);
+if (!raw) return '';
+const direct = inviteCode(raw);
+if (direct) return direct;
+let url;
+try {
+url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : 'https://' + raw);
+} catch (_) {
+return '';
+}
+const host = url.hostname.toLowerCase();
+const parts = url.pathname.split('/').filter(Boolean);
+if (!parts.length) return '';
+if (host === 'discord.gg' || host === 'www.discord.gg') return inviteCode(parts[0]);
+if (/^(?:(?:ptb|canary)\.)?discord(?:app)?\.com$/.test(host) && parts[0] === 'invite' && parts[1]) {
+return inviteCode(parts[1]);
+}
+return '';
+}
+function parseIdList(value, max) {
+if (value == null) return { ok: true, ids: [] };
+const raw = Array.isArray(value) ? value : String(value).split(/[,\s]+/);
+const ids = [];
+for (const item of raw) {
+const text = clean(item);
+if (!text) continue;
+const id = snowflake(text);
+if (!id) return { ok: false, error: 'bad' };
+if (!ids.includes(id)) ids.push(id);
+}
+if (ids.length > max) return { ok: false, error: 'max' };
+return { ok: true, ids };
+}
+function inviteInfoUrl(codeValue, origin) {
+const code = inviteCode(codeValue);
+if (!code) throw new Error('Invite code is not valid.');
+return baseFor(origin) + '/invites/' + code + '?with_counts=true';
+}
+// Round 132: read one invite with member counts. The token is optional
+// because Discord lets anyone read an invite.
+async function inviteInfo(options) {
+const opts = options || {};
+const code = inviteCodeFromInput(opts.code);
+if (!code) return { ok: false, error: 'Invite code is not valid.' };
+let url;
+try {
+url = inviteInfoUrl(code, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const headers = {};
+if (secret) headers.Authorization = secret;
+const requestOptions = { method: 'GET', headers, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read that invite.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Invite not found. Check the code.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const base = inviteFromJson(json, '');
+if (!base) return { ok: false, status: response.status, error: 'Discord did not return an invite code.' };
+const guild = json && json.guild
+? { id: clean(json.guild.id), name: clean(json.guild.name) }
+: null;
+const channel = json && json.channel
+? { id: clean(json.channel.id), name: clean(json.channel.name), type: Number(json.channel.type) || 0 }
+: null;
+const inviter = json && json.inviter
+? { id: clean(json.inviter.id), username: clean(json.inviter.username), globalName: clean(json.inviter.global_name) }
+: null;
+const roles = Array.isArray(json && json.roles)
+? json.roles
+.map((role) => ({ id: snowflake(role && role.id), name: clean(role && role.name) }))
+.filter((role) => role.id)
+: [];
+return {
+ok: true,
+invite: Object.assign({}, base, {
+guild,
+channel,
+inviter,
+roles,
+approximateMemberCount: Math.max(0, Math.round(Number(json && json.approximate_member_count) || 0)),
+approximatePresenceCount: Math.max(0, Math.round(Number(json && json.approximate_presence_count) || 0)),
+}),
+};
+}
 function inviteFromJson(json, fallbackChannelId) {
 const code = inviteCode(json && json.code);
 if (!code) return null;
@@ -7449,6 +7676,22 @@ if (opts.mentionRole != null && String(opts.mentionRole).trim() !== '') {
 const rid = snowflake(opts.mentionRole);
 if (!rid) return { ok: false, error: 'Role ID is not valid.' };
 query.push('mentions_role_id=' + rid);
+}
+const everyoneRaw = opts.mentionEveryone == null ? '' : String(opts.mentionEveryone).trim().toLowerCase();
+if (everyoneRaw) {
+if (everyoneRaw !== 'true' && everyoneRaw !== 'false') return { ok: false, error: 'Mention everyone filter is not valid.' };
+query.push('mention_everyone=' + everyoneRaw);
+}
+if (opts.includeNsfw === true || opts.includeNsfw === 'true') query.push('include_nsfw=true');
+const host = clean(opts.linkHostname);
+if (host) {
+if (host.length > 256) return { ok: false, error: 'Link hostname is over 256 characters.' };
+query.push('link_hostname=' + encodeURIComponent(host));
+}
+const filename = clean(opts.attachmentFilename);
+if (filename) {
+if (filename.length > 1024) return { ok: false, error: 'Attachment filename is over 1024 characters.' };
+query.push('attachment_filename=' + encodeURIComponent(filename));
 }
 const sort = clean(opts.sort) || 'newest';
 if (!SEARCH_SORTS.includes(sort)) return { ok: false, error: 'Search sort is not valid.' };
@@ -7763,6 +8006,142 @@ joinedAt: clean(json && json.joined_at),
 },
 };
 }
+// Round 132: moderation tools. List bans, ban, unban, kick and time out
+// one user. Every call can carry an audit log reason.
+function guildBansUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/bans';
+}
+function guildBanUrl(guildIdValue, userIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const uid = snowflake(userIdValue);
+if (!uid) throw new Error('User ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/bans/' + uid;
+}
+async function listGuildBans(options) {
+const opts = options || {};
+let url;
+try {
+url = guildBansUrl(opts.guildId, opts.origin) + '?limit=25';
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read bans.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const bans = [];
+for (const item of raw) {
+const user = item && item.user ? item.user : {};
+const id = messageId(user.id);
+if (!id) continue;
+const username = clean(user.username);
+const globalName = clean(user.global_name);
+bans.push({
+id,
+name: globalName || username || ('user ' + id),
+username,
+reason: clean(item && item.reason),
+});
+}
+return { ok: true, bans, count: bans.length };
+}
+async function banMember(options) {
+const opts = options || {};
+let url;
+try {
+url = guildBanUrl(opts.guildId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secondsRaw = opts.deleteMessageSeconds == null || opts.deleteMessageSeconds === '' ? 0 : Number(opts.deleteMessageSeconds);
+if (!Number.isInteger(secondsRaw) || secondsRaw < 0 || secondsRaw > 604800) {
+return { ok: false, error: 'Delete seconds must be 0 to 604800.' };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const body = {};
+if (secondsRaw > 0) body.delete_message_seconds = secondsRaw;
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PUT', url, body, headers, {
+403: 'No permission to ban that user.',
+404: 'User or server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, id: snowflake(opts.userId), deleteMessageSeconds: secondsRaw };
+}
+async function unbanMember(options) {
+const opts = options || {};
+let url;
+try {
+url = guildBanUrl(opts.guildId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+403: 'No permission to unban that user.',
+404: 'Ban not found. Check the user ID.',
+});
+if (!result.ok) return result;
+return { ok: true, id: snowflake(opts.userId) };
+}
+async function kickMember(options) {
+const opts = options || {};
+let url;
+try {
+url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+403: 'No permission to kick that member.',
+404: 'Member not found. Check the user ID.',
+});
+if (!result.ok) return result;
+return { ok: true, id: snowflake(opts.userId) };
+}
+async function timeoutMember(options) {
+const opts = options || {};
+let url;
+try {
+url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const minutesRaw = opts.minutes == null || opts.minutes === '' ? 0 : Number(opts.minutes);
+if (!Number.isInteger(minutesRaw) || minutesRaw < 0 || minutesRaw > 40320) {
+return { ok: false, error: 'Timeout minutes must be 0 to 40320.' };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const now = Number.isFinite(Number(opts.now)) && Number(opts.now) > 0 ? Number(opts.now) : Date.now();
+const until = minutesRaw === 0 ? null : new Date(now + minutesRaw * 60000).toISOString();
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, { communication_disabled_until: until }, headers, {
+403: 'No permission to time out that member.',
+404: 'Member not found. Check the user ID.',
+});
+if (!result.ok) return result;
+return { ok: true, id: snowflake(opts.userId), until };
+}
 // Round 130: list the roles of one server. Rows carry the role ID, name,
 // color, position and flags so the panel can copy the ID or add a mention.
 function guildRolesUrl(guildIdValue, origin) {
@@ -7948,6 +8327,143 @@ counts[id] = Math.max(0, Math.round(Number(raw[key]) || 0));
 count += 1;
 }
 return { ok: true, counts, count };
+}
+// Round 132: role management. Create and delete a role, and add or remove
+// one role on a member. Every call can carry an audit log reason.
+function guildRoleUrl(guildIdValue, roleIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const rid = snowflake(roleIdValue);
+if (!rid) throw new Error('Role ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/roles/' + rid;
+}
+function guildMemberRoleUrl(guildIdValue, userIdValue, roleIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const uid = snowflake(userIdValue);
+if (!uid) throw new Error('User ID is not valid.');
+const rid = snowflake(roleIdValue);
+if (!rid) throw new Error('Role ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/members/' + uid + '/roles/' + rid;
+}
+function parseRoleColor(value) {
+if (value == null || String(value).trim() === '') return { ok: true, color: undefined };
+if (typeof value === 'number') {
+if (!Number.isInteger(value) || value < 0 || value > 16777215) {
+return { ok: false, error: 'Color must be a hex color like #ff0000.' };
+}
+return { ok: true, color: value };
+}
+const text = String(value).trim().replace(/^#/, '');
+if (!/^[0-9a-fA-F]{6}$/.test(text)) return { ok: false, error: 'Color must be a hex color like #ff0000.' };
+return { ok: true, color: parseInt(text, 16) };
+}
+async function createGuildRole(options) {
+const opts = options || {};
+let url;
+try {
+url = guildRolesUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const name = clean(opts.name);
+if (!name) return { ok: false, error: 'Add a role name.' };
+if (name.length > 100) return { ok: false, error: 'Role name must be 1 to 100 characters.' };
+const color = parseRoleColor(opts.color);
+if (!color.ok) return { ok: false, error: color.error };
+if (opts.hoist !== undefined && opts.hoist !== true && opts.hoist !== false) {
+return { ok: false, error: 'Hoist must be true or false.' };
+}
+if (opts.mentionable !== undefined && opts.mentionable !== true && opts.mentionable !== false) {
+return { ok: false, error: 'Mentionable must be true or false.' };
+}
+const body = { name };
+if (color.color !== undefined) body.color = color.color;
+if (opts.hoist !== undefined) body.hoist = opts.hoist;
+if (opts.mentionable !== undefined) body.mentionable = opts.mentionable;
+const headers = {};
+const encoded = auditReason(opts.reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'POST', url, body, headers, {
+403: 'No permission to create roles.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const json = result.json || {};
+const id = messageId(json.id);
+if (!id) return { ok: false, status: result.status, error: 'Discord did not return a role ID.' };
+return {
+ok: true,
+role: {
+id,
+name: clean(json.name) || name,
+color: Math.max(0, Math.round(Number(json.color) || 0)),
+position: Math.round(Number(json.position) || 0),
+managed: Boolean(json.managed === true),
+mentionable: Boolean(json.mentionable === true),
+everyone: false,
+},
+};
+}
+async function deleteGuildRole(options) {
+const opts = options || {};
+let url;
+try {
+url = guildRoleUrl(opts.guildId, opts.roleId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+403: 'No permission to delete that role.',
+404: 'Role not found. Check the role ID.',
+});
+if (!result.ok) return result;
+return { ok: true, id: snowflake(opts.roleId) };
+}
+async function addMemberRole(options) {
+const opts = options || {};
+let url;
+try {
+url = guildMemberRoleUrl(opts.guildId, opts.userId, opts.roleId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PUT', url, undefined, headers, {
+403: 'No permission to add that role.',
+404: 'Member or role not found.',
+});
+if (!result.ok) return result;
+return { ok: true, userId: snowflake(opts.userId), roleId: snowflake(opts.roleId) };
+}
+async function removeMemberRole(options) {
+const opts = options || {};
+let url;
+try {
+url = guildMemberRoleUrl(opts.guildId, opts.userId, opts.roleId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+403: 'No permission to remove that role.',
+404: 'Member or role not found.',
+});
+if (!result.ok) return result;
+return { ok: true, userId: snowflake(opts.userId), roleId: snowflake(opts.roleId) };
 }
 // Round 131: permission flags from the Discord docs. The permission
 // endpoints return a bitfield string, and these rows turn it into names.
@@ -9721,6 +10237,22 @@ max_uses: maxUses,
 temporary: opts.temporary === true,
 unique: opts.unique === true,
 };
+const roles = parseIdList(opts.roleIds, 100);
+if (!roles.ok) {
+return {
+ok: false,
+error: roles.error === 'max' ? 'Add up to 100 role IDs.' : 'Role IDs must be 15 to 22 digits, separated by commas.',
+};
+}
+if (roles.ids.length) body.role_ids = roles.ids;
+const targets = parseIdList(opts.targetUserIds, 1000);
+if (!targets.ok) {
+return {
+ok: false,
+error: targets.error === 'max' ? 'Add up to 1000 target user IDs.' : 'Target user IDs must be 15 to 22 digits, separated by commas.',
+};
+}
+if (targets.ids.length) body.target_user_ids = targets.ids;
 const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
 if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
 const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
@@ -10144,6 +10676,7 @@ messageId,
 channelTypeInfo,
 channelBlock,
 token,
+auditReason,
 messageUrl,
 channelUrl,
 userUrl,
@@ -10157,7 +10690,11 @@ messagesUrl,
 guildSearchUrl,
 guildMembersSearchUrl,
 guildMemberUrl,
+guildBansUrl,
+guildBanUrl,
 guildRolesUrl,
+guildRoleUrl,
+guildMemberRoleUrl,
 guildRoleMemberCountsUrl,
 guildMemberPermissionsUrl,
 guildRolePermissionsUrl,
@@ -10174,6 +10711,7 @@ guildStickersUrl,
 guildEmojisUrl,
 channelInvitesUrl,
 inviteUrl,
+inviteInfoUrl,
 bulkDeleteUrl,
 getMessageUrl,
 threadFromMessageUrl,
@@ -10259,8 +10797,18 @@ listMessages,
 searchGuildMessages,
 searchGuildMembers,
 guildMember,
+listGuildBans,
+banMember,
+unbanMember,
+kickMember,
+timeoutMember,
 guildRoles,
 guildRoleMemberCounts,
+parseRoleColor,
+createGuildRole,
+deleteGuildRole,
+addMemberRole,
+removeMemberRole,
 PERMISSION_FLAGS,
 permissionNames,
 checkPermissions,
@@ -10281,6 +10829,9 @@ removeThreadMember,
 joinThread,
 leaveThread,
 bulkDelete,
+inviteCodeFromInput,
+parseIdList,
+inviteInfo,
 createInvite,
 listInvites,
 deleteInvite,
@@ -10851,6 +11402,18 @@ return `
 <label class="field" for="searchMention">MENTION USER ID <span>optional</span><input id="searchMention" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
 </div>
 <label class="field" for="searchMentionRole">MENTION ROLE ID <span>optional</span><input id="searchMentionRole" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="two">
+<label class="field" for="searchEveryone">MENTION @EVERYONE<select id="searchEveryone" aria-label="Mention everyone filter">
+<option value="">any</option>
+<option value="true">mentions @everyone</option>
+<option value="false">no @everyone</option>
+</select></label>
+<label class="switch"><input id="searchNsfw" type="checkbox"><i></i><span><b>include NSFW</b><small>Also search age-restricted channels.</small></span></label>
+</div>
+<div class="two">
+<label class="field" for="searchHost">LINK HOST <span>optional</span><input id="searchHost" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="youtube.com"></label>
+<label class="field" for="searchFile">FILE NAME <span>optional</span><input id="searchFile" type="text" maxlength="1024" autocomplete="off" spellcheck="false" placeholder="photo.png"></label>
+</div>
 <div class="embed-actions">
 <button data-act="searchMessages" type="button">search messages</button>
 <button data-act="searchMore" type="button">more results</button>
@@ -10859,7 +11422,7 @@ return `
 <span class="tag-note" id="searchNote">Search the target channel with a saved token.</span>
 </div>
 <div class="pin-list search-list" id="searchList" role="group" aria-label="Search results" hidden></div>
-<p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. pinned and mention filters narrow the list. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
+<p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. pinned and mention filters narrow the list. @everyone, NSFW, link host and file name filters narrow the list too. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="membersBox" data-token-only>
@@ -10888,7 +11451,24 @@ return `
 <span class="tag-note" id="rolesNote">Load the server roles with a saved token.</span>
 </div>
 <div class="pin-list role-list" id="roleList" role="group" aria-label="Server roles" hidden></div>
-<p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. load counts shows how many members have each role. Token mode only.</p>
+<div class="group-head"><span>create role</span></div>
+<label class="field" for="roleNewName">ROLE NAME <span>1–100 chars</span><input id="roleNewName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="New role"></label>
+<label class="field" for="roleNewColor">COLOR <span>optional · #rrggbb</span><input id="roleNewColor" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#ff0000"></label>
+<div class="two">
+<label class="switch"><input id="roleNewHoist" type="checkbox"><i></i><span><b>hoist</b><small>Show this role on its own in the member list.</small></span></label>
+<label class="switch"><input id="roleNewMentionable" type="checkbox"><i></i><span><b>mentionable</b><small>Anyone can mention this role.</small></span></label>
+</div>
+<div class="embed-actions"><button data-act="createRole" type="button">create role</button></div>
+<div class="group-head"><span>member roles</span></div>
+<div class="two">
+<label class="field" for="roleMemberUser">USER ID <span>15 to 22 digits</span><input id="roleMemberUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="roleMemberRole">ROLE ID <span>15 to 22 digits</span><input id="roleMemberRole" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="embed-actions">
+<button data-act="addMemberRole" type="button">add role</button>
+<button data-act="removeMemberRole" type="button">remove role</button>
+</div>
+<p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. load counts shows how many members have each role. create role makes a new role; delete removes one after a second press; add role and remove role change one member. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="channelEditBox" data-token-only>
@@ -10933,6 +11513,35 @@ return `
 <p class="api-note" id="permsHelp">Checks what a member or role can do in the target channel or the whole server. Uses the new permission endpoints. Token mode only.</p>
 </div>
 </details>
+<details class="embed-box forward-box" id="modBox" data-token-only>
+<summary><span>MODERATION</span><small id="modHint">optional · timeout, kick, ban or unban</small></summary>
+<div class="embed-body">
+<label class="field" for="modUserId">USER ID <span>15 to 22 digits</span><input id="modUserId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="two">
+<label class="field" for="modAction">ACTION<select id="modAction" aria-label="Moderation action">
+<option value="timeout" selected>timeout</option>
+<option value="untimeout">remove timeout</option>
+<option value="kick">kick</option>
+<option value="ban">ban</option>
+<option value="unban">unban</option>
+</select></label>
+<label class="field" for="modMinutes">TIMEOUT MINUTES <span>1–40320</span><input id="modMinutes" type="number" min="1" max="40320" step="1" value="60"></label>
+</div>
+<div class="two">
+<label class="field" for="modDeleteSeconds">DELETE MESSAGES (S) <span>ban only · 0–604800</span><input id="modDeleteSeconds" type="number" min="0" max="604800" step="1" value="0"></label>
+<label class="field" for="modReason">REASON <span>optional · max 512 chars</span><input id="modReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+</div>
+<div class="embed-actions">
+<button data-act="runModAction" type="button">run action</button>
+<button data-act="loadBans" type="button">load bans</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="modNote">Pick an action and a user ID.</span>
+</div>
+<div class="pin-list ban-list" id="banList" role="group" aria-label="Server bans" hidden></div>
+<p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. Needs the right permissions. Token mode only.</p>
+</div>
+</details>
 <details class="embed-box forward-box" id="inviteBox" data-token-only>
 <summary><span>INVITE</span><small id="inviteHint">optional · create or list channel invites</small></summary>
 <div class="embed-body">
@@ -10949,6 +11558,8 @@ return `
 <label class="switch"><input id="inviteTemporary" type="checkbox"><i></i><span><b>temporary</b><small>Only grants temporary membership.</small></span></label>
 <label class="switch"><input id="inviteUnique" type="checkbox"><i></i><span><b>unique</b><small>Always makes a new invite code.</small></span></label>
 </div>
+<label class="field" for="inviteRoleIds">ROLE IDS <span>optional · comma separated · roles on join</span><input id="inviteRoleIds" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678, 223456789012345678"></label>
+<label class="field" for="inviteTargetUsers">TARGET USER IDS <span>optional · comma separated · only these users</span><input id="inviteTargetUsers" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
 <div class="embed-actions"><button data-act="createInvite" type="button">create invite</button></div>
 <div class="pin-row invite-row" id="inviteResult" hidden>
 <div class="pin-main invite-main"><b id="inviteLink"></b><span id="inviteMeta"></span></div>
@@ -10959,7 +11570,14 @@ return `
 <span class="tag-note" id="inviteNote">Load the channel invites with a saved token.</span>
 </div>
 <div class="pin-list invite-list" id="inviteList" role="group" aria-label="Channel invites" hidden></div>
-<p class="api-note" id="inviteHelp">Create a channel invite or list the existing invites. copy puts the link on the clipboard; revoke deletes it. Token mode only.</p>
+<div class="group-head"><span>check invite</span></div>
+<label class="field" for="inviteCheckCode">INVITE CODE OR LINK <span>works without a token</span><input id="inviteCheckCode" type="text" autocomplete="off" spellcheck="false" placeholder="discord.gg/abc123"></label>
+<div class="embed-actions"><button data-act="checkInvite" type="button">check invite</button></div>
+<div class="tag-row">
+<span class="tag-note" id="inviteCheckNote">Paste an invite code or link.</span>
+</div>
+<div class="pin-list invite-list" id="inviteCheckList" role="group" aria-label="Invite check" hidden></div>
+<p class="api-note" id="inviteHelp">Create a channel invite or list the existing invites. role IDs are given on join; target user IDs limit who can accept. check invite reads one code or link with member counts. copy puts the link on the clipboard; revoke deletes it. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="webhooksBox" data-token-only>
@@ -11192,7 +11810,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.73.0';
+const VERSION = '1.74.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -11290,6 +11908,14 @@ let rolesLoaded = false;
 let roleCounts = null;
 let channelEditLoaded = null;
 let permsResult = null;
+let modArmed = '';
+let modTimer = null;
+let banList = [];
+let banArmed = '';
+let banTimer = null;
+let roleDeleteArmed = '';
+let roleDeleteTimer = null;
+let inviteCheck = null;
 let webhookList = [];
 let webhooksLoaded = false;
 let webhookDeleteArmed = '';
@@ -15318,6 +15944,10 @@ const whole = field('searchWhole') ? field('searchWhole').checked : false;
 const pinned = field('searchPinned') ? field('searchPinned').value : '';
 const mention = field('searchMention') ? field('searchMention').value.trim() : '';
 const mentionRole = field('searchMentionRole') ? field('searchMentionRole').value.trim() : '';
+const everyone = field('searchEveryone') ? field('searchEveryone').value : '';
+const nsfw = field('searchNsfw') ? field('searchNsfw').checked : false;
+const host = field('searchHost') ? field('searchHost').value.trim() : '';
+const file = field('searchFile') ? field('searchFile').value.trim() : '';
 let hint = 'optional · find messages in this channel';
 let state = 'off';
 if (author && !C.messageId(author)) {
@@ -15329,11 +15959,17 @@ state = 'bad';
 } else if (mentionRole && !C.messageId(mentionRole)) {
 hint = 'role ID must be 15 to 22 digits';
 state = 'bad';
+} else if (host.length > 256) {
+hint = 'link hostname is over 256 chars';
+state = 'bad';
+} else if (file.length > 1024) {
+hint = 'file name is over 1024 chars';
+state = 'bad';
 } else if (text.length > 1024) {
 hint = 'search text is over 1024 chars';
 state = 'bad';
 } else if (!text) {
-if (author || has || whole || sort !== 'newest' || pinned || mention || mentionRole) {
+if (author || has || whole || sort !== 'newest' || pinned || mention || mentionRole || everyone || nsfw || host || file) {
 hint = 'add search text';
 state = 'bad';
 }
@@ -15346,6 +15982,11 @@ if (pinned === 'true') hint += ' · pinned';
 else if (pinned === 'false') hint += ' · not pinned';
 if (mention) hint += ' · mentions ' + mention;
 if (mentionRole) hint += ' · role ' + mentionRole;
+if (everyone === 'true') hint += ' · @everyone';
+else if (everyone === 'false') hint += ' · no @everyone';
+if (nsfw) hint += ' · nsfw';
+if (host) hint += ' · host ' + host;
+if (file) hint += ' · file ' + file;
 state = 'on';
 }
 refs.searchHint.textContent = hint;
@@ -15360,13 +16001,20 @@ const whole = field('searchWhole') ? field('searchWhole').checked : false;
 const pinned = field('searchPinned') ? field('searchPinned').value : '';
 const mention = field('searchMention') ? field('searchMention').value.trim() : '';
 const mentionRole = field('searchMentionRole') ? field('searchMentionRole').value.trim() : '';
+const everyone = field('searchEveryone') ? field('searchEveryone').value : '';
+const nsfw = field('searchNsfw') ? field('searchNsfw').checked : false;
+const host = field('searchHost') ? field('searchHost').value.trim() : '';
+const file = field('searchFile') ? field('searchFile').value.trim() : '';
 if (!text) return { error: 'Add search text.' };
 if (text.length > 1024) return { error: 'Search text is over 1024 characters.' };
 if (author && !C.messageId(author)) return { error: 'Author ID must be 15 to 22 digits.' };
 if (mention && !C.messageId(mention)) return { error: 'Mention ID must be 15 to 22 digits.' };
 if (mentionRole && !C.messageId(mentionRole)) return { error: 'Role ID must be 15 to 22 digits.' };
 if (pinned && pinned !== 'true' && pinned !== 'false') return { error: 'Pinned filter is not valid.' };
-return { text, author, has, sort, whole, pinned, mention, mentionRole };
+if (everyone && everyone !== 'true' && everyone !== 'false') return { error: 'Mention everyone filter is not valid.' };
+if (host.length > 256) return { error: 'Link hostname is over 256 characters.' };
+if (file.length > 1024) return { error: 'Attachment filename is over 1024 characters.' };
+return { text, author, has, sort, whole, pinned, mention, mentionRole, everyone, nsfw, host, file };
 }
 async function searchContext() {
 readApiFields();
@@ -15496,6 +16144,10 @@ has: form.has,
 pinned: form.pinned,
 mention: form.mention,
 mentionRole: form.mentionRole,
+mentionEveryone: form.everyone,
+includeNsfw: form.nsfw,
+linkHostname: form.host,
+attachmentFilename: form.file,
 sort: form.sort,
 offset: 0,
 limit: 25,
@@ -15517,6 +16169,10 @@ has: form.has,
 pinned: form.pinned,
 mention: form.mention,
 mentionRole: form.mentionRole,
+everyone: form.everyone,
+nsfw: form.nsfw,
+host: form.host,
+file: form.file,
 sort: form.sort,
 whole: form.whole,
 };
@@ -15580,6 +16236,10 @@ has: searchLast.has,
 pinned: searchLast.pinned,
 mention: searchLast.mention,
 mentionRole: searchLast.mentionRole,
+mentionEveryone: searchLast.everyone,
+includeNsfw: searchLast.nsfw,
+linkHostname: searchLast.host,
+attachmentFilename: searchLast.file,
 sort: searchLast.sort,
 offset: nextOffset,
 limit: 25,
@@ -15840,6 +16500,15 @@ mentionButton.textContent = 'mention';
 mentionButton.addEventListener('click', () => insertRoleMention(row));
 actions.appendChild(copyButton);
 actions.appendChild(mentionButton);
+if (!row.everyone && !row.managed) {
+const deleteButton = document.createElement('button');
+deleteButton.type = 'button';
+deleteButton.dataset.act = 'deleteRole';
+deleteButton.dataset.id = row.id;
+deleteButton.textContent = 'delete';
+deleteButton.addEventListener('click', () => deleteRoleRow(row, deleteButton));
+actions.appendChild(deleteButton);
+}
 item.appendChild(main);
 item.appendChild(actions);
 box.appendChild(item);
@@ -16011,6 +16680,250 @@ button.disabled = false;
 button.textContent = 'load counts';
 }
 }
+}
+// Round 132: read the server ID from the checked channel or one channel
+// call. New tools share this so they do not repeat the same lookup.
+async function resolveGuildId(serverMessage) {
+let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+if (guildId) return { ok: true, guildId };
+const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+if (!channel.ok) return { ok: false, error: channel.error || 'Channel check failed.' };
+guildId = channel.guildId || '';
+if (guildId && !apiChannel) apiChannel = channel;
+if (!guildId) return { ok: false, error: serverMessage || 'This works in a server channel.' };
+return { ok: true, guildId };
+}
+// Round 132: role management. Create a role, delete a role after a second
+// press, and add or remove one role on a member.
+function disarmRoleDelete(button) {
+roleDeleteArmed = '';
+if (roleDeleteTimer) {
+clearTimeout(roleDeleteTimer);
+roleDeleteTimer = null;
+}
+const target = button || shell.querySelector('[data-act="deleteRole"][data-armed="1"]');
+if (target) {
+target.disabled = false;
+target.textContent = 'delete';
+delete target.dataset.armed;
+}
+}
+async function createRole() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a token in token mode to create a role.';
+setNotice('Add a token in token mode to create a role.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Roles work in a server channel.';
+setNotice('Roles work in a server channel.', 'bad');
+return;
+}
+const name = field('roleNewName') ? field('roleNewName').value.trim() : '';
+if (!name) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a role name.';
+setNotice('Add a role name.', 'bad');
+return;
+}
+if (name.length > 100) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Role name must be 1 to 100 characters.';
+setNotice('Role name must be 1 to 100 characters.', 'bad');
+return;
+}
+const colorRaw = field('roleNewColor') ? field('roleNewColor').value.trim() : '';
+const color = API.parseRoleColor(colorRaw);
+if (!color.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = color.error;
+setNotice(color.error, 'bad');
+return;
+}
+const hoist = field('roleNewHoist') ? field('roleNewHoist').checked : false;
+const mentionable = field('roleNewMentionable') ? field('roleNewMentionable').checked : false;
+const button = shell.querySelector('[data-act="createRole"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Creating...';
+}
+try {
+const guild = await resolveGuildId('Roles work in a server channel.');
+if (!guild.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.createGuildRole({
+guildId: guild.guildId,
+name,
+color: color.color,
+hoist,
+mentionable,
+token: apiState.token,
+origin: apiOrigin(),
+});
+if (!result.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = result.error || 'Create role failed.';
+setNotice(result.error || 'Create role failed.', 'bad');
+logEntry('err', 'Create role failed: ' + (result.error || 'unknown error'));
+return;
+}
+roleList = roleList.concat([result.role]);
+rolesLoaded = true;
+paintRoles();
+if (field('roleNewName')) field('roleNewName').value = '';
+if (field('roleNewColor')) field('roleNewColor').value = '';
+if (field('roleNewHoist')) field('roleNewHoist').checked = false;
+if (field('roleNewMentionable')) field('roleNewMentionable').checked = false;
+if (refs.rolesNote) refs.rolesNote.textContent = 'Created role @' + result.role.name + '.';
+setNotice('Created role @' + result.role.name + '.');
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · created role @' + result.role.name + ' (' + result.role.id + ')');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'create role';
+}
+}
+}
+async function deleteRoleRow(row, button) {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+if (!row || !row.id || !button || button.disabled) return;
+if (row.everyone || row.managed) {
+setNotice('This role cannot be deleted.', 'bad');
+return;
+}
+if (roleDeleteArmed === row.id) {
+disarmRoleDelete(button);
+button.disabled = true;
+button.textContent = 'Deleting...';
+try {
+const guild = await resolveGuildId('Roles work in a server channel.');
+if (!guild.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.deleteGuildRole({ guildId: guild.guildId, roleId: row.id, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = result.error || 'Delete role failed.';
+setNotice(result.error || 'Delete role failed.', 'bad');
+logEntry('err', 'Delete role failed: ' + (result.error || 'unknown error'));
+return;
+}
+roleList = roleList.filter((item) => item.id !== row.id);
+if (roleCounts && typeof roleCounts === 'object') delete roleCounts[row.id];
+paintRoles();
+if (refs.rolesNote) refs.rolesNote.textContent = 'Deleted role @' + (row.name || row.id) + '.';
+setNotice('Deleted role @' + (row.name || row.id) + '.');
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · deleted role @' + (row.name || row.id) + ' (' + row.id + ')');
+} finally {
+button.disabled = false;
+button.textContent = 'delete';
+}
+return;
+}
+roleDeleteArmed = row.id;
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+setNotice('Press delete again to remove role @' + (row.name || row.id) + '.');
+if (roleDeleteTimer) clearTimeout(roleDeleteTimer);
+roleDeleteTimer = setTimeout(() => {
+if (roleDeleteArmed === row.id) disarmRoleDelete(button);
+}, 4000);
+}
+async function changeMemberRole(add) {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a token in token mode to change member roles.';
+setNotice('Add a token in token mode to change member roles.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Roles work in a server channel.';
+setNotice('Roles work in a server channel.', 'bad');
+return;
+}
+const userId = field('roleMemberUser') ? field('roleMemberUser').value.trim() : '';
+if (!userId) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a user ID.';
+setNotice('Add a user ID.', 'bad');
+return;
+}
+if (!C.messageId(userId)) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const roleId = field('roleMemberRole') ? field('roleMemberRole').value.trim() : '';
+if (!roleId) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a role ID.';
+setNotice('Add a role ID.', 'bad');
+return;
+}
+if (!C.messageId(roleId)) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Role ID must be 15 to 22 digits.';
+setNotice('Role ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="' + (add ? 'addMemberRole' : 'removeMemberRole') + '"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = add ? 'Adding...' : 'Removing...';
+}
+try {
+const guild = await resolveGuildId('Roles work in a server channel.');
+if (!guild.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const call = add ? API.addMemberRole : API.removeMemberRole;
+const result = await call({ guildId: guild.guildId, userId, roleId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = result.error || 'Role change failed.';
+setNotice(result.error || 'Role change failed.', 'bad');
+logEntry('err', 'Role change failed: ' + (result.error || 'unknown error'));
+return;
+}
+const verb = add ? 'Added' : 'Removed';
+const prep = add ? 'to' : 'from';
+if (refs.rolesNote) refs.rolesNote.textContent = verb + ' role ' + roleId + ' ' + prep + ' user ' + userId + '.';
+setNotice(verb + ' role ' + prep + ' user ' + userId + '.');
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · ' + (add ? 'added' : 'removed') + ' role ' + roleId + ' ' + prep + ' user ' + userId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = add ? 'add role' : 'remove role';
+}
+}
+}
+async function addMemberRole() {
+return changeMemberRole(true);
+}
+async function removeMemberRole() {
+return changeMemberRole(false);
 }
 // Round 131: edit the target channel. load channel reads the current name,
 // topic, slowmode and age-restricted flag; save channel sends only changes.
@@ -16418,6 +17331,329 @@ button.textContent = 'find by id';
 }
 }
 }
+// Round 132: moderation. Time out, kick, ban or unban one user, and list
+// the server bans. Kick, ban and unban need a second press.
+function paintModHint() {
+if (!refs.modHint) return;
+const action = field('modAction') ? field('modAction').value : 'timeout';
+const userId = field('modUserId') ? field('modUserId').value.trim() : '';
+const minutesRaw = field('modMinutes') ? field('modMinutes').value.trim() : '';
+const minutes = minutesRaw === '' ? 60 : Number(minutesRaw);
+const secondsRaw = field('modDeleteSeconds') ? field('modDeleteSeconds').value.trim() : '';
+const seconds = secondsRaw === '' ? 0 : Number(secondsRaw);
+let hint = 'optional · timeout, kick, ban or unban';
+if (userId) {
+if (!C.messageId(userId)) {
+hint = 'user ID must be 15 to 22 digits';
+} else if (action === 'timeout') {
+if (!Number.isInteger(minutes) || minutes < 1 || minutes > 40320) hint = 'timeout minutes must be 1 to 40320';
+else hint = 'timeout user ' + userId + ' for ' + minutes + ' min';
+} else if (action === 'untimeout') {
+hint = 'remove timeout for user ' + userId;
+} else if (action === 'kick') {
+hint = 'kick user ' + userId;
+} else if (action === 'ban') {
+if (!Number.isInteger(seconds) || seconds < 0 || seconds > 604800) hint = 'delete seconds must be 0 to 604800';
+else hint = 'ban user ' + userId + (seconds > 0 ? ' · delete ' + seconds + ' s of messages' : '');
+} else if (action === 'unban') {
+hint = 'unban user ' + userId;
+}
+}
+refs.modHint.textContent = hint;
+}
+function disarmMod(button) {
+modArmed = '';
+if (modTimer) {
+clearTimeout(modTimer);
+modTimer = null;
+}
+const target = button || shell.querySelector('[data-act="runModAction"][data-armed="1"]');
+if (target) {
+target.disabled = false;
+target.textContent = 'run action';
+delete target.dataset.armed;
+}
+}
+async function runModAction() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.modNote) refs.modNote.textContent = 'Add a token in token mode to run moderation.';
+setNotice('Add a token in token mode to run moderation.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.modNote) refs.modNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.modNote) refs.modNote.textContent = 'Moderation works in a server channel.';
+setNotice('Moderation works in a server channel.', 'bad');
+return;
+}
+const action = field('modAction') ? field('modAction').value : 'timeout';
+const userId = field('modUserId') ? field('modUserId').value.trim() : '';
+if (!userId) {
+if (refs.modNote) refs.modNote.textContent = 'Add a user ID.';
+setNotice('Add a user ID.', 'bad');
+return;
+}
+if (!C.messageId(userId)) {
+if (refs.modNote) refs.modNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const minutesRaw = field('modMinutes') ? field('modMinutes').value.trim() : '';
+const minutes = minutesRaw === '' ? 60 : Number(minutesRaw);
+if (action === 'timeout' && (!Number.isInteger(minutes) || minutes < 1 || minutes > 40320)) {
+if (refs.modNote) refs.modNote.textContent = 'Timeout minutes must be 1 to 40320.';
+setNotice('Timeout minutes must be 1 to 40320.', 'bad');
+return;
+}
+const secondsRaw = field('modDeleteSeconds') ? field('modDeleteSeconds').value.trim() : '';
+const seconds = secondsRaw === '' ? 0 : Number(secondsRaw);
+if (action === 'ban' && (!Number.isInteger(seconds) || seconds < 0 || seconds > 604800)) {
+if (refs.modNote) refs.modNote.textContent = 'Delete seconds must be 0 to 604800.';
+setNotice('Delete seconds must be 0 to 604800.', 'bad');
+return;
+}
+const reason = field('modReason') ? field('modReason').value.trim() : '';
+if (reason.length > 512) {
+if (refs.modNote) refs.modNote.textContent = 'Reason must be 512 characters or less.';
+setNotice('Reason must be 512 characters or less.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="runModAction"]');
+if (button && button.disabled) return;
+const needsConfirm = action === 'kick' || action === 'ban' || action === 'unban';
+if (needsConfirm && modArmed !== action + ':' + userId) {
+modArmed = action + ':' + userId;
+if (button) {
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+}
+setNotice('Press run action again to ' + action + ' user ' + userId + '.');
+if (modTimer) clearTimeout(modTimer);
+modTimer = setTimeout(() => {
+if (modArmed === action + ':' + userId) disarmMod(button);
+}, 4000);
+return;
+}
+if (needsConfirm) disarmMod(button);
+if (button) {
+button.disabled = true;
+button.textContent = 'Working...';
+}
+try {
+const guild = await resolveGuildId('Moderation works in a server channel.');
+if (!guild.ok) {
+if (refs.modNote) refs.modNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+let result;
+if (action === 'timeout') {
+result = await API.timeoutMember({ guildId: guild.guildId, userId, minutes, reason, token: apiState.token, origin: apiOrigin() });
+} else if (action === 'untimeout') {
+result = await API.timeoutMember({ guildId: guild.guildId, userId, minutes: 0, reason, token: apiState.token, origin: apiOrigin() });
+} else if (action === 'kick') {
+result = await API.kickMember({ guildId: guild.guildId, userId, reason, token: apiState.token, origin: apiOrigin() });
+} else if (action === 'ban') {
+result = await API.banMember({ guildId: guild.guildId, userId, deleteMessageSeconds: seconds, reason, token: apiState.token, origin: apiOrigin() });
+} else {
+result = await API.unbanMember({ guildId: guild.guildId, userId, reason, token: apiState.token, origin: apiOrigin() });
+}
+if (!result.ok) {
+if (refs.modNote) refs.modNote.textContent = result.error || 'Moderation failed.';
+setNotice(result.error || 'Moderation failed.', 'bad');
+logEntry('err', 'Moderation failed: ' + (result.error || 'unknown error'));
+return;
+}
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+if (action === 'timeout') {
+if (refs.modNote) refs.modNote.textContent = 'Timed out user ' + userId + ' for ' + minutes + ' min.';
+setNotice('Timed out user ' + userId + ' for ' + minutes + ' min.');
+logEntry('ok', label + ' · timed out user ' + userId + ' for ' + minutes + ' min');
+} else if (action === 'untimeout') {
+if (refs.modNote) refs.modNote.textContent = 'Timeout removed for user ' + userId + '.';
+setNotice('Timeout removed for user ' + userId + '.');
+logEntry('ok', label + ' · removed timeout for user ' + userId);
+} else if (action === 'kick') {
+if (refs.modNote) refs.modNote.textContent = 'Kicked user ' + userId + '.';
+setNotice('Kicked user ' + userId + '.');
+logEntry('ok', label + ' · kicked user ' + userId);
+} else if (action === 'ban') {
+if (refs.modNote) refs.modNote.textContent = 'Banned user ' + userId + '.';
+setNotice('Banned user ' + userId + '.');
+logEntry('ok', label + ' · banned user ' + userId);
+} else {
+if (refs.modNote) refs.modNote.textContent = 'Unbanned user ' + userId + '.';
+setNotice('Unbanned user ' + userId + '.');
+logEntry('ok', label + ' · unbanned user ' + userId);
+}
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'run action';
+delete button.dataset.armed;
+}
+}
+}
+function paintBans() {
+const box = refs.banList;
+if (!box) return;
+const rows = Array.isArray(banList) ? banList : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row ban-row';
+item.dataset.banId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main ban-main';
+const who = document.createElement('b');
+who.textContent = '@' + (row.name || row.username || row.id);
+const meta = document.createElement('span');
+const extra = row.username && row.username !== row.name ? ' · @' + row.username : '';
+meta.textContent = 'ID ' + row.id + extra;
+const small = document.createElement('small');
+small.textContent = row.reason ? 'reason: ' + row.reason : 'no reason';
+main.appendChild(who);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const unbanButton = document.createElement('button');
+unbanButton.type = 'button';
+unbanButton.dataset.act = 'unbanRow';
+unbanButton.dataset.id = row.id;
+unbanButton.textContent = 'unban';
+unbanButton.addEventListener('click', () => unbanRow(row, unbanButton));
+actions.appendChild(unbanButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+function disarmBan(button) {
+banArmed = '';
+if (banTimer) {
+clearTimeout(banTimer);
+banTimer = null;
+}
+const target = button || shell.querySelector('[data-act="unbanRow"][data-armed="1"]');
+if (target) {
+target.disabled = false;
+target.textContent = 'unban';
+delete target.dataset.armed;
+}
+}
+async function loadBans() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.modNote) refs.modNote.textContent = 'Add a token in token mode to load bans.';
+setNotice('Add a token in token mode to load bans.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.modNote) refs.modNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.modNote) refs.modNote.textContent = 'Moderation works in a server channel.';
+setNotice('Moderation works in a server channel.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadBans"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const guild = await resolveGuildId('Moderation works in a server channel.');
+if (!guild.ok) {
+if (refs.modNote) refs.modNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.listGuildBans({ guildId: guild.guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.modNote) refs.modNote.textContent = result.error || 'Load bans failed.';
+setNotice(result.error || 'Load bans failed.', 'bad');
+logEntry('err', 'Load bans failed: ' + (result.error || 'unknown error'));
+return;
+}
+banList = result.bans;
+paintBans();
+if (!banList.length) {
+if (refs.modNote) refs.modNote.textContent = 'No bans found.';
+setNotice('No bans found.');
+return;
+}
+if (refs.modNote) refs.modNote.textContent = banList.length + (banList.length === 1 ? ' ban loaded.' : ' bans loaded.');
+setNotice('Loaded ' + banList.length + (banList.length === 1 ? ' ban.' : ' bans.'));
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · loaded ' + banList.length + (banList.length === 1 ? ' ban' : ' bans'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load bans';
+}
+}
+}
+async function unbanRow(row, button) {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+if (!row || !row.id || !button || button.disabled) return;
+if (banArmed === row.id) {
+disarmBan(button);
+button.disabled = true;
+button.textContent = 'Unbanning...';
+try {
+const guild = await resolveGuildId('Moderation works in a server channel.');
+if (!guild.ok) {
+if (refs.modNote) refs.modNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.unbanMember({ guildId: guild.guildId, userId: row.id, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.modNote) refs.modNote.textContent = result.error || 'Unban failed.';
+setNotice(result.error || 'Unban failed.', 'bad');
+logEntry('err', 'Unban failed: ' + (result.error || 'unknown error'));
+return;
+}
+banList = banList.filter((item) => item.id !== row.id);
+paintBans();
+if (refs.modNote) refs.modNote.textContent = banList.length ? banList.length + (banList.length === 1 ? ' ban loaded.' : ' bans loaded.') : 'No bans found.';
+setNotice('Unbanned user ' + row.id + '.');
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · unbanned user ' + row.id);
+} finally {
+button.disabled = false;
+button.textContent = 'unban';
+}
+return;
+}
+banArmed = row.id;
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+setNotice('Press unban again to unban user ' + row.id + '.');
+if (banTimer) clearTimeout(banTimer);
+banTimer = setTimeout(() => {
+if (banArmed === row.id) disarmBan(button);
+}, 4000);
+}
 // Round 126: channel invites. Create one invite, list the channel invites,
 // copy a link and revoke an invite after a second press.
 function inviteMetaText(invite) {
@@ -16542,6 +17778,8 @@ const maxAge = field('inviteMaxAge') ? field('inviteMaxAge').value : '86400';
 const maxUses = field('inviteMaxUses') ? field('inviteMaxUses').value : '0';
 const temporary = field('inviteTemporary') ? field('inviteTemporary').checked : false;
 const unique = field('inviteUnique') ? field('inviteUnique').checked : false;
+const roleIds = field('inviteRoleIds') ? field('inviteRoleIds').value.trim() : '';
+const targetUserIds = field('inviteTargetUsers') ? field('inviteTargetUsers').value.trim() : '';
 const result = await API.createInvite({
 channelId: apiState.channelId,
 token: apiState.token,
@@ -16549,6 +17787,8 @@ maxAge,
 maxUses,
 temporary,
 unique,
+roleIds,
+targetUserIds,
 origin: apiOrigin(),
 });
 if (!result.ok) {
@@ -16664,6 +17904,97 @@ button.dataset.armed = '1';
 button.textContent = 'sure?';
 setNotice('Press revoke again to delete invite ' + code + '.');
 inviteDeleteTimer = setTimeout(() => { disarmInviteDelete(button); }, 4000);
+}
+// Round 132: check one invite code or link. The token is optional.
+function paintInviteCheck() {
+const box = refs.inviteCheckList;
+if (!box) return;
+const invite = inviteCheck;
+box.hidden = !invite;
+box.textContent = '';
+if (!invite) return;
+const item = document.createElement('div');
+item.className = 'pin-row invite-check-row';
+item.dataset.inviteCode = invite.code;
+const main = document.createElement('div');
+main.className = 'pin-main invite-check-main';
+const title = document.createElement('b');
+const guildName = invite.guild && invite.guild.name ? invite.guild.name : '';
+const channelName = invite.channel && invite.channel.name ? invite.channel.name : '';
+title.textContent = guildName ? '#' + guildName : (channelName ? '#' + channelName : 'discord.gg/' + invite.code);
+const meta = document.createElement('span');
+const parts = [];
+if (channelName) parts.push('#' + channelName);
+if (invite.channel && invite.channel.id) parts.push('ID ' + invite.channel.id);
+if (invite.inviter) parts.push('by @' + (invite.inviter.globalName || invite.inviter.username || invite.inviter.id));
+meta.textContent = parts.length ? parts.join(' · ') : 'discord.gg/' + invite.code;
+const small = document.createElement('small');
+const bits = [];
+bits.push(invite.approximateMemberCount + (invite.approximateMemberCount === 1 ? ' member' : ' members'));
+bits.push(invite.approximatePresenceCount + ' online');
+bits.push(invite.expiresAt ? 'expires ' + invite.expiresAt.slice(0, 10) : 'never expires');
+if (invite.roles && invite.roles.length) bits.push('roles ' + invite.roles.map((role) => '@' + (role.name || role.id)).join(', '));
+small.textContent = bits.join(' · ');
+main.appendChild(title);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copyButton = document.createElement('button');
+copyButton.type = 'button';
+copyButton.dataset.act = 'copyInviteCheck';
+copyButton.textContent = 'copy';
+copyButton.addEventListener('click', () => copyInviteLink('https://discord.gg/' + invite.code));
+actions.appendChild(copyButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+async function checkInvite() {
+readApiFields();
+saveApi();
+const raw = field('inviteCheckCode') ? field('inviteCheckCode').value.trim() : '';
+if (!raw) {
+if (refs.inviteCheckNote) refs.inviteCheckNote.textContent = 'Add an invite code or link.';
+setNotice('Add an invite code or link.', 'bad');
+return;
+}
+const code = API.inviteCodeFromInput(raw);
+if (!code) {
+if (refs.inviteCheckNote) refs.inviteCheckNote.textContent = 'Invite code is not valid.';
+setNotice('Invite code is not valid.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="checkInvite"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Checking...';
+}
+try {
+const token = TOKEN && TOKEN.isToken(apiState.token) ? apiState.token : '';
+const result = await API.inviteInfo({ code, token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.inviteCheckNote) refs.inviteCheckNote.textContent = result.error || 'Invite check failed.';
+setNotice(result.error || 'Invite check failed.', 'bad');
+logEntry('err', 'Invite check failed: ' + (result.error || 'unknown error'));
+return;
+}
+inviteCheck = result.invite;
+paintInviteCheck();
+const name = inviteCheck.guild && inviteCheck.guild.name
+? inviteCheck.guild.name
+: (inviteCheck.channel && inviteCheck.channel.name ? inviteCheck.channel.name : code);
+if (refs.inviteCheckNote) refs.inviteCheckNote.textContent = 'Invite checked: ' + name + '.';
+setNotice('Invite checked: ' + name + '.');
+const channelLabel = apiChannel && apiChannel.name ? '#' + apiChannel.name : (API.channelId(apiState.channelId) ? 'channel ' + API.channelId(apiState.channelId) : 'panel');
+logEntry('ok', channelLabel + ' · checked invite ' + code);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'check invite';
+}
+}
 }
 // Round 128: channel webhook manager. The webhook token is a secret; the
 // panel only uses it to fill the webhook URL field and never logs it.
@@ -17662,6 +18993,23 @@ rolesLoaded = false;
 roleCounts = null;
 channelEditLoaded = null;
 permsResult = null;
+modArmed = '';
+if (modTimer) {
+clearTimeout(modTimer);
+modTimer = null;
+}
+banList = [];
+banArmed = '';
+if (banTimer) {
+clearTimeout(banTimer);
+banTimer = null;
+}
+roleDeleteArmed = '';
+if (roleDeleteTimer) {
+clearTimeout(roleDeleteTimer);
+roleDeleteTimer = null;
+}
+inviteCheck = null;
 threadEditLoaded = null;
 threadMembers = [];
 threadMembersLoaded = false;
@@ -17683,6 +19031,24 @@ if (field('permsTarget')) field('permsTarget').value = 'member';
 if (field('permsScope')) field('permsScope').value = 'channel';
 if (field('permsId')) field('permsId').value = '';
 if (field('permsImplicit')) field('permsImplicit').checked = false;
+if (field('roleNewName')) field('roleNewName').value = '';
+if (field('roleNewColor')) field('roleNewColor').value = '';
+if (field('roleNewHoist')) field('roleNewHoist').checked = false;
+if (field('roleNewMentionable')) field('roleNewMentionable').checked = false;
+if (field('roleMemberUser')) field('roleMemberUser').value = '';
+if (field('roleMemberRole')) field('roleMemberRole').value = '';
+if (field('modUserId')) field('modUserId').value = '';
+if (field('modAction')) field('modAction').value = 'timeout';
+if (field('modMinutes')) field('modMinutes').value = '60';
+if (field('modDeleteSeconds')) field('modDeleteSeconds').value = '0';
+if (field('modReason')) field('modReason').value = '';
+if (field('inviteRoleIds')) field('inviteRoleIds').value = '';
+if (field('inviteTargetUsers')) field('inviteTargetUsers').value = '';
+if (field('inviteCheckCode')) field('inviteCheckCode').value = '';
+if (field('searchEveryone')) field('searchEveryone').value = '';
+if (field('searchNsfw')) field('searchNsfw').checked = false;
+if (field('searchHost')) field('searchHost').value = '';
+if (field('searchFile')) field('searchFile').value = '';
 webhookList = [];
 webhooksLoaded = false;
 disarmWebhookDelete();
@@ -17705,6 +19071,8 @@ paintRoles();
 paintChannelEditHint();
 paintPermissionsHint();
 paintPermissions();
+paintModHint();
+paintBans();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -17712,6 +19080,7 @@ paintMembersHint();
 paintMembers();
 paintInviteResult();
 paintInvites();
+paintInviteCheck();
 paintWebhooksHint();
 paintWebhooks();
 if (refs.pinNote) refs.pinNote.textContent = 'Load the pins with a saved token.';
@@ -17726,6 +19095,8 @@ if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'Load your 
 if (refs.rolesNote) refs.rolesNote.textContent = 'Load the server roles with a saved token.';
 if (refs.channelEditNote) refs.channelEditNote.textContent = 'Load the target channel to edit it.';
 if (refs.permsNote) refs.permsNote.textContent = 'Check a member or role with a saved token.';
+if (refs.modNote) refs.modNote.textContent = 'Pick an action and a user ID.';
+if (refs.inviteCheckNote) refs.inviteCheckNote.textContent = 'Paste an invite code or link.';
 if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thread to edit it.';
 if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
 if (refs.membersNote) refs.membersNote.textContent = 'Search the server members with a saved token.';
@@ -18720,6 +20091,9 @@ paintRoles();
 paintChannelEditHint();
 paintPermissionsHint();
 paintPermissions();
+paintModHint();
+paintBans();
+paintInviteCheck();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -18958,6 +20332,9 @@ paintRoles();
 paintChannelEditHint();
 paintPermissionsHint();
 paintPermissions();
+paintModHint();
+paintBans();
+paintInviteCheck();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -21069,6 +22446,12 @@ return node === field('apiChannel') || node === field('apiExtra')
 || node === field('channelEditName') || node === field('channelEditTopic')
 || node === field('channelEditSlow') || node === field('permsId')
 || node === field('memberLookupId')
+|| node === field('roleNewName') || node === field('roleNewColor')
+|| node === field('roleMemberUser') || node === field('roleMemberRole')
+|| node === field('modUserId') || node === field('modReason')
+|| node === field('inviteRoleIds') || node === field('inviteTargetUsers')
+|| node === field('inviteCheckCode') || node === field('searchHost')
+|| node === field('searchFile')
 || node === field('messages')
 || node === field('variables') || node === field('channelPickFilter')
 ? node
@@ -21095,7 +22478,7 @@ if (input.id === 'reactMessageId' || input.id === 'reactEmoji') {
 paintReactionHint();
 return;
 }
-if (input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchHas' || input.id === 'searchSort' || input.id === 'searchWhole') {
+if (input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchHas' || input.id === 'searchSort' || input.id === 'searchWhole' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile') {
 paintSearchHint();
 return;
 }
@@ -21113,6 +22496,10 @@ return;
 }
 if (input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId') {
 paintPermissionsHint();
+return;
+}
+if (input.id === 'modAction' || input.id === 'modUserId' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds') {
+paintModHint();
 return;
 }
 if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -21624,7 +23011,7 @@ const searchMessagesButton = shell.querySelector('[data-act="searchMessages"]');
 if (searchMessagesButton) searchMessagesButton.addEventListener('click', searchMessages);
 const searchMoreButton = shell.querySelector('[data-act="searchMore"]');
 if (searchMoreButton) searchMoreButton.addEventListener('click', searchMore);
-for (const id of ['searchText', 'searchAuthor', 'searchHas', 'searchSort', 'searchWhole', 'searchPinned', 'searchMention', 'searchMentionRole']) {
+for (const id of ['searchText', 'searchAuthor', 'searchHas', 'searchSort', 'searchWhole', 'searchPinned', 'searchMention', 'searchMentionRole', 'searchEveryone', 'searchNsfw', 'searchHost', 'searchFile']) {
 if (field(id)) {
 field(id).addEventListener('input', paintSearchHint);
 field(id).addEventListener('change', paintSearchHint);
@@ -21657,6 +23044,24 @@ field(id).addEventListener('change', paintPermissionsHint);
 }
 const findMemberButton = shell.querySelector('[data-act="findMember"]');
 if (findMemberButton) findMemberButton.addEventListener('click', findMember);
+const createRoleButton = shell.querySelector('[data-act="createRole"]');
+if (createRoleButton) createRoleButton.addEventListener('click', createRole);
+const addMemberRoleButton = shell.querySelector('[data-act="addMemberRole"]');
+if (addMemberRoleButton) addMemberRoleButton.addEventListener('click', addMemberRole);
+const removeMemberRoleButton = shell.querySelector('[data-act="removeMemberRole"]');
+if (removeMemberRoleButton) removeMemberRoleButton.addEventListener('click', removeMemberRole);
+const runModActionButton = shell.querySelector('[data-act="runModAction"]');
+if (runModActionButton) runModActionButton.addEventListener('click', runModAction);
+const loadBansButton = shell.querySelector('[data-act="loadBans"]');
+if (loadBansButton) loadBansButton.addEventListener('click', loadBans);
+for (const id of ['modAction', 'modUserId', 'modMinutes', 'modDeleteSeconds']) {
+if (field(id)) {
+field(id).addEventListener('input', paintModHint);
+field(id).addEventListener('change', paintModHint);
+}
+}
+const checkInviteButton = shell.querySelector('[data-act="checkInvite"]');
+if (checkInviteButton) checkInviteButton.addEventListener('click', checkInvite);
 const createInviteButton = shell.querySelector('[data-act="createInvite"]');
 if (createInviteButton) createInviteButton.addEventListener('click', createInvite);
 const loadInvitesButton = shell.querySelector('[data-act="loadInvites"]');
@@ -21738,10 +23143,13 @@ if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'permsId', 'memberLookupId']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
+for (const id of ['roleNewName', 'roleNewColor', 'roleMemberUser', 'roleMemberRole', 'modUserId', 'modReason', 'inviteRoleIds', 'inviteTargetUsers', 'inviteCheckCode', 'searchHost', 'searchFile']) {
+if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+}
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -22009,6 +23417,10 @@ permsBox: $('#permsBox'),
 permsHint: $('#permsHint'),
 permsList: $('#permsList'),
 permsNote: $('#permsNote'),
+modBox: $('#modBox'),
+modHint: $('#modHint'),
+modNote: $('#modNote'),
+banList: $('#banList'),
 inviteBox: $('#inviteBox'),
 inviteHint: $('#inviteHint'),
 inviteResult: $('#inviteResult'),
@@ -22016,6 +23428,8 @@ inviteLink: $('#inviteLink'),
 inviteMeta: $('#inviteMeta'),
 inviteNote: $('#inviteNote'),
 inviteList: $('#inviteList'),
+inviteCheckNote: $('#inviteCheckNote'),
+inviteCheckList: $('#inviteCheckList'),
 webhooksBox: $('#webhooksBox'),
 webhooksHint: $('#webhooksHint'),
 webhookList: $('#webhookList'),

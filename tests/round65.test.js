@@ -132,7 +132,7 @@ test('panel markup carries row remove, queue tools, start at, and skip repeats',
   assert.ok(shell.includes('.queue-del {'));
   assert.ok(shell.includes('transition: color .14s ease, background .14s ease, transform .14s ease;'));
   assert.ok(shell.includes('@media (prefers-reduced-motion: reduce) { .queue-del, .queue-tools button, .queue-filter button { transition: none; } }'));
-  assert.ok(ui.includes("const VERSION = '1.73.0';"));
+  assert.ok(ui.includes("const VERSION = '1.74.0';"));
   assert.ok(ui.includes("const STORE_REPEATS = 'ds.repeats.v1';"));
   assert.ok(ui.includes("refs.stop.addEventListener('click', () => stop(state === 'scheduled' ? 'Start cancelled.' : 'Stopped by you.'));"));
   assert.ok(ui.includes("refs.stop.textContent = scheduled ? 'Cancel start' : 'Stop';"));
@@ -150,10 +150,10 @@ test('panel markup carries row remove, queue tools, start at, and skip repeats',
   assert.ok(ui.includes("refs.queueBoard.addEventListener('click'"));
 });
 
-test('docs, package and built bundle agree on 1.73.0', () => {
-  assert.equal(pkg.version, '1.73.0');
-  assert.match(built, /\/\/ @version\s+1.73.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.73.0';"));
+test('docs, package and built bundle agree on 1.74.0', () => {
+  assert.equal(pkg.version, '1.74.0');
+  assert.match(built, /\/\/ @version\s+1.74.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.74.0';"));
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
   assert.ok(readme.includes('three themes: night, rgb, light'));
   assert.ok(!readme.includes('three themes: paper, night, mint'));

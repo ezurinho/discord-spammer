@@ -312,13 +312,13 @@ test('the panel ships the poll box, react field and attachment UX', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.73.0', () => {
-  assert.equal(pkg.version, '1.73.0');
-  assert.match(built, /\/\/ @version\s+1\.73\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.73.0';"));
-  assert.match(meta, /\/\/ @version\s+1\.73\.0\b/);
-  assert.match(changelog, /^## 1\.73\.0 /m);
-  assert.match(readme, /1\.73\.0/);
+test('docs, package and built bundle agree on 1.74.0', () => {
+  assert.equal(pkg.version, '1.74.0');
+  assert.match(built, /\/\/ @version\s+1\.74\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.74.0';"));
+  assert.match(meta, /\/\/ @version\s+1\.74\.0\b/);
+  assert.match(changelog, /^## 1\.74\.0 /m);
+  assert.match(readme, /1\.74\.0/);
   assert.ok(verify.includes('## 67. Polls, reactions and attachment UX (1.55.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND113.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.55.0.md')));

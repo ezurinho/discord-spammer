@@ -158,6 +158,90 @@
     return clean(value);
   }
 
+  // Round 132: audit log reason header. Discord takes a URL-encoded string
+  // and caps it at 512 chars.
+  function auditReason(value) {
+    const reason = clean(value);
+    if (!reason) return '';
+    return encodeURIComponent(reason.slice(0, 512));
+  }
+
+  // Round 132: shared JSON request for the new moderation and role tools.
+  // It keeps the same timeout, error and rate-limit shape as the older calls.
+  async function jsonRequest(opts, method, url, body, headersExtra, errorMap) {
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const headers = Object.assign({ Authorization: secret }, headersExtra || {});
+    const requestOptions = { method, headers, cache: 'no-store' };
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      requestOptions.body = JSON.stringify(body);
+    }
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    const map = errorMap || {};
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: map[403] || 'No permission.' };
+    if (response.status === 404) return { ok: false, status: 404, error: map[404] || 'Not found.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    return { ok: true, status: response.status, json };
+  }
+
   function messageUrl(id, origin) {
     const cid = channelId(id);
     if (!cid) throw new Error('Channel ID is not valid.');
@@ -2658,6 +2742,155 @@
     return baseFor(origin) + '/invites/' + code;
   }
 
+  // Round 132: read an invite code from a bare code or a full invite link.
+  function inviteCodeFromInput(value) {
+    const raw = clean(value);
+    if (!raw) return '';
+    const direct = inviteCode(raw);
+    if (direct) return direct;
+    let url;
+    try {
+      url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : 'https://' + raw);
+    } catch (_) {
+      return '';
+    }
+    const host = url.hostname.toLowerCase();
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (!parts.length) return '';
+    if (host === 'discord.gg' || host === 'www.discord.gg') return inviteCode(parts[0]);
+    if (/^(?:(?:ptb|canary)\.)?discord(?:app)?\.com$/.test(host) && parts[0] === 'invite' && parts[1]) {
+      return inviteCode(parts[1]);
+    }
+    return '';
+  }
+
+  function parseIdList(value, max) {
+    if (value == null) return { ok: true, ids: [] };
+    const raw = Array.isArray(value) ? value : String(value).split(/[,\s]+/);
+    const ids = [];
+    for (const item of raw) {
+      const text = clean(item);
+      if (!text) continue;
+      const id = snowflake(text);
+      if (!id) return { ok: false, error: 'bad' };
+      if (!ids.includes(id)) ids.push(id);
+    }
+    if (ids.length > max) return { ok: false, error: 'max' };
+    return { ok: true, ids };
+  }
+
+  function inviteInfoUrl(codeValue, origin) {
+    const code = inviteCode(codeValue);
+    if (!code) throw new Error('Invite code is not valid.');
+    return baseFor(origin) + '/invites/' + code + '?with_counts=true';
+  }
+
+  // Round 132: read one invite with member counts. The token is optional
+  // because Discord lets anyone read an invite.
+  async function inviteInfo(options) {
+    const opts = options || {};
+    const code = inviteCodeFromInput(opts.code);
+    if (!code) return { ok: false, error: 'Invite code is not valid.' };
+    let url;
+    try {
+      url = inviteInfoUrl(code, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secret = token(opts.token);
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const headers = {};
+    if (secret) headers.Authorization = secret;
+    const requestOptions = { method: 'GET', headers, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read that invite.' };
+    if (response.status === 404) return { ok: false, status: 404, error: 'Invite not found. Check the code.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const base = inviteFromJson(json, '');
+    if (!base) return { ok: false, status: response.status, error: 'Discord did not return an invite code.' };
+    const guild = json && json.guild
+      ? { id: clean(json.guild.id), name: clean(json.guild.name) }
+      : null;
+    const channel = json && json.channel
+      ? { id: clean(json.channel.id), name: clean(json.channel.name), type: Number(json.channel.type) || 0 }
+      : null;
+    const inviter = json && json.inviter
+      ? { id: clean(json.inviter.id), username: clean(json.inviter.username), globalName: clean(json.inviter.global_name) }
+      : null;
+    const roles = Array.isArray(json && json.roles)
+      ? json.roles
+        .map((role) => ({ id: snowflake(role && role.id), name: clean(role && role.name) }))
+        .filter((role) => role.id)
+      : [];
+    return {
+      ok: true,
+      invite: Object.assign({}, base, {
+        guild,
+        channel,
+        inviter,
+        roles,
+        approximateMemberCount: Math.max(0, Math.round(Number(json && json.approximate_member_count) || 0)),
+        approximatePresenceCount: Math.max(0, Math.round(Number(json && json.approximate_presence_count) || 0)),
+      }),
+    };
+  }
+
   function inviteFromJson(json, fallbackChannelId) {
     const code = inviteCode(json && json.code);
     if (!code) return null;
@@ -2836,6 +3069,22 @@
       const rid = snowflake(opts.mentionRole);
       if (!rid) return { ok: false, error: 'Role ID is not valid.' };
       query.push('mentions_role_id=' + rid);
+    }
+    const everyoneRaw = opts.mentionEveryone == null ? '' : String(opts.mentionEveryone).trim().toLowerCase();
+    if (everyoneRaw) {
+      if (everyoneRaw !== 'true' && everyoneRaw !== 'false') return { ok: false, error: 'Mention everyone filter is not valid.' };
+      query.push('mention_everyone=' + everyoneRaw);
+    }
+    if (opts.includeNsfw === true || opts.includeNsfw === 'true') query.push('include_nsfw=true');
+    const host = clean(opts.linkHostname);
+    if (host) {
+      if (host.length > 256) return { ok: false, error: 'Link hostname is over 256 characters.' };
+      query.push('link_hostname=' + encodeURIComponent(host));
+    }
+    const filename = clean(opts.attachmentFilename);
+    if (filename) {
+      if (filename.length > 1024) return { ok: false, error: 'Attachment filename is over 1024 characters.' };
+      query.push('attachment_filename=' + encodeURIComponent(filename));
     }
     const sort = clean(opts.sort) || 'newest';
     if (!SEARCH_SORTS.includes(sort)) return { ok: false, error: 'Search sort is not valid.' };
@@ -3155,6 +3404,149 @@
     };
   }
 
+  // Round 132: moderation tools. List bans, ban, unban, kick and time out
+  // one user. Every call can carry an audit log reason.
+  function guildBansUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/bans';
+  }
+
+  function guildBanUrl(guildIdValue, userIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const uid = snowflake(userIdValue);
+    if (!uid) throw new Error('User ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/bans/' + uid;
+  }
+
+  async function listGuildBans(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildBansUrl(opts.guildId, opts.origin) + '?limit=25';
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read bans.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const bans = [];
+    for (const item of raw) {
+      const user = item && item.user ? item.user : {};
+      const id = messageId(user.id);
+      if (!id) continue;
+      const username = clean(user.username);
+      const globalName = clean(user.global_name);
+      bans.push({
+        id,
+        name: globalName || username || ('user ' + id),
+        username,
+        reason: clean(item && item.reason),
+      });
+    }
+    return { ok: true, bans, count: bans.length };
+  }
+
+  async function banMember(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildBanUrl(opts.guildId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const secondsRaw = opts.deleteMessageSeconds == null || opts.deleteMessageSeconds === '' ? 0 : Number(opts.deleteMessageSeconds);
+    if (!Number.isInteger(secondsRaw) || secondsRaw < 0 || secondsRaw > 604800) {
+      return { ok: false, error: 'Delete seconds must be 0 to 604800.' };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const body = {};
+    if (secondsRaw > 0) body.delete_message_seconds = secondsRaw;
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PUT', url, body, headers, {
+      403: 'No permission to ban that user.',
+      404: 'User or server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: snowflake(opts.userId), deleteMessageSeconds: secondsRaw };
+  }
+
+  async function unbanMember(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildBanUrl(opts.guildId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to unban that user.',
+      404: 'Ban not found. Check the user ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: snowflake(opts.userId) };
+  }
+
+  async function kickMember(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to kick that member.',
+      404: 'Member not found. Check the user ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: snowflake(opts.userId) };
+  }
+
+  async function timeoutMember(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const minutesRaw = opts.minutes == null || opts.minutes === '' ? 0 : Number(opts.minutes);
+    if (!Number.isInteger(minutesRaw) || minutesRaw < 0 || minutesRaw > 40320) {
+      return { ok: false, error: 'Timeout minutes must be 0 to 40320.' };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const now = Number.isFinite(Number(opts.now)) && Number(opts.now) > 0 ? Number(opts.now) : Date.now();
+    const until = minutesRaw === 0 ? null : new Date(now + minutesRaw * 60000).toISOString();
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, { communication_disabled_until: until }, headers, {
+      403: 'No permission to time out that member.',
+      404: 'Member not found. Check the user ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: snowflake(opts.userId), until };
+  }
+
   // Round 130: list the roles of one server. Rows carry the role ID, name,
   // color, position and flags so the panel can copy the ID or add a mention.
   function guildRolesUrl(guildIdValue, origin) {
@@ -3343,6 +3735,150 @@
       count += 1;
     }
     return { ok: true, counts, count };
+  }
+
+  // Round 132: role management. Create and delete a role, and add or remove
+  // one role on a member. Every call can carry an audit log reason.
+  function guildRoleUrl(guildIdValue, roleIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const rid = snowflake(roleIdValue);
+    if (!rid) throw new Error('Role ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/roles/' + rid;
+  }
+
+  function guildMemberRoleUrl(guildIdValue, userIdValue, roleIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const uid = snowflake(userIdValue);
+    if (!uid) throw new Error('User ID is not valid.');
+    const rid = snowflake(roleIdValue);
+    if (!rid) throw new Error('Role ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/members/' + uid + '/roles/' + rid;
+  }
+
+  function parseRoleColor(value) {
+    if (value == null || String(value).trim() === '') return { ok: true, color: undefined };
+    if (typeof value === 'number') {
+      if (!Number.isInteger(value) || value < 0 || value > 16777215) {
+        return { ok: false, error: 'Color must be a hex color like #ff0000.' };
+      }
+      return { ok: true, color: value };
+    }
+    const text = String(value).trim().replace(/^#/, '');
+    if (!/^[0-9a-fA-F]{6}$/.test(text)) return { ok: false, error: 'Color must be a hex color like #ff0000.' };
+    return { ok: true, color: parseInt(text, 16) };
+  }
+
+  async function createGuildRole(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildRolesUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const name = clean(opts.name);
+    if (!name) return { ok: false, error: 'Add a role name.' };
+    if (name.length > 100) return { ok: false, error: 'Role name must be 1 to 100 characters.' };
+    const color = parseRoleColor(opts.color);
+    if (!color.ok) return { ok: false, error: color.error };
+    if (opts.hoist !== undefined && opts.hoist !== true && opts.hoist !== false) {
+      return { ok: false, error: 'Hoist must be true or false.' };
+    }
+    if (opts.mentionable !== undefined && opts.mentionable !== true && opts.mentionable !== false) {
+      return { ok: false, error: 'Mentionable must be true or false.' };
+    }
+    const body = { name };
+    if (color.color !== undefined) body.color = color.color;
+    if (opts.hoist !== undefined) body.hoist = opts.hoist;
+    if (opts.mentionable !== undefined) body.mentionable = opts.mentionable;
+    const headers = {};
+    const encoded = auditReason(opts.reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'POST', url, body, headers, {
+      403: 'No permission to create roles.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const json = result.json || {};
+    const id = messageId(json.id);
+    if (!id) return { ok: false, status: result.status, error: 'Discord did not return a role ID.' };
+    return {
+      ok: true,
+      role: {
+        id,
+        name: clean(json.name) || name,
+        color: Math.max(0, Math.round(Number(json.color) || 0)),
+        position: Math.round(Number(json.position) || 0),
+        managed: Boolean(json.managed === true),
+        mentionable: Boolean(json.mentionable === true),
+        everyone: false,
+      },
+    };
+  }
+
+  async function deleteGuildRole(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildRoleUrl(opts.guildId, opts.roleId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to delete that role.',
+      404: 'Role not found. Check the role ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, id: snowflake(opts.roleId) };
+  }
+
+  async function addMemberRole(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildMemberRoleUrl(opts.guildId, opts.userId, opts.roleId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PUT', url, undefined, headers, {
+      403: 'No permission to add that role.',
+      404: 'Member or role not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, userId: snowflake(opts.userId), roleId: snowflake(opts.roleId) };
+  }
+
+  async function removeMemberRole(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildMemberRoleUrl(opts.guildId, opts.userId, opts.roleId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, headers, {
+      403: 'No permission to remove that role.',
+      404: 'Member or role not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, userId: snowflake(opts.userId), roleId: snowflake(opts.roleId) };
   }
 
   // Round 131: permission flags from the Discord docs. The permission
@@ -5151,6 +5687,22 @@
       temporary: opts.temporary === true,
       unique: opts.unique === true,
     };
+    const roles = parseIdList(opts.roleIds, 100);
+    if (!roles.ok) {
+      return {
+        ok: false,
+        error: roles.error === 'max' ? 'Add up to 100 role IDs.' : 'Role IDs must be 15 to 22 digits, separated by commas.',
+      };
+    }
+    if (roles.ids.length) body.role_ids = roles.ids;
+    const targets = parseIdList(opts.targetUserIds, 1000);
+    if (!targets.ok) {
+      return {
+        ok: false,
+        error: targets.error === 'max' ? 'Add up to 1000 target user IDs.' : 'Target user IDs must be 15 to 22 digits, separated by commas.',
+      };
+    }
+    if (targets.ids.length) body.target_user_ids = targets.ids;
     const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
     if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
     const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
@@ -5585,6 +6137,7 @@
     channelTypeInfo,
     channelBlock,
     token,
+    auditReason,
     messageUrl,
     channelUrl,
     userUrl,
@@ -5598,7 +6151,11 @@
     guildSearchUrl,
     guildMembersSearchUrl,
     guildMemberUrl,
+    guildBansUrl,
+    guildBanUrl,
     guildRolesUrl,
+    guildRoleUrl,
+    guildMemberRoleUrl,
     guildRoleMemberCountsUrl,
     guildMemberPermissionsUrl,
     guildRolePermissionsUrl,
@@ -5615,6 +6172,7 @@
     guildEmojisUrl,
     channelInvitesUrl,
     inviteUrl,
+    inviteInfoUrl,
     bulkDeleteUrl,
     getMessageUrl,
     threadFromMessageUrl,
@@ -5700,8 +6258,18 @@
     searchGuildMessages,
     searchGuildMembers,
     guildMember,
+    listGuildBans,
+    banMember,
+    unbanMember,
+    kickMember,
+    timeoutMember,
     guildRoles,
     guildRoleMemberCounts,
+    parseRoleColor,
+    createGuildRole,
+    deleteGuildRole,
+    addMemberRole,
+    removeMemberRole,
     PERMISSION_FLAGS,
     permissionNames,
     checkPermissions,
@@ -5722,6 +6290,9 @@
     joinThread,
     leaveThread,
     bulkDelete,
+    inviteCodeFromInput,
+    parseIdList,
+    inviteInfo,
     createInvite,
     listInvites,
     deleteInvite,

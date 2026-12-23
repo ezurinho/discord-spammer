@@ -1997,6 +1997,18 @@ const DS_UI_SHELL = (function () {
                       <label class="field" for="searchMention">MENTION USER ID <span>optional</span><input id="searchMention" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     </div>
                     <label class="field" for="searchMentionRole">MENTION ROLE ID <span>optional</span><input id="searchMentionRole" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="two">
+                      <label class="field" for="searchEveryone">MENTION @EVERYONE<select id="searchEveryone" aria-label="Mention everyone filter">
+                        <option value="">any</option>
+                        <option value="true">mentions @everyone</option>
+                        <option value="false">no @everyone</option>
+                      </select></label>
+                      <label class="switch"><input id="searchNsfw" type="checkbox"><i></i><span><b>include NSFW</b><small>Also search age-restricted channels.</small></span></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="searchHost">LINK HOST <span>optional</span><input id="searchHost" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="youtube.com"></label>
+                      <label class="field" for="searchFile">FILE NAME <span>optional</span><input id="searchFile" type="text" maxlength="1024" autocomplete="off" spellcheck="false" placeholder="photo.png"></label>
+                    </div>
                     <div class="embed-actions">
                       <button data-act="searchMessages" type="button">search messages</button>
                       <button data-act="searchMore" type="button">more results</button>
@@ -2005,7 +2017,7 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="searchNote">Search the target channel with a saved token.</span>
                     </div>
                     <div class="pin-list search-list" id="searchList" role="group" aria-label="Search results" hidden></div>
-                    <p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. pinned and mention filters narrow the list. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
+                    <p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. pinned and mention filters narrow the list. @everyone, NSFW, link host and file name filters narrow the list too. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="membersBox" data-token-only>
@@ -2034,7 +2046,24 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="rolesNote">Load the server roles with a saved token.</span>
                     </div>
                     <div class="pin-list role-list" id="roleList" role="group" aria-label="Server roles" hidden></div>
-                    <p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. load counts shows how many members have each role. Token mode only.</p>
+                    <div class="group-head"><span>create role</span></div>
+                    <label class="field" for="roleNewName">ROLE NAME <span>1–100 chars</span><input id="roleNewName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="New role"></label>
+                    <label class="field" for="roleNewColor">COLOR <span>optional · #rrggbb</span><input id="roleNewColor" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#ff0000"></label>
+                    <div class="two">
+                      <label class="switch"><input id="roleNewHoist" type="checkbox"><i></i><span><b>hoist</b><small>Show this role on its own in the member list.</small></span></label>
+                      <label class="switch"><input id="roleNewMentionable" type="checkbox"><i></i><span><b>mentionable</b><small>Anyone can mention this role.</small></span></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="createRole" type="button">create role</button></div>
+                    <div class="group-head"><span>member roles</span></div>
+                    <div class="two">
+                      <label class="field" for="roleMemberUser">USER ID <span>15 to 22 digits</span><input id="roleMemberUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="roleMemberRole">ROLE ID <span>15 to 22 digits</span><input id="roleMemberRole" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="addMemberRole" type="button">add role</button>
+                      <button data-act="removeMemberRole" type="button">remove role</button>
+                    </div>
+                    <p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. load counts shows how many members have each role. create role makes a new role; delete removes one after a second press; add role and remove role change one member. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="channelEditBox" data-token-only>
@@ -2079,6 +2108,35 @@ const DS_UI_SHELL = (function () {
                     <p class="api-note" id="permsHelp">Checks what a member or role can do in the target channel or the whole server. Uses the new permission endpoints. Token mode only.</p>
                   </div>
                 </details>
+                <details class="embed-box forward-box" id="modBox" data-token-only>
+                  <summary><span>MODERATION</span><small id="modHint">optional · timeout, kick, ban or unban</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="modUserId">USER ID <span>15 to 22 digits</span><input id="modUserId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="two">
+                      <label class="field" for="modAction">ACTION<select id="modAction" aria-label="Moderation action">
+                        <option value="timeout" selected>timeout</option>
+                        <option value="untimeout">remove timeout</option>
+                        <option value="kick">kick</option>
+                        <option value="ban">ban</option>
+                        <option value="unban">unban</option>
+                      </select></label>
+                      <label class="field" for="modMinutes">TIMEOUT MINUTES <span>1–40320</span><input id="modMinutes" type="number" min="1" max="40320" step="1" value="60"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="modDeleteSeconds">DELETE MESSAGES (S) <span>ban only · 0–604800</span><input id="modDeleteSeconds" type="number" min="0" max="604800" step="1" value="0"></label>
+                      <label class="field" for="modReason">REASON <span>optional · max 512 chars</span><input id="modReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="runModAction" type="button">run action</button>
+                      <button data-act="loadBans" type="button">load bans</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="modNote">Pick an action and a user ID.</span>
+                    </div>
+                    <div class="pin-list ban-list" id="banList" role="group" aria-label="Server bans" hidden></div>
+                    <p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. Needs the right permissions. Token mode only.</p>
+                  </div>
+                </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>
                   <summary><span>INVITE</span><small id="inviteHint">optional · create or list channel invites</small></summary>
                   <div class="embed-body">
@@ -2095,6 +2153,8 @@ const DS_UI_SHELL = (function () {
                       <label class="switch"><input id="inviteTemporary" type="checkbox"><i></i><span><b>temporary</b><small>Only grants temporary membership.</small></span></label>
                       <label class="switch"><input id="inviteUnique" type="checkbox"><i></i><span><b>unique</b><small>Always makes a new invite code.</small></span></label>
                     </div>
+                    <label class="field" for="inviteRoleIds">ROLE IDS <span>optional · comma separated · roles on join</span><input id="inviteRoleIds" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678, 223456789012345678"></label>
+                    <label class="field" for="inviteTargetUsers">TARGET USER IDS <span>optional · comma separated · only these users</span><input id="inviteTargetUsers" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     <div class="embed-actions"><button data-act="createInvite" type="button">create invite</button></div>
                     <div class="pin-row invite-row" id="inviteResult" hidden>
                       <div class="pin-main invite-main"><b id="inviteLink"></b><span id="inviteMeta"></span></div>
@@ -2105,7 +2165,14 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="inviteNote">Load the channel invites with a saved token.</span>
                     </div>
                     <div class="pin-list invite-list" id="inviteList" role="group" aria-label="Channel invites" hidden></div>
-                    <p class="api-note" id="inviteHelp">Create a channel invite or list the existing invites. copy puts the link on the clipboard; revoke deletes it. Token mode only.</p>
+                    <div class="group-head"><span>check invite</span></div>
+                    <label class="field" for="inviteCheckCode">INVITE CODE OR LINK <span>works without a token</span><input id="inviteCheckCode" type="text" autocomplete="off" spellcheck="false" placeholder="discord.gg/abc123"></label>
+                    <div class="embed-actions"><button data-act="checkInvite" type="button">check invite</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="inviteCheckNote">Paste an invite code or link.</span>
+                    </div>
+                    <div class="pin-list invite-list" id="inviteCheckList" role="group" aria-label="Invite check" hidden></div>
+                    <p class="api-note" id="inviteHelp">Create a channel invite or list the existing invites. role IDs are given on join; target user IDs limit who can accept. check invite reads one code or link with member counts. copy puts the link on the clipboard; revoke deletes it. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="webhooksBox" data-token-only>
