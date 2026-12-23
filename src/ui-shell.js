@@ -579,9 +579,11 @@ const DS_UI_SHELL = (function () {
         .embed-preview { display: flex; gap: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); padding: 8px; overflow: hidden; }
         .embed-preview[hidden] { display: none; }
         .embed-color-bar { width: 4px; border-radius: 2px; background: var(--line); flex: none; }
-        .embed-preview-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'title thumb' 'desc thumb' 'footer thumb'; gap: 3px 8px; min-width: 0; flex: 1; }
+        .embed-preview-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'title thumb' 'desc thumb' 'fields thumb' 'footer thumb'; gap: 3px 8px; min-width: 0; flex: 1; }
         .embed-preview-body b { grid-area: title; font-size: 11px; color: var(--ink); overflow-wrap: anywhere; }
         .embed-preview-body p { grid-area: desc; margin: 0; font-size: 10px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+        .embed-preview-fields { grid-area: fields; font-size: 9px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+        .embed-preview-fields[hidden] { display: none; }
         .embed-preview-body small { grid-area: footer; font-size: 9px; color: var(--muted); overflow-wrap: anywhere; }
         .embed-preview-thumb { grid-area: thumb; align-self: start; width: 44px; height: 44px; object-fit: cover; border-radius: 4px; }
         .embed-preview-thumb[hidden] { display: none; }
@@ -589,6 +591,23 @@ const DS_UI_SHELL = (function () {
         .embed-actions button { font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
         .embed-actions button:hover { color: var(--ink); border-color: var(--muted); }
         .embed-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .embed-fields { display: grid; gap: 5px; }
+        .embed-fields-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 10px; color: var(--muted); }
+        .embed-fields-head span { color: var(--ink); font-weight: 700; letter-spacing: .04em; text-transform: lowercase; }
+        .embed-fields-list { display: grid; gap: 5px; }
+        .embed-field-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--soft); padding: 5px; }
+        .embed-field-row input[type="text"] { width: 100%; min-width: 0; margin: 0; min-height: 28px; padding: 4px 6px; font-size: 10px; }
+        .embed-field-row button { font: inherit; font-size: 12px; line-height: 1; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 4px 7px; cursor: pointer; }
+        .embed-field-row button:hover { color: var(--bad); border-color: var(--bad); }
+        .embed-field-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .embed-field-row [data-embed-field="value"] { grid-column: 1 / -1; }
+        .embed-inline { grid-column: 1 / -1; display: inline-flex; align-items: center; gap: 5px; font-size: 9px; color: var(--muted); cursor: pointer; }
+        .embed-inline input { width: 12px; height: 12px; margin: 0; accent-color: var(--accent); }
+        .embed-fields > button { justify-self: start; font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+        .embed-fields > button:hover { color: var(--ink); border-color: var(--muted); }
+        .embed-fields > button:disabled { opacity: .45; cursor: not-allowed; }
+        .embed-fields > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .embed-time { margin: 0; }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .queue-head { display: flex; align-items: baseline; gap: 7px; padding: 6px 8px 5px; border-bottom: 1px solid var(--line); }
         .queue-head span { color: var(--muted); font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; }
@@ -1562,12 +1581,19 @@ const DS_UI_SHELL = (function () {
                     <label class="field" for="embedImage">IMAGE <span>http or attachment://name</span><input id="embedImage" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
                     <label class="field" for="embedThumbnail">THUMBNAIL <span>http or attachment://name</span><input id="embedThumbnail" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
                   </div>
+                  <div class="embed-fields">
+                    <div class="embed-fields-head"><span>FIELDS</span><small id="embedFieldsHint">0 of 25 fields</small></div>
+                    <div class="embed-fields-list" id="embedFieldsList"></div>
+                    <button data-act="addEmbedField" type="button">add field</button>
+                  </div>
+                  <label class="switch embed-time"><input id="embedTimestamp" type="checkbox"><i></i><span><b>add time</b><small>Shows the send time in the footer.</small></span></label>
                   <div class="embed-preview" id="embedPreview" hidden aria-label="Embed preview">
                     <div class="embed-color-bar" id="embedColorBar"></div>
                     <div class="embed-preview-body">
                       <img class="embed-preview-thumb" id="embedPreviewThumb" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" hidden>
                       <b id="embedPreviewTitle" hidden></b>
                       <p id="embedPreviewDesc" hidden></p>
+                      <div class="embed-preview-fields" id="embedPreviewFields" hidden></div>
                       <small id="embedPreviewFooter" hidden></small>
                     </div>
                   </div>
@@ -1702,6 +1728,11 @@ const DS_UI_SHELL = (function () {
                   </div>
                   <label class="field" for="webhookName">USERNAME <span>optional · overrides the webhook name</span><input id="webhookName" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="webhook name"></label>
                   <label class="field" for="webhookAvatar">AVATAR URL <span>optional</span><input id="webhookAvatar" type="url" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://example.com/avatar.png"></label>
+                  <div class="two">
+                    <label class="field" for="webhookThreadName">THREAD NAME <span>optional · forum webhook</span><input id="webhookThreadName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="New post title"></label>
+                    <label class="field" for="webhookTags">TAG IDS <span>optional · up to 5</span><input id="webhookTags" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                  </div>
+                  <p class="api-note" id="webhookThreadNote">A forum webhook with a thread name starts a new post. Tag IDs come from the forum channel.</p>
                 </div>
                 <div class="api-actions">
                   <button data-act="detect" data-token-only type="button">Detect again</button>

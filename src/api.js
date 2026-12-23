@@ -44,6 +44,9 @@
   const EMBED_FOOTER_MAX = 2048;
   const EMBED_AUTHOR_MAX = 256;
   const EMBED_TOTAL_MAX = 6000;
+  const EMBED_FIELDS_MAX = 25;
+  const EMBED_FIELD_NAME_MAX = 256;
+  const EMBED_FIELD_VALUE_MAX = 1024;
 
   // Round 114: webhook mode. A webhook URL holds the webhook id and its token.
   // The URL is a secret and stays in this browser, never in the config, the
@@ -294,9 +297,11 @@
     };
   }
 
-  // Round 115: check one rich embed object. Empty or missing means no embed.
-  // The limits match the Discord embed docs: title 256, description 4096,
-  // footer 2048, author 256 and 6000 chars in total.
+  // Round 115: check one rich embed object. Round 116 adds fields (up to 25
+  // name/value rows) and an optional ISO8601 timestamp. Empty or missing means
+  // no embed. The limits match the Discord embed docs: title 256, description
+  // 4096, footer 2048, author 256, field name 256, field value 1024 and 6000
+  // chars in total.
   function cleanEmbed(value) {
     if (value == null) return null;
     if (typeof value !== 'object' || Array.isArray(value)) throw new Error('Embed is not valid.');
@@ -310,14 +315,34 @@
     const url = clean(value.url);
     const imageUrl = value.image && typeof value.image === 'object' ? clean(value.image.url) : '';
     const thumbUrl = value.thumbnail && typeof value.thumbnail === 'object' ? clean(value.thumbnail.url) : '';
-    if (!title && !description && !footerText && !authorName && !imageUrl && !thumbUrl) {
-      throw new Error('Add an embed title, description, footer, author or image.');
+    const rawFields = value.fields == null ? [] : value.fields;
+    if (!Array.isArray(rawFields)) throw new Error('Embed fields are not valid.');
+    if (rawFields.length > EMBED_FIELDS_MAX) throw new Error('The embed has over 25 fields.');
+    const fields = rawFields.map((item, index) => {
+      const n = index + 1;
+      if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Embed field ' + n + ' is not valid.');
+      const name = clean(item.name);
+      const fieldValue = String(item.value == null ? '' : item.value)
+        .replace(/\r\n?/g, '\n')
+        .replace(/[ \t]+\n/g, '\n')
+        .trim();
+      if (!name) throw new Error('Embed field ' + n + ' needs a name.');
+      if (!fieldValue) throw new Error('Embed field ' + n + ' needs a value.');
+      if (name.length > EMBED_FIELD_NAME_MAX) throw new Error('Embed field ' + n + ' name is over 256 characters.');
+      if (fieldValue.length > EMBED_FIELD_VALUE_MAX) throw new Error('Embed field ' + n + ' value is over 1024 characters.');
+      const field = { name, value: fieldValue };
+      if (item.inline === true) field.inline = true;
+      return field;
+    });
+    if (!title && !description && !footerText && !authorName && !imageUrl && !thumbUrl && !fields.length) {
+      throw new Error('Add an embed title, description, footer, author, image or field.');
     }
     if (title.length > EMBED_TITLE_MAX) throw new Error('The embed title is over 256 characters.');
     if (description.length > EMBED_DESCRIPTION_MAX) throw new Error('The embed description is over 4096 characters.');
     if (footerText.length > EMBED_FOOTER_MAX) throw new Error('The embed footer is over 2048 characters.');
     if (authorName.length > EMBED_AUTHOR_MAX) throw new Error('The embed author is over 256 characters.');
-    if (title.length + description.length + footerText.length + authorName.length > EMBED_TOTAL_MAX) {
+    const fieldChars = fields.reduce((sum, field) => sum + field.name.length + field.value.length, 0);
+    if (title.length + description.length + footerText.length + authorName.length + fieldChars > EMBED_TOTAL_MAX) {
       throw new Error('The embed text is over 6000 characters.');
     }
     if (url && !/^https?:\/\//i.test(url)) throw new Error('Embed URL must start with http:// or https://.');
@@ -333,6 +358,10 @@
       if (!Number.isInteger(n) || n < 0 || n > 0xffffff) throw new Error('Embed color is not valid.');
       color = n;
     }
+    const timestamp = clean(value.timestamp);
+    if (timestamp && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/.test(timestamp)) {
+      throw new Error('Embed timestamp is not valid.');
+    }
     const embed = {};
     if (title) embed.title = title;
     if (url) embed.url = url;
@@ -342,6 +371,8 @@
     if (imageUrl) embed.image = { url: imageUrl };
     if (thumbUrl) embed.thumbnail = { url: thumbUrl };
     if (authorName) embed.author = { name: authorName };
+    if (fields.length) embed.fields = fields;
+    if (timestamp) embed.timestamp = timestamp;
     return embed;
   }
 
@@ -829,6 +860,13 @@
     } catch (error) {
       return { ok: false, kind: 'other', error: error.message };
     }
+    const parsed = parseWebhookUrl(opts.webhookUrl);
+    const threadName = clean(opts.threadName).slice(0, 100);
+    const tags = (Array.isArray(opts.appliedTags) ? opts.appliedTags : []).map((tag) => clean(tag)).filter(Boolean);
+    if (tags.length > 5) return { ok: false, kind: 'other', error: 'Use up to 5 tag IDs.' };
+    if (tags.some((tag) => !/^\d{15,22}$/.test(tag))) return { ok: false, kind: 'other', error: 'Tag IDs must be 15 to 22 digits.' };
+    if (tags.length && !threadName) return { ok: false, kind: 'other', error: 'Tag IDs need a thread name.' };
+    if (threadName && parsed && parsed.threadId) return { ok: false, kind: 'other', error: 'Use a thread ID in the URL or a thread name, not both.' };
     const files = (Array.isArray(opts.files) ? opts.files : []).filter(Boolean);
     let body;
     try {
@@ -837,6 +875,8 @@
       if (username) body.username = username;
       const avatar = clean(opts.avatarUrl).slice(0, 2048);
       if (avatar) body.avatar_url = avatar;
+      if (threadName) body.thread_name = threadName;
+      if (tags.length) body.applied_tags = tags;
       if (opts.tts === true) body.tts = true;
       if (opts.noPings === true) body.allowed_mentions = { parse: [] };
       let flags = 0;
@@ -1671,6 +1711,9 @@
     EMBED_FOOTER_MAX,
     EMBED_AUTHOR_MAX,
     EMBED_TOTAL_MAX,
+    EMBED_FIELDS_MAX,
+    EMBED_FIELD_NAME_MAX,
+    EMBED_FIELD_VALUE_MAX,
     cleanEmbed,
     MAX_FILES,
     MAX_FILE_BYTES,

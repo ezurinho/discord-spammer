@@ -64,6 +64,8 @@
           content: text,
           username: api.username || '',
           avatarUrl: api.avatarUrl || '',
+          threadName: api.threadName || '',
+          appliedTags: Array.isArray(api.appliedTags) ? api.appliedTags : [],
           noPings: config.noPings === true,
           silent: config.silent === true,
           noEmbeds: config.noEmbeds === true,

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.57.0';
+  const VERSION = '1.58.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -66,7 +66,7 @@ const DS_UI = (function () {
   let latest = null;
   let lastError = null;
   let doctorBusy = false;
-  let apiState = { mode: 'token', channelId: '', token: '', extraChannels: '', webhookUrl: '', webhookUsername: '', webhookAvatar: '' };
+  let apiState = { mode: 'token', channelId: '', token: '', extraChannels: '', webhookUrl: '', webhookUsername: '', webhookAvatar: '', webhookThreadName: '', webhookTags: '' };
   let apiChannel = null;
   let apiUser = null;
   let webhookInfo = null;
@@ -298,16 +298,18 @@ const DS_UI = (function () {
         raw = '';
       }
     }
-    if (!raw) return { url: '', username: '', avatar: '' };
+    if (!raw) return { url: '', username: '', avatar: '', threadName: '', tags: '' };
     try {
       const saved = JSON.parse(raw);
       return {
         url: saved && saved.url ? String(saved.url) : '',
         username: saved && saved.username ? String(saved.username).slice(0, 80) : '',
         avatar: saved && saved.avatar ? String(saved.avatar).slice(0, 2048) : '',
+        threadName: saved && saved.threadName ? String(saved.threadName).slice(0, 100) : '',
+        tags: saved && saved.tags ? String(saved.tags).slice(0, 200) : '',
       };
     } catch (_) {
-      return { url: '', username: '', avatar: '' };
+      return { url: '', username: '', avatar: '', threadName: '', tags: '' };
     }
   }
 
@@ -316,6 +318,8 @@ const DS_UI = (function () {
       url: apiState.webhookUrl || '',
       username: apiState.webhookUsername || '',
       avatar: apiState.webhookAvatar || '',
+      threadName: apiState.webhookThreadName || '',
+      tags: apiState.webhookTags || '',
     });
     const gm = webhookStore();
     if (gm) {
@@ -788,6 +792,8 @@ const DS_UI = (function () {
     const webhook = field('apiWebhook');
     const webhookName = field('webhookName');
     const webhookAvatar = field('webhookAvatar');
+    const webhookThreadName = field('webhookThreadName');
+    const webhookTags = field('webhookTags');
     apiState = {
       mode: apiState.mode === 'webhook' ? 'webhook' : 'token',
       channelId: String(field('apiChannel').value || '').trim(),
@@ -796,6 +802,8 @@ const DS_UI = (function () {
       webhookUrl: webhook ? String(webhook.value || '').trim() : (apiState.webhookUrl || ''),
       webhookUsername: webhookName ? String(webhookName.value || '').trim().slice(0, 80) : (apiState.webhookUsername || ''),
       webhookAvatar: webhookAvatar ? String(webhookAvatar.value || '').trim().slice(0, 2048) : (apiState.webhookAvatar || ''),
+      webhookThreadName: webhookThreadName ? String(webhookThreadName.value || '').trim().slice(0, 100) : (apiState.webhookThreadName || ''),
+      webhookTags: webhookTags ? String(webhookTags.value || '').trim().slice(0, 200) : (apiState.webhookTags || ''),
     };
   }
 
@@ -826,6 +834,8 @@ const DS_UI = (function () {
       webhookUrl: webhook.url,
       webhookUsername: webhook.username,
       webhookAvatar: webhook.avatar,
+      webhookThreadName: webhook.threadName,
+      webhookTags: webhook.tags,
     };
     webhookInfo = null;
   }
@@ -1014,6 +1024,8 @@ const DS_UI = (function () {
     if (field('apiWebhook')) field('apiWebhook').value = apiState.webhookUrl || '';
     if (field('webhookName')) field('webhookName').value = apiState.webhookUsername || '';
     if (field('webhookAvatar')) field('webhookAvatar').value = apiState.webhookAvatar || '';
+    if (field('webhookThreadName')) field('webhookThreadName').value = apiState.webhookThreadName || '';
+    if (field('webhookTags')) field('webhookTags').value = apiState.webhookTags || '';
     paintApiMode();
     syncDetected(false);
     paintTokenAndApi();
@@ -1423,18 +1435,24 @@ const DS_UI = (function () {
     if (refs.pollBox) refs.pollBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
   }
 
-  // Round 115: the embed summary line, state and small preview card. Empty
-  // fields mean no embed. The preview uses textContent only, never HTML.
+  // Round 115: the embed summary line, state and small preview card. Round
+  // 116 adds field rows and an optional send time. The preview uses
+  // textContent only, never HTML.
   function paintEmbed() {
     if (!refs.embedHint) return;
     const files = attachmentFiles.map((file) => (file && file.name ? file.name : ''));
-    const check = C.embedFromConfig ? C.embedFromConfig(config, { files }) : { active: false, valid: true, embed: null, error: '', title: '', color: '' };
+    const check = C.embedFromConfig ? C.embedFromConfig(config, { files }) : { active: false, valid: true, embed: null, error: '', title: '', color: '', fields: 0, timestamp: false };
     if (!check.active) {
       refs.embedHint.textContent = 'optional · rich card with title and text';
     } else if (!check.valid) {
       refs.embedHint.textContent = check.error;
     } else {
-      refs.embedHint.textContent = 'embed on' + (check.title ? ' · ' + check.title : '') + (check.color ? ' · ' + check.color : '');
+      const fieldCount = Number(check.fields) || 0;
+      refs.embedHint.textContent = 'embed on'
+        + (check.title ? ' · ' + check.title : '')
+        + (check.color ? ' · ' + check.color : '')
+        + (fieldCount ? ' · ' + fieldCount + (fieldCount === 1 ? ' field' : ' fields') : '')
+        + (check.timestamp ? ' · time' : '');
     }
     if (refs.embedBox) refs.embedBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
     const preview = refs.embedPreview;
@@ -1451,10 +1469,18 @@ const DS_UI = (function () {
       refs.embedPreviewDesc.textContent = desc.length > 240 ? desc.slice(0, 240) + '…' : desc;
       refs.embedPreviewDesc.hidden = !desc;
     }
+    if (refs.embedPreviewFields) {
+      const list = Array.isArray(embed.fields) ? embed.fields : [];
+      const lines = list.slice(0, 3).map((item) => item.name + ': ' + (item.value.length > 60 ? item.value.slice(0, 60) + '…' : item.value));
+      if (list.length > 3) lines.push('+' + (list.length - 3) + ' more');
+      refs.embedPreviewFields.textContent = lines.join('\n');
+      refs.embedPreviewFields.hidden = !lines.length;
+    }
     if (refs.embedPreviewFooter) {
       const parts = [];
       if (embed.author && embed.author.name) parts.push(embed.author.name);
       if (embed.footer && embed.footer.text) parts.push(embed.footer.text);
+      if (embed.timestamp) parts.push('time on');
       refs.embedPreviewFooter.textContent = parts.join(' · ');
       refs.embedPreviewFooter.hidden = !parts.length;
     }
@@ -1473,11 +1499,104 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 116: one row per embed field. The list is built only on load, add,
+  // remove and clear, so typing in a row never loses focus.
+  function paintEmbedFields(fields) {
+    const list = refs.embedFieldsList;
+    if (!list) return;
+    const rows = Array.isArray(fields) ? fields : [];
+    list.textContent = '';
+    rows.forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'embed-field-row';
+      const name = document.createElement('input');
+      name.type = 'text';
+      name.maxLength = 256;
+      name.placeholder = 'field name';
+      name.autocomplete = 'off';
+      name.spellcheck = false;
+      name.dataset.embedField = 'name';
+      name.value = item && item.name ? item.name : '';
+      name.setAttribute('aria-label', 'Field ' + (index + 1) + ' name');
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.dataset.act = 'removeEmbedField';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove field ' + (index + 1));
+      const value = document.createElement('input');
+      value.type = 'text';
+      value.maxLength = 1024;
+      value.placeholder = 'field value';
+      value.autocomplete = 'off';
+      value.spellcheck = false;
+      value.dataset.embedField = 'value';
+      value.value = item && item.value ? item.value : '';
+      value.setAttribute('aria-label', 'Field ' + (index + 1) + ' value');
+      const inlineLabel = document.createElement('label');
+      inlineLabel.className = 'embed-inline';
+      const inline = document.createElement('input');
+      inline.type = 'checkbox';
+      inline.dataset.embedField = 'inline';
+      inline.checked = Boolean(item && item.inline);
+      inlineLabel.appendChild(inline);
+      inlineLabel.appendChild(document.createTextNode(' inline'));
+      row.appendChild(name);
+      row.appendChild(remove);
+      row.appendChild(value);
+      row.appendChild(inlineLabel);
+      list.appendChild(row);
+      for (const input of [name, value, inline]) {
+        input.addEventListener('input', commitForm);
+        input.addEventListener('change', commitForm);
+      }
+      remove.addEventListener('click', () => removeEmbedField(index));
+    });
+    if (refs.embedFieldsHint) refs.embedFieldsHint.textContent = rows.length + ' of 25 fields';
+    const addButton = shell ? shell.querySelector('[data-act="addEmbedField"]') : null;
+    if (addButton) addButton.disabled = rows.length >= 25;
+  }
+
+  function readEmbedFields() {
+    if (!refs.embedFieldsList) return [];
+    return Array.from(refs.embedFieldsList.querySelectorAll('.embed-field-row')).map((row) => {
+      const name = row.querySelector('[data-embed-field="name"]');
+      const value = row.querySelector('[data-embed-field="value"]');
+      const inline = row.querySelector('[data-embed-field="inline"]');
+      return {
+        name: name ? name.value : '',
+        value: value ? value.value : '',
+        inline: Boolean(inline && inline.checked),
+      };
+    });
+  }
+
+  function addEmbedField() {
+    const rows = readEmbedFields();
+    if (rows.length >= 25) {
+      setNotice('You can add up to 25 fields.', 'bad');
+      return;
+    }
+    rows.push({ name: '', value: '', inline: false });
+    paintEmbedFields(rows);
+    const inputs = refs.embedFieldsList ? refs.embedFieldsList.querySelectorAll('[data-embed-field="name"]') : [];
+    if (inputs.length) inputs[inputs.length - 1].focus();
+    commitForm();
+  }
+
+  function removeEmbedField(index) {
+    const rows = readEmbedFields();
+    rows.splice(index, 1);
+    paintEmbedFields(rows);
+    commitForm();
+  }
+
   function clearEmbed() {
     for (const id of ['embedTitle', 'embedUrl', 'embedDescription', 'embedColor', 'embedFooter', 'embedImage', 'embedThumbnail', 'embedAuthor']) {
       const input = field(id);
       if (input) input.value = '';
     }
+    if (field('embedTimestamp')) field('embedTimestamp').checked = false;
+    paintEmbedFields([]);
     commitForm();
     setNotice('Embed cleared.');
   }
@@ -1844,6 +1963,8 @@ const DS_UI = (function () {
       webhookUrl: '',
       webhookUsername: '',
       webhookAvatar: '',
+      webhookThreadName: '',
+      webhookTags: '',
     };
     apiChannel = null;
     apiUser = null;
@@ -1858,6 +1979,8 @@ const DS_UI = (function () {
     }
     if (field('webhookName')) field('webhookName').value = '';
     if (field('webhookAvatar')) field('webhookAvatar').value = '';
+    if (field('webhookThreadName')) field('webhookThreadName').value = '';
+    if (field('webhookTags')) field('webhookTags').value = '';
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
     if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
     if (refs.channelPickFilter) refs.channelPickFilter.value = '';
@@ -2196,6 +2319,8 @@ const DS_UI = (function () {
       embedImage: field('embedImage') ? field('embedImage').value : config.embedImage,
       embedThumbnail: field('embedThumbnail') ? field('embedThumbnail').value : config.embedThumbnail,
       embedAuthor: field('embedAuthor') ? field('embedAuthor').value : config.embedAuthor,
+      embedFields: readEmbedFields(),
+      embedTimestamp: field('embedTimestamp') ? field('embedTimestamp').checked : config.embedTimestamp === true,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -2706,8 +2831,10 @@ const DS_UI = (function () {
     const pollCheck = C.pollFromConfig ? C.pollFromConfig(config) : { active: false, valid: true, poll: null, error: '', answers: 0 };
     const pollKey = pollCheck.active ? (pollCheck.valid ? 'poll:' + pollCheck.answers : 'pollbad:' + pollCheck.error) : '';
     const files = attachmentFiles.map((file) => (file && file.name ? file.name : ''));
-    const embedCheck = C.embedFromConfig ? C.embedFromConfig(config, { files }) : { active: false, valid: true, embed: null, error: '', title: '', color: '' };
-    const embedKey = embedCheck.active ? (embedCheck.valid ? 'embed:' + (embedCheck.title || '1') : 'embedbad:' + embedCheck.error) : '';
+    const embedCheck = C.embedFromConfig ? C.embedFromConfig(config, { files }) : { active: false, valid: true, embed: null, error: '', title: '', color: '', fields: 0, timestamp: false };
+    const embedKey = embedCheck.active ? (embedCheck.valid ? 'embed:' + (embedCheck.title || '1') + ':' + (embedCheck.fields || 0) + ':' + (embedCheck.timestamp ? '1' : '0') : 'embedbad:' + embedCheck.error) : '';
+    const webhookThreadName = webhook ? apiState.webhookThreadName || '' : '';
+    const webhookTags = webhook && C.parseTagIds ? C.parseTagIds(apiState.webhookTags).length : 0;
     const key = [
       messages.join('\u0001'),
       config.repeat,
@@ -2731,6 +2858,8 @@ const DS_UI = (function () {
       config.reactWith,
       pollKey,
       embedKey,
+      webhookThreadName,
+      webhookTags,
       webhook ? 'webhook' : 'token',
       Math.floor(nowMs() / 60000),
     ].join('\u0000');
@@ -2746,6 +2875,8 @@ const DS_UI = (function () {
       embed: embedCheck.embed,
       embedError: embedCheck.active && !embedCheck.valid ? embedCheck.error : '',
       webhook,
+      webhookThreadName,
+      webhookTags,
     });
     refs.preflightCard.dataset.state = report.state;
     refs.preflightState.textContent = report.label;
@@ -3031,7 +3162,9 @@ const DS_UI = (function () {
     if (field('embedImage')) field('embedImage').value = config.embedImage || '';
     if (field('embedThumbnail')) field('embedThumbnail').value = config.embedThumbnail || '';
     if (field('embedAuthor')) field('embedAuthor').value = config.embedAuthor || '';
-    if (refs.embedBox) refs.embedBox.open = Boolean(config.embedTitle || config.embedUrl || config.embedDescription || config.embedColor || config.embedFooter || config.embedImage || config.embedThumbnail || config.embedAuthor);
+    if (field('embedTimestamp')) field('embedTimestamp').checked = config.embedTimestamp === true;
+    paintEmbedFields(config.embedFields || []);
+    if (refs.embedBox) refs.embedBox.open = Boolean(config.embedTitle || config.embedUrl || config.embedDescription || config.embedColor || config.embedFooter || config.embedImage || config.embedThumbnail || config.embedAuthor || (config.embedFields && config.embedFields.length) || config.embedTimestamp);
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -3579,9 +3712,28 @@ const DS_UI = (function () {
         setNotice('Publish works with token mode only.', 'bad');
         return;
       }
-      if (!API.parseWebhookUrl(apiState.webhookUrl)) {
+      const hookUrl = API.parseWebhookUrl(apiState.webhookUrl);
+      if (!hookUrl) {
         setNotice('Webhook URL is not valid.', 'bad');
         paintApi();
+        return;
+      }
+      const hookThreadName = apiState.webhookThreadName || '';
+      const hookTags = C.parseTagIds ? C.parseTagIds(apiState.webhookTags) : [];
+      if (hookThreadName && hookUrl.threadId) {
+        setNotice('Use a thread ID in the URL or a thread name, not both.', 'bad');
+        return;
+      }
+      if (hookTags.length && !hookThreadName) {
+        setNotice('Tag IDs need a thread name.', 'bad');
+        return;
+      }
+      if (hookTags.length > 5) {
+        setNotice('Use up to 5 tag IDs.', 'bad');
+        return;
+      }
+      if (hookTags.some((tag) => !/^\d{15,22}$/.test(tag))) {
+        setNotice('Tag IDs must be 15 to 22 digits.', 'bad');
         return;
       }
       saveApi();
@@ -3628,6 +3780,8 @@ const DS_UI = (function () {
     const runWebhookUrl = apiState.webhookUrl;
     const runWebhookName = apiState.webhookUsername;
     const runWebhookAvatar = apiState.webhookAvatar;
+    const runWebhookThreadName = apiState.webhookThreadName;
+    const runWebhookTags = C.parseTagIds ? C.parseTagIds(apiState.webhookTags) : [];
     let startLabel = channelLabel;
     const origin = apiOrigin();
     // The live check is a network round trip. Show STARTING at once so the old
@@ -3770,6 +3924,8 @@ const DS_UI = (function () {
       webhookUrl: runWebhookUrl,
       webhookName: runWebhookName,
       webhookAvatar: runWebhookAvatar,
+      webhookThreadName: runWebhookThreadName,
+      webhookTags: runWebhookTags,
       webhookLabel: startLabel,
     };
     hideReceipt();
@@ -3867,6 +4023,8 @@ const DS_UI = (function () {
     const webhookUrl = runMeta ? runMeta.webhookUrl || '' : '';
     const webhookName = runMeta ? runMeta.webhookName || '' : '';
     const webhookAvatar = runMeta ? runMeta.webhookAvatar || '' : '';
+    const webhookThreadName = runMeta ? runMeta.webhookThreadName || '' : '';
+    const webhookTags = runMeta && Array.isArray(runMeta.webhookTags) ? runMeta.webhookTags : [];
     const webhookLabel = runMeta && runMeta.webhookLabel ? runMeta.webhookLabel : 'webhook';
     const runFiles = runMeta && Array.isArray(runMeta.attachments) ? runMeta.attachments : attachmentFiles;
     const runPoll = runMeta && runMeta.poll ? runMeta.poll : null;
@@ -4064,6 +4222,8 @@ const DS_UI = (function () {
               webhookUrl: isWebhook ? webhookUrl : '',
               username: isWebhook ? webhookName : '',
               avatarUrl: isWebhook ? webhookAvatar : '',
+              threadName: isWebhook ? webhookThreadName : '',
+              appliedTags: isWebhook ? webhookTags : [],
             });
           } catch (error) {
             result = { ok: false, kind: 'other', error: error.message || 'Send failed.' };
@@ -5106,6 +5266,7 @@ const DS_UI = (function () {
     return node === field('apiChannel') || node === field('apiExtra')
       || node === field('apiToken') || node === field('apiWebhook')
       || node === field('webhookName') || node === field('webhookAvatar')
+      || node === field('webhookThreadName') || node === field('webhookTags')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
       ? node
@@ -5124,7 +5285,7 @@ const DS_UI = (function () {
       paintTokenAndApi();
       return;
     }
-    if (input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar') {
+    if (input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags') {
       readApiFields();
       if (input.id === 'apiWebhook') webhookInfo = null;
       paintApi();
@@ -5369,6 +5530,8 @@ const DS_UI = (function () {
     if (clearAttachButton) clearAttachButton.addEventListener('click', clearAttachments);
     const clearEmbedButton = shell.querySelector('[data-act="clearEmbed"]');
     if (clearEmbedButton) clearEmbedButton.addEventListener('click', clearEmbed);
+    const addEmbedFieldButton = shell.querySelector('[data-act="addEmbedField"]');
+    if (addEmbedFieldButton) addEmbedFieldButton.addEventListener('click', addEmbedField);
     const attachBox = shell.querySelector('#attachBox');
     const hasFiles = (event) => Boolean(event.dataTransfer && Array.from(event.dataTransfer.types || []).indexOf('Files') >= 0);
     shell.addEventListener('dragover', (event) => {
@@ -5510,6 +5673,8 @@ const DS_UI = (function () {
     if (field('apiWebhook')) field('apiWebhook').addEventListener('change', saveApi);
     if (field('webhookName')) field('webhookName').addEventListener('change', saveApi);
     if (field('webhookAvatar')) field('webhookAvatar').addEventListener('change', saveApi);
+    if (field('webhookThreadName')) field('webhookThreadName').addEventListener('change', saveApi);
+    if (field('webhookTags')) field('webhookTags').addEventListener('change', saveApi);
     shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
     const listChannelsButton = shell.querySelector('[data-act="listChannels"]');
     if (listChannelsButton) listChannelsButton.addEventListener('click', listChannels);
@@ -5527,13 +5692,13 @@ const DS_UI = (function () {
     const matchSlowmodeButton = shell.querySelector('[data-act="matchSlowmode"]');
     if (matchSlowmodeButton) matchSlowmodeButton.addEventListener('click', matchSlowmode);
     shell.querySelector('[data-act="useChannel"]').addEventListener('click', useOpenChannel);
-    for (const id of ['apiChannel', 'apiExtra', 'apiToken', 'apiWebhook', 'webhookName', 'webhookAvatar', 'messages', 'variables']) {
+    for (const id of ['apiChannel', 'apiExtra', 'apiToken', 'apiWebhook', 'webhookName', 'webhookAvatar', 'webhookThreadName', 'webhookTags', 'messages', 'variables']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -5760,8 +5925,11 @@ const DS_UI = (function () {
       embedPreviewTitle: $('#embedPreviewTitle'),
       embedPreviewDesc: $('#embedPreviewDesc'),
       embedPreviewFooter: $('#embedPreviewFooter'),
+      embedPreviewFields: $('#embedPreviewFields'),
       embedColorBar: $('#embedColorBar'),
       embedPreviewThumb: $('#embedPreviewThumb'),
+      embedFieldsList: $('#embedFieldsList'),
+      embedFieldsHint: $('#embedFieldsHint'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),
@@ -5841,6 +6009,8 @@ const DS_UI = (function () {
       webhookState: $('#webhookState'),
       webhookName: $('#webhookName'),
       webhookAvatar: $('#webhookAvatar'),
+      webhookThreadName: $('#webhookThreadName'),
+      webhookTags: $('#webhookTags'),
       checkWebhook: $('[data-act="checkWebhook"]'),
       showWebhook: $('[data-act="showWebhook"]'),
       presetGrid: $('#presetGrid'),

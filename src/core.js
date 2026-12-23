@@ -39,6 +39,9 @@
     embedFooterMax: 2048,
     embedAuthorMax: 256,
     embedTotalMax: 6000,
+    embedFieldsMax: 25,
+    embedFieldNameMax: 256,
+    embedFieldValueMax: 1024,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -120,6 +123,8 @@
     embedImage: '',
     embedThumbnail: '',
     embedAuthor: '',
+    embedFields: [],
+    embedTimestamp: false,
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -893,6 +898,8 @@
       embedImage: normalizeText(value.embedImage).slice(0, 2048),
       embedThumbnail: normalizeText(value.embedThumbnail).slice(0, 2048),
       embedAuthor: normalizeText(value.embedAuthor).slice(0, LIMITS.embedAuthorMax + 1),
+      embedFields: normalizeEmbedFields(value.embedFields),
+      embedTimestamp: value.embedTimestamp === true,
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
@@ -930,6 +937,29 @@
       .replace(/\r\n?/g, '\n')
       .replace(/[ \t]+\n/g, '\n')
       .trim();
+  }
+
+  // Round 116: embed fields are name/value rows with an inline switch. Empty
+  // rows drop. One row past each limit stays so the check can name the error.
+  function normalizeEmbedFields(raw) {
+    const list = Array.isArray(raw) ? raw : [];
+    const out = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const name = normalizeText(item.name).slice(0, LIMITS.embedFieldNameMax + 1);
+      const value = normalizeBlock(item.value).slice(0, LIMITS.embedFieldValueMax + 1);
+      if (!name && !value) continue;
+      out.push({ name, value, inline: item.inline === true });
+      if (out.length >= LIMITS.embedFieldsMax + 1) break;
+    }
+    return out;
+  }
+
+  // Round 116: tag IDs from a comma or space separated list. Bad values stay
+  // in the list so the caller can name the error.
+  function parseTagIds(value) {
+    const text = Array.isArray(value) ? value.join(',') : String(value == null ? '' : value);
+    return text.split(/[,\s]+/).map((part) => part.trim()).filter(Boolean);
   }
 
   // Round 113: poll answers are one per line in the panel and a short list in
@@ -1011,9 +1041,11 @@
     return { ok: false, url: '', error: label + ' must start with http://, https:// or attachment://.' };
   }
 
-  // Round 115: build one rich embed from the config fields. Empty fields mean
-  // no embed. The limits match the Discord embed limits: title 256,
-  // description 4096, footer 2048, author 256 and 6000 chars in total.
+  // Round 115: build one rich embed from the config fields. Round 116 adds
+  // fields (up to 25 name/value rows) and an optional send time. Empty fields
+  // mean no embed. The limits match the Discord embed limits: title 256,
+  // description 4096, footer 2048, author 256, field name 256, field value
+  // 1024 and 6000 chars in total.
   function embedFromConfig(raw, options) {
     const cfg = raw && typeof raw === 'object' ? raw : {};
     const opts = options && typeof options === 'object' ? options : {};
@@ -1026,36 +1058,39 @@
     const thumbnail = normalizeText(cfg.embedThumbnail);
     const author = normalizeText(cfg.embedAuthor);
     const colorRaw = normalizeText(cfg.embedColor);
-    const active = Boolean(title || url || description || footer || image || thumbnail || author || colorRaw);
-    if (!active) return { active: false, valid: true, embed: null, error: '', title: '', color: '' };
-    if (!title && !description && !footer && !author && !image && !thumbnail) {
-      return { active: true, valid: false, embed: null, error: 'Add an embed title, description, footer, author or image.', title, color: '' };
+    const fields = normalizeEmbedFields(cfg.embedFields);
+    const timestampOn = cfg.embedTimestamp === true;
+    const fieldCount = fields.length;
+    const active = Boolean(title || url || description || footer || image || thumbnail || author || colorRaw || fieldCount || timestampOn);
+    const fail = (error) => ({ active: true, valid: false, embed: null, error, title, color: '', fields: fieldCount, timestamp: timestampOn });
+    if (!active) return { active: false, valid: true, embed: null, error: '', title: '', color: '', fields: 0, timestamp: false };
+    if (!title && !description && !footer && !author && !image && !thumbnail && !fieldCount) {
+      return fail('Add an embed title, description, footer, author, image or field.');
     }
-    if (title.length > LIMITS.embedTitleMax) {
-      return { active: true, valid: false, embed: null, error: 'The embed title is over 256 characters.', title, color: '' };
+    if (title.length > LIMITS.embedTitleMax) return fail('The embed title is over 256 characters.');
+    if (description.length > LIMITS.embedDescriptionMax) return fail('The embed description is over 4096 characters.');
+    if (footer.length > LIMITS.embedFooterMax) return fail('The embed footer is over 2048 characters.');
+    if (author.length > LIMITS.embedAuthorMax) return fail('The embed author is over 256 characters.');
+    if (fieldCount > LIMITS.embedFieldsMax) return fail('The embed has over 25 fields.');
+    let fieldChars = 0;
+    for (let i = 0; i < fields.length; i += 1) {
+      const item = fields[i];
+      const n = i + 1;
+      if (!item.name) return fail('Embed field ' + n + ' needs a name.');
+      if (!item.value) return fail('Embed field ' + n + ' needs a value.');
+      if (item.name.length > LIMITS.embedFieldNameMax) return fail('Embed field ' + n + ' name is over 256 characters.');
+      if (item.value.length > LIMITS.embedFieldValueMax) return fail('Embed field ' + n + ' value is over 1024 characters.');
+      fieldChars += item.name.length + item.value.length;
     }
-    if (description.length > LIMITS.embedDescriptionMax) {
-      return { active: true, valid: false, embed: null, error: 'The embed description is over 4096 characters.', title, color: '' };
-    }
-    if (footer.length > LIMITS.embedFooterMax) {
-      return { active: true, valid: false, embed: null, error: 'The embed footer is over 2048 characters.', title, color: '' };
-    }
-    if (author.length > LIMITS.embedAuthorMax) {
-      return { active: true, valid: false, embed: null, error: 'The embed author is over 256 characters.', title, color: '' };
-    }
-    const total = title.length + description.length + footer.length + author.length;
-    if (total > LIMITS.embedTotalMax) {
-      return { active: true, valid: false, embed: null, error: 'The embed text is over 6000 characters.', title, color: '' };
-    }
-    if (url && !/^https?:\/\//i.test(url)) {
-      return { active: true, valid: false, embed: null, error: 'Embed URL must start with http:// or https://.', title, color: '' };
-    }
+    const total = title.length + description.length + footer.length + author.length + fieldChars;
+    if (total > LIMITS.embedTotalMax) return fail('The embed text is over 6000 characters.');
+    if (url && !/^https?:\/\//i.test(url)) return fail('Embed URL must start with http:// or https://.');
     const imageCheck = embedMediaCheck(image, 'Embed image', files);
-    if (!imageCheck.ok) return { active: true, valid: false, embed: null, error: imageCheck.error, title, color: '' };
+    if (!imageCheck.ok) return fail(imageCheck.error);
     const thumbCheck = embedMediaCheck(thumbnail, 'Embed thumbnail', files);
-    if (!thumbCheck.ok) return { active: true, valid: false, embed: null, error: thumbCheck.error, title, color: '' };
+    if (!thumbCheck.ok) return fail(thumbCheck.error);
     const colorCheck = parseEmbedColor(colorRaw);
-    if (!colorCheck.ok) return { active: true, valid: false, embed: null, error: colorCheck.error, title, color: '' };
+    if (!colorCheck.ok) return fail(colorCheck.error);
     const embed = {};
     if (title) embed.title = title;
     if (url) embed.url = url;
@@ -1065,7 +1100,18 @@
     if (imageCheck.url) embed.image = { url: imageCheck.url };
     if (thumbCheck.url) embed.thumbnail = { url: thumbCheck.url };
     if (author) embed.author = { name: author };
-    return { active: true, valid: true, embed, error: '', title, color: colorCheck.hex };
+    if (fieldCount) {
+      embed.fields = fields.map((item) => {
+        const out = { name: item.name, value: item.value };
+        if (item.inline) out.inline = true;
+        return out;
+      });
+    }
+    if (timestampOn) {
+      const now = Number.isFinite(Number(opts.now)) ? Number(opts.now) : Date.now();
+      embed.timestamp = new Date(now).toISOString();
+    }
+    return { active: true, valid: true, embed, error: '', title, color: colorCheck.hex, fields: fieldCount, timestamp: timestampOn };
   }
 
   // Custom template variables: one `name=value` per line. Names are simple
@@ -3153,6 +3199,10 @@
     if (cfg.deleteAfter > 0) notes.push('deletes each message after ' + cfg.deleteAfter + 's');
     if (cfg.reactWith) notes.push('adds reaction ' + cfg.reactWith);
     if (data.webhook) notes.push('sends by webhook');
+    const webhookThreadName = normalizeText(data.webhookThreadName);
+    if (data.webhook && webhookThreadName) notes.push('starts a forum post: ' + webhookThreadName);
+    const webhookTags = Math.max(0, Math.round(Number(data.webhookTags) || 0));
+    if (data.webhook && webhookTags) notes.push('applies ' + webhookTags + (webhookTags === 1 ? ' tag' : ' tags'));
     const attachments = Math.max(0, Math.round(Number(data.attachments) || 0));
     if (attachments > 0) notes.push('sends ' + attachments + (attachments === 1 ? ' attachment' : ' attachments'));
     const poll = data.poll && typeof data.poll === 'object' ? data.poll : null;
@@ -3279,6 +3329,8 @@
     normalizePollAnswers,
     pollFromConfig,
     parseEmbedColor,
+    normalizeEmbedFields,
+    parseTagIds,
     embedFromConfig,
     cleanVariableName,
     parseVariables,

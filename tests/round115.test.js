@@ -125,7 +125,7 @@ test('embedFromConfig needs at least one visible part', () => {
   assert.equal(out.active, true);
   assert.equal(out.valid, false);
   assert.equal(out.embed, null);
-  assert.equal(out.error, 'Add an embed title, description, footer, author or image.');
+  assert.equal(out.error, 'Add an embed title, description, footer, author, image or field.');
 });
 
 test('embedFromConfig checks the Discord text limits', () => {
@@ -192,7 +192,7 @@ test('runReceipt adds the embed line and keeps the token out', () => {
     embed: true,
     embedTitle: 'News',
     channel: '#general',
-    version: '1.57.0',
+    version: '1.58.0',
   });
   assert.equal(receipt.embed, true);
   assert.equal(receipt.embedTitle, 'News');
@@ -230,8 +230,8 @@ test('cleanEmbed rejects bad shapes, empty embeds and over-limit text', () => {
   const cases = [
     ['bad', 'Embed is not valid.'],
     [[], 'Embed is not valid.'],
-    [{}, 'Add an embed title, description, footer, author or image.'],
-    [{ color: 1 }, 'Add an embed title, description, footer, author or image.'],
+    [{}, 'Add an embed title, description, footer, author, image or field.'],
+    [{ color: 1 }, 'Add an embed title, description, footer, author, image or field.'],
     [{ title: 'a'.repeat(257) }, 'The embed title is over 256 characters.'],
     [{ description: 'a'.repeat(4097) }, 'The embed description is over 4096 characters.'],
     [{ footer: { text: 'a'.repeat(2049) } }, 'The embed footer is over 2048 characters.'],
@@ -379,7 +379,7 @@ test('the panel reads, fills, paints and clears the embed fields', () => {
   assert.ok(ui.includes("embedDescription: field('embedDescription') ? field('embedDescription').value : config.embedDescription,"));
   assert.ok(ui.includes("embedColor: field('embedColor') ? field('embedColor').value : config.embedColor,"));
   assert.ok(ui.includes("if (field('embedTitle')) field('embedTitle').value = config.embedTitle || '';"));
-  assert.ok(ui.includes("if (refs.embedBox) refs.embedBox.open = Boolean(config.embedTitle || config.embedUrl || config.embedDescription || config.embedColor || config.embedFooter || config.embedImage || config.embedThumbnail || config.embedAuthor);"));
+  assert.ok(ui.includes("if (refs.embedBox) refs.embedBox.open = Boolean(config.embedTitle || config.embedUrl || config.embedDescription || config.embedColor || config.embedFooter || config.embedImage || config.embedThumbnail || config.embedAuthor || (config.embedFields && config.embedFields.length) || config.embedTimestamp);"));
   assert.ok(ui.includes(`const clearEmbedButton = shell.querySelector('[data-act="clearEmbed"]');`));
   assert.ok(ui.includes(`if (clearEmbedButton) clearEmbedButton.addEventListener('click', clearEmbed);`));
 });
@@ -423,13 +423,13 @@ test('boot.send passes the embed in token mode and webhook mode', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.57.0', () => {
-  assert.equal(pkg.version, '1.57.0');
-  assert.match(built, /\/\/ @version\s+1.57.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.57.0';"));
-  assert.match(meta, /\/\/ @version\s+1.57.0\b/);
-  assert.match(changelog, /^## 1\.57\.0 /m);
-  assert.match(readme, /1\.57\.0/);
+test('docs, package and built bundle agree on 1.58.0', () => {
+  assert.equal(pkg.version, '1.58.0');
+  assert.match(built, /\/\/ @version\s+1.58.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.58.0';"));
+  assert.match(meta, /\/\/ @version\s+1.58.0\b/);
+  assert.match(changelog, /^## 1\.58\.0 /m);
+  assert.match(readme, /1\.58\.0/);
   assert.ok(verify.includes('## 69. Rich embeds (1.57.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND115.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.57.0.md')));

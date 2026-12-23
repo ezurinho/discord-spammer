@@ -853,3 +853,15 @@ Pass: no page errors, the mode switch shows the right fields, a webhook send wor
 8. Reload the page: the embed fields come back from the saved config and the fold opens by itself.
 
 Pass: no page errors, the preview shows the card, a bad embed stops Start with a clear notice, token sends, webhook sends and forum starters carry the embed, and `clear embed` empties every field. Run `node --test tests/round115.test.js` and `node tools/round115-check.js` (needs Playwright).
+
+## 70. Embed fields, time and webhook forum posts (1.58.0)
+
+1. Open COMPOSE and open the `EMBED` fold. Fill `TITLE` with `Status` and press `add field`. Type `Ping` in the name and `12 ms` in the value, turn on `inline`, then press `add field` again and fill `Note` / `all good`. The hint reads `2 of 25 fields` and the preview shows `Ping: 12 ms` and `Note: all good`.
+2. Press the `×` button on the second row: the row leaves, the hint reads `1 of 25 fields` and the preview drops the line. Add a row with a name and no value: the hint says `Embed field 2 needs a value.` and Start stops with that notice.
+3. Turn on `add time`: the hint adds `· time` and the preview footer line adds `time on`. Turn off dry run and press Start with a token. In DevTools > Network the POST body has `embeds: [{ title, fields: [{ name, value, inline }], timestamp }]`. The message shows the fields and the time beside the footer.
+4. Switch to `WEBHOOK`. Fill `THREAD NAME` with `News post` and `TAG IDS` with one or two tag IDs from the forum channel. The preflight says `starts a forum post: News post` and `applies N tag(s)`. Send one message: the webhook body has `thread_name` and `applied_tags`, and a new post shows in the forum with those tags.
+5. Put a tag ID in `TAG IDS` with `THREAD NAME` empty: Start stops with `Tag IDs need a thread name.` Put a bad tag ID: Start stops with `Tag IDs must be 15 to 22 digits.` Put a webhook URL with `thread_id` in the query and a thread name: Start stops with `Use a thread ID in the URL or a thread name, not both.`
+6. Press `clear embed`: every embed field empties, the field rows leave, `add time` turns off, the preview hides and the notice says `Embed cleared.`
+7. Reload the page: the embed fields, the time switch, the thread name and the tag IDs come back from storage and the fold opens by itself.
+
+Pass: no page errors, field rows add and remove, the preview shows the fields and time, a bad field stops Start, token sends carry `fields` and `timestamp`, webhook forum posts carry `thread_name` and `applied_tags`, bad tag setups stop Start, and `clear embed` empties every field. Run `node --test tests/round116.test.js` and `node tools/round116-check.js` (needs Playwright).
