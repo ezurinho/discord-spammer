@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.70.0
+// @version      1.71.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.70.0
+* Discord Spammer 1.71.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -6274,6 +6274,14 @@ topic: clean(json && json.topic).slice(0, 200),
 slowmode: slowmode(json && json.rate_limit_per_user),
 flags: Number(json && json.flags) || 0,
 availableTags: tags,
+thread: json && json.thread_metadata
+? {
+archived: Boolean(json.thread_metadata.archived === true),
+locked: Boolean(json.thread_metadata.locked === true),
+autoArchive: Math.round(Number(json.thread_metadata.auto_archive_duration) || 0),
+archiveTimestamp: clean(json.thread_metadata.archive_timestamp),
+}
+: null,
 };
 }
 // Round 109: read the account behind the token. It shows who will send and
@@ -7448,6 +7456,114 @@ threads.push({ id, name: clean(item.name) || id });
 const total = Math.max(0, Math.round(Number(json && json.total_results) || 0));
 return { ok: true, messages, count: messages.length, total, offset, limit, threads };
 }
+// Round 129: search server members by name or nickname. The query matches
+// the start of a username or nickname. Token mode only.
+function guildMembersSearchUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/members/search';
+}
+async function searchGuildMembers(options) {
+const opts = options || {};
+let url;
+try {
+url = guildMembersSearchUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const query = String(opts.query == null ? '' : opts.query).trim();
+if (!query) return { ok: false, error: 'Add a member name to search.' };
+if (query.length > 100) return { ok: false, error: 'Member name is over 100 characters.' };
+const rawLimit = opts.limit == null || opts.limit === '' ? 25 : Number(opts.limit);
+if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
+return { ok: false, error: 'Member limit must be 1 to 100.' };
+}
+url += '?query=' + encodeURIComponent(query) + '&limit=' + rawLimit;
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to search members.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Server not found.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const raw = Array.isArray(json) ? json : [];
+const members = [];
+for (const item of raw) {
+const user = item && item.user ? item.user : {};
+const id = messageId(user.id);
+if (!id) continue;
+const username = clean(user.username);
+const globalName = clean(user.global_name);
+const nick = clean(item && item.nick);
+const name = nick || globalName || username || ('user ' + id);
+members.push({
+id,
+name,
+username,
+nick,
+bot: Boolean(user.bot),
+joinedAt: clean(item && item.joined_at),
+});
+}
+return { ok: true, members, count: members.length };
+}
 // Round 125: read one message by ID for the edit tool. Keeps the raw text
 // so a load followed by edit does not change spaces or line breaks.
 async function getMessage(options) {
@@ -8304,6 +8420,387 @@ archived,
 name: clean(json && json.name),
 };
 }
+// Round 129: edit a thread with PATCH /channels/{id}. Only the fields sent
+// in the options go in the body, so a rename does not touch the lock or
+// slowmode.
+async function editThread(options) {
+const opts = options || {};
+let url;
+try {
+url = modifyChannelUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const body = {};
+if (opts.name !== undefined) {
+const name = String(opts.name == null ? '' : opts.name).trim();
+if (!name) return { ok: false, error: 'Add a thread name.' };
+if (name.length > 100) return { ok: false, error: 'Thread name must be 1 to 100 characters.' };
+body.name = name;
+}
+if (opts.locked !== undefined) {
+if (opts.locked !== true && opts.locked !== false) {
+return { ok: false, error: 'Locked must be true or false.' };
+}
+body.locked = opts.locked;
+}
+if (opts.autoArchive !== undefined && opts.autoArchive !== '' && opts.autoArchive !== null) {
+const archive = Number(opts.autoArchive);
+if (![60, 1440, 4320, 10080].includes(archive)) {
+return { ok: false, error: 'Thread archive time must be 60, 1440, 4320 or 10080.' };
+}
+body.auto_archive_duration = archive;
+}
+if (opts.slowmode !== undefined && opts.slowmode !== '' && opts.slowmode !== null) {
+const slow = Number(opts.slowmode);
+if (!Number.isInteger(slow) || slow < 0 || slow > 21600) {
+return { ok: false, error: 'Slowmode must be 0 to 21600 seconds.' };
+}
+body.rate_limit_per_user = slow;
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a thread change first.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = {
+method: 'PATCH',
+headers: { Authorization: secret, 'Content-Type': 'application/json' },
+body: JSON.stringify(body),
+cache: 'no-store',
+};
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to edit that thread.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Thread not found. Check the thread ID.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const meta = json && json.thread_metadata ? json.thread_metadata : {};
+return {
+ok: true,
+id: messageId(json && json.id) || channelId(opts.channelId),
+name: clean(json && json.name) || body.name || '',
+locked: typeof meta.locked === 'boolean' ? meta.locked : Boolean(body.locked === true),
+autoArchive: Math.round(Number(meta.auto_archive_duration) || Number(body.auto_archive_duration) || 0),
+slowmode: slowmode(json && json.rate_limit_per_user !== undefined ? json.rate_limit_per_user : body.rate_limit_per_user),
+};
+}
+// Round 129: thread members. List who is in a thread, add one user by ID
+// and remove one user by ID. The list asks for member details so rows can
+// show names instead of bare IDs.
+function threadMembersUrl(id, origin) {
+const cid = channelId(id);
+if (!cid) throw new Error('Channel ID is not valid.');
+return baseFor(origin) + '/channels/' + cid + '/thread-members';
+}
+function threadMemberUrl(id, userIdValue, origin) {
+const cid = channelId(id);
+if (!cid) throw new Error('Channel ID is not valid.');
+const uid = messageId(userIdValue);
+if (!uid) throw new Error('User ID is not valid.');
+return baseFor(origin) + '/channels/' + cid + '/thread-members/' + uid;
+}
+async function listThreadMembers(options) {
+const opts = options || {};
+let url;
+try {
+url = threadMembersUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const rawLimit = opts.limit == null || opts.limit === '' ? 100 : Number(opts.limit);
+if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100) {
+return { ok: false, error: 'Member limit must be 1 to 100.' };
+}
+url += '?with_member=true&limit=' + rawLimit;
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read thread members.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Thread not found. Check the thread ID.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const raw = Array.isArray(json) ? json : [];
+const members = [];
+for (const item of raw) {
+const userId = messageId(item && item.user_id);
+if (!userId) continue;
+const member = item && item.member ? item.member : {};
+const user = member.user ? member.user : {};
+const username = clean(user.username);
+const globalName = clean(user.global_name);
+const nick = clean(member.nick);
+const name = nick || globalName || username || ('user ' + userId);
+members.push({
+id: userId,
+name,
+username,
+nick,
+bot: Boolean(user.bot),
+joinedAt: clean(item && item.join_timestamp),
+flags: Math.round(Number(item && item.flags) || 0),
+});
+}
+return { ok: true, members, count: members.length };
+}
+async function addThreadMember(options) {
+const opts = options || {};
+let url;
+try {
+url = threadMemberUrl(opts.channelId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'PUT', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to add that member to the thread.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Thread or user not found.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+return { ok: true, channelId: channelId(opts.channelId), userId: messageId(opts.userId) };
+}
+async function removeThreadMember(options) {
+const opts = options || {};
+let url;
+try {
+url = threadMemberUrl(opts.channelId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'DELETE', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to remove that member from the thread.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Thread or member not found.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+return { ok: true, channelId: channelId(opts.channelId), userId: messageId(opts.userId) };
+}
 // Round 126: bulk delete messages with POST /messages/bulk-delete.
 async function bulkDelete(options) {
 const opts = options || {};
@@ -8852,8 +9349,11 @@ pinUrl,
 pinsUrl,
 messagesUrl,
 guildSearchUrl,
+guildMembersSearchUrl,
 archivedThreadsUrl,
 modifyChannelUrl,
+threadMembersUrl,
+threadMemberUrl,
 channelWebhooksUrl,
 webhookUrl,
 guildStickersUrl,
@@ -8942,6 +9442,7 @@ unpinMessage,
 listPins,
 listMessages,
 searchGuildMessages,
+searchGuildMembers,
 getMessage,
 guildStickers,
 guildEmojis,
@@ -8950,6 +9451,10 @@ startThread,
 guildActiveThreads,
 guildArchivedThreads,
 setThreadArchived,
+editThread,
+listThreadMembers,
+addThreadMember,
+removeThreadMember,
 joinThread,
 leaveThread,
 bulkDelete,
@@ -9525,6 +10030,18 @@ return `
 <p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
 </div>
 </details>
+<details class="embed-box forward-box" id="membersBox" data-token-only>
+<summary><span>MEMBERS</span><small id="membersHint">optional · find a user ID by name</small></summary>
+<div class="embed-body">
+<label class="field" for="memberQuery">MEMBER NAME <span>username or nickname</span><input id="memberQuery" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="name starts with"></label>
+<div class="embed-actions"><button data-act="searchMembers" type="button">search members</button></div>
+<div class="tag-row">
+<span class="tag-note" id="membersNote">Search the server members with a saved token.</span>
+</div>
+<div class="pin-list member-list" id="memberList" role="group" aria-label="Server members" hidden></div>
+<p class="api-note" id="membersHelp">Finds server members by name or nickname. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
+</div>
+</details>
 <details class="embed-box forward-box" id="inviteBox" data-token-only>
 <summary><span>INVITE</span><small id="inviteHint">optional · create or list channel invites</small></summary>
 <div class="embed-body">
@@ -9595,7 +10112,43 @@ return `
 <span class="tag-note" id="archivedNote">Load the archived threads with a saved token.</span>
 </div>
 <div class="pin-list thread-list" id="archivedList" role="group" aria-label="Archived threads" hidden></div>
-<p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. Token mode only.</p>
+<div class="group-head"><span>edit thread</span></div>
+<label class="field" for="threadEditName">THREAD NAME <span>1–100 chars</span><input id="threadEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Thread title"></label>
+<div class="two">
+<label class="field" for="threadEditArchive">ARCHIVE AFTER<select id="threadEditArchive" aria-label="Edit thread archive time">
+<option value="">keep current</option>
+<option value="60">1 hour</option>
+<option value="1440">1 day</option>
+<option value="4320">3 days</option>
+<option value="10080">7 days</option>
+</select></label>
+<label class="field" for="threadEditSlow">SLOWMODE (S) <span>0–21600</span><input id="threadEditSlow" type="number" min="0" max="21600" step="1" value="0"></label>
+</div>
+<label class="switch"><input id="threadEditLocked" type="checkbox"><i></i><span><b>locked</b><small>Only people with Manage Threads can unarchive a locked thread.</small></span></label>
+<div class="embed-actions">
+<button data-act="loadThreadInfo" type="button">load thread</button>
+<button data-act="saveThreadInfo" type="button">save thread</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="threadEditHint">optional · rename, lock or set slowmode</span>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="threadEditNote">Load the target thread to edit it.</span>
+</div>
+<div class="group-head"><span>thread members</span></div>
+<label class="field" for="threadMemberUser">USER ID <span>15 to 22 digits</span><input id="threadMemberUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions">
+<button data-act="loadThreadMembers" type="button">load members</button>
+<button data-act="addThreadMember" type="button">add member</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="threadMembersHint">optional · list, add or remove thread members</span>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="threadMembersNote">Load the thread members with a saved token.</span>
+</div>
+<div class="pin-list thread-list" id="threadMemberList" role="group" aria-label="Thread members" hidden></div>
+<p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. edit thread changes the name, lock, archive time or slowmode; load members lists who is in the thread, add member adds one user and remove removes one. Token mode only.</p>
 </div>
 </details>
 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
@@ -9743,7 +10296,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.70.0';
+const VERSION = '1.71.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -9844,6 +10397,13 @@ let inviteResult = null;
 let inviteDeleteArmed = '';
 let inviteDeleteTimer = null;
 let threadList = [];
+let threadEditLoaded = null;
+let threadMembers = [];
+let threadMembersLoaded = false;
+let threadMemberArmed = '';
+let threadMemberTimer = null;
+let memberResults = [];
+let membersLoaded = false;
 let guildChannelList = [];
 let attachmentFiles = [];
 let attachmentAlts = [];
@@ -13096,6 +13656,407 @@ button.textContent = 'load archived';
 }
 }
 }
+// Round 129: edit the target thread. load thread reads the current name,
+// lock, archive time and slowmode; save thread sends only the changed fields.
+function threadArchiveLabel(value) {
+if (value === 60) return '1 hour';
+if (value === 1440) return '1 day';
+if (value === 4320) return '3 days';
+if (value === 10080) return '7 days';
+return '';
+}
+function paintThreadEditHint() {
+if (!refs.threadEditHint) return;
+const nameInput = field('threadEditName');
+const name = nameInput ? nameInput.value.trim() : '';
+const locked = field('threadEditLocked') ? field('threadEditLocked').checked : false;
+const archiveRaw = field('threadEditArchive') ? field('threadEditArchive').value : '';
+const archive = [60, 1440, 4320, 10080].includes(Number(archiveRaw)) ? Number(archiveRaw) : 0;
+const slowRaw = field('threadEditSlow') ? field('threadEditSlow').value.trim() : '';
+const slow = slowRaw === '' ? 0 : Number(slowRaw);
+let hint = 'optional · rename, lock or set slowmode';
+if (threadEditLoaded) {
+const changes = [];
+if (name && name !== threadEditLoaded.name) {
+const short = name.length > 24 ? name.slice(0, 24) + '...' : name;
+changes.push('renames to "' + short + '"');
+}
+if (locked !== threadEditLoaded.locked) changes.push(locked ? 'locks the thread' : 'unlocks the thread');
+if (archive && archive !== threadEditLoaded.autoArchive) changes.push('archive after ' + threadArchiveLabel(archive));
+if (Number.isInteger(slow) && slow >= 0 && slow <= 21600 && slow !== threadEditLoaded.slowmode) changes.push('slowmode ' + slow + ' s');
+hint = changes.length ? changes.join(' · ') : 'no changes yet';
+}
+refs.threadEditHint.textContent = hint;
+}
+async function loadThreadInfo() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.threadEditNote) refs.threadEditNote.textContent = 'Add a token in token mode to load the thread.';
+setNotice('Add a token in token mode to load the thread.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.threadEditNote) refs.threadEditNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadThreadInfo"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.threadEditNote) refs.threadEditNote.textContent = result.error || 'Thread load failed.';
+setNotice(result.error || 'Thread load failed.', 'bad');
+return;
+}
+if (!result.thread) {
+if (refs.threadEditNote) refs.threadEditNote.textContent = 'This channel is not a thread.';
+setNotice('This channel is not a thread.', 'bad');
+return;
+}
+const archive = [60, 1440, 4320, 10080].includes(result.thread.autoArchive) ? result.thread.autoArchive : 0;
+threadEditLoaded = {
+id: result.id,
+name: result.name || '',
+locked: Boolean(result.thread.locked),
+autoArchive: archive,
+slowmode: result.slowmode || 0,
+};
+if (field('threadEditName')) field('threadEditName').value = threadEditLoaded.name;
+if (field('threadEditLocked')) field('threadEditLocked').checked = threadEditLoaded.locked;
+if (field('threadEditArchive')) field('threadEditArchive').value = archive ? String(archive) : '';
+if (field('threadEditSlow')) field('threadEditSlow').value = String(threadEditLoaded.slowmode);
+if (refs.threadEditNote) refs.threadEditNote.textContent = 'Editing #' + (threadEditLoaded.name || threadEditLoaded.id) + '.';
+paintThreadEditHint();
+setNotice('Thread loaded.');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load thread';
+}
+}
+}
+async function saveThreadInfo() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+const targetId = API.channelId(apiState.channelId);
+if (!targetId) {
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (!threadEditLoaded) {
+if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the thread first.';
+setNotice('Load the thread first.', 'bad');
+return;
+}
+if (threadEditLoaded.id !== targetId) {
+if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the thread again. The channel changed.';
+setNotice('Load the thread again. The channel changed.', 'bad');
+return;
+}
+const name = field('threadEditName') ? field('threadEditName').value.trim() : '';
+if (!name) {
+setNotice('Add a thread name.', 'bad');
+return;
+}
+if (name.length > 100) {
+setNotice('Thread name must be 1 to 100 characters.', 'bad');
+return;
+}
+const locked = field('threadEditLocked') ? field('threadEditLocked').checked : false;
+const archiveRaw = field('threadEditArchive') ? field('threadEditArchive').value : '';
+const archive = archiveRaw === '' ? 0 : Number(archiveRaw);
+if (archiveRaw !== '' && ![60, 1440, 4320, 10080].includes(archive)) {
+setNotice('Thread archive time must be 60, 1440, 4320 or 10080.', 'bad');
+return;
+}
+const slowRaw = field('threadEditSlow') ? field('threadEditSlow').value.trim() : '';
+const slow = slowRaw === '' ? 0 : Number(slowRaw);
+if (!Number.isInteger(slow) || slow < 0 || slow > 21600) {
+setNotice('Slowmode must be 0 to 21600 seconds.', 'bad');
+return;
+}
+const patch = {};
+if (name !== threadEditLoaded.name) patch.name = name;
+if (locked !== threadEditLoaded.locked) patch.locked = locked;
+if (archive && archive !== threadEditLoaded.autoArchive) patch.autoArchive = archive;
+if (slow !== threadEditLoaded.slowmode) patch.slowmode = slow;
+if (!Object.keys(patch).length) {
+setNotice('Nothing changed.');
+return;
+}
+const button = shell.querySelector('[data-act="saveThreadInfo"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.editThread({ channelId: targetId, token: apiState.token, ...patch, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.threadEditNote) refs.threadEditNote.textContent = result.error || 'Thread save failed.';
+setNotice(result.error || 'Thread save failed.', 'bad');
+logEntry('err', 'Thread save failed: ' + (result.error || 'unknown error'));
+return;
+}
+const nextName = result.name || name;
+threadEditLoaded = {
+id: result.id || targetId,
+name: nextName,
+locked: typeof result.locked === 'boolean' ? result.locked : locked,
+autoArchive: result.autoArchive || archive || threadEditLoaded.autoArchive,
+slowmode: typeof result.slowmode === 'number' ? result.slowmode : slow,
+};
+if (field('threadEditName')) field('threadEditName').value = threadEditLoaded.name;
+if (field('threadEditLocked')) field('threadEditLocked').checked = threadEditLoaded.locked;
+if (field('threadEditArchive')) field('threadEditArchive').value = threadEditLoaded.autoArchive ? String(threadEditLoaded.autoArchive) : '';
+if (field('threadEditSlow')) field('threadEditSlow').value = String(threadEditLoaded.slowmode);
+if (apiChannel && apiChannel.id === targetId) apiChannel.name = nextName;
+for (const row of threadList) {
+if (row.id !== targetId) continue;
+row.name = nextName;
+row.locked = threadEditLoaded.locked;
+row.autoArchive = threadEditLoaded.autoArchive;
+}
+paintThreads();
+paintThreadEditHint();
+if (refs.threadEditNote) refs.threadEditNote.textContent = 'Saved #' + nextName + '.';
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + targetId;
+logEntry('ok', label + ' · updated thread #' + nextName + ' (' + targetId + ')');
+setNotice('Thread updated.');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save thread';
+}
+}
+}
+// Round 129: thread members. List who is in the target thread, add one
+// user by ID and remove one user after a second press.
+function paintThreadMembersHint() {
+if (!refs.threadMembersHint) return;
+const input = field('threadMemberUser');
+const raw = input ? input.value.trim() : '';
+let hint = 'optional · list, add or remove thread members';
+if (raw) hint = C.messageId(raw) ? 'adds user ' + raw : 'user ID must be 15 to 22 digits';
+refs.threadMembersHint.textContent = hint;
+}
+function paintThreadMembers() {
+const box = refs.threadMemberList;
+if (!box) return;
+const rows = Array.isArray(threadMembers) ? threadMembers : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row thread-row thread-member-row';
+item.dataset.threadMemberId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main thread-main';
+const name = document.createElement('b');
+name.textContent = '@' + (row.name || row.username || row.id);
+const meta = document.createElement('span');
+const extra = row.username && row.username !== row.name ? ' · @' + row.username : '';
+meta.textContent = 'ID ' + row.id + extra + (row.bot ? ' · bot' : '');
+const small = document.createElement('small');
+small.textContent = row.joinedAt && row.joinedAt.length >= 10 ? 'joined ' + row.joinedAt.slice(0, 10) : 'thread member';
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const removeButton = document.createElement('button');
+removeButton.type = 'button';
+removeButton.dataset.act = 'removeThreadMember';
+removeButton.dataset.id = row.id;
+removeButton.textContent = threadMemberArmed === row.id ? 'sure?' : 'remove';
+if (threadMemberArmed === row.id) removeButton.dataset.armed = '1';
+removeButton.addEventListener('click', () => removeThreadMemberRow(row, removeButton));
+actions.appendChild(removeButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+function disarmThreadMember(button) {
+if (threadMemberTimer) {
+clearTimeout(threadMemberTimer);
+threadMemberTimer = null;
+}
+threadMemberArmed = '';
+if (button && button.isConnected) {
+button.textContent = 'remove';
+delete button.dataset.armed;
+}
+}
+function armThreadMember(row, button) {
+if (threadMemberTimer) clearTimeout(threadMemberTimer);
+threadMemberArmed = row.id;
+if (button) {
+button.textContent = 'sure?';
+button.dataset.armed = '1';
+}
+setNotice('Press remove again to remove @' + (row.name || row.id) + ' from the thread.');
+threadMemberTimer = setTimeout(() => {
+threadMemberTimer = null;
+threadMemberArmed = '';
+paintThreadMembers();
+}, 4000);
+}
+async function removeThreadMemberRow(row, button) {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+if (threadMemberArmed !== row.id) {
+armThreadMember(row, button);
+return;
+}
+disarmThreadMember(button);
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Removing...';
+}
+try {
+const result = await API.removeThreadMember({ channelId: apiState.channelId, userId: row.id, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+setNotice(result.error || 'Remove member failed.', 'bad');
+logEntry('err', 'Remove thread member failed: ' + (result.error || 'unknown error'));
+if (button && button.isConnected) {
+button.disabled = false;
+button.textContent = 'remove';
+}
+return;
+}
+threadMembers = threadMembers.filter((item) => item.id !== row.id);
+paintThreadMembers();
+if (refs.threadMembersNote) {
+refs.threadMembersNote.textContent = threadMembers.length
+? threadMembers.length + (threadMembers.length === 1 ? ' member loaded.' : ' members loaded.')
+: 'No thread members.';
+}
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · removed thread member @' + (row.name || row.id) + ' (' + row.id + ')');
+setNotice('Removed @' + (row.name || row.id) + ' from the thread.');
+} catch (error) {
+setNotice('Remove member failed.', 'bad');
+if (button && button.isConnected) {
+button.disabled = false;
+button.textContent = 'remove';
+}
+}
+}
+async function loadThreadMembers() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Add a token in token mode to load thread members.';
+setNotice('Add a token in token mode to load thread members.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && typeof apiChannel.type === 'number' && ![10, 11, 12].includes(apiChannel.type)) {
+if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Use a thread ID in the channel field first.';
+setNotice('Use a thread ID in the channel field first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadThreadMembers"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listThreadMembers({ channelId: apiState.channelId, token: apiState.token, limit: 100, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.threadMembersNote) refs.threadMembersNote.textContent = result.error || 'Load members failed.';
+setNotice(result.error || 'Load members failed.', 'bad');
+logEntry('err', 'Load thread members failed: ' + (result.error || 'unknown error'));
+return;
+}
+threadMembers = result.members;
+threadMembersLoaded = true;
+disarmThreadMember();
+paintThreadMembers();
+if (!threadMembers.length) {
+if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'No thread members.';
+setNotice('No thread members.');
+return;
+}
+if (refs.threadMembersNote) refs.threadMembersNote.textContent = threadMembers.length + (threadMembers.length === 1 ? ' member loaded.' : ' members loaded.');
+setNotice('Loaded ' + threadMembers.length + (threadMembers.length === 1 ? ' thread member.' : ' thread members.'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load members';
+}
+}
+}
+async function addThreadMember() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const input = field('threadMemberUser');
+const userId = input ? input.value.trim() : '';
+if (!C.messageId(userId)) {
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="addThreadMember"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Adding...';
+}
+try {
+const result = await API.addThreadMember({ channelId: apiState.channelId, userId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+setNotice(result.error || 'Add member failed.', 'bad');
+logEntry('err', 'Add thread member failed: ' + (result.error || 'unknown error'));
+return;
+}
+if (threadMembersLoaded && !threadMembers.some((item) => item.id === userId)) {
+threadMembers = threadMembers.concat([{ id: userId, name: 'user ' + userId, username: '', nick: '', bot: false, joinedAt: '', flags: 0 }]);
+paintThreadMembers();
+if (refs.threadMembersNote) refs.threadMembersNote.textContent = threadMembers.length + (threadMembers.length === 1 ? ' member loaded.' : ' members loaded.');
+}
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · added thread member ' + userId);
+setNotice('Added user ' + userId + ' to the thread.');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'add member';
+}
+}
+}
 async function loadThreads() {
 readApiFields();
 saveApi();
@@ -13619,6 +14580,182 @@ setNotice('Added ' + fresh.length + (fresh.length === 1 ? ' more message.' : ' m
 if (button) {
 button.disabled = false;
 button.textContent = 'more results';
+}
+}
+}
+// Round 129: server member search. Finds user IDs by username or nickname
+// and offers copy and mention actions. Token mode only.
+function paintMembersHint() {
+if (!refs.membersHint) return;
+const input = field('memberQuery');
+const query = input ? input.value.trim() : '';
+let hint = 'optional · find a user ID by name';
+let state = 'off';
+if (query.length > 100) {
+hint = 'name is over 100 characters';
+state = 'bad';
+} else if (query) {
+const short = query.length > 28 ? query.slice(0, 28) + '...' : query;
+hint = 'searches "' + short + '" in this server';
+state = 'on';
+}
+refs.membersHint.textContent = hint;
+if (refs.membersBox) refs.membersBox.dataset.state = state;
+}
+function paintMembers() {
+const box = refs.memberList;
+if (!box) return;
+const rows = Array.isArray(memberResults) ? memberResults : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row member-row';
+item.dataset.memberId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main member-main';
+const who = document.createElement('b');
+who.textContent = '@' + (row.name || row.username || row.id);
+const meta = document.createElement('span');
+const extra = row.username && row.username !== row.name ? ' · @' + row.username : '';
+meta.textContent = 'ID ' + row.id + extra + (row.bot ? ' · bot' : '');
+const small = document.createElement('small');
+small.textContent = row.joinedAt && row.joinedAt.length >= 10 ? 'joined ' + row.joinedAt.slice(0, 10) : 'server member';
+main.appendChild(who);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copyButton = document.createElement('button');
+copyButton.type = 'button';
+copyButton.dataset.act = 'copyMemberId';
+copyButton.dataset.id = row.id;
+copyButton.textContent = 'copy';
+copyButton.addEventListener('click', () => copyUserId(row.id));
+const mentionButton = document.createElement('button');
+mentionButton.type = 'button';
+mentionButton.dataset.act = 'mentionMember';
+mentionButton.dataset.id = row.id;
+mentionButton.textContent = 'mention';
+mentionButton.addEventListener('click', () => insertMention(row));
+actions.appendChild(copyButton);
+actions.appendChild(mentionButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function copyUserId(id) {
+if (!id) return;
+try {
+await navigator.clipboard.writeText(id);
+setNotice('User ID copied.');
+} catch (_) {
+try {
+const area = document.createElement('textarea');
+area.value = id;
+area.className = 'sr-only';
+shell.appendChild(area);
+area.select();
+document.execCommand('copy');
+area.remove();
+setNotice('User ID copied.');
+} catch (_) {
+setNotice('Copy failed. The ID stays in the panel.', 'bad');
+}
+}
+}
+function insertMention(member) {
+const area = field('messages');
+if (!area || !member || !member.id) return;
+const markup = '<@' + member.id + '>';
+const value = area.value;
+const start = area.selectionStart == null ? value.length : area.selectionStart;
+const end = area.selectionEnd == null ? start : area.selectionEnd;
+area.value = value.slice(0, start) + markup + value.slice(end);
+const pos = start + markup.length;
+area.focus();
+area.setSelectionRange(pos, pos);
+area.dispatchEvent(new Event('input', { bubbles: true }));
+setNotice('Mention @' + (member.name || member.id) + ' added.');
+}
+async function searchMembers() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.membersNote) refs.membersNote.textContent = 'Add a token in token mode to search members.';
+setNotice('Add a token in token mode to search members.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.membersNote) refs.membersNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const input = field('memberQuery');
+const query = input ? input.value.trim() : '';
+if (!query) {
+if (refs.membersNote) refs.membersNote.textContent = 'Add a member name to search.';
+setNotice('Add a member name to search.', 'bad');
+return;
+}
+if (query.length > 100) {
+if (refs.membersNote) refs.membersNote.textContent = 'Member name is over 100 characters.';
+setNotice('Member name is over 100 characters.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.membersNote) refs.membersNote.textContent = 'Search works in a server channel.';
+setNotice('Search works in a server channel.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="searchMembers"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Searching...';
+}
+try {
+let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+if (!guildId) {
+const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+if (!channel.ok) {
+if (refs.membersNote) refs.membersNote.textContent = channel.error || 'Channel check failed.';
+setNotice(channel.error || 'Channel check failed.', 'bad');
+return;
+}
+guildId = channel.guildId || '';
+if (guildId && !apiChannel) apiChannel = channel;
+}
+if (!guildId) {
+if (refs.membersNote) refs.membersNote.textContent = 'Search works in a server channel.';
+setNotice('Search works in a server channel.', 'bad');
+return;
+}
+const result = await API.searchGuildMembers({ guildId, token: apiState.token, query, limit: 25, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.membersNote) refs.membersNote.textContent = result.error || 'Member search failed.';
+setNotice(result.error || 'Member search failed.', 'bad');
+logEntry('err', 'Member search failed: ' + (result.error || 'unknown error'));
+return;
+}
+memberResults = result.members;
+membersLoaded = true;
+paintMembers();
+if (!memberResults.length) {
+if (refs.membersNote) refs.membersNote.textContent = 'No members found.';
+setNotice('No members found.');
+return;
+}
+if (refs.membersNote) refs.membersNote.textContent = memberResults.length + (memberResults.length === 1 ? ' member loaded.' : ' members loaded.');
+setNotice('Found ' + memberResults.length + (memberResults.length === 1 ? ' member.' : ' members.'));
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · searched members "' + query.slice(0, 60) + '" · ' + memberResults.length + (memberResults.length === 1 ? ' result' : ' results'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'search members';
 }
 }
 }
@@ -14856,6 +15993,18 @@ if (field('inviteUnique')) field('inviteUnique').checked = false;
 threadList = [];
 archivedThreads = [];
 archivedLoaded = false;
+threadEditLoaded = null;
+threadMembers = [];
+threadMembersLoaded = false;
+disarmThreadMember();
+memberResults = [];
+membersLoaded = false;
+if (field('threadEditName')) field('threadEditName').value = '';
+if (field('threadEditLocked')) field('threadEditLocked').checked = false;
+if (field('threadEditArchive')) field('threadEditArchive').value = '';
+if (field('threadEditSlow')) field('threadEditSlow').value = '0';
+if (field('threadMemberUser')) field('threadMemberUser').value = '';
+if (field('memberQuery')) field('memberQuery').value = '';
 webhookList = [];
 webhooksLoaded = false;
 disarmWebhookDelete();
@@ -14873,6 +16022,11 @@ paintSearch();
 paintThreadToolHint();
 paintThreads();
 paintArchivedThreads();
+paintThreadEditHint();
+paintThreadMembersHint();
+paintThreadMembers();
+paintMembersHint();
+paintMembers();
 paintInviteResult();
 paintInvites();
 paintWebhooksHint();
@@ -14885,6 +16039,9 @@ if (refs.inviteNote) refs.inviteNote.textContent = 'Load the channel invites wit
 if (refs.threadListNote) refs.threadListNote.textContent = 'Load the active threads with a saved token.';
 if (refs.searchNote) refs.searchNote.textContent = 'Search the target channel with a saved token.';
 if (refs.archivedNote) refs.archivedNote.textContent = 'Load the archived threads with a saved token.';
+if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thread to edit it.';
+if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
+if (refs.membersNote) refs.membersNote.textContent = 'Search the server members with a saved token.';
 if (refs.webhooksNote) refs.webhooksNote.textContent = 'Load the channel webhooks with a saved token.';
 paintWebhookTags();
 if (refs.channelPickRow) refs.channelPickRow.hidden = true;
@@ -15871,6 +17028,11 @@ paintStickers();
 paintEmojis();
 paintThreadToolHint();
 paintArchivedThreads();
+paintThreadEditHint();
+paintThreadMembersHint();
+paintThreadMembers();
+paintMembersHint();
+paintMembers();
 paintInviteResult();
 paintInvites();
 paintWebhooksHint();
@@ -16099,6 +17261,11 @@ paintSearch();
 paintThreadToolHint();
 paintThreads();
 paintArchivedThreads();
+paintThreadEditHint();
+paintThreadMembersHint();
+paintThreadMembers();
+paintMembersHint();
+paintMembers();
 paintInviteResult();
 paintInvites();
 paintWebhooksHint();
@@ -18755,6 +19922,9 @@ field(id).addEventListener('input', paintSearchHint);
 field(id).addEventListener('change', paintSearchHint);
 }
 }
+const searchMembersButton = shell.querySelector('[data-act="searchMembers"]');
+if (searchMembersButton) searchMembersButton.addEventListener('click', searchMembers);
+if (field('memberQuery')) field('memberQuery').addEventListener('input', paintMembersHint);
 const createInviteButton = shell.querySelector('[data-act="createInvite"]');
 if (createInviteButton) createInviteButton.addEventListener('click', createInvite);
 const loadInvitesButton = shell.querySelector('[data-act="loadInvites"]');
@@ -18777,6 +19947,21 @@ if (loadArchivedThreadsButton) loadArchivedThreadsButton.addEventListener('click
 for (const id of ['threadFromMessage', 'threadFromName']) {
 if (field(id)) field(id).addEventListener('input', paintThreadToolHint);
 }
+const loadThreadInfoButton = shell.querySelector('[data-act="loadThreadInfo"]');
+if (loadThreadInfoButton) loadThreadInfoButton.addEventListener('click', loadThreadInfo);
+const saveThreadInfoButton = shell.querySelector('[data-act="saveThreadInfo"]');
+if (saveThreadInfoButton) saveThreadInfoButton.addEventListener('click', saveThreadInfo);
+for (const id of ['threadEditName', 'threadEditLocked', 'threadEditArchive', 'threadEditSlow']) {
+if (field(id)) {
+field(id).addEventListener('input', paintThreadEditHint);
+field(id).addEventListener('change', paintThreadEditHint);
+}
+}
+const loadThreadMembersButton = shell.querySelector('[data-act="loadThreadMembers"]');
+if (loadThreadMembersButton) loadThreadMembersButton.addEventListener('click', loadThreadMembers);
+const addThreadMemberButton = shell.querySelector('[data-act="addThreadMember"]');
+if (addThreadMemberButton) addThreadMemberButton.addEventListener('click', addThreadMember);
+if (field('threadMemberUser')) field('threadMemberUser').addEventListener('input', paintThreadMembersHint);
 if (field('themeBase')) field('themeBase').addEventListener('change', commitForm);
 const clearThemeButton = shell.querySelector('[data-act="clearTheme"]');
 if (clearThemeButton) clearThemeButton.addEventListener('click', clearTheme);
@@ -18810,16 +19995,16 @@ if (field('pinMessageId')) field('pinMessageId').addEventListener('paste', paste
 for (const id of ['reactMessageId', 'reactEmoji']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
-for (const id of ['searchText', 'searchAuthor', 'webhookNewName']) {
+for (const id of ['searchText', 'searchAuthor', 'webhookNewName', 'memberQuery']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
-for (const id of ['threadFromMessage', 'threadFromName']) {
+for (const id of ['threadFromMessage', 'threadFromName', 'threadEditName', 'threadEditSlow', 'threadMemberUser']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -19073,6 +20258,10 @@ searchBox: $('#searchBox'),
 searchHint: $('#searchHint'),
 searchList: $('#searchList'),
 searchNote: $('#searchNote'),
+membersBox: $('#membersBox'),
+membersHint: $('#membersHint'),
+memberList: $('#memberList'),
+membersNote: $('#membersNote'),
 inviteBox: $('#inviteBox'),
 inviteHint: $('#inviteHint'),
 inviteResult: $('#inviteResult'),
@@ -19090,6 +20279,11 @@ threadList: $('#threadList'),
 threadListNote: $('#threadListNote'),
 archivedList: $('#archivedList'),
 archivedNote: $('#archivedNote'),
+threadEditHint: $('#threadEditHint'),
+threadEditNote: $('#threadEditNote'),
+threadMemberList: $('#threadMemberList'),
+threadMembersHint: $('#threadMembersHint'),
+threadMembersNote: $('#threadMembersNote'),
 stickerChips: $('#stickerChips'),
 stickerNote: $('#stickerNote'),
 emojiHint: $('#emojiHint'),

@@ -1999,6 +1999,18 @@ const DS_UI_SHELL = (function () {
                     <p class="api-note" id="searchHelp">Finds messages in the target channel by text, author or type. whole server searches every channel in the server. edit fills the edit message ID when the result is in the target channel; copy copies the message ID. Token mode only.</p>
                   </div>
                 </details>
+                <details class="embed-box forward-box" id="membersBox" data-token-only>
+                  <summary><span>MEMBERS</span><small id="membersHint">optional · find a user ID by name</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="memberQuery">MEMBER NAME <span>username or nickname</span><input id="memberQuery" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="name starts with"></label>
+                    <div class="embed-actions"><button data-act="searchMembers" type="button">search members</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="membersNote">Search the server members with a saved token.</span>
+                    </div>
+                    <div class="pin-list member-list" id="memberList" role="group" aria-label="Server members" hidden></div>
+                    <p class="api-note" id="membersHelp">Finds server members by name or nickname. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
+                  </div>
+                </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>
                   <summary><span>INVITE</span><small id="inviteHint">optional · create or list channel invites</small></summary>
                   <div class="embed-body">
@@ -2069,7 +2081,43 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="archivedNote">Load the archived threads with a saved token.</span>
                     </div>
                     <div class="pin-list thread-list" id="archivedList" role="group" aria-label="Archived threads" hidden></div>
-                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. Token mode only.</p>
+                    <div class="group-head"><span>edit thread</span></div>
+                    <label class="field" for="threadEditName">THREAD NAME <span>1–100 chars</span><input id="threadEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Thread title"></label>
+                    <div class="two">
+                      <label class="field" for="threadEditArchive">ARCHIVE AFTER<select id="threadEditArchive" aria-label="Edit thread archive time">
+                        <option value="">keep current</option>
+                        <option value="60">1 hour</option>
+                        <option value="1440">1 day</option>
+                        <option value="4320">3 days</option>
+                        <option value="10080">7 days</option>
+                      </select></label>
+                      <label class="field" for="threadEditSlow">SLOWMODE (S) <span>0–21600</span><input id="threadEditSlow" type="number" min="0" max="21600" step="1" value="0"></label>
+                    </div>
+                    <label class="switch"><input id="threadEditLocked" type="checkbox"><i></i><span><b>locked</b><small>Only people with Manage Threads can unarchive a locked thread.</small></span></label>
+                    <div class="embed-actions">
+                      <button data-act="loadThreadInfo" type="button">load thread</button>
+                      <button data-act="saveThreadInfo" type="button">save thread</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="threadEditHint">optional · rename, lock or set slowmode</span>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="threadEditNote">Load the target thread to edit it.</span>
+                    </div>
+                    <div class="group-head"><span>thread members</span></div>
+                    <label class="field" for="threadMemberUser">USER ID <span>15 to 22 digits</span><input id="threadMemberUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="embed-actions">
+                      <button data-act="loadThreadMembers" type="button">load members</button>
+                      <button data-act="addThreadMember" type="button">add member</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="threadMembersHint">optional · list, add or remove thread members</span>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="threadMembersNote">Load the thread members with a saved token.</span>
+                    </div>
+                    <div class="pin-list thread-list" id="threadMemberList" role="group" aria-label="Thread members" hidden></div>
+                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. edit thread changes the name, lock, archive time or slowmode; load members lists who is in the thread, add member adds one user and remove removes one. Token mode only.</p>
                   </div>
                 </details>
                 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>

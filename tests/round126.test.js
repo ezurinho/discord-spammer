@@ -476,13 +476,13 @@ test('the panel wires bulk delete and channel invites', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.70.0', () => {
-  assert.equal(pkg.version, '1.70.0');
-  assert.match(built, /\/\/ @version\s+1.70.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.70.0';"));
-  assert.match(meta, /\/\/ @version\s+1.70.0\b/);
-  assert.match(changelog, /^## 1\.70\.0 /m);
-  assert.match(readme, /1\.70\.0/);
+test('docs, package and built bundle agree on 1.71.0', () => {
+  assert.equal(pkg.version, '1.71.0');
+  assert.match(built, /\/\/ @version\s+1.71.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.71.0';"));
+  assert.match(meta, /\/\/ @version\s+1.71.0\b/);
+  assert.match(changelog, /^## 1\.71\.0 /m);
+  assert.match(readme, /1\.71\.0/);
   assert.ok(verify.includes('## 80. Bulk delete recent messages and channel invites (1.68.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND126.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.68.0.md')));

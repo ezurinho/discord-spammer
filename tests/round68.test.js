@@ -45,10 +45,10 @@ test('the panel shows and wires match slowmode in timing', () => {
   assert.ok(ui.includes('slowmodeMatch: $(\'#slowmodeMatch\'),'));
 });
 
-test('docs, package and built bundle agree on 1.70.0', () => {
-  assert.equal(pkg.version, '1.70.0');
-  assert.match(built, /\/\/ @version\s+1.70.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.70.0';"));
+test('docs, package and built bundle agree on 1.71.0', () => {
+  assert.equal(pkg.version, '1.71.0');
+  assert.match(built, /\/\/ @version\s+1.71.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.71.0';"));
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
   assert.ok(readme.includes('Match slowmode'));
   const changelog = fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8');

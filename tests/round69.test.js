@@ -156,10 +156,10 @@ test('the build check normalises CRLF so a Windows checkout is not stale', () =>
   assert.ok(build.includes('const current = normalEnds(fs.readFileSync(target, \'utf8\'));'));
 });
 
-test('docs, package and built bundle agree on 1.70.0', () => {
-  assert.equal(pkg.version, '1.70.0');
-  assert.match(built, /\/\/ @version\s+1.70.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.70.0';"));
+test('docs, package and built bundle agree on 1.71.0', () => {
+  assert.equal(pkg.version, '1.71.0');
+  assert.match(built, /\/\/ @version\s+1.71.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.71.0';"));
   assert.ok(pkg.scripts['test:round69'] === 'node tools/round69-check.js');
   const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
   assert.ok(readme.includes('Send window'));

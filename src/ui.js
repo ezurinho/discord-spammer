@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.70.0';
+  const VERSION = '1.71.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -108,6 +108,13 @@ const DS_UI = (function () {
   let inviteDeleteArmed = '';
   let inviteDeleteTimer = null;
   let threadList = [];
+  let threadEditLoaded = null;
+  let threadMembers = [];
+  let threadMembersLoaded = false;
+  let threadMemberArmed = '';
+  let threadMemberTimer = null;
+  let memberResults = [];
+  let membersLoaded = false;
   let guildChannelList = [];
   let attachmentFiles = [];
   let attachmentAlts = [];
@@ -3494,6 +3501,418 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 129: edit the target thread. load thread reads the current name,
+  // lock, archive time and slowmode; save thread sends only the changed fields.
+  function threadArchiveLabel(value) {
+    if (value === 60) return '1 hour';
+    if (value === 1440) return '1 day';
+    if (value === 4320) return '3 days';
+    if (value === 10080) return '7 days';
+    return '';
+  }
+
+  function paintThreadEditHint() {
+    if (!refs.threadEditHint) return;
+    const nameInput = field('threadEditName');
+    const name = nameInput ? nameInput.value.trim() : '';
+    const locked = field('threadEditLocked') ? field('threadEditLocked').checked : false;
+    const archiveRaw = field('threadEditArchive') ? field('threadEditArchive').value : '';
+    const archive = [60, 1440, 4320, 10080].includes(Number(archiveRaw)) ? Number(archiveRaw) : 0;
+    const slowRaw = field('threadEditSlow') ? field('threadEditSlow').value.trim() : '';
+    const slow = slowRaw === '' ? 0 : Number(slowRaw);
+    let hint = 'optional · rename, lock or set slowmode';
+    if (threadEditLoaded) {
+      const changes = [];
+      if (name && name !== threadEditLoaded.name) {
+        const short = name.length > 24 ? name.slice(0, 24) + '...' : name;
+        changes.push('renames to "' + short + '"');
+      }
+      if (locked !== threadEditLoaded.locked) changes.push(locked ? 'locks the thread' : 'unlocks the thread');
+      if (archive && archive !== threadEditLoaded.autoArchive) changes.push('archive after ' + threadArchiveLabel(archive));
+      if (Number.isInteger(slow) && slow >= 0 && slow <= 21600 && slow !== threadEditLoaded.slowmode) changes.push('slowmode ' + slow + ' s');
+      hint = changes.length ? changes.join(' · ') : 'no changes yet';
+    }
+    refs.threadEditHint.textContent = hint;
+  }
+
+  async function loadThreadInfo() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.threadEditNote) refs.threadEditNote.textContent = 'Add a token in token mode to load the thread.';
+      setNotice('Add a token in token mode to load the thread.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.threadEditNote) refs.threadEditNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadThreadInfo"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.threadEditNote) refs.threadEditNote.textContent = result.error || 'Thread load failed.';
+        setNotice(result.error || 'Thread load failed.', 'bad');
+        return;
+      }
+      if (!result.thread) {
+        if (refs.threadEditNote) refs.threadEditNote.textContent = 'This channel is not a thread.';
+        setNotice('This channel is not a thread.', 'bad');
+        return;
+      }
+      const archive = [60, 1440, 4320, 10080].includes(result.thread.autoArchive) ? result.thread.autoArchive : 0;
+      threadEditLoaded = {
+        id: result.id,
+        name: result.name || '',
+        locked: Boolean(result.thread.locked),
+        autoArchive: archive,
+        slowmode: result.slowmode || 0,
+      };
+      if (field('threadEditName')) field('threadEditName').value = threadEditLoaded.name;
+      if (field('threadEditLocked')) field('threadEditLocked').checked = threadEditLoaded.locked;
+      if (field('threadEditArchive')) field('threadEditArchive').value = archive ? String(archive) : '';
+      if (field('threadEditSlow')) field('threadEditSlow').value = String(threadEditLoaded.slowmode);
+      if (refs.threadEditNote) refs.threadEditNote.textContent = 'Editing #' + (threadEditLoaded.name || threadEditLoaded.id) + '.';
+      paintThreadEditHint();
+      setNotice('Thread loaded.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load thread';
+      }
+    }
+  }
+
+  async function saveThreadInfo() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const targetId = API.channelId(apiState.channelId);
+    if (!targetId) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (!threadEditLoaded) {
+      if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the thread first.';
+      setNotice('Load the thread first.', 'bad');
+      return;
+    }
+    if (threadEditLoaded.id !== targetId) {
+      if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the thread again. The channel changed.';
+      setNotice('Load the thread again. The channel changed.', 'bad');
+      return;
+    }
+    const name = field('threadEditName') ? field('threadEditName').value.trim() : '';
+    if (!name) {
+      setNotice('Add a thread name.', 'bad');
+      return;
+    }
+    if (name.length > 100) {
+      setNotice('Thread name must be 1 to 100 characters.', 'bad');
+      return;
+    }
+    const locked = field('threadEditLocked') ? field('threadEditLocked').checked : false;
+    const archiveRaw = field('threadEditArchive') ? field('threadEditArchive').value : '';
+    const archive = archiveRaw === '' ? 0 : Number(archiveRaw);
+    if (archiveRaw !== '' && ![60, 1440, 4320, 10080].includes(archive)) {
+      setNotice('Thread archive time must be 60, 1440, 4320 or 10080.', 'bad');
+      return;
+    }
+    const slowRaw = field('threadEditSlow') ? field('threadEditSlow').value.trim() : '';
+    const slow = slowRaw === '' ? 0 : Number(slowRaw);
+    if (!Number.isInteger(slow) || slow < 0 || slow > 21600) {
+      setNotice('Slowmode must be 0 to 21600 seconds.', 'bad');
+      return;
+    }
+    const patch = {};
+    if (name !== threadEditLoaded.name) patch.name = name;
+    if (locked !== threadEditLoaded.locked) patch.locked = locked;
+    if (archive && archive !== threadEditLoaded.autoArchive) patch.autoArchive = archive;
+    if (slow !== threadEditLoaded.slowmode) patch.slowmode = slow;
+    if (!Object.keys(patch).length) {
+      setNotice('Nothing changed.');
+      return;
+    }
+    const button = shell.querySelector('[data-act="saveThreadInfo"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.editThread({ channelId: targetId, token: apiState.token, ...patch, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.threadEditNote) refs.threadEditNote.textContent = result.error || 'Thread save failed.';
+        setNotice(result.error || 'Thread save failed.', 'bad');
+        logEntry('err', 'Thread save failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const nextName = result.name || name;
+      threadEditLoaded = {
+        id: result.id || targetId,
+        name: nextName,
+        locked: typeof result.locked === 'boolean' ? result.locked : locked,
+        autoArchive: result.autoArchive || archive || threadEditLoaded.autoArchive,
+        slowmode: typeof result.slowmode === 'number' ? result.slowmode : slow,
+      };
+      if (field('threadEditName')) field('threadEditName').value = threadEditLoaded.name;
+      if (field('threadEditLocked')) field('threadEditLocked').checked = threadEditLoaded.locked;
+      if (field('threadEditArchive')) field('threadEditArchive').value = threadEditLoaded.autoArchive ? String(threadEditLoaded.autoArchive) : '';
+      if (field('threadEditSlow')) field('threadEditSlow').value = String(threadEditLoaded.slowmode);
+      if (apiChannel && apiChannel.id === targetId) apiChannel.name = nextName;
+      for (const row of threadList) {
+        if (row.id !== targetId) continue;
+        row.name = nextName;
+        row.locked = threadEditLoaded.locked;
+        row.autoArchive = threadEditLoaded.autoArchive;
+      }
+      paintThreads();
+      paintThreadEditHint();
+      if (refs.threadEditNote) refs.threadEditNote.textContent = 'Saved #' + nextName + '.';
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + targetId;
+      logEntry('ok', label + ' · updated thread #' + nextName + ' (' + targetId + ')');
+      setNotice('Thread updated.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'save thread';
+      }
+    }
+  }
+
+  // Round 129: thread members. List who is in the target thread, add one
+  // user by ID and remove one user after a second press.
+  function paintThreadMembersHint() {
+    if (!refs.threadMembersHint) return;
+    const input = field('threadMemberUser');
+    const raw = input ? input.value.trim() : '';
+    let hint = 'optional · list, add or remove thread members';
+    if (raw) hint = C.messageId(raw) ? 'adds user ' + raw : 'user ID must be 15 to 22 digits';
+    refs.threadMembersHint.textContent = hint;
+  }
+
+  function paintThreadMembers() {
+    const box = refs.threadMemberList;
+    if (!box) return;
+    const rows = Array.isArray(threadMembers) ? threadMembers : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row thread-row thread-member-row';
+      item.dataset.threadMemberId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main thread-main';
+      const name = document.createElement('b');
+      name.textContent = '@' + (row.name || row.username || row.id);
+      const meta = document.createElement('span');
+      const extra = row.username && row.username !== row.name ? ' · @' + row.username : '';
+      meta.textContent = 'ID ' + row.id + extra + (row.bot ? ' · bot' : '');
+      const small = document.createElement('small');
+      small.textContent = row.joinedAt && row.joinedAt.length >= 10 ? 'joined ' + row.joinedAt.slice(0, 10) : 'thread member';
+      main.appendChild(name);
+      main.appendChild(meta);
+      main.appendChild(small);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const removeButton = document.createElement('button');
+      removeButton.type = 'button';
+      removeButton.dataset.act = 'removeThreadMember';
+      removeButton.dataset.id = row.id;
+      removeButton.textContent = threadMemberArmed === row.id ? 'sure?' : 'remove';
+      if (threadMemberArmed === row.id) removeButton.dataset.armed = '1';
+      removeButton.addEventListener('click', () => removeThreadMemberRow(row, removeButton));
+      actions.appendChild(removeButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  function disarmThreadMember(button) {
+    if (threadMemberTimer) {
+      clearTimeout(threadMemberTimer);
+      threadMemberTimer = null;
+    }
+    threadMemberArmed = '';
+    if (button && button.isConnected) {
+      button.textContent = 'remove';
+      delete button.dataset.armed;
+    }
+  }
+
+  function armThreadMember(row, button) {
+    if (threadMemberTimer) clearTimeout(threadMemberTimer);
+    threadMemberArmed = row.id;
+    if (button) {
+      button.textContent = 'sure?';
+      button.dataset.armed = '1';
+    }
+    setNotice('Press remove again to remove @' + (row.name || row.id) + ' from the thread.');
+    threadMemberTimer = setTimeout(() => {
+      threadMemberTimer = null;
+      threadMemberArmed = '';
+      paintThreadMembers();
+    }, 4000);
+  }
+
+  async function removeThreadMemberRow(row, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (threadMemberArmed !== row.id) {
+      armThreadMember(row, button);
+      return;
+    }
+    disarmThreadMember(button);
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Removing...';
+    }
+    try {
+      const result = await API.removeThreadMember({ channelId: apiState.channelId, userId: row.id, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        setNotice(result.error || 'Remove member failed.', 'bad');
+        logEntry('err', 'Remove thread member failed: ' + (result.error || 'unknown error'));
+        if (button && button.isConnected) {
+          button.disabled = false;
+          button.textContent = 'remove';
+        }
+        return;
+      }
+      threadMembers = threadMembers.filter((item) => item.id !== row.id);
+      paintThreadMembers();
+      if (refs.threadMembersNote) {
+        refs.threadMembersNote.textContent = threadMembers.length
+          ? threadMembers.length + (threadMembers.length === 1 ? ' member loaded.' : ' members loaded.')
+          : 'No thread members.';
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · removed thread member @' + (row.name || row.id) + ' (' + row.id + ')');
+      setNotice('Removed @' + (row.name || row.id) + ' from the thread.');
+    } catch (error) {
+      setNotice('Remove member failed.', 'bad');
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'remove';
+      }
+    }
+  }
+
+  async function loadThreadMembers() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Add a token in token mode to load thread members.';
+      setNotice('Add a token in token mode to load thread members.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && typeof apiChannel.type === 'number' && ![10, 11, 12].includes(apiChannel.type)) {
+      if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Use a thread ID in the channel field first.';
+      setNotice('Use a thread ID in the channel field first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadThreadMembers"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.listThreadMembers({ channelId: apiState.channelId, token: apiState.token, limit: 100, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.threadMembersNote) refs.threadMembersNote.textContent = result.error || 'Load members failed.';
+        setNotice(result.error || 'Load members failed.', 'bad');
+        logEntry('err', 'Load thread members failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      threadMembers = result.members;
+      threadMembersLoaded = true;
+      disarmThreadMember();
+      paintThreadMembers();
+      if (!threadMembers.length) {
+        if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'No thread members.';
+        setNotice('No thread members.');
+        return;
+      }
+      if (refs.threadMembersNote) refs.threadMembersNote.textContent = threadMembers.length + (threadMembers.length === 1 ? ' member loaded.' : ' members loaded.');
+      setNotice('Loaded ' + threadMembers.length + (threadMembers.length === 1 ? ' thread member.' : ' thread members.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load members';
+      }
+    }
+  }
+
+  async function addThreadMember() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const input = field('threadMemberUser');
+    const userId = input ? input.value.trim() : '';
+    if (!C.messageId(userId)) {
+      setNotice('User ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="addThreadMember"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Adding...';
+    }
+    try {
+      const result = await API.addThreadMember({ channelId: apiState.channelId, userId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        setNotice(result.error || 'Add member failed.', 'bad');
+        logEntry('err', 'Add thread member failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      if (threadMembersLoaded && !threadMembers.some((item) => item.id === userId)) {
+        threadMembers = threadMembers.concat([{ id: userId, name: 'user ' + userId, username: '', nick: '', bot: false, joinedAt: '', flags: 0 }]);
+        paintThreadMembers();
+        if (refs.threadMembersNote) refs.threadMembersNote.textContent = threadMembers.length + (threadMembers.length === 1 ? ' member loaded.' : ' members loaded.');
+      }
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · added thread member ' + userId);
+      setNotice('Added user ' + userId + ' to the thread.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'add member';
+      }
+    }
+  }
+
   async function loadThreads() {
     readApiFields();
     saveApi();
@@ -4027,6 +4446,187 @@ const DS_UI = (function () {
       if (button) {
         button.disabled = false;
         button.textContent = 'more results';
+      }
+    }
+  }
+
+  // Round 129: server member search. Finds user IDs by username or nickname
+  // and offers copy and mention actions. Token mode only.
+  function paintMembersHint() {
+    if (!refs.membersHint) return;
+    const input = field('memberQuery');
+    const query = input ? input.value.trim() : '';
+    let hint = 'optional · find a user ID by name';
+    let state = 'off';
+    if (query.length > 100) {
+      hint = 'name is over 100 characters';
+      state = 'bad';
+    } else if (query) {
+      const short = query.length > 28 ? query.slice(0, 28) + '...' : query;
+      hint = 'searches "' + short + '" in this server';
+      state = 'on';
+    }
+    refs.membersHint.textContent = hint;
+    if (refs.membersBox) refs.membersBox.dataset.state = state;
+  }
+
+  function paintMembers() {
+    const box = refs.memberList;
+    if (!box) return;
+    const rows = Array.isArray(memberResults) ? memberResults : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row member-row';
+      item.dataset.memberId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main member-main';
+      const who = document.createElement('b');
+      who.textContent = '@' + (row.name || row.username || row.id);
+      const meta = document.createElement('span');
+      const extra = row.username && row.username !== row.name ? ' · @' + row.username : '';
+      meta.textContent = 'ID ' + row.id + extra + (row.bot ? ' · bot' : '');
+      const small = document.createElement('small');
+      small.textContent = row.joinedAt && row.joinedAt.length >= 10 ? 'joined ' + row.joinedAt.slice(0, 10) : 'server member';
+      main.appendChild(who);
+      main.appendChild(meta);
+      main.appendChild(small);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const copyButton = document.createElement('button');
+      copyButton.type = 'button';
+      copyButton.dataset.act = 'copyMemberId';
+      copyButton.dataset.id = row.id;
+      copyButton.textContent = 'copy';
+      copyButton.addEventListener('click', () => copyUserId(row.id));
+      const mentionButton = document.createElement('button');
+      mentionButton.type = 'button';
+      mentionButton.dataset.act = 'mentionMember';
+      mentionButton.dataset.id = row.id;
+      mentionButton.textContent = 'mention';
+      mentionButton.addEventListener('click', () => insertMention(row));
+      actions.appendChild(copyButton);
+      actions.appendChild(mentionButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  async function copyUserId(id) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setNotice('User ID copied.');
+    } catch (_) {
+      try {
+        const area = document.createElement('textarea');
+        area.value = id;
+        area.className = 'sr-only';
+        shell.appendChild(area);
+        area.select();
+        document.execCommand('copy');
+        area.remove();
+        setNotice('User ID copied.');
+      } catch (_) {
+        setNotice('Copy failed. The ID stays in the panel.', 'bad');
+      }
+    }
+  }
+
+  function insertMention(member) {
+    const area = field('messages');
+    if (!area || !member || !member.id) return;
+    const markup = '<@' + member.id + '>';
+    const value = area.value;
+    const start = area.selectionStart == null ? value.length : area.selectionStart;
+    const end = area.selectionEnd == null ? start : area.selectionEnd;
+    area.value = value.slice(0, start) + markup + value.slice(end);
+    const pos = start + markup.length;
+    area.focus();
+    area.setSelectionRange(pos, pos);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    setNotice('Mention @' + (member.name || member.id) + ' added.');
+  }
+
+  async function searchMembers() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.membersNote) refs.membersNote.textContent = 'Add a token in token mode to search members.';
+      setNotice('Add a token in token mode to search members.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.membersNote) refs.membersNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const input = field('memberQuery');
+    const query = input ? input.value.trim() : '';
+    if (!query) {
+      if (refs.membersNote) refs.membersNote.textContent = 'Add a member name to search.';
+      setNotice('Add a member name to search.', 'bad');
+      return;
+    }
+    if (query.length > 100) {
+      if (refs.membersNote) refs.membersNote.textContent = 'Member name is over 100 characters.';
+      setNotice('Member name is over 100 characters.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.membersNote) refs.membersNote.textContent = 'Search works in a server channel.';
+      setNotice('Search works in a server channel.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="searchMembers"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Searching...';
+    }
+    try {
+      let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+      if (!guildId) {
+        const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+        if (!channel.ok) {
+          if (refs.membersNote) refs.membersNote.textContent = channel.error || 'Channel check failed.';
+          setNotice(channel.error || 'Channel check failed.', 'bad');
+          return;
+        }
+        guildId = channel.guildId || '';
+        if (guildId && !apiChannel) apiChannel = channel;
+      }
+      if (!guildId) {
+        if (refs.membersNote) refs.membersNote.textContent = 'Search works in a server channel.';
+        setNotice('Search works in a server channel.', 'bad');
+        return;
+      }
+      const result = await API.searchGuildMembers({ guildId, token: apiState.token, query, limit: 25, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.membersNote) refs.membersNote.textContent = result.error || 'Member search failed.';
+        setNotice(result.error || 'Member search failed.', 'bad');
+        logEntry('err', 'Member search failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      memberResults = result.members;
+      membersLoaded = true;
+      paintMembers();
+      if (!memberResults.length) {
+        if (refs.membersNote) refs.membersNote.textContent = 'No members found.';
+        setNotice('No members found.');
+        return;
+      }
+      if (refs.membersNote) refs.membersNote.textContent = memberResults.length + (memberResults.length === 1 ? ' member loaded.' : ' members loaded.');
+      setNotice('Found ' + memberResults.length + (memberResults.length === 1 ? ' member.' : ' members.'));
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · searched members "' + query.slice(0, 60) + '" · ' + memberResults.length + (memberResults.length === 1 ? ' result' : ' results'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'search members';
       }
     }
   }
@@ -5301,6 +5901,18 @@ const DS_UI = (function () {
     threadList = [];
     archivedThreads = [];
     archivedLoaded = false;
+    threadEditLoaded = null;
+    threadMembers = [];
+    threadMembersLoaded = false;
+    disarmThreadMember();
+    memberResults = [];
+    membersLoaded = false;
+    if (field('threadEditName')) field('threadEditName').value = '';
+    if (field('threadEditLocked')) field('threadEditLocked').checked = false;
+    if (field('threadEditArchive')) field('threadEditArchive').value = '';
+    if (field('threadEditSlow')) field('threadEditSlow').value = '0';
+    if (field('threadMemberUser')) field('threadMemberUser').value = '';
+    if (field('memberQuery')) field('memberQuery').value = '';
     webhookList = [];
     webhooksLoaded = false;
     disarmWebhookDelete();
@@ -5318,6 +5930,11 @@ const DS_UI = (function () {
     paintThreadToolHint();
     paintThreads();
     paintArchivedThreads();
+    paintThreadEditHint();
+    paintThreadMembersHint();
+    paintThreadMembers();
+    paintMembersHint();
+    paintMembers();
     paintInviteResult();
     paintInvites();
     paintWebhooksHint();
@@ -5330,6 +5947,9 @@ const DS_UI = (function () {
     if (refs.threadListNote) refs.threadListNote.textContent = 'Load the active threads with a saved token.';
     if (refs.searchNote) refs.searchNote.textContent = 'Search the target channel with a saved token.';
     if (refs.archivedNote) refs.archivedNote.textContent = 'Load the archived threads with a saved token.';
+    if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thread to edit it.';
+    if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
+    if (refs.membersNote) refs.membersNote.textContent = 'Search the server members with a saved token.';
     if (refs.webhooksNote) refs.webhooksNote.textContent = 'Load the channel webhooks with a saved token.';
     paintWebhookTags();
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
@@ -6360,6 +6980,11 @@ const DS_UI = (function () {
     paintEmojis();
     paintThreadToolHint();
     paintArchivedThreads();
+    paintThreadEditHint();
+    paintThreadMembersHint();
+    paintThreadMembers();
+    paintMembersHint();
+    paintMembers();
     paintInviteResult();
     paintInvites();
     paintWebhooksHint();
@@ -6598,6 +7223,11 @@ const DS_UI = (function () {
     paintThreadToolHint();
     paintThreads();
     paintArchivedThreads();
+    paintThreadEditHint();
+    paintThreadMembersHint();
+    paintThreadMembers();
+    paintMembersHint();
+    paintMembers();
     paintInviteResult();
     paintInvites();
     paintWebhooksHint();
@@ -9341,6 +9971,9 @@ const DS_UI = (function () {
         field(id).addEventListener('change', paintSearchHint);
       }
     }
+    const searchMembersButton = shell.querySelector('[data-act="searchMembers"]');
+    if (searchMembersButton) searchMembersButton.addEventListener('click', searchMembers);
+    if (field('memberQuery')) field('memberQuery').addEventListener('input', paintMembersHint);
     const createInviteButton = shell.querySelector('[data-act="createInvite"]');
     if (createInviteButton) createInviteButton.addEventListener('click', createInvite);
     const loadInvitesButton = shell.querySelector('[data-act="loadInvites"]');
@@ -9363,6 +9996,21 @@ const DS_UI = (function () {
     for (const id of ['threadFromMessage', 'threadFromName']) {
       if (field(id)) field(id).addEventListener('input', paintThreadToolHint);
     }
+    const loadThreadInfoButton = shell.querySelector('[data-act="loadThreadInfo"]');
+    if (loadThreadInfoButton) loadThreadInfoButton.addEventListener('click', loadThreadInfo);
+    const saveThreadInfoButton = shell.querySelector('[data-act="saveThreadInfo"]');
+    if (saveThreadInfoButton) saveThreadInfoButton.addEventListener('click', saveThreadInfo);
+    for (const id of ['threadEditName', 'threadEditLocked', 'threadEditArchive', 'threadEditSlow']) {
+      if (field(id)) {
+        field(id).addEventListener('input', paintThreadEditHint);
+        field(id).addEventListener('change', paintThreadEditHint);
+      }
+    }
+    const loadThreadMembersButton = shell.querySelector('[data-act="loadThreadMembers"]');
+    if (loadThreadMembersButton) loadThreadMembersButton.addEventListener('click', loadThreadMembers);
+    const addThreadMemberButton = shell.querySelector('[data-act="addThreadMember"]');
+    if (addThreadMemberButton) addThreadMemberButton.addEventListener('click', addThreadMember);
+    if (field('threadMemberUser')) field('threadMemberUser').addEventListener('input', paintThreadMembersHint);
     if (field('themeBase')) field('themeBase').addEventListener('change', commitForm);
     const clearThemeButton = shell.querySelector('[data-act="clearTheme"]');
     if (clearThemeButton) clearThemeButton.addEventListener('click', clearTheme);
@@ -9396,16 +10044,16 @@ const DS_UI = (function () {
     for (const id of ['reactMessageId', 'reactEmoji']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
-    for (const id of ['searchText', 'searchAuthor', 'webhookNewName']) {
+    for (const id of ['searchText', 'searchAuthor', 'webhookNewName', 'memberQuery']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
-    for (const id of ['threadFromMessage', 'threadFromName']) {
+    for (const id of ['threadFromMessage', 'threadFromName', 'threadEditName', 'threadEditSlow', 'threadMemberUser']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -9669,6 +10317,10 @@ const DS_UI = (function () {
       searchHint: $('#searchHint'),
       searchList: $('#searchList'),
       searchNote: $('#searchNote'),
+      membersBox: $('#membersBox'),
+      membersHint: $('#membersHint'),
+      memberList: $('#memberList'),
+      membersNote: $('#membersNote'),
       inviteBox: $('#inviteBox'),
       inviteHint: $('#inviteHint'),
       inviteResult: $('#inviteResult'),
@@ -9686,6 +10338,11 @@ const DS_UI = (function () {
       threadListNote: $('#threadListNote'),
       archivedList: $('#archivedList'),
       archivedNote: $('#archivedNote'),
+      threadEditHint: $('#threadEditHint'),
+      threadEditNote: $('#threadEditNote'),
+      threadMemberList: $('#threadMemberList'),
+      threadMembersHint: $('#threadMembersHint'),
+      threadMembersNote: $('#threadMembersNote'),
       stickerChips: $('#stickerChips'),
       stickerNote: $('#stickerNote'),
       emojiHint: $('#emojiHint'),
