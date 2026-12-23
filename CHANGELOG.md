@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.51.0 - 2026-12-23
+
+- **Channel type checks**: `api.channelTypeInfo` names the channel type and marks the sendable types (text, announcement, announcement thread, public thread, private thread). `api.channelBlock` gives one short reason for direct messages, forum, media, voice, category, stage, directory and any other type. Check channel, Start, readiness and the doctor block a channel that cannot take messages before a run. The ready line names the type and the NSFW flag.
+- **Check all rotation channels**: Check channel now checks every target in the rotation, blocks a bad one with its label, and says `Channel checked: #name + N more.`
+- **Token account check**: `api.currentUser` calls `GET /users/@me` with a 15 s timeout. The token row has a `Check token` button and an account line (`Account @name · ID 123`, plus `· bot` for a bot token). A 401 says `Token expired or invalid.` The doctor adds a `Token account` row. The token never enters the result, the log, the notice or the doctor.
+- **Reply and TTS**: Advanced has a `reply & tts` group. `replyTo` takes a message ID of 15 to 22 digits and adds `message_reference: { message_id, channel_id, fail_if_not_exists: false }`. `tts` adds `tts: true`. A reply needs one channel and Start blocks extra channels. With `no pings` on, a reply sets `allowed_mentions.replied_user: false`. Both are off by default and saved in the config.
+- **Bucket wait before the 429**: `core.bucketWaitMs` reads the last reply for the send channel. When `remaining` is 0, Legit waits until the reset plus a 100 ms margin before the next send and logs `bucket empty · wait Ns`. Rage keeps its no-wait rule. A 429 wait already covers the reset, so the next try does not wait twice.
+- `src/core.js`: `replyTo`, `tts`, `messageId`, `bucketWaitMs`; `src/api.js`: `channelTypeInfo`, `channelBlock`, `userUrl`, `currentUser`, reply and TTS body fields, channel type fields; `src/boot.js`: reply and TTS options; `src/ui.js`: Check token, account line, all-channel check, reply and TTS fields, blocked channel checks, bucket wait; `src/ui-shell.js`: Check token button, account line, `reply & tts` group; `src/doctor.js`: `Token account` row, channel type and NSFW info.
+- `tests/round109.test.js` and `tools/round109-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.51.0.md`; renders `docs/renders/panel-round109-*`.
+- Version 1.51.0.
+
 ## 1.50.0 - 2026-12-22
 
 - **Templates no longer overwrite edited lines**: `normalizeConfig` fills the queue from an active template only when the queue is missing or empty. Edited lines win and clear the template. `commitForm` clears the template whenever the lines differ from the active template, so typing, paste, insert token, insert preset, random presets, load draft and every queue tool all leave the template behind. Start and reload keep the edited queue.

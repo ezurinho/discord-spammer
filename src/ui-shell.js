@@ -451,6 +451,11 @@ const DS_UI_SHELL = (function () {
         .api-name { margin: 0; font-size: 10px; color: var(--muted); }
         .api-name.ok { color: var(--accent); }
         .api-name.bad { color: var(--bad); }
+        .api-user { margin: 0 0 6px; font-size: 10px; color: var(--muted); }
+        .api-user.ok { color: var(--accent); }
+        .api-user.warn { color: var(--warn); }
+        .api-user.bad { color: var(--bad); }
+        .api-user[hidden] { display: none; }
         .api-note { margin: 5px 0 0; font-size: 9px; color: var(--muted); }
         .slowmode-match {
           display: flex; align-items: center; gap: 8px; margin: 2px 0 9px; padding: 7px 9px;
@@ -1159,6 +1164,7 @@ const DS_UI_SHELL = (function () {
         .token-row button, .api-actions button { min-height: 32px; font-size: 11px; border-radius: 7px; }
         .api-actions { gap: 6px; margin: 6px 0 7px; }
         .api-name { font-size: 11px; }
+        .api-user { font-size: 11px; }
         .api-note { font-size: 10px; line-height: 1.45; }
         .recent-channels { margin: -2px 0 9px; gap: 5px; }
         .recent-channels button { min-height: 28px; font-size: 10px; border-radius: 6px; }
@@ -1546,8 +1552,10 @@ const DS_UI_SHELL = (function () {
                   <input id="apiToken" type="password" autocomplete="off" spellcheck="false" placeholder="Your Discord token">
                   <button data-act="showToken" type="button" aria-pressed="false">Show</button>
                 </div>
+                <p class="api-user" id="apiUser" hidden></p>
                 <div class="api-actions">
                   <button data-act="detect" type="button">Detect again</button>
+                  <button data-act="checkToken" type="button">Check token</button>
                   <button data-act="checkChannel" type="button">Check channel</button>
                   <button data-act="useChannel" type="button">Use open channel</button>
                   <button data-act="clearApi" type="button">Clear saved</button>
@@ -1595,6 +1603,11 @@ const DS_UI_SHELL = (function () {
                   <label class="field" for="windowTo">send until <span>HH:MM</span><input id="windowTo" type="time" step="60"></label>
                 </div>
                 <p class="window-note" id="windowNote">Sends all day. Set both times to hold a run outside the window.</p>
+              </div>
+              <div class="field-group" data-advanced="1">
+                <div class="group-head"><span>reply &amp; tts</span></div>
+                <label class="field" for="replyTo">REPLY TO MESSAGE ID <span>optional · 15 to 22 digits · one channel</span><input id="replyTo" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="message ID"></label>
+                <label class="switch"><input id="tts" type="checkbox"><i></i><span><b>tts</b><small>Discord reads the message aloud. Needs the TTS permission.</small></span></label>
               </div>
               <div class="field-group">
                 <div class="group-head"><span>switches</span></div>

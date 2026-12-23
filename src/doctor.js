@@ -670,6 +670,20 @@
       state: access.direct || !access.hasToken || !access.channelId ? 'bad' : 'ok',
     });
 
+    const user = access.user || null;
+    rows.push({
+      key: 'tokenAccount',
+      label: 'Token account',
+      value: !user ? 'not checked' : user.ok ? '@' + (user.username || user.id) : 'check failed',
+      detail: !user
+        ? 'Press Check token in Compose to read the account name.'
+        : user.ok
+          ? 'The token belongs to @' + (user.username || user.id) + ' (ID ' + user.id + ').'
+            + (user.bot ? ' This is a bot account.' : '')
+          : (user.error || 'Press Check token to try again.'),
+      state: !user ? 'info' : user.ok ? (user.bot ? 'warn' : 'ok') : 'bad',
+    });
+
     const apiChannel = access.name
       ? '#' + access.name
       : access.channelId
@@ -679,23 +693,31 @@
     const legitDelay = Math.max(1, Math.round(Number(config.legitDelay) || 0));
     const slowShort = slowmode > 0 && config.paceMode !== 'rage' && legitDelay < slowmode;
     const channels = Math.max(0, Math.round(Number(access.channels) || 0));
+    const blocked = access.direct
+      ? 'Direct messages are blocked by design.'
+      : (access.blocked || '');
+    const typeName = access.typeName && access.typeName !== 'text' ? access.typeName : '';
     rows.push({
       key: 'channel',
       label: 'Send channel',
       value: access.direct
         ? 'direct message'
-        : channels > 1
-          ? channels + ' channels'
-          : apiChannel || channel.label || 'no channel',
-      detail: access.direct
-        ? 'Direct messages are blocked by design.'
+        : blocked
+          ? 'blocked channel type'
+          : channels > 1
+            ? channels + ' channels'
+            : apiChannel || channel.label || 'no channel',
+      detail: blocked
+        ? blocked
         : access.channelId
           ? 'The API run sends to this channel even when it is not open.'
+            + (typeName ? ' Channel type: ' + typeName + '.' : '')
+            + (access.nsfw ? ' NSFW channel.' : '')
             + (channels > 1 ? ' Each send rotates to the next of the ' + channels + ' channels.' : '')
             + (slowmode ? ' Slowmode ' + slowmode + ' s.' : '')
             + (slowShort ? ' Legit delay is ' + legitDelay + ' s; raise it or use Rage.' : '')
           : 'Add a channel ID in Compose before a run.',
-      state: access.direct || !access.channelId ? 'bad' : slowShort ? 'warn' : 'ok',
+      state: access.direct || blocked || !access.channelId ? 'bad' : slowShort ? 'warn' : 'ok',
     });
 
     const board = data.queue || null;

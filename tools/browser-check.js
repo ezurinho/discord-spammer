@@ -246,7 +246,7 @@ const assert = require('node:assert/strict');
 
   await host.locator('#tab-check').click();
   await page.waitForTimeout(800);
-  assert.equal(await host.locator('#doctorList > li').count(), 17);
+  assert.equal(await host.locator('#doctorList > li').count(), 18);
   assert.match(await host.locator('#doctorList').innerText(), /Next up[\s\S]*(chars · line|no next message)/);
   assert.match(await host.locator('#doctorList').innerText(), /Queue repeats[\s\S]*(no repeats|repeat)/);
   assert.match(await host.locator('#doctorList').innerText(), /Queue budget[\s\S]*queued/);

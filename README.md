@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.51.0 adds **target checks**, **account check**, **reply and TTS** and a **bucket wait**. Check channel now reads the channel type and blocks direct messages, forum, media, voice, category, stage and directory channels before a run; it also checks every rotation channel and names the type and the NSFW flag. The token row has a `Check token` button that calls `GET /users/@me` and shows `Account @name · ID 123` (plus `· bot` for a bot token), and the doctor adds a `Token account` row. Advanced has a `reply & tts` group: `replyTo` takes a message ID of 15 to 22 digits and adds `message_reference` with `fail_if_not_exists: false`, `tts` adds `tts: true`, a reply needs one channel, and `no pings` sets `allowed_mentions.replied_user: false`. In Legit mode, when a reply says `X-RateLimit-Remaining: 0`, the next send waits until the reset plus 100 ms and logs `bucket empty · wait Ns`. Rage keeps its no-wait rule.
+
 Release 1.50.0 fixes every finding from the independent review and adds a few useful extras. Edited lines now win over an active template on every edit path (typing, insert token, presets, drafts, queue tools), so Start and reload never bring old template lines back. Next up reads the real queue slot, the real rotation turn and the channel the next send lands on, so shuffle, random, failed lines and rotation all show the truth. Pause during the channel check holds the start until Resume, Start freezes the config, token, channel and targets before any network wait, and the run receipt reads those frozen facts instead of the live form. Rage with a repeat count sends the whole repeat. Scheduled runs are guarded in clearApi, setRunMode, start and random presets. The API follows the page host (discord.com, ptb, canary), the token lives in Tampermonkey storage (GM_setValue) when available and never in ds.api.v1, a different token seen in a header waits as pending for Detect again, timeouts cover the body read and the channel check, the template name is an inline field (no window.prompt), Install opens a background tab with GM_openInTab (window.open fallback), and the dead holdHidden/shouldHold code is gone. New in this round: TIMING switch `no link previews` (SUPPRESS_EMBEDS flag 4, combines with silent send), per-channel rate-limit buckets for rotation, Retry-After HTTP-date parsing, and Simple mode now hides the typing, limits and schedule groups (Advanced shows them). Live mode is never saved: every reload starts in dry run.
 
 Release 1.49.0 adds **safe retries**, **quiet send** and **clear errors**. Every live send now carries a short nonce with `enforce_nonce`, so a retry after a network timeout or a 5xx reply cannot post the same message twice: Discord returns the first message instead. TIMING has two new switches: `no pings` sends with `allowed_mentions` set to `parse: []`, so user and role mentions show as text and ping nobody; `silent send` adds the `SUPPRESS_NOTIFICATIONS` flag, so the message shows with no push notification. A 400 or 404 reply now shows the real reason from Discord (for example `Must be 2000 or fewer in length.`) instead of only the status code and is not retried, a global 429 says `global rate limit` and the bucket line reads `global limit`, and a line that grows past 2000 characters after render is skipped with a clear log line instead of a failed request. Importing a config with an empty queue works again.
@@ -36,6 +38,10 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Channel type checks**: Check channel, Start, readiness and the doctor block channels that cannot take messages (direct messages, forum, media, voice, category, stage, directory). A forum or media channel asks for a thread ID. The ready line names the channel type and the NSFW flag. Check channel checks every rotation channel.
+- **Token account check**: the `Check token` button calls `GET /users/@me` and shows `Account @name · ID 123` (plus `· bot` for a bot token). A 401 says `Token expired or invalid.` The doctor adds a `Token account` row. The token never shows in the line, the notice, the log or the doctor.
+- **Reply and TTS**: Advanced has a `reply & tts` group. `reply to message` takes a message ID of 15 to 22 digits and sends a reply with `fail_if_not_exists: false`. `TTS` sends the message as text-to-speech. A reply needs one channel. With `no pings` on, a reply does not ping the author. Both are off by default.
+- **Bucket wait before the 429**: in Legit mode, when the last reply says `X-RateLimit-Remaining: 0`, the next send waits until the reset plus 100 ms and logs `bucket empty · wait Ns`. Rage keeps its no-wait rule.
 - **Review fixes**: edited lines win over an active template on every edit path; Next up reads the real queue slot, rotation turn and channel; Pause during the channel check holds until Resume; Start freezes the config, token, channel and targets before any network wait; the receipt reads the frozen run facts; Rage with a repeat count sends the whole repeat; scheduled runs are guarded everywhere; the API follows the page host (discord.com, ptb, canary); the token lives in Tampermonkey storage when available and never in ds.api.v1; a different header token waits as pending for Detect again; timeouts cover the body read and the channel check; the template name is an inline field; Install opens a background tab with GM_openInTab; the dead holdHidden/shouldHold code is gone.
 - **No link previews**: TIMING has a `no link previews` switch (off by default). It adds the `SUPPRESS_EMBEDS` flag (4), so links stay as text and Discord adds no embed card. With `silent send` on, the flags combine to 4100.
 - **Per-channel rate buckets**: the bucket meter tracks one bucket per channel ID, so a rotation shows the bucket of the channel the next send lands on. A 429 marks that channel's bucket empty until the reset.
@@ -214,7 +220,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 448 tests, no dependencies
+npm test        # 470 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -229,6 +235,7 @@ npm run test:round103 # panel layout pass in Chromium
 npm run test:round104 # auto-update from releases in Chromium
 npm run test:round106 # start delay, clear queue and preview cache in Chromium
 npm run test:round108 # review fixes, no link previews and Simple mode in Chromium
+npm run test:round109 # target checks, account check, reply and TTS in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -261,6 +268,7 @@ Files:
 - `tests/round104.test.js`: auto-update: release meta and script assets, API and meta fallback, byte Range chunks with non-ASCII text, SHA-256/digest/sums/version/shape checks, cache rules and the panel wiring.
 - `tests/round106.test.js`: empty queue persistence, start delay, save draft error, channel name in tokens, preview and preflight caches and the docs agreement.
 - `tests/round108.test.js`: review fixes (templates, Next up, pause during check, frozen start and receipt, Rage repeat, scheduled guards, API host, token storage, pending token, timeouts, inline template name, background update tab, dead hold code) and round extras (no link previews, per-channel buckets, Retry-After dates, Simple mode).
+- `tests/round109.test.js`: channel type checks, all-channel check, token account check, reply and TTS body, reply guards and the bucket wait.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -277,9 +285,11 @@ Files:
 - `docs/ROUND104.md`: sources and decisions for auto-update from GitHub releases.
 - `docs/ROUND106.md`: sources and decisions for the start delay, clear queue and preview cache fixes.
 - `docs/ROUND108.md`: sources and decisions for the review fixes and the 1.50.0 extras.
+- `docs/ROUND109.md`: sources and decisions for the target checks, account check, reply and TTS and the bucket wait.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
+- `docs/research/round-1.51.0.md`: sources and notes behind 1.51.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

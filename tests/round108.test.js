@@ -530,21 +530,22 @@ test('Simple mode hides the advanced timing groups and Advanced shows them', () 
   assert.ok(shell.includes('.shell[data-ui-mode="simple"] .field-group[data-advanced] { display: none; }'));
   assert.ok(shell.includes('.shell[data-ui-mode="advanced"] .mode-note { display: none; }'));
   assert.ok(shell.includes('id="modeNote"'));
-  assert.equal((shell.match(/data-advanced="1"/g) || []).length, 3, 'typing, limits and schedule are advanced');
+  assert.equal((shell.match(/data-advanced="1"/g) || []).length, 4, 'typing, limits, schedule and reply & tts are advanced');
   assert.ok(shell.includes('<div class="field-group" data-advanced="1">\n                <div class="group-head"><span>typing &amp; breaks</span></div>'));
   assert.ok(shell.includes('<div class="field-group" data-advanced="1">\n                <div class="group-head"><span>limits</span></div>'));
   assert.ok(shell.includes('<div class="field-group" data-advanced="1">\n                <div class="group-head"><span>schedule</span></div>'));
+  assert.ok(shell.includes('<div class="field-group" data-advanced="1">\n                <div class="group-head"><span>reply &amp; tts</span></div>'));
 });
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.50.0', () => {
-  assert.equal(pkg.version, '1.50.0');
-  assert.match(built, /\/\/ @version\s+1\.50\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.50.0';"));
-  assert.match(meta, /\/\/ @version\s+1\.50\.0\b/);
-  assert.match(changelog, /^## 1\.50\.0 /m);
-  assert.match(readme, /1\.50\.0/);
+test('docs, package and built bundle agree on 1.51.0', () => {
+  assert.equal(pkg.version, '1.51.0');
+  assert.match(built, /\/\/ @version\s+1\.51\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.51.0';"));
+  assert.match(meta, /\/\/ @version\s+1\.51\.0\b/);
+  assert.match(changelog, /^## 1\.51\.0 /m);
+  assert.match(readme, /1\.51\.0/);
   assert.ok(verify.includes('## 62. Review fixes, no link previews and Simple mode (1.50.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND108.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.50.0.md')));

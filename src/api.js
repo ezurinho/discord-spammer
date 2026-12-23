@@ -7,6 +7,25 @@
 
   const BASE = 'https://discord.com/api/v9';
   const DM_TYPES = [1, 3];
+  // Channel types that can take a message: text, announcement, and the three
+  // thread types. Voice, category, stage, directory, forum and media channels
+  // cannot take a message directly; a forum or media post needs a thread ID.
+  const TYPE_NAMES = {
+    0: 'text',
+    1: 'direct message',
+    2: 'voice',
+    3: 'group dm',
+    4: 'category',
+    5: 'announcement',
+    10: 'announcement thread',
+    11: 'public thread',
+    12: 'private thread',
+    13: 'stage',
+    14: 'directory',
+    15: 'forum',
+    16: 'media',
+  };
+  const BLOCKED_TYPES = [1, 2, 3, 4, 13, 14, 15, 16];
 
   // The API lives on the same host as the page. ptb and canary use their own
   // origin, so a request from there stays same-origin and the token never
@@ -23,9 +42,47 @@
     return String(value == null ? '' : value).trim();
   }
 
-  function channelId(value) {
+  // Round 109: read the channel type so the panel can block a channel that
+  // cannot take a message before a run starts. A missing type reads as text so
+  // old mocks and partial replies keep working.
+  function channelTypeInfo(value) {
+    const raw = Number(value);
+    const type = Number.isFinite(raw) ? raw : 0;
+    const direct = DM_TYPES.includes(type);
+    return {
+      type,
+      typeName: TYPE_NAMES[type] || '',
+      direct,
+      sendable: !BLOCKED_TYPES.includes(type),
+    };
+  }
+
+  // One short reason when a channel cannot take a message, else ''.
+  function channelBlock(info) {
+    if (!info || typeof info !== 'object') return '';
+    if (info.direct === true) return 'Direct messages are blocked.';
+    if (info.sendable !== false) return '';
+    const type = Number(info.type);
+    if (type === 15) return 'Forum channel. Use a thread ID in the forum.';
+    if (type === 16) return 'Media channel. Use a thread ID in the channel.';
+    if (type === 2) return 'Voice channel cannot take messages. Use a text channel.';
+    if (type === 4) return 'Category cannot take messages. Use a text channel.';
+    if (type === 13) return 'Stage channel cannot take messages. Use a text channel.';
+    if (type === 14) return 'Directory channel cannot take messages. Use a text channel.';
+    return 'This channel type cannot take messages. Use a text channel or thread.';
+  }
+
+  function snowflake(value) {
     const id = clean(value);
     return /^\d{15,22}$/.test(id) ? id : '';
+  }
+
+  function channelId(value) {
+    return snowflake(value);
+  }
+
+  function messageId(value) {
+    return snowflake(value);
   }
 
   function token(value) {
@@ -42,6 +99,10 @@
     const cid = channelId(id);
     if (!cid) throw new Error('Channel ID is not valid.');
     return baseFor(origin) + '/channels/' + cid;
+  }
+
+  function userUrl(origin) {
+    return baseFor(origin) + '/users/@me';
   }
 
   // A nonce is a short id for one send. Discord keeps it for a few minutes
@@ -62,6 +123,7 @@
   // The token travels in the Authorization header and never in the URL.
   // options: nonce (safe retry), noPings (allowed_mentions parse []),
   // silent (SUPPRESS_NOTIFICATIONS flag), noEmbeds (SUPPRESS_EMBEDS flag),
+  // replyTo (message ID for a reply), tts (read the message aloud),
   // origin (same host as the page).
   function buildRequest(id, value, content, options) {
     const cid = channelId(id);
@@ -75,7 +137,20 @@
       body.nonce = nonce;
       body.enforce_nonce = true;
     }
-    if (opts.noPings === true) body.allowed_mentions = { parse: [] };
+    const reply = messageId(opts.replyTo);
+    if (reply) {
+      body.message_reference = {
+        message_id: reply,
+        channel_id: cid,
+        fail_if_not_exists: false,
+      };
+    }
+    if (opts.tts === true) body.tts = true;
+    if (opts.noPings === true) {
+      body.allowed_mentions = { parse: [] };
+      // A reply pings the replied user by default; no pings turns that off too.
+      if (reply) body.allowed_mentions.replied_user = false;
+    }
     let flags = 0;
     if (opts.silent === true) flags |= SILENT_FLAG;
     if (opts.noEmbeds === true) flags |= NO_EMBEDS_FLAG;
@@ -303,6 +378,8 @@
         noPings: opts.noPings,
         silent: opts.silent,
         noEmbeds: opts.noEmbeds,
+        replyTo: opts.replyTo,
+        tts: opts.tts,
         origin: opts.origin,
       });
     } catch (error) {
@@ -414,14 +491,95 @@
         error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
       };
     }
-    const type = Number(json && json.type);
+    const kind = channelTypeInfo(json && json.type);
     return {
       ok: true,
       id,
       name: clean(json && json.name),
-      type,
-      direct: DM_TYPES.includes(type),
+      type: kind.type,
+      typeName: kind.typeName,
+      direct: kind.direct,
+      sendable: kind.sendable,
+      nsfw: Boolean(json && json.nsfw === true),
+      guildId: clean(json && json.guild_id),
+      parentId: clean(json && json.parent_id),
+      topic: clean(json && json.topic).slice(0, 200),
       slowmode: slowmode(json && json.rate_limit_per_user),
+    };
+  }
+
+  // Round 109: read the account behind the token. It shows who will send and
+  // catches an expired token before a run. The token stays in the header and
+  // never enters the result.
+  async function currentUser(options) {
+    const opts = options || {};
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(userUrl(opts.origin), requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    return {
+      ok: true,
+      id: clean(json && json.id),
+      username: clean(json && json.username),
+      globalName: clean(json && json.global_name),
+      discriminator: clean(json && json.discriminator),
+      bot: Boolean(json && json.bot === true),
     };
   }
 
@@ -460,8 +618,9 @@
       return { ok: false, message: 'Add a token before you start. The token is saved in this browser.' };
     }
     const channel = opts.channel || null;
-    if (channel && channel.direct) {
-      return { ok: false, message: 'Direct messages are blocked.' };
+    const blocked = channelBlock(channel);
+    if (blocked) {
+      return { ok: false, message: blocked };
     }
     return { ok: true };
   }
@@ -479,9 +638,13 @@
     baseFor,
     NO_EMBEDS_FLAG,
     channelId,
+    messageId,
+    channelTypeInfo,
+    channelBlock,
     token,
     messageUrl,
     channelUrl,
+    userUrl,
     slowmode,
     buildRequest,
     cleanNonce,
@@ -494,6 +657,7 @@
     retryDelayMs,
     send,
     channelInfo,
+    currentUser,
     verifyChannel,
     runKeyFor,
     runKeyAllows,

@@ -97,7 +97,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
 
     // 5) Timing groups its fields and styles the native time inputs.
     await host.locator('#tab-timing').click();
-    assert.equal(await host.locator('#pane-timing .group-head').count(), 5, 'five timing groups');
+    assert.equal(await host.locator('#pane-timing .group-head').count(), 6, 'six timing groups');
     // The schedule group is advanced-only, so open Advanced to measure it.
     await host.locator('#uiModeToggle').click();
     const timeField = await page.evaluate(() => {

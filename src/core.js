@@ -84,6 +84,10 @@
     noPings: false,
     silent: false,
     noEmbeds: false,
+    // Reply to one message ID and TTS are off by default. A reply needs one
+    // channel; TTS needs the SEND_TTS_MESSAGES permission.
+    replyTo: '',
+    tts: false,
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -118,6 +122,13 @@
     const minutes = Number(match[2]);
     if (hours > 23 || minutes > 59) return '';
     return String(hours).padStart(2, '0') + ':' + match[2];
+  }
+
+  // A Discord message ID is a snowflake: 15 to 22 digits. Empty means no
+  // reply. Anything else is dropped so a bad value never reaches the API.
+  function messageId(value) {
+    const text = String(value == null ? '' : value).trim();
+    return /^\d{15,22}$/.test(text) ? text : '';
   }
 
   // Local time timestamp for HH:MM. A time already passed today rolls to
@@ -831,6 +842,8 @@
       noPings: value.noPings === true,
       silent: value.silent === true,
       noEmbeds: value.noEmbeds === true,
+      replyTo: messageId(value.replyTo),
+      tts: value.tts === true,
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
@@ -2155,6 +2168,25 @@
     return 'bucket ' + remaining + '/' + limit + ' · resets ' + secs + 's';
   }
 
+  // Round 109: how long to hold the next send so an empty bucket resets first.
+  // Discord sends X-RateLimit-Remaining and X-RateLimit-Reset-After on every
+  // reply. When remaining is 0 the next send waits until the reset plus a
+  // small margin. A bucket with remaining > 0 or a reset already passed waits
+  // 0. A missing or broken bucket also waits 0.
+  const BUCKET_MARGIN_MS = 100;
+  function bucketWaitMs(info, now) {
+    if (!info || typeof info !== 'object') return 0;
+    const remaining = Number(info.remaining);
+    if (!Number.isFinite(remaining) || remaining > 0) return 0;
+    const resetAfter = Math.max(0, Number(info.resetAfter) || 0);
+    if (!resetAfter) return 0;
+    const at = Number(info.at) || 0;
+    const elapsed = at > 0 ? Math.max(0, (Number(now) || at) - at) / 1000 : 0;
+    const left = resetAfter - elapsed;
+    if (left <= 0) return 0;
+    return Math.ceil(left * 1000) + BUCKET_MARGIN_MS;
+  }
+
   // Local date and time for the panel and the receipt: YYYY-MM-DD HH:MM:SS.
   // CSV and JSON keep ISO so scripts read one fixed format.
   function localStamp(ms) {
@@ -2944,6 +2976,7 @@
     LIMITS,
     REPEAT_WINDOW_MS,
     normalizeStartAt,
+    messageId,
     nextStartMs,
     formatCountdown,
     startDelay,
@@ -3037,6 +3070,7 @@
     runReceipt,
     errorTally,
     rateLine,
+    bucketWaitMs,
     channelTally,
     retryQueue,
     historyEntry,

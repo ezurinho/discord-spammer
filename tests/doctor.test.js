@@ -136,7 +136,7 @@ test('missing messages and a last error have a cause', () => {
 test('saved report is stable and has the required rows', () => {
   const report = doctor.buildReport(saved);
   assert.deepEqual(report.rows.map((row) => row.key), [
-    'version', 'release', 'browser', 'mount', 'storage', 'presets', 'update', 'account', 'channel', 'messages', 'repeats', 'budget', 'nextUp', 'receipt', 'pace', 'mode', 'error',
+    'version', 'release', 'browser', 'mount', 'storage', 'presets', 'update', 'account', 'tokenAccount', 'channel', 'messages', 'repeats', 'budget', 'nextUp', 'receipt', 'pace', 'mode', 'error',
   ]);
   assert.match(report.summary, /ok/);
   assert.match(report.nextStep, /Newer release/);

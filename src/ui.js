@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.50.0';
+  const VERSION = '1.51.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_POS = 'ds.pos.v1';
@@ -67,6 +67,7 @@ const DS_UI = (function () {
   let doctorBusy = false;
   let apiState = { channelId: '', token: '', extraChannels: '' };
   let apiChannel = null;
+  let apiUser = null;
   let targetInfo = {};
   let runTargets = [];
   // Round 108: frozen run facts for the receipt and the send token, so a live
@@ -302,8 +303,13 @@ const DS_UI = (function () {
         hasToken: Boolean(apiState.token),
         name: apiChannel && apiChannel.name,
         direct: Boolean(apiChannel && apiChannel.direct),
+        typeName: apiChannel && apiChannel.typeName ? apiChannel.typeName : '',
+        sendable: apiChannel ? apiChannel.sendable !== false : true,
+        nsfw: Boolean(apiChannel && apiChannel.nsfw),
+        blocked: apiChannel && API.channelBlock ? API.channelBlock(apiChannel) : '',
         slowmode: apiChannel && apiChannel.slowmode ? apiChannel.slowmode : 0,
         channels: C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels).length : 0,
+        user: apiUser,
       },
       config,
       receipt: lastReceipt,
@@ -808,6 +814,7 @@ const DS_UI = (function () {
     if (force || !apiState.token) {
       apiState.token = found.token;
       field('apiToken').value = found.token;
+      apiUser = null;
       saveApi();
     }
     paintApi();
@@ -827,10 +834,48 @@ const DS_UI = (function () {
     detectedToken = found;
     apiState.token = found.token;
     field('apiToken').value = found.token;
+    apiUser = null;
     saveApi();
     paintApi();
     setNotice('Token detected at ' + tokenTime(found) + '.');
     logEntry('info', 'Token detected. The value stays hidden.');
+  }
+
+  // Round 109: read the account behind the token. It shows who will send and
+  // catches an expired token before a run. The token stays hidden.
+  async function checkToken() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      apiUser = null;
+      paintApiUser();
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const button = shell.querySelector('[data-act="checkToken"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Checking...';
+    }
+    try {
+      const info = await API.currentUser({ token: apiState.token, origin: apiOrigin() });
+      apiUser = info;
+      paintApiUser();
+      if (info.ok) {
+        setNotice('Token belongs to @' + info.username + '.');
+        logEntry('info', 'Token account checked: @' + info.username + '.');
+      } else {
+        setNotice(info.error, 'bad');
+        logEntry('err', 'Token check failed: ' + info.error);
+      }
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'Check token';
+      }
+    }
   }
 
   function fillApi() {
@@ -855,20 +900,44 @@ const DS_UI = (function () {
     }
   }
 
+  function paintApiUser() {
+    const node = refs.apiUser;
+    if (!node) return;
+    if (!apiUser) {
+      node.hidden = true;
+      node.textContent = '';
+      node.className = 'api-user';
+      return;
+    }
+    node.hidden = false;
+    if (apiUser.ok) {
+      const name = apiUser.username ? '@' + apiUser.username : 'account ' + apiUser.id;
+      node.textContent = 'Account ' + name + (apiUser.bot ? ' · bot' : '') + ' · ID ' + apiUser.id;
+      node.className = 'api-user ' + (apiUser.bot ? 'warn' : 'ok');
+      return;
+    }
+    node.textContent = apiUser.error || 'Token check failed.';
+    node.className = 'api-user bad';
+  }
+
   function paintApi() {
+    paintApiUser();
     const node = refs.apiName;
     if (!node) return;
     const hasId = Boolean(API.channelId(apiState.channelId));
     const hasToken = Boolean(API.token(apiState.token));
-    if (apiChannel && apiChannel.direct) {
-      node.textContent = 'Direct messages are blocked.';
+    const blocked = apiChannel && API.channelBlock ? API.channelBlock(apiChannel) : '';
+    if (blocked) {
+      node.textContent = blocked;
       node.className = 'api-name bad';
       return;
     }
     if (apiChannel && apiChannel.name) {
       const slow = C.slowmodeSeconds ? C.slowmodeSeconds(apiChannel.slowmode) : 0;
       const rotating = C.rotationText ? C.rotationText(C.targetList(apiState.channelId, apiState.extraChannels).length) : '';
-      node.textContent = '#' + apiChannel.name + (slow ? ' · slowmode ' + slow + ' s' : '') + ' · channel ready'
+      const kind = apiChannel.typeName && apiChannel.typeName !== 'text' ? ' · ' + apiChannel.typeName : '';
+      const nsfw = apiChannel.nsfw ? ' · nsfw' : '';
+      node.textContent = '#' + apiChannel.name + (slow ? ' · slowmode ' + slow + ' s' : '') + kind + nsfw + ' · channel ready'
         + (rotating ? ' · rotates over ' + rotating : '');
       node.className = 'api-name ok';
       paintPreview();
@@ -952,28 +1021,49 @@ const DS_UI = (function () {
     refs.apiName.textContent = 'Checking...';
     refs.apiName.className = 'api-name';
     try {
-      const info = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
-      if (!info.ok) {
-        apiChannel = null;
-        paintSlowmodeMatch();
-        refs.apiName.textContent = info.error;
-        refs.apiName.className = 'api-name bad';
-        setNotice(info.error, 'bad');
-        return;
-      }
-      apiChannel = info;
-      if (!info.direct) {
-        targetInfo[info.id] = info;
+      const primaryId = API.channelId(apiState.channelId);
+      const targets = C.targetList ? C.targetList(apiState.channelId, apiState.extraChannels) : [primaryId];
+      let primaryInfo = null;
+      for (const id of targets) {
+        const info = await API.channelInfo({ channelId: id, token: apiState.token, origin: apiOrigin() });
+        const label = id === primaryId ? '' : API.target({ channelId: id }) + ' · ';
+        if (!info.ok) {
+          apiChannel = null;
+          paintSlowmodeMatch();
+          refs.apiName.textContent = label + info.error;
+          refs.apiName.className = 'api-name bad';
+          setNotice(label + info.error, 'bad');
+          paint();
+          return;
+        }
+        const blocked = API.channelBlock ? API.channelBlock(info) : (info.direct ? 'Direct messages are blocked.' : '');
+        if (blocked) {
+          apiChannel = id === primaryId ? info : null;
+          if (apiChannel) {
+            paintApi();
+          } else {
+            refs.apiName.textContent = label + blocked;
+            refs.apiName.className = 'api-name bad';
+          }
+          setNotice(label + blocked, 'bad');
+          paint();
+          return;
+        }
+        targetInfo[id] = info;
         rememberChannel({ id: info.id, name: info.name });
+        if (id === primaryId) primaryInfo = info;
       }
+      apiChannel = primaryInfo;
+      if (apiChannel) rememberChannel({ id: apiChannel.id, name: apiChannel.name });
       paintApi();
-      const warning = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, config) : '';
-      const slow = C.slowmodeSeconds ? C.slowmodeSeconds(info.slowmode) : 0;
+      const warning = C.slowmodeWarning ? C.slowmodeWarning(apiChannel.slowmode, config) : '';
+      const slow = C.slowmodeSeconds ? C.slowmodeSeconds(apiChannel.slowmode) : 0;
       const slowLine = warning || (slow ? 'Slowmode ' + slow + ' s.' : '');
-      setNotice(info.direct
-        ? 'Direct messages are blocked.'
-        : 'Channel checked: ' + (info.name ? '#' + info.name : info.id) + '.' + (slowLine ? ' ' + slowLine : ''),
-        warning ? 'bad' : '');
+      const nsfwLine = apiChannel.nsfw ? 'NSFW channel.' : '';
+      const extra = [slowLine, nsfwLine].filter(Boolean).join(' ');
+      const more = targets.length > 1 ? ' + ' + (targets.length - 1) + ' more' : '';
+      setNotice('Channel checked: ' + (apiChannel.name ? '#' + apiChannel.name : apiChannel.id) + more + '.'
+        + (extra ? ' ' + extra : ''), warning ? 'bad' : '');
       paint();
     } finally {
       if (button) {
@@ -1007,6 +1097,7 @@ const DS_UI = (function () {
     detectedToken = null;
     apiState = { channelId: '', token: '', extraChannels: '' };
     apiChannel = null;
+    apiUser = null;
     targetInfo = {};
     field('apiChannel').value = '';
     if (field('apiExtra')) field('apiExtra').value = '';
@@ -1316,6 +1407,8 @@ const DS_UI = (function () {
       noPings: field('noPings').checked,
       silent: field('silent').checked,
       noEmbeds: field('noEmbeds').checked,
+      replyTo: field('replyTo') ? field('replyTo').value : config.replyTo,
+      tts: field('tts') ? field('tts').checked : config.tts === true,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -1490,7 +1583,8 @@ const DS_UI = (function () {
   function paintReadiness() {
     if (!refs.readyToken) return;
     const tokenOk = Boolean(apiState.token && TOKEN && TOKEN.isToken(apiState.token));
-    const channelOk = Boolean(apiState.channelId && API && API.channelId(apiState.channelId));
+    const blocked = apiChannel && API.channelBlock ? API.channelBlock(apiChannel) : '';
+    const channelOk = Boolean(apiState.channelId && API && API.channelId(apiState.channelId)) && !blocked;
     const board = parsed().board;
     const set = (node, ok, value, title) => {
       const step = node.parentElement;
@@ -1501,8 +1595,8 @@ const DS_UI = (function () {
     };
     set(refs.readyToken, tokenOk, tokenOk ? 'ready' : 'missing',
       tokenOk ? 'A valid token is saved.' : 'Add a token in Compose.');
-    set(refs.readyChannel, channelOk, channelOk ? 'ready' : 'missing',
-      channelOk ? 'The channel ID has digits.' : 'Add a channel ID in Compose.');
+    set(refs.readyChannel, channelOk, channelOk ? 'ready' : (blocked ? 'blocked' : 'missing'),
+      channelOk ? 'The channel ID has digits.' : (blocked || 'Add a channel ID in Compose.'));
     const queueOk = board.count > 0 && !board.error;
     set(refs.readyQueue, queueOk, queueOk ? board.count + (board.count === 1 ? ' line' : ' lines') : (board.error ? 'invalid' : 'empty'),
       queueOk ? board.label : (board.error || 'Add one message per line.'));
@@ -1915,6 +2009,7 @@ const DS_UI = (function () {
     paintMode();
     paintReadiness();
     paintSlowmodeMatch();
+    paintApiUser();
     paintBudget();
     paintNextUp();
     paintPreview();
@@ -2095,6 +2190,8 @@ const DS_UI = (function () {
     field('noPings').checked = config.noPings === true;
     field('silent').checked = config.silent === true;
     field('noEmbeds').checked = config.noEmbeds === true;
+    if (field('replyTo')) field('replyTo').value = config.replyTo || '';
+    if (field('tts')) field('tts').checked = config.tts === true;
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -2442,6 +2539,11 @@ const DS_UI = (function () {
   async function startRun() {
     const board = parsed().board;
     const candidate = readForm();
+    const replyRaw = field('replyTo') ? field('replyTo').value.trim() : '';
+    if (replyRaw && !C.messageId(replyRaw)) {
+      setNotice('Reply message ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
     if (!candidate.messages.length) {
       setNotice(board.error || 'Add at least one message.', 'bad');
       return;
@@ -2481,6 +2583,10 @@ const DS_UI = (function () {
       ? C.targetList(runChannelId, apiState.extraChannels)
       : [API.channelId(runChannelId)];
     if (!targets.length) targets.push(API.channelId(runChannelId));
+    if (frozen.replyTo && targets.length > 1) {
+      setNotice('Reply to message needs one channel. Clear extra channels or the reply ID.', 'bad');
+      return;
+    }
     runTargets = targets;
     const names = {};
     if (apiChannel && apiChannel.ok) names[API.channelId(runChannelId)] = apiChannel;
@@ -2515,13 +2621,14 @@ const DS_UI = (function () {
         apiChannel = info;
         paintApi();
       }
-      if (!info.direct) rememberChannel({ id: info.id, name: info.name });
+      const blocked = API.channelBlock ? API.channelBlock(info) : (info.direct ? 'Direct messages are blocked.' : '');
+      if (!blocked) rememberChannel({ id: info.id, name: info.name });
       const slowWarn = C.slowmodeWarning ? C.slowmodeWarning(info.slowmode, frozen) : '';
       if (slowWarn) logEntry('warn', API.target({ channelId: info.id, name: info.name }) + ' · ' + slowWarn);
-      if (info.direct) {
+      if (blocked) {
         setState(checkState);
-        setNotice('Direct messages are blocked.', 'bad');
-        refs.apiName.textContent = 'Direct messages are blocked.';
+        setNotice(blocked, 'bad');
+        refs.apiName.textContent = blocked;
         refs.apiName.className = 'api-name bad';
         return;
       }
@@ -2531,9 +2638,12 @@ const DS_UI = (function () {
       for (const id of targets.slice(1)) {
         const extra = await API.verifyChannel({ channelId: id, token: runToken, origin });
         if (token !== checkToken) return;
-        if (!extra.ok || extra.direct) {
+        const extraBlocked = extra.ok
+          ? (API.channelBlock ? API.channelBlock(extra) : (extra.direct ? 'Direct messages are blocked.' : ''))
+          : '';
+        if (!extra.ok || extraBlocked) {
           setState(checkState);
-          const message = extra.ok ? 'Direct messages are blocked.' : extra.error;
+          const message = extraBlocked || extra.error;
           const shown = API.target({ channelId: id, name: extra.name }) + ' · ' + message;
           setNotice(shown, 'bad');
           refs.apiName.textContent = shown;
@@ -2771,6 +2881,28 @@ const DS_UI = (function () {
         // {channel} and {channelid} name the channel this send really lands on.
         const sendChannel = C.targetAt ? C.targetAt(rotation, turn) : (rotation[0] || API.channelId(apiState.channelId));
         const sendLabel = labelFor(sendChannel);
+        // Round 109: when the last reply said the bucket is empty, wait for
+        // its reset before the next send instead of firing into a 429. Rage
+        // skips this wait, like every other rate-limit rule.
+        if (!cfg.dryRun && limits.rateLimited) {
+          const bucket = rateBuckets[sendChannel];
+          const waitMs = C.bucketWaitMs ? C.bucketWaitMs(bucket, nowMs()) : 0;
+          if (waitMs > 0) {
+            const secs = Math.ceil(waitMs / 1000);
+            logEntry('info', sendLabel + ' · bucket empty · wait ' + secs + 's');
+            setNotice('Rate bucket empty. Waiting ' + secs + ' seconds before the next send.', '');
+            const ok = await wait(waitMs, id);
+            if (!ok) return;
+            if (!(await holdUntilRunning(id))) return;
+            rateBuckets[sendChannel] = {
+              ...bucket,
+              remaining: Math.max(1, Number(bucket.limit) || 1),
+              resetAfter: 0,
+              at: Date.now(),
+            };
+            paintBucket();
+          }
+        }
         const text = C.renderMessage(item.text, {
           index,
           total: queue.length,
@@ -4073,6 +4205,8 @@ const DS_UI = (function () {
     if (refs.presetSearch) refs.presetSearch.addEventListener('input', paintPresets);
     refs.randomPresets.addEventListener('click', sendRandomPresets);
     shell.querySelector('[data-act="detect"]').addEventListener('click', detectToken);
+    const checkTokenButton = shell.querySelector('[data-act="checkToken"]');
+    if (checkTokenButton) checkTokenButton.addEventListener('click', checkToken);
     for (const button of shell.querySelectorAll('.swatch')) {
       button.addEventListener('click', () => theme(button.dataset.theme));
     }
@@ -4137,6 +4271,7 @@ const DS_UI = (function () {
     }
     field('apiToken').addEventListener('input', () => {
       readApiFields();
+      apiUser = null;
       paintTokenAndApi();
     });
     field('apiToken').addEventListener('change', saveApi);
@@ -4433,6 +4568,7 @@ const DS_UI = (function () {
       doctorList: $('#doctorList'),
       doctorButton: $('[data-act="doctor"]'),
       apiName: $('#apiName'),
+      apiUser: $('#apiUser'),
       tokenState: $('#tokenState'),
       presetGrid: $('#presetGrid'),
       presetSearch: $('#presetSearch'),
