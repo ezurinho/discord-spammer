@@ -603,7 +603,7 @@ const DS_UI_SHELL = (function () {
         .embed-preview-icon[hidden] { display: none; }
         .embed-preview-thumb { grid-area: thumb; align-self: start; width: 44px; height: 44px; object-fit: cover; border-radius: 4px; }
         .embed-preview-thumb[hidden] { display: none; }
-        .embed-actions { display: flex; justify-content: flex-end; gap: 5px; }
+        .embed-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
         .embed-actions button { font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
         .embed-actions button:hover { color: var(--ink); border-color: var(--muted); }
         .embed-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -630,7 +630,7 @@ const DS_UI_SHELL = (function () {
         .theme-preview[hidden] { display: none; }
         .theme-preview span { font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
         .theme-preview[data-base="2"] span { color: #111; text-shadow: none; }
-        .tag-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+        .tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
         .tag-row button { font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
         .tag-row button:hover { color: var(--ink); border-color: var(--muted); }
         .tag-row button:disabled { opacity: .6; cursor: default; }
@@ -643,7 +643,7 @@ const DS_UI_SHELL = (function () {
         .tag-chip[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--card); }
         .tag-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         .forward-box { margin: 8px 0 0; }
-        .pin-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+        .pin-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; min-width: 0; }
         .pin-list[hidden] { display: none; }
         .pin-row { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); }
         .pin-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -1616,6 +1616,17 @@ const DS_UI_SHELL = (function () {
                 <span class="tag-note" id="stickerNote">Load the server stickers with a saved token.</span>
               </div>
               <div class="tag-chips" id="stickerChips" role="group" aria-label="Server stickers" hidden></div>
+              <details class="poll-box" id="emojiBox" data-token-only>
+                <summary><span>EMOJIS</span><small id="emojiHint">optional · add a server emoji</small></summary>
+                <div class="poll-body">
+                  <div class="tag-row">
+                    <button data-act="loadEmojis" type="button">load emojis</button>
+                    <span class="tag-note" id="emojiNote">Load the server emojis with a saved token.</span>
+                  </div>
+                  <div class="tag-chips" id="emojiChips" role="group" aria-label="Server emojis" hidden></div>
+                  <p class="api-note" id="emojiHelp">Click a chip to add its emoji to the message box at the cursor. Token mode only.</p>
+                </div>
+              </details>
               <details class="poll-box" id="pollBox">
                 <summary><span>POLL</span><small id="pollHint">optional · question and 2 to 10 answers</small></summary>
                 <div class="poll-body">
@@ -1882,10 +1893,11 @@ const DS_UI_SHELL = (function () {
                     <label class="field" for="editThreadId" data-webhook-only hidden>THREAD ID <span>optional · webhook message in a thread</span><input id="editThreadId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     <label class="field" for="editText">NEW TEXT <span>max 2000 chars</span><textarea id="editText" rows="2" spellcheck="false" placeholder="new message text"></textarea></label>
                     <div class="embed-actions">
+                      <button data-act="loadEditMessage" data-token-only type="button">load message</button>
                       <button data-act="useLastSent" type="button">use last sent</button>
                       <button data-act="editMessage" type="button">edit message</button>
                     </div>
-                    <p class="api-note" id="editNote">Changes the text of one message in the target channel. Works in token mode and webhook mode.</p>
+                    <p class="api-note" id="editNote">Changes the text of one message in the target channel. Works in token mode and webhook mode. load message fills the text in token mode.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="pinBox" data-token-only>
@@ -1927,13 +1939,16 @@ const DS_UI_SHELL = (function () {
                       <option value="4320">3 days</option>
                       <option value="10080">7 days</option>
                     </select></label>
-                    <div class="embed-actions"><button data-act="startThreadFromMessage" type="button">start thread</button></div>
+                    <div class="embed-actions">
+                      <button data-act="startThreadFromMessage" type="button">start thread</button>
+                      <button data-act="startEmptyThread" type="button">start empty thread</button>
+                    </div>
                     <div class="tag-row">
                       <button data-act="loadThreads" type="button">load threads</button>
                       <span class="tag-note" id="threadListNote">Load the active threads with a saved token.</span>
                     </div>
                     <div class="pin-list thread-list" id="threadList" role="group" aria-label="Active threads" hidden></div>
-                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. use sets a thread as the target channel; join adds you to it. Token mode only.</p>
+                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. Token mode only.</p>
                   </div>
                 </details>
                 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>

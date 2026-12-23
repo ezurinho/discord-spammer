@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.67.0 - 2026-12-23
+
+- **Server emoji picker**: COMPOSE has an `EMOJIS` fold in token mode. `load emojis` reads the channel to find its server, then calls `GET /guilds/{guild.id}/emojis` with the saved token. Each emoji shows as a chip `:name:`; unavailable emojis are skipped. Click a chip to insert `<:name:id>` or `<a:name:id>` into the message box at the cursor and the notice says `Emoji :<name>: added.` The hint says `optional · add a server emoji`, then `N emojis · click to add`. The note says `N emojis loaded.`, `This server has no emojis.` or `Add a token in token mode to load emojis.` `api.guildEmojisUrl` and `api.guildEmojis` hold the request side.
+- **Load message for edit**: EDIT A MESSAGE has a `load message` button in token mode. It calls `GET /channels/{channel.id}/messages/{message.id}` and fills `NEW TEXT` with the raw message text. The hint reads `edits message <id> · N chars`, the notice says `Loaded message <id> from @<author>.` and the log says `loaded message <id> from @<author>`. Bad IDs, a gone message and an empty message stop with short notes. The button hides in webhook mode. `api.getMessageUrl` and `api.getMessage` hold the request side.
+- **Thread extras**: with `MESSAGE ID` empty, type `THREAD NAME` and pick `ARCHIVE AFTER`; the hint says `starts an empty thread`. `start empty thread` sends `POST /channels/{channel.id}/threads` with `{ name, type: 11 }` and the picked archive time, then makes the new thread the target. Joined rows show a `leave` button that sends `DELETE /channels/{id}/thread-members/@me` and turns the row back into `join`. `api.startThread` and `api.leaveThread` hold the request side.
+- **Narrow layout fix**: `.pin-list` gets `min-width: 0`, and `.embed-actions` and `.tag-row` wrap at 390 px.
+- `src/api.js`: `guildEmojisUrl`, `guildEmojis`, `getMessageUrl`, `getMessage`, `startThread`, `leaveThread`; `src/ui.js`: emoji picker, load message, empty thread, leave thread and clear; `src/ui-shell.js`: emoji fold, load message button, thread buttons and CSS.
+- `tests/round125.test.js` and `tools/round125-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.67.0.md`; renders `docs/renders/panel-round125-*`.
+- Version 1.67.0.
+
 ## 1.66.0 - 2026-12-23
 
 - **Thread from message**: the API box has a `THREADS` fold in token mode. Fill `MESSAGE ID` (15 to 22 digits), `THREAD NAME` (1 to 100 chars) and pick `ARCHIVE AFTER`, then press `start thread`. It sends `POST /channels/{id}/messages/{messageId}/threads` with `{ name }` and, when picked, `auto_archive_duration` (60, 1440, 4320 or 10080). On success the new thread becomes the target channel, the fields clear, the notice says `Started thread #<name>. It is the target channel.` and the log says `started thread <id> · <name>`. Bad input stops before any request. A forum or media channel says `Thread from message works in a text or announcement channel.` `api.threadFromMessageUrl` and `api.startThreadFromMessage` hold the request side.

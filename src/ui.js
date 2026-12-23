@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.66.0';
+  const VERSION = '1.67.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -74,6 +74,7 @@ const DS_UI = (function () {
   let pinList = [];
   let pinsLoaded = false;
   let stickerList = [];
+  let emojiList = [];
   let recentMessages = [];
   let recentLoaded = false;
   let recentDeleteArmed = '';
@@ -1783,6 +1784,103 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 125: server emoji picker. Reads the channel to find its server,
+  // lists the guild emojis and shows them as chips. Click a chip to insert
+  // the emoji markup into the message box at the cursor.
+  function paintEmojis() {
+    const box = refs.emojiChips;
+    const emojis = Array.isArray(emojiList) ? emojiList : [];
+    if (refs.emojiHint) {
+      refs.emojiHint.textContent = emojis.length
+        ? emojis.length + (emojis.length === 1 ? ' emoji' : ' emojis') + ' · click to add'
+        : 'optional · add a server emoji';
+    }
+    if (!box) return;
+    box.hidden = !emojis.length;
+    box.textContent = '';
+    if (!emojis.length) return;
+    for (const emoji of emojis) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'tag-chip';
+      button.dataset.emojiId = emoji.id;
+      button.textContent = ':' + emoji.name + ':';
+      button.title = 'Insert ' + emoji.markup;
+      button.setAttribute('aria-label', 'Add :' + emoji.name + ': to the message box');
+      button.addEventListener('click', () => insertEmoji(emoji));
+      box.appendChild(button);
+    }
+  }
+
+  function insertEmoji(emoji) {
+    const area = field('messages');
+    if (!area || !emoji) return;
+    const markup = emoji.markup || '<:' + emoji.name + ':' + emoji.id + '>';
+    const value = area.value;
+    const start = area.selectionStart == null ? value.length : area.selectionStart;
+    const end = area.selectionEnd == null ? start : area.selectionEnd;
+    area.value = value.slice(0, start) + markup + value.slice(end);
+    const pos = start + markup.length;
+    area.focus();
+    area.setSelectionRange(pos, pos);
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    setNotice('Emoji :' + emoji.name + ': added.');
+  }
+
+  async function loadEmojis() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.emojiNote) refs.emojiNote.textContent = 'Add a token in token mode to load emojis.';
+      setNotice('Add a token in token mode to load emojis.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.emojiNote) refs.emojiNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadEmojis"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+      if (!channel.ok) {
+        if (refs.emojiNote) refs.emojiNote.textContent = channel.error || 'Channel check failed.';
+        setNotice(channel.error || 'Channel check failed.', 'bad');
+        return;
+      }
+      if (!channel.guildId) {
+        if (refs.emojiNote) refs.emojiNote.textContent = 'This channel is not in a server.';
+        setNotice('This channel is not in a server.', 'bad');
+        return;
+      }
+      const result = await API.guildEmojis({ guildId: channel.guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.emojiNote) refs.emojiNote.textContent = result.error || 'Load emojis failed.';
+        setNotice(result.error || 'Load emojis failed.', 'bad');
+        return;
+      }
+      emojiList = result.emojis;
+      paintEmojis();
+      if (!emojiList.length) {
+        if (refs.emojiNote) refs.emojiNote.textContent = 'This server has no emojis.';
+        setNotice('This server has no emojis.', 'bad');
+        return;
+      }
+      if (refs.emojiNote) refs.emojiNote.textContent = emojiList.length + (emojiList.length === 1 ? ' emoji loaded.' : ' emojis loaded.');
+      setNotice('Loaded ' + emojiList.length + (emojiList.length === 1 ? ' emoji.' : ' emojis.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load emojis';
+      }
+    }
+  }
+
   // Round 120: forward one message to the target channel. A forward carries
   // only a message_reference with type 1. Token mode only.
   async function forwardMessage() {
@@ -1973,6 +2071,59 @@ const DS_UI = (function () {
       if (button) {
         button.disabled = false;
         button.textContent = 'edit message';
+      }
+    }
+  }
+
+  // Round 125: load one message text into EDIT A MESSAGE. Token mode only.
+  async function loadEditMessage() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const idRaw = field('editMessageId') ? field('editMessageId').value.trim() : '';
+    if (!C.messageId(idRaw)) {
+      setNotice('Edit message ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadEditMessage"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getMessage({
+        channelId: apiState.channelId,
+        token: apiState.token,
+        messageId: idRaw,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Load message failed.', 'bad');
+        logEntry('err', 'Load message failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      if (!String(result.content || '').trim()) {
+        setNotice('This message has no text.', 'bad');
+        return;
+      }
+      if (field('editText')) field('editText').value = result.content;
+      paintEditHint();
+      const who = result.author ? '@' + result.author : 'unknown user';
+      logEntry('ok', 'loaded message ' + idRaw + ' from ' + who);
+      setNotice('Loaded message ' + idRaw + ' from ' + who + '.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load message';
       }
     }
   }
@@ -2354,7 +2505,15 @@ const DS_UI = (function () {
     let hint = 'optional · start or pick a thread';
     let state = 'off';
     if (messageRaw || name) {
-      if (!C.messageId(messageRaw)) {
+      if (!messageRaw && name) {
+        if (name.length > 100) {
+          hint = 'thread name is over 100 characters';
+          state = 'bad';
+        } else {
+          hint = 'starts an empty thread';
+          state = 'on';
+        }
+      } else if (!C.messageId(messageRaw)) {
         hint = 'message ID must be 15 to 22 digits';
         state = 'bad';
       } else if (!name) {
@@ -2411,6 +2570,15 @@ const DS_UI = (function () {
       if (!row.joined) joinButton.addEventListener('click', () => joinThread(row, joinButton));
       actions.appendChild(useButton);
       actions.appendChild(joinButton);
+      if (row.joined) {
+        const leaveButton = document.createElement('button');
+        leaveButton.type = 'button';
+        leaveButton.dataset.act = 'leaveThread';
+        leaveButton.dataset.id = row.id;
+        leaveButton.textContent = 'leave';
+        leaveButton.addEventListener('click', () => leaveThread(row, leaveButton));
+        actions.appendChild(leaveButton);
+      }
       item.appendChild(main);
       item.appendChild(actions);
       box.appendChild(item);
@@ -2485,6 +2653,43 @@ const DS_UI = (function () {
       if (button && button.isConnected) {
         button.disabled = false;
         button.textContent = 'join';
+      }
+    }
+  }
+
+  async function leaveThread(row, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Leaving...';
+    }
+    try {
+      const result = await API.leaveThread({ channelId: row.id, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        setNotice(result.error || 'Leave failed.', 'bad');
+        logEntry('err', 'Leave thread failed: ' + (result.error || 'unknown error'));
+        if (button && button.isConnected) {
+          button.disabled = false;
+          button.textContent = 'leave';
+        }
+        return;
+      }
+      row.joined = false;
+      paintThreads();
+      setNotice('Left thread ' + row.id + '.');
+      logEntry('ok', 'left thread #' + (row.name || row.id) + ' (' + row.id + ')');
+    } catch (error) {
+      setNotice('Leave failed.', 'bad');
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'leave';
       }
     }
   }
@@ -2638,6 +2843,99 @@ const DS_UI = (function () {
       if (button) {
         button.disabled = false;
         button.textContent = 'start thread';
+      }
+    }
+  }
+
+  async function startEmptyThread() {
+    readApiFields();
+    saveApi();
+    if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') {
+      setNotice('Stop the run before changing the target.', 'bad');
+      return;
+    }
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const channelRaw = apiState.channelId;
+    if (!API.channelId(channelRaw)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && (apiChannel.type === 15 || apiChannel.type === 16)) {
+      setNotice('Empty thread works in a text or announcement channel.', 'bad');
+      return;
+    }
+    const name = field('threadFromName') ? field('threadFromName').value.trim() : '';
+    if (!name) {
+      setNotice('Add a thread name.', 'bad');
+      return;
+    }
+    if (name.length > 100) {
+      setNotice('Thread name must be 1 to 100 characters.', 'bad');
+      return;
+    }
+    const archiveRaw = field('threadFromArchive') ? field('threadFromArchive').value : '';
+    const archive = [60, 1440, 4320, 10080].includes(Number(archiveRaw)) ? Number(archiveRaw) : undefined;
+    const startLabel = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(channelRaw);
+    const button = shell.querySelector('[data-act="startEmptyThread"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Starting...';
+    }
+    try {
+      const result = await API.startThread({
+        channelId: channelRaw,
+        token: apiState.token,
+        name,
+        autoArchiveDuration: archive,
+        type: 11,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Start thread failed.', 'bad');
+        logEntry('err', 'Start thread failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const thread = result.thread;
+      const kind = API.channelTypeInfo ? API.channelTypeInfo(thread.type || 11) : { type: 11, typeName: 'public thread', direct: false, sendable: true };
+      const threadName = thread.name || name;
+      apiState.channelId = thread.id;
+      if (field('apiChannel')) field('apiChannel').value = thread.id;
+      saveApi();
+      apiChannel = {
+        ok: true,
+        id: thread.id,
+        name: threadName,
+        type: kind.type,
+        typeName: kind.typeName,
+        direct: kind.direct,
+        sendable: kind.sendable,
+        nsfw: false,
+        guildId: thread.guildId || '',
+        parentId: channelRaw,
+        topic: '',
+        slowmode: 0,
+        flags: 0,
+        availableTags: [],
+      };
+      targetInfo[thread.id] = apiChannel;
+      rememberChannel({ id: thread.id, name: threadName });
+      if (field('threadFromMessage')) field('threadFromMessage').value = '';
+      if (field('threadFromName')) field('threadFromName').value = '';
+      if (field('threadFromArchive')) field('threadFromArchive').value = '';
+      paintThreadToolHint();
+      paintApi();
+      paint();
+      logEntry('ok', startLabel + ' · started thread ' + thread.id + ' · ' + threadName);
+      setNotice('Started thread #' + threadName + '. It is the target channel.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'start empty thread';
       }
     }
   }
@@ -3335,6 +3633,7 @@ const DS_UI = (function () {
     if (field('threadFromName')) field('threadFromName').value = '';
     if (field('threadFromArchive')) field('threadFromArchive').value = '';
     stickerList = [];
+    emojiList = [];
     recentMessages = [];
     recentLoaded = false;
     recentDeleteArmed = '';
@@ -3348,11 +3647,13 @@ const DS_UI = (function () {
     paintPinHint();
     paintPins();
     paintStickers();
+    paintEmojis();
     paintRecent();
     paintThreadToolHint();
     paintThreads();
     if (refs.pinNote) refs.pinNote.textContent = 'Load the pins with a saved token.';
     if (refs.stickerNote) refs.stickerNote.textContent = 'Load the server stickers with a saved token.';
+    if (refs.emojiNote) refs.emojiNote.textContent = 'Load the server emojis with a saved token.';
     if (refs.recentNote) refs.recentNote.textContent = 'Load the last messages with a saved token.';
     if (refs.threadListNote) refs.threadListNote.textContent = 'Load the active threads with a saved token.';
     paintWebhookTags();
@@ -4379,6 +4680,7 @@ const DS_UI = (function () {
     paintEditHint();
     paintPinHint();
     paintStickers();
+    paintEmojis();
     paintThreadToolHint();
     paintUndo();
     if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
@@ -4606,6 +4908,7 @@ const DS_UI = (function () {
     paintPinHint();
     paintPins();
     paintStickers();
+    paintEmojis();
     paintRecent();
     paintThreadToolHint();
     paintThreads();
@@ -7281,6 +7584,8 @@ const DS_UI = (function () {
     }
     const editButton = shell.querySelector('[data-act="editMessage"]');
     if (editButton) editButton.addEventListener('click', editMessage);
+    const loadEditMessageButton = shell.querySelector('[data-act="loadEditMessage"]');
+    if (loadEditMessageButton) loadEditMessageButton.addEventListener('click', loadEditMessage);
     const useLastSentButton = shell.querySelector('[data-act="useLastSent"]');
     if (useLastSentButton) useLastSentButton.addEventListener('click', useLastSent);
     for (const id of ['editMessageId', 'editText', 'editThreadId']) {
@@ -7295,10 +7600,14 @@ const DS_UI = (function () {
     if (field('pinMessageId')) field('pinMessageId').addEventListener('input', paintPinHint);
     const loadStickersButton = shell.querySelector('[data-act="loadStickers"]');
     if (loadStickersButton) loadStickersButton.addEventListener('click', loadStickers);
+    const loadEmojisButton = shell.querySelector('[data-act="loadEmojis"]');
+    if (loadEmojisButton) loadEmojisButton.addEventListener('click', loadEmojis);
     const loadRecentButton = shell.querySelector('[data-act="loadRecent"]');
     if (loadRecentButton) loadRecentButton.addEventListener('click', loadRecent);
     const startThreadButton = shell.querySelector('[data-act="startThreadFromMessage"]');
     if (startThreadButton) startThreadButton.addEventListener('click', startThreadFromMessage);
+    const startEmptyThreadButton = shell.querySelector('[data-act="startEmptyThread"]');
+    if (startEmptyThreadButton) startEmptyThreadButton.addEventListener('click', startEmptyThread);
     const loadThreadsButton = shell.querySelector('[data-act="loadThreads"]');
     if (loadThreadsButton) loadThreadsButton.addEventListener('click', loadThreads);
     for (const id of ['threadFromMessage', 'threadFromName']) {
@@ -7600,6 +7909,9 @@ const DS_UI = (function () {
       threadListNote: $('#threadListNote'),
       stickerChips: $('#stickerChips'),
       stickerNote: $('#stickerNote'),
+      emojiHint: $('#emojiHint'),
+      emojiNote: $('#emojiNote'),
+      emojiChips: $('#emojiChips'),
       threadBox: $('#threadBox'),
       threadName: $('#threadName'),
       threadTag: $('#threadTag'),

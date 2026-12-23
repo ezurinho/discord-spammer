@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.67.0 adds a **server emoji picker**, **load message** for edits and **thread extras**. COMPOSE has an `EMOJIS` fold that reads the server emojis with the saved token and shows them as chips; click a chip to insert its markup into the message box at the cursor. The `EDIT A MESSAGE` fold has a `load message` button that fills the text from a message ID. The `THREADS` fold can start an empty public thread and leave a joined thread.
+
 Release 1.66.0 adds **thread tools**: the API box has a `THREADS` fold that can start a thread on a message and make it the target channel, list the active server threads with `load threads`, set a thread as the target with `use`, and join a thread with `join`. Bad input stops before any request and the list stays in memory only.
 
 Release 1.65.0 adds a **server sticker picker**, a **recent messages picker** and a **two-step delete**. The STICKERS field has a `load stickers` button that reads the server stickers with the saved token and shows them as chips; click a chip to add or remove its ID, up to 3. The API box has a `RECENT MESSAGES` fold that lists the last messages in the target channel and lets you fill the edit ID, fill the reply ID or delete a message with two presses.
@@ -263,13 +265,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, a webhook mode that needs no user token, and thread tools. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools and a load message button for edits. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 726 tests, no dependencies
+npm test        # 739 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -300,6 +302,7 @@ npm run test:round121 # pin after send, edit message and is_spoiler metadata in 
 npm run test:round122 # pins manager, webhook edit and use last sent in Chromium
 npm run test:round123 # server sticker picker, recent messages picker and delete message in Chromium
 npm run test:round124 # thread from message, active threads and join thread in Chromium
+npm run test:round125 # server emoji picker, load message and thread extras in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -375,6 +378,7 @@ Files:
 - `docs/ROUND122.md`: sources and decisions for the pins manager, webhook edit and `use last sent`.
 - `docs/ROUND123.md`: sources and decisions for the server sticker picker, recent messages picker and delete message.
 - `docs/ROUND124.md`: sources and decisions for thread from message, active threads and join thread.
+- `docs/ROUND125.md`: sources and decisions for the server emoji picker, load message and thread extras.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -394,6 +398,7 @@ Files:
 - `docs/research/round-1.64.0.md`: sources and notes behind 1.64.0.
 - `docs/research/round-1.65.0.md`: sources and notes behind 1.65.0.
 - `docs/research/round-1.66.0.md`: sources and notes behind 1.66.0.
+- `docs/research/round-1.67.0.md`: sources and notes behind 1.67.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

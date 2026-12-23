@@ -170,8 +170,8 @@ test('previewFixes names only the fixes that can change something right now', ()
 });
 
 test('the panel ships the preview box, its tools and the paint wiring', () => {
-  assert.equal(pkg.version, '1.66.0');
-  assert.match(ui, /const VERSION = '1.66.0'/);
+  assert.equal(pkg.version, '1.67.0');
+  assert.match(ui, /const VERSION = '1.67.0'/);
   assert.ok(shell.includes('id="previewBox"'));
   assert.ok(shell.includes('id="previewList"'));
   assert.ok(shell.includes('id="previewMeta"'));
@@ -186,7 +186,7 @@ test('the panel ships the preview box, its tools and the paint wiring', () => {
   assert.ok(ui.includes('paintPreview();'));
   assert.equal(/STORE_[A-Z_]+\s*=\s*'ds\.(preview|render)/.test(ui), false, 'no new storage key');
   assert.equal(ui.includes('fetch(') && ui.includes('previewBox) fetch'), false);
-  assert.match(built, /@version\s+1.66.0/);
+  assert.match(built, /@version\s+1.67.0/);
   assert.ok(built.includes('id="previewBox"'));
   assert.ok(built.includes('data-act="dropEmpty"'));
   assert.ok(built.includes('renderPreview'));
@@ -201,9 +201,9 @@ test('the preview never reads the token', () => {
   assert.equal(/apiToken|apiState\.token|fetch\(|localStorage|GM_xmlhttpRequest/.test(body), false, 'computePreview and paintPreview are local and token-free');
 });
 
-test('docs, package and built bundle agree on 1.66.0', () => {
+test('docs, package and built bundle agree on 1.67.0', () => {
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-  assert.ok(readme.includes('1.66.0'));
+  assert.ok(readme.includes('1.67.0'));
   assert.ok(/dry-run preview/i.test(readme));
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
   assert.match(changelog, /^## 1.42.0 - 2026-12-21$/m);
