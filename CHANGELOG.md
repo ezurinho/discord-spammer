@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.73.0 - 2026-12-23
+
+- **Channel edit**: the API box has a `CHANNEL EDIT` fold in token mode with `CHANNEL NAME`, `TOPIC`, `SLOWMODE (S)`, an `age-restricted` switch, `load channel` and `save channel`. `load channel` sends `GET /channels/{id}` and fills the current values, keeping the full 1024-char topic. `save channel` sends `PATCH /channels/{id}` with only the changed fields and says `Nothing changed.` when there is nothing to send. The note says `Editing #<name>.` or `Saved #<name>.` and the log says `updated channel #<name> (<id>)`. Needs Manage Channels. `api.getChannel` and `api.editChannel` hold the request side.
+- **Role member counts**: the ROLES fold has a `load counts` button. It sends `GET /guilds/{guild.id}/roles/member-counts` and adds `· N members` to each role row. The note says `N role counts loaded.` or `No role counts found.` `api.guildRoleMemberCountsUrl` and `api.guildRoleMemberCounts` hold the request side.
+- **Permission checks**: the API box has a `PERMS` fold in token mode with `TARGET` (member or role), `SCOPE` (this channel or whole server), `USER OR ROLE ID`, a `skip implicit masking` switch and `check perms`. It uses the four new permission endpoints: `GET /guilds/{guild.id}/permissions/member/{user.id}`, `GET /guilds/{guild.id}/permissions/role/{role.id}`, `GET /channels/{channel.id}/permissions/member/{user.id}` and `GET /channels/{channel.id}/permissions/role/{role.id}`. Channel checks add `implicit=false` when the switch is on. Rows show readable names such as `View Channel` and `Send Messages` plus the raw bitfield. `api.checkPermissions` and `api.permissionNames` hold the request and decode side.
+- **Member lookup by ID**: the MEMBERS fold has a `find by id` block with `USER ID` and `find by id`. It sends `GET /guilds/{guild.id}/members/{user.id}` and shows the same member row with `copy` and `mention`. `api.guildMemberUrl` and `api.guildMember` hold the request side.
+- `src/api.js`: member lookup, role counts, permission URLs and bitfield decode, channel read and edit; `src/ui.js`: channel edit fold, role counts, perms fold, member lookup, clear and listeners; `src/ui-shell.js`: channel edit, perms, role counts and member lookup markup.
+- `tests/round131.test.js` and `tools/round131-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.73.0.md`; renders `docs/renders/panel-round131-*`.
+- Version 1.73.0.
+
 ## 1.72.0 - 2026-12-23
 
 - **Server roles**: the API box has a `ROLES` fold in token mode with `load roles`. `load roles` sends `GET /guilds/{guild.id}/roles` and shows rows with `@name`, `ID <id>` (with `· color #rrggbb`, `· managed`, `· everyone`) and `position N` (`· mentionable`). `copy` copies the role ID; `mention` inserts `<@&id>` into the message box at the cursor. The note says `N roles loaded.` or `No roles found.` `api.guildRolesUrl` and `api.guildRoles` hold the request side.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.72.0
+// @version      1.73.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.72.0
+* Discord Spammer 1.73.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -6284,6 +6284,92 @@ archiveTimestamp: clean(json.thread_metadata.archive_timestamp),
 : null,
 };
 }
+// Round 131: read the full channel settings for the edit tool. The topic
+// keeps all 1024 chars so a save does not cut it.
+async function getChannel(options) {
+const opts = options || {};
+const id = channelId(opts.channelId);
+if (!id) return { ok: false, error: 'Channel ID is not valid.' };
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(channelUrl(id, opts.origin), requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read that channel.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const kind = channelTypeInfo(json && json.type);
+return {
+ok: true,
+id,
+name: clean(json && json.name),
+type: kind.type,
+typeName: kind.typeName,
+direct: kind.direct,
+guildId: clean(json && json.guild_id),
+parentId: clean(json && json.parent_id),
+topic: clean(json && json.topic).slice(0, 1024),
+nsfw: Boolean(json && json.nsfw === true),
+slowmode: slowmode(json && json.rate_limit_per_user),
+flags: Number(json && json.flags) || 0,
+};
+}
 // Round 109: read the account behind the token. It shows who will send and
 // catches an expired token before a run. The token stays in the header and
 // never enters the result.
@@ -7579,6 +7665,104 @@ joinedAt: clean(item && item.joined_at),
 }
 return { ok: true, members, count: members.length };
 }
+// Round 131: read one server member by user ID. Token mode only.
+function guildMemberUrl(guildIdValue, userIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const uid = snowflake(userIdValue);
+if (!uid) throw new Error('User ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/members/' + uid;
+}
+async function guildMember(options) {
+const opts = options || {};
+let url;
+try {
+url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read members.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Member not found. Check the user ID.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const user = json && json.user ? json.user : {};
+const id = messageId(user.id) || snowflake(opts.userId);
+const username = clean(user.username);
+const globalName = clean(user.global_name);
+const nick = clean(json && json.nick);
+const name = nick || globalName || username || ('user ' + id);
+return {
+ok: true,
+member: {
+id,
+name,
+username,
+nick,
+bot: Boolean(user.bot),
+joinedAt: clean(json && json.joined_at),
+},
+};
+}
 // Round 130: list the roles of one server. Rows carry the role ID, name,
 // color, position and flags so the panel can copy the ID or add a mention.
 function guildRolesUrl(guildIdValue, origin) {
@@ -7674,6 +7858,294 @@ everyone: id === snowflake(opts.guildId),
 });
 }
 return { ok: true, roles, count: roles.length };
+}
+// Round 131: role member counts. The map holds role ID to member count and
+// does not include the @everyone role.
+function guildRoleMemberCountsUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/roles/member-counts';
+}
+async function guildRoleMemberCounts(options) {
+const opts = options || {};
+let url;
+try {
+url = guildRoleMemberCountsUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to read role counts.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Server not found.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const raw = json && typeof json === 'object' && !Array.isArray(json) ? json : {};
+const counts = {};
+let count = 0;
+for (const key of Object.keys(raw)) {
+const id = messageId(key);
+if (!id) continue;
+counts[id] = Math.max(0, Math.round(Number(raw[key]) || 0));
+count += 1;
+}
+return { ok: true, counts, count };
+}
+// Round 131: permission flags from the Discord docs. The permission
+// endpoints return a bitfield string, and these rows turn it into names.
+const PERMISSION_FLAGS = [
+{ bit: 0, name: 'CREATE_INSTANT_INVITE', label: 'Create Invite' },
+{ bit: 1, name: 'KICK_MEMBERS', label: 'Kick Members' },
+{ bit: 2, name: 'BAN_MEMBERS', label: 'Ban Members' },
+{ bit: 3, name: 'ADMINISTRATOR', label: 'Administrator' },
+{ bit: 4, name: 'MANAGE_CHANNELS', label: 'Manage Channels' },
+{ bit: 5, name: 'MANAGE_GUILD', label: 'Manage Server' },
+{ bit: 6, name: 'ADD_REACTIONS', label: 'Add Reactions' },
+{ bit: 7, name: 'VIEW_AUDIT_LOG', label: 'View Audit Log' },
+{ bit: 8, name: 'PRIORITY_SPEAKER', label: 'Priority Speaker' },
+{ bit: 9, name: 'STREAM', label: 'Video' },
+{ bit: 10, name: 'VIEW_CHANNEL', label: 'View Channel' },
+{ bit: 11, name: 'SEND_MESSAGES', label: 'Send Messages' },
+{ bit: 12, name: 'SEND_TTS_MESSAGES', label: 'Send TTS Messages' },
+{ bit: 13, name: 'MANAGE_MESSAGES', label: 'Manage Messages' },
+{ bit: 14, name: 'EMBED_LINKS', label: 'Embed Links' },
+{ bit: 15, name: 'ATTACH_FILES', label: 'Attach Files' },
+{ bit: 16, name: 'READ_MESSAGE_HISTORY', label: 'Read Message History' },
+{ bit: 17, name: 'MENTION_EVERYONE', label: 'Mention Everyone' },
+{ bit: 18, name: 'USE_EXTERNAL_EMOJIS', label: 'Use External Emojis' },
+{ bit: 19, name: 'VIEW_GUILD_INSIGHTS', label: 'View Server Insights' },
+{ bit: 20, name: 'CONNECT', label: 'Connect' },
+{ bit: 21, name: 'SPEAK', label: 'Speak' },
+{ bit: 22, name: 'MUTE_MEMBERS', label: 'Mute Members' },
+{ bit: 23, name: 'DEAFEN_MEMBERS', label: 'Deafen Members' },
+{ bit: 24, name: 'MOVE_MEMBERS', label: 'Move Members' },
+{ bit: 25, name: 'USE_VAD', label: 'Use Voice Activity' },
+{ bit: 26, name: 'CHANGE_NICKNAME', label: 'Change Nickname' },
+{ bit: 27, name: 'MANAGE_NICKNAMES', label: 'Manage Nicknames' },
+{ bit: 28, name: 'MANAGE_ROLES', label: 'Manage Roles' },
+{ bit: 29, name: 'MANAGE_WEBHOOKS', label: 'Manage Webhooks' },
+{ bit: 30, name: 'MANAGE_GUILD_EXPRESSIONS', label: 'Manage Expressions' },
+{ bit: 31, name: 'USE_APPLICATION_COMMANDS', label: 'Use App Commands' },
+{ bit: 32, name: 'REQUEST_TO_SPEAK', label: 'Request to Speak' },
+{ bit: 33, name: 'MANAGE_EVENTS', label: 'Manage Events' },
+{ bit: 34, name: 'MANAGE_THREADS', label: 'Manage Threads' },
+{ bit: 35, name: 'CREATE_PUBLIC_THREADS', label: 'Create Public Threads' },
+{ bit: 36, name: 'CREATE_PRIVATE_THREADS', label: 'Create Private Threads' },
+{ bit: 37, name: 'USE_EXTERNAL_STICKERS', label: 'Use External Stickers' },
+{ bit: 38, name: 'SEND_MESSAGES_IN_THREADS', label: 'Send Messages in Threads' },
+{ bit: 39, name: 'USE_EMBEDDED_ACTIVITIES', label: 'Use Activities' },
+{ bit: 40, name: 'MODERATE_MEMBERS', label: 'Timeout Members' },
+{ bit: 41, name: 'VIEW_CREATOR_MONETIZATION_ANALYTICS', label: 'View Monetization Analytics' },
+{ bit: 42, name: 'USE_SOUNDBOARD', label: 'Use Soundboard' },
+{ bit: 43, name: 'CREATE_GUILD_EXPRESSIONS', label: 'Create Expressions' },
+{ bit: 44, name: 'CREATE_EVENTS', label: 'Create Events' },
+{ bit: 45, name: 'USE_EXTERNAL_SOUNDS', label: 'Use External Sounds' },
+{ bit: 46, name: 'SEND_VOICE_MESSAGES', label: 'Send Voice Messages' },
+{ bit: 48, name: 'SET_VOICE_CHANNEL_STATUS', label: 'Set Voice Channel Status' },
+{ bit: 49, name: 'SEND_POLLS', label: 'Send Polls' },
+{ bit: 50, name: 'USE_EXTERNAL_APPS', label: 'Use External Apps' },
+{ bit: 51, name: 'PIN_MESSAGES', label: 'Pin Messages' },
+{ bit: 52, name: 'BYPASS_SLOWMODE', label: 'Bypass Slowmode' },
+];
+function permissionNames(raw) {
+const text = String(raw == null ? '' : raw).trim();
+if (!/^\d+$/.test(text)) return [];
+if (typeof BigInt !== 'function') return [];
+const value = BigInt(text);
+const names = [];
+for (const flag of PERMISSION_FLAGS) {
+if ((value & (BigInt(1) << BigInt(flag.bit))) !== BigInt(0)) names.push(flag.name);
+}
+return names;
+}
+function guildMemberPermissionsUrl(guildIdValue, userIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const uid = snowflake(userIdValue);
+if (!uid) throw new Error('User ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/permissions/member/' + uid;
+}
+function guildRolePermissionsUrl(guildIdValue, roleIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const rid = snowflake(roleIdValue);
+if (!rid) throw new Error('Role ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/permissions/role/' + rid;
+}
+function channelMemberPermissionsUrl(channelIdValue, userIdValue, origin) {
+const cid = channelId(channelIdValue);
+if (!cid) throw new Error('Channel ID is not valid.');
+const uid = snowflake(userIdValue);
+if (!uid) throw new Error('User ID is not valid.');
+return baseFor(origin) + '/channels/' + cid + '/permissions/member/' + uid;
+}
+function channelRolePermissionsUrl(channelIdValue, roleIdValue, origin) {
+const cid = channelId(channelIdValue);
+if (!cid) throw new Error('Channel ID is not valid.');
+const rid = snowflake(roleIdValue);
+if (!rid) throw new Error('Role ID is not valid.');
+return baseFor(origin) + '/channels/' + cid + '/permissions/role/' + rid;
+}
+// Round 131: check what a member or role can do in a channel or a server.
+// The channel routes take implicit=false to skip implicit masking.
+async function checkPermissions(options) {
+const opts = options || {};
+const target = clean(opts.target) || 'member';
+const scope = clean(opts.scope) || 'channel';
+if (target !== 'member' && target !== 'role') return { ok: false, error: 'Target must be member or role.' };
+if (scope !== 'channel' && scope !== 'guild') return { ok: false, error: 'Scope must be channel or guild.' };
+let url;
+try {
+if (scope === 'channel') {
+url = target === 'member'
+? channelMemberPermissionsUrl(opts.channelId, opts.id, opts.origin)
+: channelRolePermissionsUrl(opts.channelId, opts.id, opts.origin);
+} else {
+url = target === 'member'
+? guildMemberPermissionsUrl(opts.guildId, opts.id, opts.origin)
+: guildRolePermissionsUrl(opts.guildId, opts.id, opts.origin);
+}
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+if (scope === 'channel' && opts.implicit === false) url += '?implicit=false';
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method: 'GET', headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to check permissions there.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Not found. Check the ID.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const raw = clean(json && json.permissions);
+if (!/^\d+$/.test(raw)) return { ok: false, status: response.status, error: 'Discord sent no permission bits.' };
+const names = permissionNames(raw);
+const labels = names.map((name) => {
+const flag = PERMISSION_FLAGS.find((item) => item.name === name);
+return flag ? flag.label : name;
+});
+return {
+ok: true,
+raw,
+names,
+labels,
+count: names.length,
+admin: names.includes('ADMINISTRATOR'),
+};
 }
 // Round 125: read one message by ID for the edit tool. Keeps the raw text
 // so a load followed by edit does not change spaces or line breaks.
@@ -8759,6 +9231,119 @@ autoArchive: Math.round(Number(meta.auto_archive_duration) || Number(body.auto_a
 slowmode: slowmode(json && json.rate_limit_per_user !== undefined ? json.rate_limit_per_user : body.rate_limit_per_user),
 };
 }
+// Round 131: edit a server channel with PATCH /channels/{id}. Only the
+// fields sent in the options go in the body.
+async function editChannel(options) {
+const opts = options || {};
+let url;
+try {
+url = modifyChannelUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const body = {};
+if (opts.name !== undefined) {
+const name = String(opts.name == null ? '' : opts.name).trim();
+if (!name) return { ok: false, error: 'Add a channel name.' };
+if (name.length > 100) return { ok: false, error: 'Channel name must be 1 to 100 characters.' };
+body.name = name;
+}
+if (opts.topic !== undefined) {
+const topic = String(opts.topic == null ? '' : opts.topic).trim();
+if (topic.length > 1024) return { ok: false, error: 'Topic must be 0 to 1024 characters.' };
+body.topic = topic;
+}
+if (opts.nsfw !== undefined) {
+if (opts.nsfw !== true && opts.nsfw !== false) return { ok: false, error: 'NSFW must be true or false.' };
+body.nsfw = opts.nsfw;
+}
+if (opts.slowmode !== undefined && opts.slowmode !== '' && opts.slowmode !== null) {
+const slow = Number(opts.slowmode);
+if (!Number.isInteger(slow) || slow < 0 || slow > 21600) {
+return { ok: false, error: 'Slowmode must be 0 to 21600 seconds.' };
+}
+body.rate_limit_per_user = slow;
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a channel change first.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = {
+method: 'PATCH',
+headers: { Authorization: secret, 'Content-Type': 'application/json' },
+body: JSON.stringify(body),
+cache: 'no-store',
+};
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let json = null;
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+json = await readJson(response);
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: 'No permission to edit that channel.' };
+if (response.status === 404) return { ok: false, status: 404, error: 'Channel not found. Check the channel ID.' };
+if (response.status === 429) {
+const wait = retryAfter(json, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+const friendly = friendlyError(json);
+if (friendly) return { ok: false, status: response.status, error: friendly };
+const detail = errorDetail(json);
+return {
+ok: false,
+status: response.status,
+error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+};
+}
+const topicValue = json && json.topic !== undefined ? json.topic : (body.topic !== undefined ? body.topic : '');
+return {
+ok: true,
+id: messageId(json && json.id) || channelId(opts.channelId),
+name: clean(json && json.name) || body.name || '',
+topic: clean(topicValue).slice(0, 1024),
+nsfw: typeof (json && json.nsfw) === 'boolean' ? json.nsfw : Boolean(body.nsfw),
+slowmode: slowmode(json && json.rate_limit_per_user !== undefined ? json.rate_limit_per_user : body.rate_limit_per_user),
+};
+}
 // Round 129: thread members. List who is in a thread, add one user by ID
 // and remove one user by ID. The list asks for member details so rows can
 // show names instead of bare IDs.
@@ -9571,7 +10156,13 @@ pinsUrl,
 messagesUrl,
 guildSearchUrl,
 guildMembersSearchUrl,
+guildMemberUrl,
 guildRolesUrl,
+guildRoleMemberCountsUrl,
+guildMemberPermissionsUrl,
+guildRolePermissionsUrl,
+channelMemberPermissionsUrl,
+channelRolePermissionsUrl,
 archivedThreadsUrl,
 privateArchivedThreadsUrl,
 modifyChannelUrl,
@@ -9647,6 +10238,7 @@ deleteWebhook,
 sendWebhook,
 deleteWebhookMessage,
 channelInfo,
+getChannel,
 currentUser,
 createForumThread,
 guildChannels,
@@ -9666,7 +10258,12 @@ listPins,
 listMessages,
 searchGuildMessages,
 searchGuildMembers,
+guildMember,
 guildRoles,
+guildRoleMemberCounts,
+PERMISSION_FLAGS,
+permissionNames,
+checkPermissions,
 getMessage,
 guildStickers,
 guildEmojis,
@@ -9677,6 +10274,7 @@ guildArchivedThreads,
 guildPrivateArchivedThreads,
 setThreadArchived,
 editThread,
+editChannel,
 listThreadMembers,
 addThreadMember,
 removeThreadMember,
@@ -10273,18 +10871,66 @@ return `
 <span class="tag-note" id="membersNote">Search the server members with a saved token.</span>
 </div>
 <div class="pin-list member-list" id="memberList" role="group" aria-label="Server members" hidden></div>
-<p class="api-note" id="membersHelp">Finds server members by name or nickname. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
+<div class="group-head"><span>find by id</span></div>
+<label class="field" for="memberLookupId">USER ID <span>15 to 22 digits</span><input id="memberLookupId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions"><button data-act="findMember" type="button">find by id</button></div>
+<p class="api-note" id="membersHelp">Finds server members by name or nickname, or by user ID. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="rolesBox" data-token-only>
 <summary><span>ROLES</span><small id="rolesHint">optional · list server roles</small></summary>
 <div class="embed-body">
-<div class="embed-actions"><button data-act="loadRoles" type="button">load roles</button></div>
+<div class="embed-actions">
+<button data-act="loadRoles" type="button">load roles</button>
+<button data-act="loadRoleCounts" type="button">load counts</button>
+</div>
 <div class="tag-row">
 <span class="tag-note" id="rolesNote">Load the server roles with a saved token.</span>
 </div>
 <div class="pin-list role-list" id="roleList" role="group" aria-label="Server roles" hidden></div>
-<p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. Token mode only.</p>
+<p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. load counts shows how many members have each role. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="channelEditBox" data-token-only>
+<summary><span>CHANNEL EDIT</span><small id="channelEditHint">optional · rename, topic, slowmode or nsfw</small></summary>
+<div class="embed-body">
+<label class="field" for="channelEditName">CHANNEL NAME <span>1–100 chars</span><input id="channelEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Channel name"></label>
+<label class="field" for="channelEditTopic">TOPIC <span>0–1024 chars</span><textarea id="channelEditTopic" rows="2" maxlength="1024" spellcheck="false" placeholder="What is this channel about?"></textarea></label>
+<div class="two">
+<label class="field" for="channelEditSlow">SLOWMODE (S) <span>0–21600</span><input id="channelEditSlow" type="number" min="0" max="21600" step="1" value="0"></label>
+<label class="switch"><input id="channelEditNsfw" type="checkbox"><i></i><span><b>age-restricted</b><small>Marks the channel as NSFW.</small></span></label>
+</div>
+<div class="embed-actions">
+<button data-act="loadChannelEdit" type="button">load channel</button>
+<button data-act="saveChannelEdit" type="button">save channel</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="channelEditNote">Load the target channel to edit it.</span>
+</div>
+<p class="api-note" id="channelEditHelp">Edits the target channel name, topic, slowmode or age-restricted flag. Load first, then save. Needs Manage Channels. Token mode only.</p>
+</div>
+</details>
+<details class="embed-box forward-box" id="permsBox" data-token-only>
+<summary><span>PERMS</span><small id="permsHint">optional · check member or role permissions</small></summary>
+<div class="embed-body">
+<div class="two">
+<label class="field" for="permsTarget">TARGET<select id="permsTarget" aria-label="Permission target">
+<option value="member" selected>member</option>
+<option value="role">role</option>
+</select></label>
+<label class="field" for="permsScope">SCOPE<select id="permsScope" aria-label="Permission scope">
+<option value="channel" selected>this channel</option>
+<option value="guild">whole server</option>
+</select></label>
+</div>
+<label class="field" for="permsId">USER OR ROLE ID <span>15 to 22 digits</span><input id="permsId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="switch"><input id="permsImplicit" type="checkbox"><i></i><span><b>skip implicit masking</b><small>Channel checks only. Shows raw bits without view or connect masking.</small></span></label>
+<div class="embed-actions"><button data-act="checkPermissions" type="button">check perms</button></div>
+<div class="tag-row">
+<span class="tag-note" id="permsNote">Check a member or role with a saved token.</span>
+</div>
+<div class="pin-list perm-list" id="permsList" role="group" aria-label="Permissions" hidden></div>
+<p class="api-note" id="permsHelp">Checks what a member or role can do in the target channel or the whole server. Uses the new permission endpoints. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="inviteBox" data-token-only>
@@ -10546,7 +11192,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.72.0';
+const VERSION = '1.73.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -10641,6 +11287,9 @@ let privateArchivedThreads = [];
 let privateArchivedLoaded = false;
 let roleList = [];
 let rolesLoaded = false;
+let roleCounts = null;
+let channelEditLoaded = null;
+let permsResult = null;
 let webhookList = [];
 let webhooksLoaded = false;
 let webhookDeleteArmed = '';
@@ -15169,7 +15818,9 @@ const meta = document.createElement('span');
 const color = row.color ? ' · color #' + row.color.toString(16).padStart(6, '0') : '';
 meta.textContent = 'ID ' + row.id + color + (row.managed ? ' · managed' : '') + (row.everyone ? ' · everyone' : '');
 const small = document.createElement('small');
-small.textContent = 'position ' + (row.position || 0) + (row.mentionable ? ' · mentionable' : '');
+const count = roleCounts && typeof roleCounts[row.id] === 'number' ? roleCounts[row.id] : null;
+const countText = count === null ? '' : ' · ' + count + (count === 1 ? ' member' : ' members');
+small.textContent = 'position ' + (row.position || 0) + (row.mentionable ? ' · mentionable' : '') + countText;
 main.appendChild(name);
 main.appendChild(meta);
 main.appendChild(small);
@@ -15292,6 +15943,478 @@ logEntry('ok', label + ' · loaded ' + roleList.length + (roleList.length === 1 
 if (button) {
 button.disabled = false;
 button.textContent = 'load roles';
+}
+}
+}
+async function loadRoleCounts() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a token in token mode to load role counts.';
+setNotice('Add a token in token mode to load role counts.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Roles work in a server channel.';
+setNotice('Roles work in a server channel.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadRoleCounts"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+if (!guildId) {
+const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+if (!channel.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = channel.error || 'Channel check failed.';
+setNotice(channel.error || 'Channel check failed.', 'bad');
+return;
+}
+guildId = channel.guildId || '';
+if (guildId && !apiChannel) apiChannel = channel;
+}
+if (!guildId) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Roles work in a server channel.';
+setNotice('Roles work in a server channel.', 'bad');
+return;
+}
+const result = await API.guildRoleMemberCounts({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = result.error || 'Load role counts failed.';
+setNotice(result.error || 'Load role counts failed.', 'bad');
+logEntry('err', 'Load role counts failed: ' + (result.error || 'unknown error'));
+return;
+}
+roleCounts = result.counts;
+paintRoles();
+if (!result.count) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'No role counts found.';
+setNotice('No role counts found.');
+return;
+}
+if (refs.rolesNote) refs.rolesNote.textContent = result.count + (result.count === 1 ? ' role count loaded.' : ' role counts loaded.');
+setNotice('Loaded role counts.');
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · loaded role counts');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load counts';
+}
+}
+}
+// Round 131: edit the target channel. load channel reads the current name,
+// topic, slowmode and age-restricted flag; save channel sends only changes.
+function paintChannelEditHint() {
+if (!refs.channelEditHint) return;
+const nameInput = field('channelEditName');
+const name = nameInput ? nameInput.value.trim() : '';
+const topicInput = field('channelEditTopic');
+const topic = topicInput ? topicInput.value.trim() : '';
+const slowRaw = field('channelEditSlow') ? field('channelEditSlow').value.trim() : '';
+const slow = slowRaw === '' ? 0 : Number(slowRaw);
+const nsfw = field('channelEditNsfw') ? field('channelEditNsfw').checked : false;
+let hint = 'optional · rename, topic, slowmode or nsfw';
+if (channelEditLoaded) {
+const changes = [];
+if (name && name !== channelEditLoaded.name) {
+const short = name.length > 24 ? name.slice(0, 24) + '...' : name;
+changes.push('renames to "' + short + '"');
+}
+if (topic !== channelEditLoaded.topic) changes.push(topic ? 'changes the topic' : 'clears the topic');
+if (Number.isInteger(slow) && slow >= 0 && slow <= 21600 && slow !== channelEditLoaded.slowmode) changes.push('slowmode ' + slow + ' s');
+if (nsfw !== channelEditLoaded.nsfw) changes.push(nsfw ? 'marks NSFW' : 'removes NSFW');
+hint = changes.length ? changes.join(' · ') : 'no changes yet';
+}
+refs.channelEditHint.textContent = hint;
+}
+async function loadChannelEdit() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.channelEditNote) refs.channelEditNote.textContent = 'Add a token in token mode to load the channel.';
+setNotice('Add a token in token mode to load the channel.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.channelEditNote) refs.channelEditNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.channelEditNote) refs.channelEditNote.textContent = 'Channel edit works in a server channel.';
+setNotice('Channel edit works in a server channel.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadChannelEdit"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getChannel({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.channelEditNote) refs.channelEditNote.textContent = result.error || 'Channel load failed.';
+setNotice(result.error || 'Channel load failed.', 'bad');
+return;
+}
+if (result.direct) {
+if (refs.channelEditNote) refs.channelEditNote.textContent = 'Channel edit works in a server channel.';
+setNotice('Channel edit works in a server channel.', 'bad');
+return;
+}
+channelEditLoaded = {
+id: result.id,
+name: result.name || '',
+topic: result.topic || '',
+nsfw: Boolean(result.nsfw),
+slowmode: result.slowmode || 0,
+};
+if (field('channelEditName')) field('channelEditName').value = channelEditLoaded.name;
+if (field('channelEditTopic')) field('channelEditTopic').value = channelEditLoaded.topic;
+if (field('channelEditSlow')) field('channelEditSlow').value = String(channelEditLoaded.slowmode);
+if (field('channelEditNsfw')) field('channelEditNsfw').checked = channelEditLoaded.nsfw;
+if (refs.channelEditNote) refs.channelEditNote.textContent = 'Editing #' + (channelEditLoaded.name || channelEditLoaded.id) + '.';
+paintChannelEditHint();
+setNotice('Channel loaded.');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load channel';
+}
+}
+}
+async function saveChannelEdit() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+setNotice('The token must have three parts separated by dots.', 'bad');
+paintToken();
+return;
+}
+const targetId = API.channelId(apiState.channelId);
+if (!targetId) {
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (!channelEditLoaded) {
+if (refs.channelEditNote) refs.channelEditNote.textContent = 'Load the channel first.';
+setNotice('Load the channel first.', 'bad');
+return;
+}
+if (channelEditLoaded.id !== targetId) {
+if (refs.channelEditNote) refs.channelEditNote.textContent = 'Load the channel again. The channel changed.';
+setNotice('Load the channel again. The channel changed.', 'bad');
+return;
+}
+const name = field('channelEditName') ? field('channelEditName').value.trim() : '';
+if (!name) {
+setNotice('Add a channel name.', 'bad');
+return;
+}
+if (name.length > 100) {
+setNotice('Channel name must be 1 to 100 characters.', 'bad');
+return;
+}
+const topic = field('channelEditTopic') ? field('channelEditTopic').value.trim() : '';
+if (topic.length > 1024) {
+setNotice('Topic must be 0 to 1024 characters.', 'bad');
+return;
+}
+const slowRaw = field('channelEditSlow') ? field('channelEditSlow').value.trim() : '';
+const slow = slowRaw === '' ? 0 : Number(slowRaw);
+if (!Number.isInteger(slow) || slow < 0 || slow > 21600) {
+setNotice('Slowmode must be 0 to 21600 seconds.', 'bad');
+return;
+}
+const nsfw = field('channelEditNsfw') ? field('channelEditNsfw').checked : false;
+const patch = {};
+if (name !== channelEditLoaded.name) patch.name = name;
+if (topic !== channelEditLoaded.topic) patch.topic = topic;
+if (slow !== channelEditLoaded.slowmode) patch.slowmode = slow;
+if (nsfw !== channelEditLoaded.nsfw) patch.nsfw = nsfw;
+if (!Object.keys(patch).length) {
+setNotice('Nothing changed.');
+return;
+}
+const button = shell.querySelector('[data-act="saveChannelEdit"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.editChannel({ channelId: targetId, token: apiState.token, ...patch, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.channelEditNote) refs.channelEditNote.textContent = result.error || 'Channel save failed.';
+setNotice(result.error || 'Channel save failed.', 'bad');
+logEntry('err', 'Channel save failed: ' + (result.error || 'unknown error'));
+return;
+}
+const nextName = result.name || patch.name || channelEditLoaded.name;
+channelEditLoaded = {
+id: result.id || targetId,
+name: nextName,
+topic: patch.topic !== undefined ? result.topic : channelEditLoaded.topic,
+nsfw: patch.nsfw !== undefined ? Boolean(result.nsfw) : channelEditLoaded.nsfw,
+slowmode: patch.slowmode !== undefined ? result.slowmode : channelEditLoaded.slowmode,
+};
+if (field('channelEditName')) field('channelEditName').value = channelEditLoaded.name;
+if (field('channelEditTopic')) field('channelEditTopic').value = channelEditLoaded.topic;
+if (field('channelEditSlow')) field('channelEditSlow').value = String(channelEditLoaded.slowmode);
+if (field('channelEditNsfw')) field('channelEditNsfw').checked = channelEditLoaded.nsfw;
+if (apiChannel && apiChannel.id === targetId) {
+apiChannel.name = nextName;
+apiChannel.topic = channelEditLoaded.topic.slice(0, 200);
+apiChannel.nsfw = channelEditLoaded.nsfw;
+apiChannel.slowmode = channelEditLoaded.slowmode;
+}
+paintChannelEditHint();
+if (refs.channelEditNote) refs.channelEditNote.textContent = 'Saved #' + nextName + '.';
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + targetId;
+logEntry('ok', label + ' · updated channel #' + nextName + ' (' + targetId + ')');
+setNotice('Channel updated.');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save channel';
+}
+}
+}
+// Round 131: check member or role permissions with the new permission
+// endpoints. Shows readable names and the raw bitfield.
+function paintPermissionsHint() {
+if (!refs.permsHint) return;
+const target = field('permsTarget') ? field('permsTarget').value : 'member';
+const scope = field('permsScope') ? field('permsScope').value : 'channel';
+const input = field('permsId');
+const raw = input ? input.value.trim() : '';
+let hint = 'optional · check member or role permissions';
+if (raw) {
+const kind = target === 'role' ? 'role' : 'member';
+const place = scope === 'guild' ? 'in this server' : 'in this channel';
+hint = C.messageId(raw) ? 'checks ' + kind + ' ' + raw + ' ' + place : kind + ' ID must be 15 to 22 digits';
+}
+refs.permsHint.textContent = hint;
+}
+function paintPermissions() {
+const box = refs.permsList;
+if (!box) return;
+const result = permsResult;
+const rows = result && Array.isArray(result.labels) ? result.labels : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+const head = document.createElement('div');
+head.className = 'pin-row perm-row perm-head';
+const headMain = document.createElement('div');
+headMain.className = 'pin-main perm-main';
+const headTitle = document.createElement('b');
+headTitle.textContent = rows.length + (rows.length === 1 ? ' permission' : ' permissions');
+const headMeta = document.createElement('span');
+headMeta.textContent = 'raw ' + result.raw;
+headMain.appendChild(headTitle);
+headMain.appendChild(headMeta);
+head.appendChild(headMain);
+box.appendChild(head);
+for (let i = 0; i < rows.length; i += 1) {
+const item = document.createElement('div');
+item.className = 'pin-row perm-row';
+item.dataset.perm = result.names[i] || '';
+const main = document.createElement('div');
+main.className = 'pin-main perm-main';
+const label = document.createElement('b');
+label.textContent = rows[i];
+const name = document.createElement('span');
+name.textContent = result.names[i] || '';
+main.appendChild(label);
+main.appendChild(name);
+item.appendChild(main);
+box.appendChild(item);
+}
+}
+async function checkPermissions() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.permsNote) refs.permsNote.textContent = 'Add a token in token mode to check permissions.';
+setNotice('Add a token in token mode to check permissions.', 'bad');
+return;
+}
+const target = field('permsTarget') ? field('permsTarget').value : 'member';
+const scope = field('permsScope') ? field('permsScope').value : 'channel';
+const id = field('permsId') ? field('permsId').value.trim() : '';
+if (!id) {
+if (refs.permsNote) refs.permsNote.textContent = 'Add a user or role ID.';
+setNotice('Add a user or role ID.', 'bad');
+return;
+}
+if (!C.messageId(id)) {
+const message = target === 'role' ? 'Role ID must be 15 to 22 digits.' : 'User ID must be 15 to 22 digits.';
+if (refs.permsNote) refs.permsNote.textContent = message;
+setNotice(message, 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.permsNote) refs.permsNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.permsNote) refs.permsNote.textContent = 'Permissions work in a server channel.';
+setNotice('Permissions work in a server channel.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="checkPermissions"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Checking...';
+}
+try {
+let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+if (scope === 'guild' && !guildId) {
+const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+if (!channel.ok) {
+if (refs.permsNote) refs.permsNote.textContent = channel.error || 'Channel check failed.';
+setNotice(channel.error || 'Channel check failed.', 'bad');
+return;
+}
+guildId = channel.guildId || '';
+if (guildId && !apiChannel) apiChannel = channel;
+}
+if (scope === 'guild' && !guildId) {
+if (refs.permsNote) refs.permsNote.textContent = 'Permissions work in a server channel.';
+setNotice('Permissions work in a server channel.', 'bad');
+return;
+}
+const implicit = field('permsImplicit') ? field('permsImplicit').checked : false;
+const result = await API.checkPermissions({
+target,
+scope,
+id,
+channelId: apiState.channelId,
+guildId,
+implicit: implicit ? false : true,
+token: apiState.token,
+origin: apiOrigin(),
+});
+if (!result.ok) {
+if (refs.permsNote) refs.permsNote.textContent = result.error || 'Permission check failed.';
+setNotice(result.error || 'Permission check failed.', 'bad');
+logEntry('err', 'Permission check failed: ' + (result.error || 'unknown error'));
+return;
+}
+permsResult = {
+target,
+scope,
+id,
+raw: result.raw,
+names: result.names,
+labels: result.labels,
+admin: result.admin,
+};
+paintPermissions();
+if (!result.count) {
+if (refs.permsNote) refs.permsNote.textContent = 'No permissions.';
+setNotice('No permissions.');
+return;
+}
+const where = scope === 'guild' ? 'in the server' : 'in this channel';
+const note = result.admin ? 'Administrator · all permissions.' : result.count + (result.count === 1 ? ' permission ' : ' permissions ') + where + '.';
+if (refs.permsNote) refs.permsNote.textContent = note;
+setNotice('Found ' + result.count + (result.count === 1 ? ' permission.' : ' permissions.'));
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · checked ' + target + ' ' + id + ' · ' + result.count + (result.count === 1 ? ' permission' : ' permissions'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'check perms';
+}
+}
+}
+// Round 131: find one server member by user ID. Reuses the member rows.
+async function findMember() {
+readApiFields();
+saveApi();
+if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+if (refs.membersNote) refs.membersNote.textContent = 'Add a token in token mode to find a member.';
+setNotice('Add a token in token mode to find a member.', 'bad');
+return;
+}
+if (!API.channelId(apiState.channelId)) {
+if (refs.membersNote) refs.membersNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const input = field('memberLookupId');
+const userId = input ? input.value.trim() : '';
+if (!userId) {
+if (refs.membersNote) refs.membersNote.textContent = 'Add a user ID to find.';
+setNotice('Add a user ID to find.', 'bad');
+return;
+}
+if (!C.messageId(userId)) {
+if (refs.membersNote) refs.membersNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.membersNote) refs.membersNote.textContent = 'Search works in a server channel.';
+setNotice('Search works in a server channel.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="findMember"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Finding...';
+}
+try {
+let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+if (!guildId) {
+const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+if (!channel.ok) {
+if (refs.membersNote) refs.membersNote.textContent = channel.error || 'Channel check failed.';
+setNotice(channel.error || 'Channel check failed.', 'bad');
+return;
+}
+guildId = channel.guildId || '';
+if (guildId && !apiChannel) apiChannel = channel;
+}
+if (!guildId) {
+if (refs.membersNote) refs.membersNote.textContent = 'Search works in a server channel.';
+setNotice('Search works in a server channel.', 'bad');
+return;
+}
+const result = await API.guildMember({ guildId, userId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.membersNote) refs.membersNote.textContent = result.error || 'Member lookup failed.';
+setNotice(result.error || 'Member lookup failed.', 'bad');
+logEntry('err', 'Member lookup failed: ' + (result.error || 'unknown error'));
+return;
+}
+memberResults = [result.member];
+membersLoaded = true;
+paintMembers();
+if (refs.membersNote) refs.membersNote.textContent = '1 member loaded.';
+setNotice('Found @' + (result.member.name || result.member.username || result.member.id) + '.');
+const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+logEntry('ok', label + ' · found member ' + result.member.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'find by id';
 }
 }
 }
@@ -16536,6 +17659,9 @@ privateArchivedThreads = [];
 privateArchivedLoaded = false;
 roleList = [];
 rolesLoaded = false;
+roleCounts = null;
+channelEditLoaded = null;
+permsResult = null;
 threadEditLoaded = null;
 threadMembers = [];
 threadMembersLoaded = false;
@@ -16548,6 +17674,15 @@ if (field('threadEditArchive')) field('threadEditArchive').value = '';
 if (field('threadEditSlow')) field('threadEditSlow').value = '0';
 if (field('threadMemberUser')) field('threadMemberUser').value = '';
 if (field('memberQuery')) field('memberQuery').value = '';
+if (field('memberLookupId')) field('memberLookupId').value = '';
+if (field('channelEditName')) field('channelEditName').value = '';
+if (field('channelEditTopic')) field('channelEditTopic').value = '';
+if (field('channelEditSlow')) field('channelEditSlow').value = '0';
+if (field('channelEditNsfw')) field('channelEditNsfw').checked = false;
+if (field('permsTarget')) field('permsTarget').value = 'member';
+if (field('permsScope')) field('permsScope').value = 'channel';
+if (field('permsId')) field('permsId').value = '';
+if (field('permsImplicit')) field('permsImplicit').checked = false;
 webhookList = [];
 webhooksLoaded = false;
 disarmWebhookDelete();
@@ -16567,6 +17702,9 @@ paintThreads();
 paintArchivedThreads();
 paintPrivateArchivedThreads();
 paintRoles();
+paintChannelEditHint();
+paintPermissionsHint();
+paintPermissions();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -16586,6 +17724,8 @@ if (refs.searchNote) refs.searchNote.textContent = 'Search the target channel wi
 if (refs.archivedNote) refs.archivedNote.textContent = 'Load the archived threads with a saved token.';
 if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'Load your private archived threads with a saved token.';
 if (refs.rolesNote) refs.rolesNote.textContent = 'Load the server roles with a saved token.';
+if (refs.channelEditNote) refs.channelEditNote.textContent = 'Load the target channel to edit it.';
+if (refs.permsNote) refs.permsNote.textContent = 'Check a member or role with a saved token.';
 if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thread to edit it.';
 if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
 if (refs.membersNote) refs.membersNote.textContent = 'Search the server members with a saved token.';
@@ -17577,6 +18717,9 @@ paintThreadToolHint();
 paintArchivedThreads();
 paintPrivateArchivedThreads();
 paintRoles();
+paintChannelEditHint();
+paintPermissionsHint();
+paintPermissions();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -17812,6 +18955,9 @@ paintThreads();
 paintArchivedThreads();
 paintPrivateArchivedThreads();
 paintRoles();
+paintChannelEditHint();
+paintPermissionsHint();
+paintPermissions();
 paintThreadEditHint();
 paintThreadMembersHint();
 paintThreadMembers();
@@ -19920,6 +21066,9 @@ return node === field('apiChannel') || node === field('apiExtra')
 || node === field('searchText') || node === field('searchAuthor')
 || node === field('webhookNewName')
 || node === field('threadFromMessage') || node === field('threadFromName')
+|| node === field('channelEditName') || node === field('channelEditTopic')
+|| node === field('channelEditSlow') || node === field('permsId')
+|| node === field('memberLookupId')
 || node === field('messages')
 || node === field('variables') || node === field('channelPickFilter')
 ? node
@@ -19956,6 +21105,14 @@ return;
 }
 if (input.id === 'threadFromMessage' || input.id === 'threadFromName') {
 paintThreadToolHint();
+return;
+}
+if (input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw') {
+paintChannelEditHint();
+return;
+}
+if (input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId') {
+paintPermissionsHint();
 return;
 }
 if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -20478,6 +21635,28 @@ if (searchMembersButton) searchMembersButton.addEventListener('click', searchMem
 if (field('memberQuery')) field('memberQuery').addEventListener('input', paintMembersHint);
 const loadRolesButton = shell.querySelector('[data-act="loadRoles"]');
 if (loadRolesButton) loadRolesButton.addEventListener('click', loadRoles);
+const loadRoleCountsButton = shell.querySelector('[data-act="loadRoleCounts"]');
+if (loadRoleCountsButton) loadRoleCountsButton.addEventListener('click', loadRoleCounts);
+const loadChannelEditButton = shell.querySelector('[data-act="loadChannelEdit"]');
+if (loadChannelEditButton) loadChannelEditButton.addEventListener('click', loadChannelEdit);
+const saveChannelEditButton = shell.querySelector('[data-act="saveChannelEdit"]');
+if (saveChannelEditButton) saveChannelEditButton.addEventListener('click', saveChannelEdit);
+for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'channelEditNsfw']) {
+if (field(id)) {
+field(id).addEventListener('input', paintChannelEditHint);
+field(id).addEventListener('change', paintChannelEditHint);
+}
+}
+const checkPermissionsButton = shell.querySelector('[data-act="checkPermissions"]');
+if (checkPermissionsButton) checkPermissionsButton.addEventListener('click', checkPermissions);
+for (const id of ['permsTarget', 'permsScope', 'permsId']) {
+if (field(id)) {
+field(id).addEventListener('input', paintPermissionsHint);
+field(id).addEventListener('change', paintPermissionsHint);
+}
+}
+const findMemberButton = shell.querySelector('[data-act="findMember"]');
+if (findMemberButton) findMemberButton.addEventListener('click', findMember);
 const createInviteButton = shell.querySelector('[data-act="createInvite"]');
 if (createInviteButton) createInviteButton.addEventListener('click', createInvite);
 const loadInvitesButton = shell.querySelector('[data-act="loadInvites"]');
@@ -20556,10 +21735,13 @@ if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 for (const id of ['threadFromMessage', 'threadFromName', 'threadEditName', 'threadEditSlow', 'threadMemberUser']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
+for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'permsId', 'memberLookupId']) {
+if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+}
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -20821,6 +22003,12 @@ rolesBox: $('#rolesBox'),
 rolesHint: $('#rolesHint'),
 roleList: $('#roleList'),
 rolesNote: $('#rolesNote'),
+channelEditHint: $('#channelEditHint'),
+channelEditNote: $('#channelEditNote'),
+permsBox: $('#permsBox'),
+permsHint: $('#permsHint'),
+permsList: $('#permsList'),
+permsNote: $('#permsNote'),
 inviteBox: $('#inviteBox'),
 inviteHint: $('#inviteHint'),
 inviteResult: $('#inviteResult'),

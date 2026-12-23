@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.72.0';
+  const VERSION = '1.73.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -102,6 +102,9 @@ const DS_UI = (function () {
   let privateArchivedLoaded = false;
   let roleList = [];
   let rolesLoaded = false;
+  let roleCounts = null;
+  let channelEditLoaded = null;
+  let permsResult = null;
   let webhookList = [];
   let webhooksLoaded = false;
   let webhookDeleteArmed = '';
@@ -4793,7 +4796,9 @@ const DS_UI = (function () {
       const color = row.color ? ' · color #' + row.color.toString(16).padStart(6, '0') : '';
       meta.textContent = 'ID ' + row.id + color + (row.managed ? ' · managed' : '') + (row.everyone ? ' · everyone' : '');
       const small = document.createElement('small');
-      small.textContent = 'position ' + (row.position || 0) + (row.mentionable ? ' · mentionable' : '');
+      const count = roleCounts && typeof roleCounts[row.id] === 'number' ? roleCounts[row.id] : null;
+      const countText = count === null ? '' : ' · ' + count + (count === 1 ? ' member' : ' members');
+      small.textContent = 'position ' + (row.position || 0) + (row.mentionable ? ' · mentionable' : '') + countText;
       main.appendChild(name);
       main.appendChild(meta);
       main.appendChild(small);
@@ -4919,6 +4924,486 @@ const DS_UI = (function () {
       if (button) {
         button.disabled = false;
         button.textContent = 'load roles';
+      }
+    }
+  }
+
+  async function loadRoleCounts() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.rolesNote) refs.rolesNote.textContent = 'Add a token in token mode to load role counts.';
+      setNotice('Add a token in token mode to load role counts.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.rolesNote) refs.rolesNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.rolesNote) refs.rolesNote.textContent = 'Roles work in a server channel.';
+      setNotice('Roles work in a server channel.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadRoleCounts"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+      if (!guildId) {
+        const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+        if (!channel.ok) {
+          if (refs.rolesNote) refs.rolesNote.textContent = channel.error || 'Channel check failed.';
+          setNotice(channel.error || 'Channel check failed.', 'bad');
+          return;
+        }
+        guildId = channel.guildId || '';
+        if (guildId && !apiChannel) apiChannel = channel;
+      }
+      if (!guildId) {
+        if (refs.rolesNote) refs.rolesNote.textContent = 'Roles work in a server channel.';
+        setNotice('Roles work in a server channel.', 'bad');
+        return;
+      }
+      const result = await API.guildRoleMemberCounts({ guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.rolesNote) refs.rolesNote.textContent = result.error || 'Load role counts failed.';
+        setNotice(result.error || 'Load role counts failed.', 'bad');
+        logEntry('err', 'Load role counts failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      roleCounts = result.counts;
+      paintRoles();
+      if (!result.count) {
+        if (refs.rolesNote) refs.rolesNote.textContent = 'No role counts found.';
+        setNotice('No role counts found.');
+        return;
+      }
+      if (refs.rolesNote) refs.rolesNote.textContent = result.count + (result.count === 1 ? ' role count loaded.' : ' role counts loaded.');
+      setNotice('Loaded role counts.');
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · loaded role counts');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load counts';
+      }
+    }
+  }
+
+  // Round 131: edit the target channel. load channel reads the current name,
+  // topic, slowmode and age-restricted flag; save channel sends only changes.
+  function paintChannelEditHint() {
+    if (!refs.channelEditHint) return;
+    const nameInput = field('channelEditName');
+    const name = nameInput ? nameInput.value.trim() : '';
+    const topicInput = field('channelEditTopic');
+    const topic = topicInput ? topicInput.value.trim() : '';
+    const slowRaw = field('channelEditSlow') ? field('channelEditSlow').value.trim() : '';
+    const slow = slowRaw === '' ? 0 : Number(slowRaw);
+    const nsfw = field('channelEditNsfw') ? field('channelEditNsfw').checked : false;
+    let hint = 'optional · rename, topic, slowmode or nsfw';
+    if (channelEditLoaded) {
+      const changes = [];
+      if (name && name !== channelEditLoaded.name) {
+        const short = name.length > 24 ? name.slice(0, 24) + '...' : name;
+        changes.push('renames to "' + short + '"');
+      }
+      if (topic !== channelEditLoaded.topic) changes.push(topic ? 'changes the topic' : 'clears the topic');
+      if (Number.isInteger(slow) && slow >= 0 && slow <= 21600 && slow !== channelEditLoaded.slowmode) changes.push('slowmode ' + slow + ' s');
+      if (nsfw !== channelEditLoaded.nsfw) changes.push(nsfw ? 'marks NSFW' : 'removes NSFW');
+      hint = changes.length ? changes.join(' · ') : 'no changes yet';
+    }
+    refs.channelEditHint.textContent = hint;
+  }
+
+  async function loadChannelEdit() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.channelEditNote) refs.channelEditNote.textContent = 'Add a token in token mode to load the channel.';
+      setNotice('Add a token in token mode to load the channel.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.channelEditNote) refs.channelEditNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.channelEditNote) refs.channelEditNote.textContent = 'Channel edit works in a server channel.';
+      setNotice('Channel edit works in a server channel.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadChannelEdit"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getChannel({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.channelEditNote) refs.channelEditNote.textContent = result.error || 'Channel load failed.';
+        setNotice(result.error || 'Channel load failed.', 'bad');
+        return;
+      }
+      if (result.direct) {
+        if (refs.channelEditNote) refs.channelEditNote.textContent = 'Channel edit works in a server channel.';
+        setNotice('Channel edit works in a server channel.', 'bad');
+        return;
+      }
+      channelEditLoaded = {
+        id: result.id,
+        name: result.name || '',
+        topic: result.topic || '',
+        nsfw: Boolean(result.nsfw),
+        slowmode: result.slowmode || 0,
+      };
+      if (field('channelEditName')) field('channelEditName').value = channelEditLoaded.name;
+      if (field('channelEditTopic')) field('channelEditTopic').value = channelEditLoaded.topic;
+      if (field('channelEditSlow')) field('channelEditSlow').value = String(channelEditLoaded.slowmode);
+      if (field('channelEditNsfw')) field('channelEditNsfw').checked = channelEditLoaded.nsfw;
+      if (refs.channelEditNote) refs.channelEditNote.textContent = 'Editing #' + (channelEditLoaded.name || channelEditLoaded.id) + '.';
+      paintChannelEditHint();
+      setNotice('Channel loaded.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load channel';
+      }
+    }
+  }
+
+  async function saveChannelEdit() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const targetId = API.channelId(apiState.channelId);
+    if (!targetId) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (!channelEditLoaded) {
+      if (refs.channelEditNote) refs.channelEditNote.textContent = 'Load the channel first.';
+      setNotice('Load the channel first.', 'bad');
+      return;
+    }
+    if (channelEditLoaded.id !== targetId) {
+      if (refs.channelEditNote) refs.channelEditNote.textContent = 'Load the channel again. The channel changed.';
+      setNotice('Load the channel again. The channel changed.', 'bad');
+      return;
+    }
+    const name = field('channelEditName') ? field('channelEditName').value.trim() : '';
+    if (!name) {
+      setNotice('Add a channel name.', 'bad');
+      return;
+    }
+    if (name.length > 100) {
+      setNotice('Channel name must be 1 to 100 characters.', 'bad');
+      return;
+    }
+    const topic = field('channelEditTopic') ? field('channelEditTopic').value.trim() : '';
+    if (topic.length > 1024) {
+      setNotice('Topic must be 0 to 1024 characters.', 'bad');
+      return;
+    }
+    const slowRaw = field('channelEditSlow') ? field('channelEditSlow').value.trim() : '';
+    const slow = slowRaw === '' ? 0 : Number(slowRaw);
+    if (!Number.isInteger(slow) || slow < 0 || slow > 21600) {
+      setNotice('Slowmode must be 0 to 21600 seconds.', 'bad');
+      return;
+    }
+    const nsfw = field('channelEditNsfw') ? field('channelEditNsfw').checked : false;
+    const patch = {};
+    if (name !== channelEditLoaded.name) patch.name = name;
+    if (topic !== channelEditLoaded.topic) patch.topic = topic;
+    if (slow !== channelEditLoaded.slowmode) patch.slowmode = slow;
+    if (nsfw !== channelEditLoaded.nsfw) patch.nsfw = nsfw;
+    if (!Object.keys(patch).length) {
+      setNotice('Nothing changed.');
+      return;
+    }
+    const button = shell.querySelector('[data-act="saveChannelEdit"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.editChannel({ channelId: targetId, token: apiState.token, ...patch, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.channelEditNote) refs.channelEditNote.textContent = result.error || 'Channel save failed.';
+        setNotice(result.error || 'Channel save failed.', 'bad');
+        logEntry('err', 'Channel save failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const nextName = result.name || patch.name || channelEditLoaded.name;
+      channelEditLoaded = {
+        id: result.id || targetId,
+        name: nextName,
+        topic: patch.topic !== undefined ? result.topic : channelEditLoaded.topic,
+        nsfw: patch.nsfw !== undefined ? Boolean(result.nsfw) : channelEditLoaded.nsfw,
+        slowmode: patch.slowmode !== undefined ? result.slowmode : channelEditLoaded.slowmode,
+      };
+      if (field('channelEditName')) field('channelEditName').value = channelEditLoaded.name;
+      if (field('channelEditTopic')) field('channelEditTopic').value = channelEditLoaded.topic;
+      if (field('channelEditSlow')) field('channelEditSlow').value = String(channelEditLoaded.slowmode);
+      if (field('channelEditNsfw')) field('channelEditNsfw').checked = channelEditLoaded.nsfw;
+      if (apiChannel && apiChannel.id === targetId) {
+        apiChannel.name = nextName;
+        apiChannel.topic = channelEditLoaded.topic.slice(0, 200);
+        apiChannel.nsfw = channelEditLoaded.nsfw;
+        apiChannel.slowmode = channelEditLoaded.slowmode;
+      }
+      paintChannelEditHint();
+      if (refs.channelEditNote) refs.channelEditNote.textContent = 'Saved #' + nextName + '.';
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + targetId;
+      logEntry('ok', label + ' · updated channel #' + nextName + ' (' + targetId + ')');
+      setNotice('Channel updated.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'save channel';
+      }
+    }
+  }
+
+  // Round 131: check member or role permissions with the new permission
+  // endpoints. Shows readable names and the raw bitfield.
+  function paintPermissionsHint() {
+    if (!refs.permsHint) return;
+    const target = field('permsTarget') ? field('permsTarget').value : 'member';
+    const scope = field('permsScope') ? field('permsScope').value : 'channel';
+    const input = field('permsId');
+    const raw = input ? input.value.trim() : '';
+    let hint = 'optional · check member or role permissions';
+    if (raw) {
+      const kind = target === 'role' ? 'role' : 'member';
+      const place = scope === 'guild' ? 'in this server' : 'in this channel';
+      hint = C.messageId(raw) ? 'checks ' + kind + ' ' + raw + ' ' + place : kind + ' ID must be 15 to 22 digits';
+    }
+    refs.permsHint.textContent = hint;
+  }
+
+  function paintPermissions() {
+    const box = refs.permsList;
+    if (!box) return;
+    const result = permsResult;
+    const rows = result && Array.isArray(result.labels) ? result.labels : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    const head = document.createElement('div');
+    head.className = 'pin-row perm-row perm-head';
+    const headMain = document.createElement('div');
+    headMain.className = 'pin-main perm-main';
+    const headTitle = document.createElement('b');
+    headTitle.textContent = rows.length + (rows.length === 1 ? ' permission' : ' permissions');
+    const headMeta = document.createElement('span');
+    headMeta.textContent = 'raw ' + result.raw;
+    headMain.appendChild(headTitle);
+    headMain.appendChild(headMeta);
+    head.appendChild(headMain);
+    box.appendChild(head);
+    for (let i = 0; i < rows.length; i += 1) {
+      const item = document.createElement('div');
+      item.className = 'pin-row perm-row';
+      item.dataset.perm = result.names[i] || '';
+      const main = document.createElement('div');
+      main.className = 'pin-main perm-main';
+      const label = document.createElement('b');
+      label.textContent = rows[i];
+      const name = document.createElement('span');
+      name.textContent = result.names[i] || '';
+      main.appendChild(label);
+      main.appendChild(name);
+      item.appendChild(main);
+      box.appendChild(item);
+    }
+  }
+
+  async function checkPermissions() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.permsNote) refs.permsNote.textContent = 'Add a token in token mode to check permissions.';
+      setNotice('Add a token in token mode to check permissions.', 'bad');
+      return;
+    }
+    const target = field('permsTarget') ? field('permsTarget').value : 'member';
+    const scope = field('permsScope') ? field('permsScope').value : 'channel';
+    const id = field('permsId') ? field('permsId').value.trim() : '';
+    if (!id) {
+      if (refs.permsNote) refs.permsNote.textContent = 'Add a user or role ID.';
+      setNotice('Add a user or role ID.', 'bad');
+      return;
+    }
+    if (!C.messageId(id)) {
+      const message = target === 'role' ? 'Role ID must be 15 to 22 digits.' : 'User ID must be 15 to 22 digits.';
+      if (refs.permsNote) refs.permsNote.textContent = message;
+      setNotice(message, 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.permsNote) refs.permsNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.permsNote) refs.permsNote.textContent = 'Permissions work in a server channel.';
+      setNotice('Permissions work in a server channel.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="checkPermissions"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Checking...';
+    }
+    try {
+      let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+      if (scope === 'guild' && !guildId) {
+        const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+        if (!channel.ok) {
+          if (refs.permsNote) refs.permsNote.textContent = channel.error || 'Channel check failed.';
+          setNotice(channel.error || 'Channel check failed.', 'bad');
+          return;
+        }
+        guildId = channel.guildId || '';
+        if (guildId && !apiChannel) apiChannel = channel;
+      }
+      if (scope === 'guild' && !guildId) {
+        if (refs.permsNote) refs.permsNote.textContent = 'Permissions work in a server channel.';
+        setNotice('Permissions work in a server channel.', 'bad');
+        return;
+      }
+      const implicit = field('permsImplicit') ? field('permsImplicit').checked : false;
+      const result = await API.checkPermissions({
+        target,
+        scope,
+        id,
+        channelId: apiState.channelId,
+        guildId,
+        implicit: implicit ? false : true,
+        token: apiState.token,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        if (refs.permsNote) refs.permsNote.textContent = result.error || 'Permission check failed.';
+        setNotice(result.error || 'Permission check failed.', 'bad');
+        logEntry('err', 'Permission check failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      permsResult = {
+        target,
+        scope,
+        id,
+        raw: result.raw,
+        names: result.names,
+        labels: result.labels,
+        admin: result.admin,
+      };
+      paintPermissions();
+      if (!result.count) {
+        if (refs.permsNote) refs.permsNote.textContent = 'No permissions.';
+        setNotice('No permissions.');
+        return;
+      }
+      const where = scope === 'guild' ? 'in the server' : 'in this channel';
+      const note = result.admin ? 'Administrator · all permissions.' : result.count + (result.count === 1 ? ' permission ' : ' permissions ') + where + '.';
+      if (refs.permsNote) refs.permsNote.textContent = note;
+      setNotice('Found ' + result.count + (result.count === 1 ? ' permission.' : ' permissions.'));
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · checked ' + target + ' ' + id + ' · ' + result.count + (result.count === 1 ? ' permission' : ' permissions'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'check perms';
+      }
+    }
+  }
+
+  // Round 131: find one server member by user ID. Reuses the member rows.
+  async function findMember() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.membersNote) refs.membersNote.textContent = 'Add a token in token mode to find a member.';
+      setNotice('Add a token in token mode to find a member.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.membersNote) refs.membersNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const input = field('memberLookupId');
+    const userId = input ? input.value.trim() : '';
+    if (!userId) {
+      if (refs.membersNote) refs.membersNote.textContent = 'Add a user ID to find.';
+      setNotice('Add a user ID to find.', 'bad');
+      return;
+    }
+    if (!C.messageId(userId)) {
+      if (refs.membersNote) refs.membersNote.textContent = 'User ID must be 15 to 22 digits.';
+      setNotice('User ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    if (apiChannel && apiChannel.direct) {
+      if (refs.membersNote) refs.membersNote.textContent = 'Search works in a server channel.';
+      setNotice('Search works in a server channel.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="findMember"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Finding...';
+    }
+    try {
+      let guildId = apiChannel && apiChannel.guildId ? apiChannel.guildId : '';
+      if (!guildId) {
+        const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+        if (!channel.ok) {
+          if (refs.membersNote) refs.membersNote.textContent = channel.error || 'Channel check failed.';
+          setNotice(channel.error || 'Channel check failed.', 'bad');
+          return;
+        }
+        guildId = channel.guildId || '';
+        if (guildId && !apiChannel) apiChannel = channel;
+      }
+      if (!guildId) {
+        if (refs.membersNote) refs.membersNote.textContent = 'Search works in a server channel.';
+        setNotice('Search works in a server channel.', 'bad');
+        return;
+      }
+      const result = await API.guildMember({ guildId, userId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.membersNote) refs.membersNote.textContent = result.error || 'Member lookup failed.';
+        setNotice(result.error || 'Member lookup failed.', 'bad');
+        logEntry('err', 'Member lookup failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      memberResults = [result.member];
+      membersLoaded = true;
+      paintMembers();
+      if (refs.membersNote) refs.membersNote.textContent = '1 member loaded.';
+      setNotice('Found @' + (result.member.name || result.member.username || result.member.id) + '.');
+      const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
+      logEntry('ok', label + ' · found member ' + result.member.id);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'find by id';
       }
     }
   }
@@ -6200,6 +6685,9 @@ const DS_UI = (function () {
     privateArchivedLoaded = false;
     roleList = [];
     rolesLoaded = false;
+    roleCounts = null;
+    channelEditLoaded = null;
+    permsResult = null;
     threadEditLoaded = null;
     threadMembers = [];
     threadMembersLoaded = false;
@@ -6212,6 +6700,15 @@ const DS_UI = (function () {
     if (field('threadEditSlow')) field('threadEditSlow').value = '0';
     if (field('threadMemberUser')) field('threadMemberUser').value = '';
     if (field('memberQuery')) field('memberQuery').value = '';
+    if (field('memberLookupId')) field('memberLookupId').value = '';
+    if (field('channelEditName')) field('channelEditName').value = '';
+    if (field('channelEditTopic')) field('channelEditTopic').value = '';
+    if (field('channelEditSlow')) field('channelEditSlow').value = '0';
+    if (field('channelEditNsfw')) field('channelEditNsfw').checked = false;
+    if (field('permsTarget')) field('permsTarget').value = 'member';
+    if (field('permsScope')) field('permsScope').value = 'channel';
+    if (field('permsId')) field('permsId').value = '';
+    if (field('permsImplicit')) field('permsImplicit').checked = false;
     webhookList = [];
     webhooksLoaded = false;
     disarmWebhookDelete();
@@ -6231,6 +6728,9 @@ const DS_UI = (function () {
     paintArchivedThreads();
     paintPrivateArchivedThreads();
     paintRoles();
+    paintChannelEditHint();
+    paintPermissionsHint();
+    paintPermissions();
     paintThreadEditHint();
     paintThreadMembersHint();
     paintThreadMembers();
@@ -6250,6 +6750,8 @@ const DS_UI = (function () {
     if (refs.archivedNote) refs.archivedNote.textContent = 'Load the archived threads with a saved token.';
     if (refs.privateArchivedNote) refs.privateArchivedNote.textContent = 'Load your private archived threads with a saved token.';
     if (refs.rolesNote) refs.rolesNote.textContent = 'Load the server roles with a saved token.';
+    if (refs.channelEditNote) refs.channelEditNote.textContent = 'Load the target channel to edit it.';
+    if (refs.permsNote) refs.permsNote.textContent = 'Check a member or role with a saved token.';
     if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thread to edit it.';
     if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
     if (refs.membersNote) refs.membersNote.textContent = 'Search the server members with a saved token.';
@@ -7285,6 +7787,9 @@ const DS_UI = (function () {
     paintArchivedThreads();
     paintPrivateArchivedThreads();
     paintRoles();
+    paintChannelEditHint();
+    paintPermissionsHint();
+    paintPermissions();
     paintThreadEditHint();
     paintThreadMembersHint();
     paintThreadMembers();
@@ -7530,6 +8035,9 @@ const DS_UI = (function () {
     paintArchivedThreads();
     paintPrivateArchivedThreads();
     paintRoles();
+    paintChannelEditHint();
+    paintPermissionsHint();
+    paintPermissions();
     paintThreadEditHint();
     paintThreadMembersHint();
     paintThreadMembers();
@@ -9715,6 +10223,9 @@ const DS_UI = (function () {
       || node === field('searchText') || node === field('searchAuthor')
       || node === field('webhookNewName')
       || node === field('threadFromMessage') || node === field('threadFromName')
+      || node === field('channelEditName') || node === field('channelEditTopic')
+      || node === field('channelEditSlow') || node === field('permsId')
+      || node === field('memberLookupId')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
       ? node
@@ -9752,6 +10263,14 @@ const DS_UI = (function () {
     }
     if (input.id === 'threadFromMessage' || input.id === 'threadFromName') {
       paintThreadToolHint();
+      return;
+    }
+    if (input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw') {
+      paintChannelEditHint();
+      return;
+    }
+    if (input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId') {
+      paintPermissionsHint();
       return;
     }
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -10283,6 +10802,28 @@ const DS_UI = (function () {
     if (field('memberQuery')) field('memberQuery').addEventListener('input', paintMembersHint);
     const loadRolesButton = shell.querySelector('[data-act="loadRoles"]');
     if (loadRolesButton) loadRolesButton.addEventListener('click', loadRoles);
+    const loadRoleCountsButton = shell.querySelector('[data-act="loadRoleCounts"]');
+    if (loadRoleCountsButton) loadRoleCountsButton.addEventListener('click', loadRoleCounts);
+    const loadChannelEditButton = shell.querySelector('[data-act="loadChannelEdit"]');
+    if (loadChannelEditButton) loadChannelEditButton.addEventListener('click', loadChannelEdit);
+    const saveChannelEditButton = shell.querySelector('[data-act="saveChannelEdit"]');
+    if (saveChannelEditButton) saveChannelEditButton.addEventListener('click', saveChannelEdit);
+    for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'channelEditNsfw']) {
+      if (field(id)) {
+        field(id).addEventListener('input', paintChannelEditHint);
+        field(id).addEventListener('change', paintChannelEditHint);
+      }
+    }
+    const checkPermissionsButton = shell.querySelector('[data-act="checkPermissions"]');
+    if (checkPermissionsButton) checkPermissionsButton.addEventListener('click', checkPermissions);
+    for (const id of ['permsTarget', 'permsScope', 'permsId']) {
+      if (field(id)) {
+        field(id).addEventListener('input', paintPermissionsHint);
+        field(id).addEventListener('change', paintPermissionsHint);
+      }
+    }
+    const findMemberButton = shell.querySelector('[data-act="findMember"]');
+    if (findMemberButton) findMemberButton.addEventListener('click', findMember);
     const createInviteButton = shell.querySelector('[data-act="createInvite"]');
     if (createInviteButton) createInviteButton.addEventListener('click', createInvite);
     const loadInvitesButton = shell.querySelector('[data-act="loadInvites"]');
@@ -10361,10 +10902,13 @@ const DS_UI = (function () {
     for (const id of ['threadFromMessage', 'threadFromName', 'threadEditName', 'threadEditSlow', 'threadMemberUser']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
+    for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'permsId', 'memberLookupId']) {
+      if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+    }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -10636,6 +11180,12 @@ const DS_UI = (function () {
       rolesHint: $('#rolesHint'),
       roleList: $('#roleList'),
       rolesNote: $('#rolesNote'),
+      channelEditHint: $('#channelEditHint'),
+      channelEditNote: $('#channelEditNote'),
+      permsBox: $('#permsBox'),
+      permsHint: $('#permsHint'),
+      permsList: $('#permsList'),
+      permsNote: $('#permsNote'),
       inviteBox: $('#inviteBox'),
       inviteHint: $('#inviteHint'),
       inviteResult: $('#inviteResult'),

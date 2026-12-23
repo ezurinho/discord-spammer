@@ -2017,18 +2017,66 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="membersNote">Search the server members with a saved token.</span>
                     </div>
                     <div class="pin-list member-list" id="memberList" role="group" aria-label="Server members" hidden></div>
-                    <p class="api-note" id="membersHelp">Finds server members by name or nickname. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
+                    <div class="group-head"><span>find by id</span></div>
+                    <label class="field" for="memberLookupId">USER ID <span>15 to 22 digits</span><input id="memberLookupId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="embed-actions"><button data-act="findMember" type="button">find by id</button></div>
+                    <p class="api-note" id="membersHelp">Finds server members by name or nickname, or by user ID. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="rolesBox" data-token-only>
                   <summary><span>ROLES</span><small id="rolesHint">optional · list server roles</small></summary>
                   <div class="embed-body">
-                    <div class="embed-actions"><button data-act="loadRoles" type="button">load roles</button></div>
+                    <div class="embed-actions">
+                      <button data-act="loadRoles" type="button">load roles</button>
+                      <button data-act="loadRoleCounts" type="button">load counts</button>
+                    </div>
                     <div class="tag-row">
                       <span class="tag-note" id="rolesNote">Load the server roles with a saved token.</span>
                     </div>
                     <div class="pin-list role-list" id="roleList" role="group" aria-label="Server roles" hidden></div>
-                    <p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. Token mode only.</p>
+                    <p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. load counts shows how many members have each role. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="channelEditBox" data-token-only>
+                  <summary><span>CHANNEL EDIT</span><small id="channelEditHint">optional · rename, topic, slowmode or nsfw</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="channelEditName">CHANNEL NAME <span>1–100 chars</span><input id="channelEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Channel name"></label>
+                    <label class="field" for="channelEditTopic">TOPIC <span>0–1024 chars</span><textarea id="channelEditTopic" rows="2" maxlength="1024" spellcheck="false" placeholder="What is this channel about?"></textarea></label>
+                    <div class="two">
+                      <label class="field" for="channelEditSlow">SLOWMODE (S) <span>0–21600</span><input id="channelEditSlow" type="number" min="0" max="21600" step="1" value="0"></label>
+                      <label class="switch"><input id="channelEditNsfw" type="checkbox"><i></i><span><b>age-restricted</b><small>Marks the channel as NSFW.</small></span></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="loadChannelEdit" type="button">load channel</button>
+                      <button data-act="saveChannelEdit" type="button">save channel</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="channelEditNote">Load the target channel to edit it.</span>
+                    </div>
+                    <p class="api-note" id="channelEditHelp">Edits the target channel name, topic, slowmode or age-restricted flag. Load first, then save. Needs Manage Channels. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="permsBox" data-token-only>
+                  <summary><span>PERMS</span><small id="permsHint">optional · check member or role permissions</small></summary>
+                  <div class="embed-body">
+                    <div class="two">
+                      <label class="field" for="permsTarget">TARGET<select id="permsTarget" aria-label="Permission target">
+                        <option value="member" selected>member</option>
+                        <option value="role">role</option>
+                      </select></label>
+                      <label class="field" for="permsScope">SCOPE<select id="permsScope" aria-label="Permission scope">
+                        <option value="channel" selected>this channel</option>
+                        <option value="guild">whole server</option>
+                      </select></label>
+                    </div>
+                    <label class="field" for="permsId">USER OR ROLE ID <span>15 to 22 digits</span><input id="permsId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <label class="switch"><input id="permsImplicit" type="checkbox"><i></i><span><b>skip implicit masking</b><small>Channel checks only. Shows raw bits without view or connect masking.</small></span></label>
+                    <div class="embed-actions"><button data-act="checkPermissions" type="button">check perms</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="permsNote">Check a member or role with a saved token.</span>
+                    </div>
+                    <div class="pin-list perm-list" id="permsList" role="group" aria-label="Permissions" hidden></div>
+                    <p class="api-note" id="permsHelp">Checks what a member or role can do in the target channel or the whole server. Uses the new permission endpoints. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>

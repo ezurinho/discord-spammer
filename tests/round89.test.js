@@ -28,8 +28,8 @@ test('the Pause button and footer badge name the shortcut', () => {
   assert.match(shell, /Alt\+Shift\+P pause or resume/);
 });
 
-test('version 1.72.0 is shipped in the header and build', () => {
-  assert.equal(pkg.version, '1.72.0');
-  assert.ok(built.includes('@version      1.72.0'));
+test('version 1.73.0 is shipped in the header and build', () => {
+  assert.equal(pkg.version, '1.73.0');
+  assert.ok(built.includes('@version      1.73.0'));
   assert.ok(readme.includes('Alt+Shift+P'));
 });
