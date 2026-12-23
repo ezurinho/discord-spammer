@@ -622,12 +622,12 @@ test('the panel wires the new tools and keeps the token out of notes', () => {
   assert.ok(ui.includes('Add a nick, bio, avatar or banner first.'));
 });
 
-test('the version, changelog, readme and verify docs match 1.80.0', () => {
-  assert.equal(pkg.version, '1.80.0');
-  assert.match(built, /@version\s+1\.80\.0/);
-  assert.match(meta, /@version\s+1\.80\.0/);
-  assert.ok(changelog.includes('## 1.80.0'));
-  assert.ok(readme.includes('1.80.0'));
+test('the version, changelog, readme and verify docs match 1.81.0', () => {
+  assert.equal(pkg.version, '1.81.0');
+  assert.match(built, /@version\s+1\.81\.0/);
+  assert.match(meta, /@version\s+1\.81\.0/);
+  assert.ok(changelog.includes('## 1.81.0'));
+  assert.ok(readme.includes('1.81.0'));
   assert.ok(verify.includes('## 90.'));
   assert.ok(pkg.scripts['test:round136'] === 'node tools/round136-check.js');
 });

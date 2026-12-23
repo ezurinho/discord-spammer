@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.80.0
+// @version      1.81.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.80.0
+* Discord Spammer 1.81.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -8223,20 +8223,7 @@ error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail)
 };
 }
 const raw = Array.isArray(json) ? json : [];
-const roles = [];
-for (const item of raw) {
-const id = messageId(item && item.id);
-if (!id) continue;
-roles.push({
-id,
-name: clean(item && item.name) || id,
-color: Math.max(0, Math.round(Number(item && item.color) || 0)),
-position: Math.round(Number(item && item.position) || 0),
-managed: Boolean(item && item.managed === true),
-mentionable: Boolean(item && item.mentionable === true),
-everyone: id === snowflake(opts.guildId),
-});
-}
+const roles = raw.map((item) => roleFromJson(item, opts.guildId)).filter(Boolean);
 return { ok: true, roles, count: roles.length };
 }
 // Round 131: role member counts. The map holds role ID to member count and
@@ -8378,10 +8365,23 @@ return { ok: false, error: 'Hoist must be true or false.' };
 if (opts.mentionable !== undefined && opts.mentionable !== true && opts.mentionable !== false) {
 return { ok: false, error: 'Mentionable must be true or false.' };
 }
+let colors = null;
+if (opts.colors !== undefined) {
+const parsed = parseRoleColors(opts.colors);
+if (!parsed.ok) return { ok: false, error: parsed.error };
+colors = parsed.colors;
+}
 const body = { name };
-if (color.color !== undefined) body.color = color.color;
+if (colors && colors.primaryColor != null) {
+body.color = colors.primaryColor;
+if (colors.secondaryColor != null) body.colors = roleColorsBody(colors);
+} else if (color.color !== undefined) {
+body.color = color.color;
+}
 if (opts.hoist !== undefined) body.hoist = opts.hoist;
 if (opts.mentionable !== undefined) body.mentionable = opts.mentionable;
+const extrasError = applyRoleExtras(opts, body);
+if (extrasError) return { ok: false, error: extrasError };
 const headers = {};
 const encoded = auditReason(opts.reason);
 if (encoded) headers['X-Audit-Log-Reason'] = encoded;
@@ -8393,18 +8393,9 @@ if (!result.ok) return result;
 const json = result.json || {};
 const id = messageId(json.id);
 if (!id) return { ok: false, status: result.status, error: 'Discord did not return a role ID.' };
-return {
-ok: true,
-role: {
-id,
-name: clean(json.name) || name,
-color: Math.max(0, Math.round(Number(json.color) || 0)),
-position: Math.round(Number(json.position) || 0),
-managed: Boolean(json.managed === true),
-mentionable: Boolean(json.mentionable === true),
-everyone: false,
-},
-};
+const merged = Object.assign({}, json, { id });
+if (!clean(merged.name)) merged.name = name;
+return { ok: true, role: roleFromJson(merged, opts.guildId) };
 }
 async function deleteGuildRole(options) {
 const opts = options || {};
@@ -11032,6 +11023,7 @@ statusName: EVENT_STATUS_NAMES[status] || 'unknown',
 entityType: Number.isInteger(entityType) ? entityType : 0,
 entityName: EVENT_ENTITY_NAMES[entityType] || 'unknown',
 location: clean(metadata.location),
+image: clean(item.image),
 userCount: typeof item.user_count === 'number' ? item.user_count : null,
 creatorId: messageId(item.creator_id) || messageId(creator.id),
 creatorName,
@@ -11089,6 +11081,16 @@ scheduled_start_time: start.iso,
 entity_type: entityType,
 };
 if (description) body.description = description;
+if (opts.image !== undefined) {
+const image = opts.image === null ? '' : clean(opts.image);
+if (image) {
+if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(image)) return { ok: false, error: 'Cover image must be a PNG, JPG or GIF data URI.' };
+const comma = image.indexOf(',');
+const bytes = Math.floor(((image.length - comma - 1) * 3) / 4);
+if (bytes > EVENT_IMAGE_MAX_BYTES) return { ok: false, error: 'Cover image must be 8 MB or less.' };
+body.image = image;
+}
+}
 if (entityType === 3) {
 if (!endIso) return { ok: false, error: 'Add an end time.' };
 const location = clean(opts.location);
@@ -11320,71 +11322,18 @@ const triggerType = AUTO_MOD_TRIGGERS[triggerKey];
 if (!triggerType) return { ok: false, error: 'Trigger must be keyword, spam, preset, mention or profile.' };
 const eventType = triggerType === 6 ? 2 : 1;
 const body = { name, event_type: eventType, trigger_type: triggerType };
-const metadata = {};
-if (triggerType === 1 || triggerType === 6) {
-const keywords = parseTextList(opts.keywords, 1000, 60, 'Keyword', 'keywords', /[,\n]+/);
-if (!keywords.ok) return keywords;
-const regex = parseTextList(opts.regex, 10, 260, 'Regex', 'regex patterns', /\n+/);
-if (!regex.ok) return regex;
-if (!keywords.list.length && !regex.list.length) return { ok: false, error: 'Add at least one keyword or regex.' };
-if (keywords.list.length) metadata.keyword_filter = keywords.list;
-if (regex.list.length) metadata.regex_patterns = regex.list;
-const allow = parseTextList(opts.allowList, 100, 60, 'Allow list word', 'allow list words', /[,\n]+/);
-if (!allow.ok) return allow;
-if (allow.list.length) metadata.allow_list = allow.list;
-} else if (triggerType === 4) {
-const rawPresets = Array.isArray(opts.presets) ? opts.presets : [opts.preset];
-const presets = [];
-for (const item of rawPresets) {
-const key = clean(item).toLowerCase();
-if (!key) continue;
-const value = AUTO_MOD_PRESETS[key] || (Number.isInteger(Number(key)) ? Number(key) : 0);
-if (!value || !AUTO_MOD_PRESET_NAMES[value]) return { ok: false, error: 'Preset must be profanity, sexual or slurs.' };
-if (!presets.includes(value)) presets.push(value);
-}
-if (!presets.length) return { ok: false, error: 'Pick at least one preset.' };
-metadata.presets = presets;
-const allow = parseTextList(opts.allowList, 1000, 60, 'Allow list word', 'allow list words', /[,\n]+/);
-if (!allow.ok) return allow;
-if (allow.list.length) metadata.allow_list = allow.list;
-} else if (triggerType === 5) {
-const rawLimit = opts.mentionLimit === '' || opts.mentionLimit == null ? 5 : Number(opts.mentionLimit);
-if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 50) return { ok: false, error: 'Mention limit must be 1 to 50.' };
-metadata.mention_total_limit = rawLimit;
-if (opts.mentionRaid === true) metadata.mention_raid_protection_enabled = true;
-}
-if (Object.keys(metadata).length) body.trigger_metadata = metadata;
+const meta = autoModMetadataFor(triggerType, opts);
+if (!meta.ok) return meta;
+if (Object.keys(meta.metadata).length) body.trigger_metadata = meta.metadata;
 const actionKey = clean(opts.action).toLowerCase() || 'block';
 const actionType = AUTO_MOD_ACTIONS[actionKey];
 if (!actionType) return { ok: false, error: 'Action must be block, alert, timeout or interaction.' };
 if (actionType === 3 && triggerType !== 1 && triggerType !== 5) {
 return { ok: false, error: 'Timeout works only with keyword or mention spam rules.' };
 }
-const alertRaw = clean(opts.alertChannelId);
-let alertChannel = '';
-if (alertRaw) {
-alertChannel = snowflake(alertRaw);
-if (!alertChannel) return { ok: false, error: 'Alert channel ID is not valid.' };
-}
-const customMessage = clean(opts.customMessage);
-if (customMessage.length > 150) return { ok: false, error: 'Custom message must be 150 characters or less.' };
-const actions = [];
-if (actionType === 1) {
-const action = { type: 1 };
-if (customMessage) action.metadata = { custom_message: customMessage };
-actions.push(action);
-} else if (actionType === 2) {
-if (!alertChannel) return { ok: false, error: 'Add an alert channel ID.' };
-actions.push({ type: 2, metadata: { channel_id: alertChannel } });
-} else if (actionType === 3) {
-const minutes = opts.minutes === '' || opts.minutes == null ? 60 : Number(opts.minutes);
-if (!Number.isInteger(minutes) || minutes < 1 || minutes > 40320) return { ok: false, error: 'Timeout minutes must be 1 to 40320.' };
-actions.push({ type: 3, metadata: { duration_seconds: minutes * 60 } });
-} else {
-actions.push({ type: 4 });
-}
-if (alertChannel && actionType !== 2) actions.push({ type: 2, metadata: { channel_id: alertChannel } });
-body.actions = actions;
+const built = autoModActionsFor(actionType, opts);
+if (!built.ok) return built;
+body.actions = built.actions;
 if (opts.enabled !== undefined) body.enabled = opts.enabled === true;
 const roles = parseIdList(opts.exemptRoles, 20);
 if (!roles.ok) return { ok: false, error: roles.error === 'max' ? 'Exempt roles must be 20 or less.' : 'Exempt role IDs must be 15 to 22 digits, separated by commas.' };
@@ -11424,6 +11373,37 @@ const name = clean(opts.name);
 if (!name) return { ok: false, error: 'Add a rule name.' };
 if (name.length > 100) return { ok: false, error: 'Rule name must be 1 to 100 characters.' };
 body.name = name;
+}
+let triggerType = 0;
+if (opts.trigger !== undefined) {
+const triggerKey = clean(opts.trigger).toLowerCase();
+triggerType = AUTO_MOD_TRIGGERS[triggerKey];
+if (!triggerType) return { ok: false, error: 'Trigger must be keyword, spam, preset, mention or profile.' };
+const meta = autoModMetadataFor(triggerType, opts);
+if (!meta.ok) return meta;
+body.trigger_metadata = meta.metadata;
+body.event_type = triggerType === 6 ? 2 : 1;
+}
+if (opts.action !== undefined) {
+const actionKey = clean(opts.action).toLowerCase();
+const actionType = AUTO_MOD_ACTIONS[actionKey];
+if (!actionType) return { ok: false, error: 'Action must be block, alert, timeout or interaction.' };
+if (actionType === 3 && triggerType !== 0 && triggerType !== 1 && triggerType !== 5) {
+return { ok: false, error: 'Timeout works only with keyword or mention spam rules.' };
+}
+const built = autoModActionsFor(actionType, opts);
+if (!built.ok) return built;
+body.actions = built.actions;
+}
+if (opts.exemptRoles !== undefined) {
+const roles = parseIdList(opts.exemptRoles, 20);
+if (!roles.ok) return { ok: false, error: roles.error === 'max' ? 'Exempt roles must be 20 or less.' : 'Exempt role IDs must be 15 to 22 digits, separated by commas.' };
+body.exempt_roles = roles.ids;
+}
+if (opts.exemptChannels !== undefined) {
+const channels = parseIdList(opts.exemptChannels, 50);
+if (!channels.ok) return { ok: false, error: channels.error === 'max' ? 'Exempt channels must be 50 or less.' : 'Exempt channel IDs must be 15 to 22 digits, separated by commas.' };
+body.exempt_channels = channels.ids;
 }
 if (!Object.keys(body).length) return { ok: false, error: 'Add a rule change first.' };
 const reason = clean(opts.reason);
@@ -12593,20 +12573,9 @@ const result = await jsonRequest(opts, 'GET', url, undefined, null, {
 if (!result.ok) return result;
 const json = result.json && typeof result.json === 'object' ? result.json : {};
 const id = messageId(json.id) || snowflake(opts.roleId);
-return {
-ok: true,
-role: {
-id,
-name: clean(json.name) || id,
-color: Math.max(0, Math.round(Number(json.color) || 0)),
-hoist: json.hoist === true,
-mentionable: json.mentionable === true,
-permissions: clean(json.permissions) || '0',
-position: Math.round(Number(json.position) || 0),
-managed: json.managed === true,
-everyone: id === snowflake(opts.guildId),
-},
-};
+const role = roleFromJson(Object.assign({}, json, { id }), opts.guildId);
+if (!role) return { ok: false, error: 'Discord did not return a role.' };
+return { ok: true, role };
 }
 async function modifyGuildRole(options) {
 const opts = options || {};
@@ -12628,6 +12597,17 @@ const color = parseRoleColor(opts.color);
 if (!color.ok) return { ok: false, error: color.error };
 body.color = color.color === undefined ? 0 : color.color;
 }
+if (opts.colors !== undefined) {
+const parsed = parseRoleColors(opts.colors);
+if (!parsed.ok) return { ok: false, error: parsed.error };
+if (parsed.colors === null) {
+body.color = 0;
+body.colors = roleColorsBody({ primaryColor: 0, secondaryColor: null, tertiaryColor: null });
+} else {
+body.color = parsed.colors.primaryColor;
+body.colors = roleColorsBody(parsed.colors);
+}
+}
 if (opts.hoist !== undefined) {
 if (opts.hoist !== true && opts.hoist !== false) return { ok: false, error: 'Hoist must be true or false.' };
 body.hoist = opts.hoist;
@@ -12641,6 +12621,8 @@ const parsed = parsePermissionBits(opts.permissions);
 if (!parsed.ok) return { ok: false, error: parsed.error };
 body.permissions = parsed.bits;
 }
+const extrasError = applyRoleExtras(opts, body);
+if (extrasError) return { ok: false, error: extrasError };
 if (!Object.keys(body).length) return { ok: false, error: 'Add a role change first.' };
 const reason = clean(opts.reason);
 if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
@@ -12654,20 +12636,9 @@ const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
 if (!result.ok) return result;
 const json = result.json && typeof result.json === 'object' ? result.json : {};
 const id = messageId(json.id) || snowflake(opts.roleId);
-return {
-ok: true,
-role: {
-id,
-name: clean(json.name) || clean(opts.name) || id,
-color: Math.max(0, Math.round(Number(json.color) || 0)),
-hoist: json.hoist === true,
-mentionable: json.mentionable === true,
-permissions: clean(json.permissions) || '0',
-position: Math.round(Number(json.position) || 0),
-managed: json.managed === true,
-everyone: id === snowflake(opts.guildId),
-},
-};
+const merged = Object.assign({}, json, { id });
+if (!clean(merged.name) && clean(opts.name)) merged.name = clean(opts.name);
+return { ok: true, role: roleFromJson(merged, opts.guildId) };
 }
 function parsePermissionBits(value) {
 const text = clean(value);
@@ -14549,6 +14520,427 @@ const raw = Array.isArray(result.json) ? result.json : [];
 const webhooks = raw.map((item) => webhookFromJson(item, opts.origin)).filter(Boolean);
 return { ok: true, webhooks, count: webhooks.length };
 }
+// Round 139: role extras (gradient colors, icon, emoji, positions), event
+// edit, auto mod edit, webhook edit and the DM channel list.
+const ROLE_ICON_MAX_BYTES = 256 * 1024;
+const ROLE_GRADIENT_HOLOGRAPHIC = [11127295, 16759788, 16761760];
+const EVENT_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+function roleFromJson(json, guildIdValue) {
+const item = json && typeof json === 'object' ? json : {};
+const id = messageId(item.id);
+if (!id) return null;
+const color = Math.max(0, Math.round(Number(item.color) || 0));
+const rawColors = item.colors && typeof item.colors === 'object' ? item.colors : {};
+const colors = {
+primaryColor: rawColors.primary_color == null ? null : Math.max(0, Math.round(Number(rawColors.primary_color) || 0)),
+secondaryColor: rawColors.secondary_color == null ? null : Math.max(0, Math.round(Number(rawColors.secondary_color) || 0)),
+tertiaryColor: rawColors.tertiary_color == null ? null : Math.max(0, Math.round(Number(rawColors.tertiary_color) || 0)),
+};
+return {
+id,
+name: clean(item.name) || id,
+color,
+colors,
+hoist: item.hoist === true,
+icon: clean(item.icon),
+unicodeEmoji: clean(item.unicode_emoji),
+mentionable: item.mentionable === true,
+permissions: clean(item.permissions) || '0',
+position: Math.round(Number(item.position) || 0),
+managed: item.managed === true,
+everyone: guildIdValue ? id === snowflake(guildIdValue) : false,
+};
+}
+function parseRoleColors(value) {
+if (value == null || String(value).trim() === '') return { ok: true, colors: null };
+if (typeof value === 'number') {
+const single = parseRoleColor(value);
+if (!single.ok) return single;
+return { ok: true, colors: { primaryColor: single.color, secondaryColor: null, tertiaryColor: null } };
+}
+const parts = String(value).split(',').map((part) => part.trim()).filter(Boolean);
+if (!parts.length) return { ok: true, colors: null };
+if (parts.length > 3) return { ok: false, error: 'Gradient must be 2 or 3 hex colors like #ff0000,#00ff00.' };
+const values = [];
+for (const part of parts) {
+const parsed = parseRoleColor(part);
+if (!parsed.ok) {
+if (parts.length === 1) return parsed;
+return { ok: false, error: 'Gradient must be 2 or 3 hex colors like #ff0000,#00ff00.' };
+}
+values.push(parsed.color);
+}
+if (values.length === 1) return { ok: true, colors: { primaryColor: values[0], secondaryColor: null, tertiaryColor: null } };
+if (values.length === 3) {
+if (values[0] !== ROLE_GRADIENT_HOLOGRAPHIC[0] || values[1] !== ROLE_GRADIENT_HOLOGRAPHIC[1] || values[2] !== ROLE_GRADIENT_HOLOGRAPHIC[2]) {
+return { ok: false, error: 'Holographic gradient must be #a9c9ff,#ffbbec,#ffc3a0.' };
+}
+return { ok: true, colors: { primaryColor: values[0], secondaryColor: values[1], tertiaryColor: values[2] } };
+}
+return { ok: true, colors: { primaryColor: values[0], secondaryColor: values[1], tertiaryColor: null } };
+}
+function roleIconCheck(value) {
+const image = clean(value);
+if (!image) return '';
+if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(image)) return 'Role icon must be a PNG, JPG or GIF data URI.';
+const comma = image.indexOf(',');
+const bytes = Math.floor(((image.length - comma - 1) * 3) / 4);
+if (bytes > ROLE_ICON_MAX_BYTES) return 'Role icon must be 256 KB or less.';
+return '';
+}
+function applyRoleExtras(opts, body) {
+const iconText = opts.icon === undefined || opts.icon === null ? '' : clean(opts.icon);
+const emojiText = opts.unicodeEmoji === undefined || opts.unicodeEmoji === null ? '' : clean(opts.unicodeEmoji);
+const hasEmoji = Boolean(emojiText) && emojiText.toLowerCase() !== 'none';
+if (iconText && hasEmoji) return 'Pick a role icon or an emoji, not both.';
+if (opts.icon !== undefined) {
+if (!iconText) {
+body.icon = null;
+} else {
+const iconError = roleIconCheck(iconText);
+if (iconError) return iconError;
+body.icon = iconText;
+}
+}
+if (opts.unicodeEmoji !== undefined) {
+if (!hasEmoji) {
+body.unicode_emoji = null;
+} else {
+if (emojiText.length > 64) return 'Role emoji must be 64 characters or less.';
+body.unicode_emoji = emojiText;
+if (opts.icon === undefined) body.icon = null;
+}
+}
+return '';
+}
+function roleColorsBody(colors) {
+const body = { primary_color: colors.primaryColor, secondary_color: colors.secondaryColor == null ? null : colors.secondaryColor };
+if (colors.tertiaryColor != null) body.tertiary_color = colors.tertiaryColor;
+return body;
+}
+async function modifyGuildRolePositions(options) {
+const opts = options || {};
+let url;
+try {
+url = guildRolesUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const raw = Array.isArray(opts.positions) ? opts.positions : [];
+if (!raw.length) return { ok: false, error: 'Add at least one role position.' };
+if (raw.length > 100) return { ok: false, error: 'Move 100 roles or less at once.' };
+const positions = [];
+for (const item of raw) {
+const id = snowflake(item && item.id);
+if (!id) return { ok: false, error: 'Role ID is not valid.' };
+const position = Number(item && item.position);
+if (!Number.isInteger(position) || position < 0) return { ok: false, error: 'Role position must be 0 or more.' };
+positions.push({ id, position });
+}
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, positions, headers, {
+403: 'No permission to move roles.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const list = Array.isArray(result.json) ? result.json : [];
+const roles = list.map((item) => roleFromJson(item, opts.guildId)).filter(Boolean);
+return { ok: true, roles, count: roles.length };
+}
+async function getGuildScheduledEvent(options) {
+const opts = options || {};
+let url;
+try {
+url = guildScheduledEventUrl(opts.guildId, opts.eventId, opts.origin) + '?with_user_count=true';
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that event.',
+404: 'Event not found. Check the event ID.',
+});
+if (!result.ok) return result;
+const event = scheduledEventFromJson(result.json);
+if (!event.id) return { ok: false, error: 'Discord did not return an event.' };
+return { ok: true, event };
+}
+async function modifyGuildScheduledEvent(options) {
+const opts = options || {};
+let url;
+try {
+url = guildScheduledEventUrl(opts.guildId, opts.eventId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.name !== undefined) {
+const name = clean(opts.name);
+if (!name) return { ok: false, error: 'Add an event name.' };
+if (name.length > 100) return { ok: false, error: 'Event name must be 1 to 100 characters.' };
+body.name = name;
+}
+if (opts.description !== undefined) {
+const description = clean(opts.description);
+if (description.length > 1000) return { ok: false, error: 'Description must be 1000 characters or less.' };
+body.description = description || null;
+}
+if (opts.start !== undefined) {
+const start = eventTime(opts.start, 'Start time');
+if (!start.ok) return { ok: false, error: start.error };
+if (!start.iso) return { ok: false, error: 'Add a start time.' };
+body.scheduled_start_time = start.iso;
+}
+if (opts.end !== undefined) {
+const end = eventTime(opts.end, 'End time');
+if (!end.ok) return { ok: false, error: end.error };
+body.scheduled_end_time = end.iso || null;
+}
+if (body.scheduled_start_time && body.scheduled_end_time && Date.parse(body.scheduled_end_time) <= Date.parse(body.scheduled_start_time)) {
+return { ok: false, error: 'End time must be after the start time.' };
+}
+if (opts.entityType !== undefined) {
+const kind = clean(opts.entityType).toLowerCase();
+const entityType = EVENT_ENTITY_TYPES[kind];
+if (!entityType) return { ok: false, error: 'Event type must be voice, stage or external.' };
+body.entity_type = entityType;
+if (entityType === 3) body.channel_id = null;
+}
+if (opts.channelId !== undefined) {
+const channelRaw = clean(opts.channelId);
+if (!channelRaw) {
+body.channel_id = null;
+} else {
+const channel = snowflake(channelRaw);
+if (!channel) return { ok: false, error: 'Channel ID is not valid.' };
+body.channel_id = channel;
+}
+}
+if (opts.location !== undefined) {
+const location = clean(opts.location);
+if (location.length > 100) return { ok: false, error: 'Location must be 1 to 100 characters.' };
+body.entity_metadata = location ? { location } : null;
+}
+if (opts.image !== undefined) {
+const image = opts.image === null ? '' : clean(opts.image);
+if (!image) {
+body.image = null;
+} else {
+if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(image)) return { ok: false, error: 'Cover image must be a PNG, JPG or GIF data URI.' };
+const comma = image.indexOf(',');
+const bytes = Math.floor(((image.length - comma - 1) * 3) / 4);
+if (bytes > EVENT_IMAGE_MAX_BYTES) return { ok: false, error: 'Cover image must be 8 MB or less.' };
+body.image = image;
+}
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add an event change first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+403: 'No permission to edit that event.',
+404: 'Event not found. Check the event ID.',
+});
+if (!result.ok) return result;
+return { ok: true, event: scheduledEventFromJson(result.json) };
+}
+function autoModMetadataFor(triggerType, opts) {
+const metadata = {};
+if (triggerType === 1 || triggerType === 6) {
+const keywords = parseTextList(opts.keywords, 1000, 60, 'Keyword', 'keywords', /[,\n]+/);
+if (!keywords.ok) return keywords;
+const regex = parseTextList(opts.regex, 10, 260, 'Regex', 'regex patterns', /\n+/);
+if (!regex.ok) return regex;
+if (!keywords.list.length && !regex.list.length) return { ok: false, error: 'Add at least one keyword or regex.' };
+if (keywords.list.length) metadata.keyword_filter = keywords.list;
+if (regex.list.length) metadata.regex_patterns = regex.list;
+const allow = parseTextList(opts.allowList, 100, 60, 'Allow list word', 'allow list words', /[,\n]+/);
+if (!allow.ok) return allow;
+if (allow.list.length) metadata.allow_list = allow.list;
+} else if (triggerType === 4) {
+const rawPresets = Array.isArray(opts.presets) ? opts.presets : [opts.preset];
+const presets = [];
+for (const item of rawPresets) {
+const key = clean(item).toLowerCase();
+if (!key) continue;
+const value = AUTO_MOD_PRESETS[key] || (Number.isInteger(Number(key)) ? Number(key) : 0);
+if (!value || !AUTO_MOD_PRESET_NAMES[value]) return { ok: false, error: 'Preset must be profanity, sexual or slurs.' };
+if (!presets.includes(value)) presets.push(value);
+}
+if (!presets.length) return { ok: false, error: 'Pick at least one preset.' };
+metadata.presets = presets;
+const allow = parseTextList(opts.allowList, 1000, 60, 'Allow list word', 'allow list words', /[,\n]+/);
+if (!allow.ok) return allow;
+if (allow.list.length) metadata.allow_list = allow.list;
+} else if (triggerType === 5) {
+const rawLimit = opts.mentionLimit === '' || opts.mentionLimit == null ? 5 : Number(opts.mentionLimit);
+if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 50) return { ok: false, error: 'Mention limit must be 1 to 50.' };
+metadata.mention_total_limit = rawLimit;
+if (opts.mentionRaid === true) metadata.mention_raid_protection_enabled = true;
+}
+return { ok: true, metadata };
+}
+function autoModActionsFor(actionType, opts) {
+const alertRaw = clean(opts.alertChannelId);
+let alertChannel = '';
+if (alertRaw) {
+alertChannel = snowflake(alertRaw);
+if (!alertChannel) return { ok: false, error: 'Alert channel ID is not valid.' };
+}
+const customMessage = clean(opts.customMessage);
+if (customMessage.length > 150) return { ok: false, error: 'Custom message must be 150 characters or less.' };
+const actions = [];
+if (actionType === 1) {
+const action = { type: 1 };
+if (customMessage) action.metadata = { custom_message: customMessage };
+actions.push(action);
+} else if (actionType === 2) {
+if (!alertChannel) return { ok: false, error: 'Add an alert channel ID.' };
+actions.push({ type: 2, metadata: { channel_id: alertChannel } });
+} else if (actionType === 3) {
+const minutes = opts.minutes === '' || opts.minutes == null ? 60 : Number(opts.minutes);
+if (!Number.isInteger(minutes) || minutes < 1 || minutes > 40320) return { ok: false, error: 'Timeout minutes must be 1 to 40320.' };
+actions.push({ type: 3, metadata: { duration_seconds: minutes * 60 } });
+} else {
+actions.push({ type: 4 });
+}
+if (alertChannel && actionType !== 2) actions.push({ type: 2, metadata: { channel_id: alertChannel } });
+return { ok: true, actions };
+}
+async function getAutoModRule(options) {
+const opts = options || {};
+let url;
+try {
+url = guildAutoModRuleUrl(opts.guildId, opts.ruleId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read auto mod rules.',
+404: 'Rule not found. Check the rule ID.',
+});
+if (!result.ok) return result;
+const rule = autoModRuleFromJson(result.json);
+if (!rule.id) return { ok: false, error: 'Discord did not return a rule.' };
+return { ok: true, rule };
+}
+async function getWebhook(options) {
+const opts = options || {};
+let url;
+try {
+url = webhookUrl(opts.webhookId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that webhook.',
+404: 'Webhook not found. Check the webhook ID.',
+});
+if (!result.ok) return result;
+const webhook = webhookFromJson(result.json, opts.origin);
+if (!webhook) return { ok: false, error: 'Discord did not return a webhook.' };
+return { ok: true, webhook };
+}
+async function modifyWebhook(options) {
+const opts = options || {};
+let url;
+try {
+url = webhookUrl(opts.webhookId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.name !== undefined) {
+const name = clean(opts.name);
+if (!name) return { ok: false, error: 'Add a webhook name.' };
+if (name.length > 80) return { ok: false, error: 'Webhook name must be 1 to 80 characters.' };
+if (/clyde|discord/i.test(name)) return { ok: false, error: 'Webhook name cannot contain clyde or discord.' };
+body.name = name;
+}
+if (opts.avatar !== undefined) {
+const avatar = opts.avatar === null ? '' : clean(opts.avatar);
+if (!avatar) {
+body.avatar = null;
+} else {
+const avatarError = imageDataCheck(avatar, 'Avatar');
+if (avatarError) return { ok: false, error: avatarError };
+body.avatar = avatar;
+}
+}
+if (opts.channelId !== undefined) {
+const channelRaw = clean(opts.channelId);
+if (!channelRaw) return { ok: false, error: 'Add a channel ID.' };
+const channel = snowflake(channelRaw);
+if (!channel) return { ok: false, error: 'Channel ID is not valid.' };
+body.channel_id = channel;
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a webhook change first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+403: 'No permission to edit that webhook.',
+404: 'Webhook not found. Check the webhook ID.',
+});
+if (!result.ok) return result;
+const webhook = webhookFromJson(result.json, opts.origin);
+if (!webhook) return { ok: false, error: 'Discord did not return a webhook.' };
+return { ok: true, webhook };
+}
+function userDmsUrl(origin) {
+return baseFor(origin) + '/users/@me/channels';
+}
+function dmChannelFromJson(json) {
+const item = json && typeof json === 'object' ? json : {};
+const id = messageId(item.id);
+if (!id) return null;
+const type = Number(item.type) || 1;
+const recipients = Array.isArray(item.recipients)
+? item.recipients.map((raw) => {
+const user = raw && typeof raw === 'object' ? raw : {};
+const uid = messageId(user.id);
+if (!uid) return null;
+const username = clean(user.username);
+const globalName = clean(user.global_name);
+return { id: uid, username, globalName, name: globalName || username || ('user ' + uid), bot: user.bot === true };
+}).filter(Boolean)
+: [];
+const first = recipients[0] || {};
+const name = clean(item.name) || first.name || (type === 3 ? 'group dm' : 'dm');
+return {
+id,
+type,
+typeName: type === 3 ? 'group dm' : 'dm',
+name,
+recipients,
+recipientCount: recipients.length,
+lastMessageId: messageId(item.last_message_id),
+};
+}
+async function listUserDms(options) {
+const opts = options || {};
+let url;
+try {
+url = userDmsUrl(opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read your DMs.',
+404: 'User not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const channels = raw.map(dmChannelFromJson).filter(Boolean);
+return { ok: true, channels, count: channels.length };
+}
 return {
 BASE,
 baseFor,
@@ -14737,6 +15129,9 @@ scheduledEventFromJson,
 listGuildScheduledEvents,
 createGuildScheduledEvent,
 modifyGuildScheduledEventStatus,
+EVENT_IMAGE_MAX_BYTES,
+getGuildScheduledEvent,
+modifyGuildScheduledEvent,
 deleteGuildScheduledEvent,
 listGuildScheduledEventUsers,
 AUTO_MOD_TRIGGERS,
@@ -14751,6 +15146,7 @@ autoModRuleFromJson,
 listAutoModRules,
 createAutoModRule,
 modifyAutoModRule,
+getAutoModRule,
 deleteAutoModRule,
 CHANNEL_CREATE_TYPES,
 createGuildChannel,
@@ -14838,6 +15234,12 @@ voiceStatusUrl,
 setVoiceChannelStatus,
 getGuildRole,
 modifyGuildRole,
+ROLE_ICON_MAX_BYTES,
+ROLE_GRADIENT_HOLOGRAPHIC,
+roleFromJson,
+parseRoleColors,
+roleIconCheck,
+modifyGuildRolePositions,
 parsePermissionBits,
 guildMemberDetails,
 modifyGuildMember,
@@ -14911,6 +15313,9 @@ deleteGuildTemplate,
 currentUserGuildsUrl,
 leaveGuildUrl,
 createDmUrl,
+userDmsUrl,
+dmChannelFromJson,
+listUserDms,
 typingUrl,
 userByIdUrl,
 currentUserGuildMemberUrl,
@@ -14980,6 +15385,8 @@ bulkInviteTargetUsers,
 getInviteTargetJob,
 guildWebhooksUrl,
 listGuildWebhooks,
+getWebhook,
+modifyWebhook,
 createInvite,
 listInvites,
 deleteInvite,
@@ -15594,7 +16001,7 @@ return `
 </div>
 </details>
 <details class="embed-box forward-box" id="rolesBox" data-token-only>
-<summary><span>ROLES</span><small id="rolesHint">optional · list server roles</small></summary>
+<summary><span>ROLES</span><small id="rolesHint">optional · list, edit, move, colors and icons</small></summary>
 <div class="embed-body">
 <div class="embed-actions">
 <button data-act="loadRoles" type="button">load roles</button>
@@ -15606,7 +16013,14 @@ return `
 <div class="pin-list role-list" id="roleList" role="group" aria-label="Server roles" hidden></div>
 <div class="group-head"><span>create role</span></div>
 <label class="field" for="roleNewName">ROLE NAME <span>1–100 chars</span><input id="roleNewName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="New role"></label>
-<label class="field" for="roleNewColor">COLOR <span>optional · #rrggbb</span><input id="roleNewColor" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#ff0000"></label>
+<label class="field" for="roleNewColor">COLOR <span>optional · #rrggbb or gradient #a,#b</span><input id="roleNewColor" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="#ff0000 or #ff0000,#00ff00"></label>
+<div class="two">
+<label class="field" for="roleNewIcon">ROLE ICON <span>optional · png, jpg or gif · max 256 KB</span><input id="roleNewIcon" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+<label class="field" for="roleNewEmoji">OR EMOJI <span>optional · one emoji</span><input id="roleNewEmoji" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="🔥"></label>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="roleNewIconNote">Pick a PNG, JPG or GIF file up to 256 KB, or type an emoji.</span>
+</div>
 <div class="two">
 <label class="switch"><input id="roleNewHoist" type="checkbox"><i></i><span><b>hoist</b><small>Show this role on its own in the member list.</small></span></label>
 <label class="switch"><input id="roleNewMentionable" type="checkbox"><i></i><span><b>mentionable</b><small>Anyone can mention this role.</small></span></label>
@@ -15618,16 +16032,24 @@ return `
 <label class="field" for="roleEditName">ROLE NAME <span>1–100 chars</span><input id="roleEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Mods"></label>
 </div>
 <div class="two">
-<label class="field" for="roleEditColor">COLOR <span>optional · #rrggbb</span><input id="roleEditColor" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#ff0000"></label>
+<label class="field" for="roleEditColor">COLOR <span>optional · #rrggbb or gradient #a,#b</span><input id="roleEditColor" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="#ff0000 or #ff0000,#00ff00"></label>
 <label class="field" for="roleEditPerms">PERMISSIONS <span>optional · names or number</span><input id="roleEditPerms" type="text" autocomplete="off" spellcheck="false" placeholder="view_channel, send_messages"></label>
 </div>
 <div class="two">
 <label class="switch"><input id="roleEditHoist" type="checkbox"><i></i><span><b>hoist</b><small>Show this role on its own in the member list.</small></span></label>
 <label class="switch"><input id="roleEditMentionable" type="checkbox"><i></i><span><b>mentionable</b><small>Anyone can mention this role.</small></span></label>
 </div>
+<div class="two">
+<label class="field" for="roleEditIcon">ROLE ICON <span>optional · png, jpg or gif · max 256 KB</span><input id="roleEditIcon" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+<label class="field" for="roleEditEmoji">OR EMOJI <span>optional · one emoji · none clears</span><input id="roleEditEmoji" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="🔥"></label>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="roleEditIconNote">Pick a PNG, JPG or GIF file up to 256 KB, or type an emoji.</span>
+</div>
 <div class="embed-actions">
 <button data-act="loadRole" type="button">load role</button>
 <button data-act="saveRole" type="button">save role</button>
+<button data-act="clearRoleIcon" type="button">clear icon</button>
 </div>
 <div class="tag-row">
 <span class="tag-note" id="roleEditNote">Press edit on a role or load one by ID.</span>
@@ -15641,7 +16063,7 @@ return `
 <button data-act="addMemberRole" type="button">add role</button>
 <button data-act="removeMemberRole" type="button">remove role</button>
 </div>
-<p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. load counts shows how many members have each role. create role makes a new role; delete removes one after a second press; add role and remove role change one member. Token mode only.</p>
+<p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. load counts shows how many members have each role. create role makes a new role; edit loads one role and saves its name, color, gradient, icon, emoji and permissions; up and down move a role; delete removes one after a second press; add role and remove role change one member. Gradients need the server ENHANCED_ROLE_COLORS feature; icons need ROLE_ICONS. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="channelEditBox" data-token-only>
@@ -15863,7 +16285,7 @@ return `
 </div>
 </details>
 <details class="embed-box forward-box" id="autoModBox" data-token-only>
-<summary><span>AUTO MOD</span><small id="autoModHint">optional · list or create auto mod rules</small></summary>
+<summary><span>AUTO MOD</span><small id="autoModHint">optional · list, create or edit auto mod rules</small></summary>
 <div class="embed-body">
 <div class="embed-actions">
 <button data-act="loadAutoMod" type="button">load rules</button>
@@ -15911,7 +16333,51 @@ return `
 </div>
 <label class="switch"><input id="autoModEnabled" type="checkbox" checked><i></i><span><b>enabled</b><small>Turn the rule on right away.</small></span></label>
 <div class="embed-actions"><button data-act="createAutoMod" type="button">create rule</button></div>
-<p class="api-note" id="autoModHelp">Lists the server auto mod rules. toggle turns one on or off; delete removes one after a second press; copy copies the rule ID. create rule makes a keyword, spam, keyword preset, mention spam or member profile rule. Needs Manage Server. Token mode only.</p>
+<div class="group-head"><span>edit rule</span></div>
+<div class="two">
+<label class="field" for="autoModEditId">RULE ID <span>15 to 22 digits</span><input id="autoModEditId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="autoModEditName">RULE NAME <span>1–100 chars</span><input id="autoModEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Block bad words"></label>
+</div>
+<div class="two">
+<label class="field" for="autoModEditAction">ACTION<select id="autoModEditAction" aria-label="Auto mod edit action">
+<option value="block" selected>block message</option>
+<option value="alert">send alert</option>
+<option value="timeout">timeout</option>
+<option value="interaction">block interaction</option>
+</select></label>
+<label class="field" for="autoModEditPreset">PRESET <span>keyword preset only</span><select id="autoModEditPreset" aria-label="Edit keyword preset">
+<option value="profanity" selected>profanity</option>
+<option value="sexual">sexual content</option>
+<option value="slurs">slurs</option>
+</select></label>
+</div>
+<label class="field" for="autoModEditKeywords">KEYWORDS <span>comma separated · keyword or profile · max 60 chars each</span><input id="autoModEditKeywords" type="text" autocomplete="off" spellcheck="false" placeholder="badword, scam*"></label>
+<label class="field" for="autoModEditRegex">REGEX <span>one per line · max 10 · max 260 chars each</span><textarea id="autoModEditRegex" rows="2" spellcheck="false" placeholder="(b|c)at"></textarea></label>
+<label class="field" for="autoModEditAllow">ALLOW LIST <span>comma separated · words that never trigger</span><input id="autoModEditAllow" type="text" autocomplete="off" spellcheck="false" placeholder="goodword"></label>
+<div class="two">
+<label class="field" for="autoModEditMention">MENTION LIMIT <span>mention spam · 1–50</span><input id="autoModEditMention" type="number" min="1" max="50" step="1" value="5"></label>
+<label class="field" for="autoModEditAlertChannel">ALERT CHANNEL ID <span>optional · logs triggers</span><input id="autoModEditAlertChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="two">
+<label class="field" for="autoModEditMinutes">TIMEOUT MINUTES <span>timeout only · 1–40320</span><input id="autoModEditMinutes" type="number" min="1" max="40320" step="1" value="60"></label>
+<label class="field" for="autoModEditMessage">CUSTOM MESSAGE <span>block message only · max 150 chars</span><input id="autoModEditMessage" type="text" maxlength="150" autocomplete="off" spellcheck="false" placeholder="Keep it friendly"></label>
+</div>
+<div class="two">
+<label class="field" for="autoModEditExemptRoles">EXEMPT ROLE IDS <span>optional · comma separated · max 20</span><input id="autoModEditExemptRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="autoModEditExemptChannels">EXEMPT CHANNEL IDS <span>optional · comma separated · max 50</span><input id="autoModEditExemptChannels" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="two">
+<label class="switch"><input id="autoModEditEnabled" type="checkbox" checked><i></i><span><b>enabled</b><small>Rule is on.</small></span></label>
+<label class="field" for="autoModEditReason">REASON <span>optional · max 512 chars</span><input id="autoModEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+</div>
+<div class="embed-actions">
+<button data-act="loadAutoModRule" type="button">load rule</button>
+<button data-act="saveAutoModRule" type="button">save rule</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="autoModEditNote">Load a rule first, then save. The trigger type stays the same.</span>
+</div>
+<p class="api-note" id="autoModHelp">Lists the server auto mod rules. toggle turns one on or off; delete removes one after a second press; copy copies the rule ID. create rule makes a keyword, spam, keyword preset, mention spam or member profile rule. edit loads one rule and saves its name, trigger details, action, exempt lists and on/off state. Needs Manage Server. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="auditBox" data-token-only>
@@ -15959,7 +16425,7 @@ return `
 </div>
 </details>
 <details class="embed-box forward-box" id="eventsBox" data-token-only>
-<summary><span>EVENTS</span><small id="eventsHint">optional · list or create server events</small></summary>
+<summary><span>EVENTS</span><small id="eventsHint">optional · list, create or edit server events</small></summary>
 <div class="embed-body">
 <div class="embed-actions">
 <button data-act="loadEvents" type="button">load events</button>
@@ -15985,12 +16451,46 @@ return `
 </div>
 <label class="field" for="eventLocation">LOCATION <span>external only · 1–100 chars</span><input id="eventLocation" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Park or address"></label>
 <div class="embed-actions"><button data-act="createEvent" type="button">create event</button></div>
+<div class="group-head"><span>edit event</span></div>
+<div class="two">
+<label class="field" for="eventEditId">EVENT ID <span>15 to 22 digits</span><input id="eventEditId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="eventEditName">EVENT NAME <span>1–100 chars</span><input id="eventEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Game night"></label>
+</div>
+<label class="field" for="eventEditDesc">DESCRIPTION <span>optional · 0–1000 chars</span><textarea id="eventEditDesc" rows="2" maxlength="1000" spellcheck="false" placeholder="What is the event about?"></textarea></label>
+<div class="two">
+<label class="field" for="eventEditStart">START TIME <span>ISO or date</span><input id="eventEditStart" type="text" autocomplete="off" spellcheck="false" placeholder="2026-12-31T18:00:00Z"></label>
+<label class="field" for="eventEditEnd">END TIME <span>required for external</span><input id="eventEditEnd" type="text" autocomplete="off" spellcheck="false" placeholder="2026-12-31T20:00:00Z"></label>
+</div>
+<div class="two">
+<label class="field" for="eventEditType">TYPE<select id="eventEditType" aria-label="Event edit type">
+<option value="voice" selected>voice</option>
+<option value="stage">stage</option>
+<option value="external">external</option>
+</select></label>
+<label class="field" for="eventEditChannel">CHANNEL ID <span>voice or stage</span><input id="eventEditChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<label class="field" for="eventEditLocation">LOCATION <span>external only · 1–100 chars</span><input id="eventEditLocation" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Park or address"></label>
+<div class="two">
+<label class="field" for="eventEditImage">COVER IMAGE <span>optional · png, jpg or gif · max 8 MB</span><input id="eventEditImage" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+<label class="field" for="eventEditReason">REASON <span>optional · max 512 chars</span><input id="eventEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+</div>
+<div class="embed-actions">
+<button data-act="loadEvent" type="button">load event</button>
+<button data-act="saveEvent" type="button">save event</button>
+<button data-act="clearEventImage" type="button">clear image</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="eventEditNote">Press edit on an event or load one by ID. Empty fields stay the same.</span>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="eventEditImageNote">Pick a PNG, JPG or GIF file up to 8 MB.</span>
+</div>
 <div class="group-head"><span>event users</span></div>
 <div class="tag-row">
 <span class="tag-note" id="eventUserNote">Press users on an event to see who is interested.</span>
 </div>
 <div class="pin-list event-user-list" id="eventUserList" role="group" aria-label="Event users" hidden></div>
-<p class="api-note" id="eventsHelp">Lists the server events and creates a voice, stage or external event. start, end, cancel and delete change one event; end, cancel and delete need a second press. users lists who is interested. Token mode only.</p>
+<p class="api-note" id="eventsHelp">Lists the server events and creates a voice, stage or external event. start, end, cancel and delete change one event; end, cancel and delete need a second press. edit loads one event and saves its name, description, times, type, channel, location, cover image and reason. users lists who is interested. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="soundboardBox" data-token-only>
@@ -16407,6 +16907,12 @@ return `
 <span class="tag-note" id="dmNote">Open a DM channel with a user ID.</span>
 </div>
 <div class="pin-list dm-list" id="dmList" role="group" aria-label="DM channel" hidden></div>
+<div class="group-head"><span>my DMs</span></div>
+<div class="embed-actions"><button data-act="loadDms" type="button">load my DMs</button></div>
+<div class="tag-row">
+<span class="tag-note" id="dmAllNote">List your DM and group DM channels with a saved token.</span>
+</div>
+<div class="pin-list dm-list" id="dmAllList" role="group" aria-label="My DMs" hidden></div>
 <div class="group-head"><span>typing and user lookup</span></div>
 <div class="two">
 <label class="field" for="typingChannel">CHANNEL ID <span>empty = target channel</span><input id="typingChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
@@ -16438,7 +16944,7 @@ return `
 <div class="tag-row">
 <span class="tag-note" id="myMemberNote">Load your member profile first, then save.</span>
 </div>
-<p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. send typing posts a typing indicator. get user reads a public user profile. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
+<p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. load my DMs lists your DM and group DM channels with copy and use. send typing posts a typing indicator. get user reads a public user profile. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="profileBox" data-token-only>
@@ -16544,7 +17050,7 @@ return `
 </div>
 </details>
 <details class="embed-box forward-box" id="webhooksBox" data-token-only>
-<summary><span>WEBHOOKS</span><small id="webhooksHint">optional · create or list channel webhooks</small></summary>
+<summary><span>WEBHOOKS</span><small id="webhooksHint">optional · create, list or edit webhooks</small></summary>
 <div class="embed-body">
 <label class="field" for="webhookNewName">WEBHOOK NAME <span>1–80 chars</span><input id="webhookNewName" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="My webhook"></label>
 <div class="embed-actions">
@@ -16555,13 +17061,31 @@ return `
 <span class="tag-note" id="webhooksNote">Load the channel webhooks with a saved token.</span>
 </div>
 <div class="pin-list webhook-list" id="webhookList" role="group" aria-label="Channel webhooks" hidden></div>
+<div class="group-head"><span>edit webhook</span></div>
+<div class="two">
+<label class="field" for="webhookEditId">WEBHOOK ID <span>15 to 22 digits</span><input id="webhookEditId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="webhookEditName">NEW NAME <span>1–80 chars · empty = keep</span><input id="webhookEditName" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="My webhook"></label>
+</div>
+<div class="two">
+<label class="field" for="webhookEditAvatar">NEW AVATAR <span>optional · png, jpg or gif · max 10 MB</span><input id="webhookEditAvatar" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+<label class="field" for="webhookEditChannel">MOVE TO CHANNEL ID <span>optional · 15–22 digits</span><input id="webhookEditChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<label class="field" for="webhookEditReason">REASON <span>optional · max 512 chars</span><input id="webhookEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+<div class="embed-actions">
+<button data-act="loadWebhook" type="button">load webhook</button>
+<button data-act="saveWebhook" type="button">save webhook</button>
+<button data-act="clearWebhookAvatar" type="button">clear avatar</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="webhookEditNote">Press edit on a webhook or load one by ID. Empty fields stay the same.</span>
+</div>
 <div class="group-head"><span>server webhooks</span></div>
 <div class="embed-actions"><button data-act="loadGuildWebhooks" type="button">load server webhooks</button></div>
 <div class="tag-row">
 <span class="tag-note" id="guildWebhookNote">List every webhook in the server with a saved token.</span>
 </div>
 <div class="pin-list webhook-list" id="guildWebhookList" role="group" aria-label="Server webhooks" hidden></div>
-<p class="api-note" id="webhooksHelp">Creates or lists the webhooks in the target channel. load server webhooks lists every webhook in the server. use fills the webhook URL and turns on webhook mode; delete removes the webhook after a second press. Needs Manage Webhooks. Token mode only.</p>
+<p class="api-note" id="webhooksHelp">Creates or lists the webhooks in the target channel. load server webhooks lists every webhook in the server. edit loads one webhook and saves a new name, avatar, channel or reason. use fills the webhook URL and turns on webhook mode; delete removes the webhook after a second press. Needs Manage Webhooks. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="threadToolBox" data-token-only>
@@ -16779,7 +17303,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.80.0';
+const VERSION = '1.81.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -16884,6 +17408,9 @@ let banArmed = '';
 let banTimer = null;
 let roleDeleteArmed = '';
 let roleDeleteTimer = null;
+let roleNewIconData = null;
+let roleEditIconData = null;
+let roleEditIconClear = false;
 let inviteCheck = null;
 let auditEntries = [];
 let auditLoaded = false;
@@ -16898,10 +17425,14 @@ let eventArmed = '';
 let eventTimer = null;
 let eventUsers = [];
 let eventUsersEventId = '';
+let eventEditLoaded = null;
+let eventImageData = null;
+let eventImageClear = false;
 let autoModRules = [];
 let autoModLoaded = false;
 let autoModArmed = '';
 let autoModTimer = null;
+let autoModEditLoaded = null;
 let channelResult = null;
 let channelDeleteArmed = '';
 let channelDeleteTimer = null;
@@ -16989,6 +17520,8 @@ let myGuildsLoaded = false;
 let myGuildArmed = '';
 let myGuildTimer = null;
 let dmChannel = null;
+let dmList = [];
+let dmsLoaded = false;
 let userLookup = null;
 let myMemberInfo = null;
 let myMemberLoaded = false;
@@ -16998,6 +17531,9 @@ let webhookList = [];
 let webhooksLoaded = false;
 let webhookDeleteArmed = '';
 let webhookDeleteTimer = null;
+let webhookEditLoaded = null;
+let webhookAvatarData = null;
+let webhookAvatarClear = false;
 let inviteList = [];
 let invitesLoaded = false;
 let inviteResult = null;
@@ -21538,12 +22074,13 @@ const rows = Array.isArray(roleList) ? roleList : [];
 if (refs.rolesHint) {
 refs.rolesHint.textContent = rows.length
 ? rows.length + (rows.length === 1 ? ' role' : ' roles') + ' · copy or mention'
-: 'optional · list server roles';
+: 'optional · list, edit, move, colors and icons';
 }
 if (!box) return;
 box.hidden = !rows.length;
 box.textContent = '';
 if (!rows.length) return;
+const movable = rows.filter((item) => !item.everyone).slice().sort((a, b) => (a.position - b.position) || String(a.id).localeCompare(String(b.id)));
 for (const row of rows) {
 const item = document.createElement('div');
 item.className = 'pin-row role-row';
@@ -21553,12 +22090,12 @@ main.className = 'pin-main role-main';
 const name = document.createElement('b');
 name.textContent = '@' + (row.name || row.id);
 const meta = document.createElement('span');
-const color = row.color ? ' · color #' + row.color.toString(16).padStart(6, '0') : '';
-meta.textContent = 'ID ' + row.id + color + (row.managed ? ' · managed' : '') + (row.everyone ? ' · everyone' : '');
+const iconText = row.icon ? ' · icon' : (row.unicodeEmoji ? ' · ' + row.unicodeEmoji : '');
+meta.textContent = 'ID ' + row.id + roleColorMeta(row) + iconText + (row.managed ? ' · managed' : '') + (row.everyone ? ' · everyone' : '');
 const small = document.createElement('small');
 const count = roleCounts && typeof roleCounts[row.id] === 'number' ? roleCounts[row.id] : null;
 const countText = count === null ? '' : ' · ' + count + (count === 1 ? ' member' : ' members');
-small.textContent = 'position ' + (row.position || 0) + (row.mentionable ? ' · mentionable' : '') + countText;
+small.textContent = 'position ' + (row.position || 0) + (row.hoist ? ' · hoist' : '') + (row.mentionable ? ' · mentionable' : '') + countText;
 main.appendChild(name);
 main.appendChild(meta);
 main.appendChild(small);
@@ -21578,6 +22115,27 @@ mentionButton.textContent = 'mention';
 mentionButton.addEventListener('click', () => insertRoleMention(row));
 actions.appendChild(copyButton);
 actions.appendChild(mentionButton);
+if (!row.everyone) {
+const moveIndex = movable.findIndex((item) => item.id === row.id);
+if (moveIndex !== -1 && moveIndex < movable.length - 1) {
+const upButton = document.createElement('button');
+upButton.type = 'button';
+upButton.dataset.act = 'moveRoleUp';
+upButton.dataset.id = row.id;
+upButton.textContent = 'up';
+upButton.addEventListener('click', () => moveRole(row, 1, upButton));
+actions.appendChild(upButton);
+}
+if (moveIndex > 0) {
+const downButton = document.createElement('button');
+downButton.type = 'button';
+downButton.dataset.act = 'moveRoleDown';
+downButton.dataset.id = row.id;
+downButton.textContent = 'down';
+downButton.addEventListener('click', () => moveRole(row, -1, downButton));
+actions.appendChild(downButton);
+}
+}
 if (!row.everyone) {
 const editButton = document.createElement('button');
 editButton.type = 'button';
@@ -21825,10 +22383,21 @@ setNotice('Role name must be 1 to 100 characters.', 'bad');
 return;
 }
 const colorRaw = field('roleNewColor') ? field('roleNewColor').value.trim() : '';
-const color = API.parseRoleColor(colorRaw);
+const color = API.parseRoleColors(colorRaw);
 if (!color.ok) {
 if (refs.rolesNote) refs.rolesNote.textContent = color.error;
 setNotice(color.error, 'bad');
+return;
+}
+const emojiRaw = field('roleNewEmoji') ? field('roleNewEmoji').value.trim() : '';
+if (emojiRaw.length > 64) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Role emoji must be 64 characters or less.';
+setNotice('Role emoji must be 64 characters or less.', 'bad');
+return;
+}
+if (roleNewIconData && emojiRaw) {
+if (refs.rolesNote) refs.rolesNote.textContent = 'Pick a role icon or an emoji, not both.';
+setNotice('Pick a role icon or an emoji, not both.', 'bad');
 return;
 }
 const hoist = field('roleNewHoist') ? field('roleNewHoist').checked : false;
@@ -21846,15 +22415,19 @@ if (refs.rolesNote) refs.rolesNote.textContent = guild.error;
 setNotice(guild.error, 'bad');
 return;
 }
-const result = await API.createGuildRole({
+const roleOptions = {
 guildId: guild.guildId,
 name,
-color: color.color,
 hoist,
 mentionable,
 token: apiState.token,
 origin: apiOrigin(),
-});
+};
+if (colorRaw.includes(',')) roleOptions.colors = colorRaw;
+else roleOptions.color = colorRaw;
+if (roleNewIconData) roleOptions.icon = roleNewIconData.dataUri;
+if (emojiRaw) roleOptions.unicodeEmoji = emojiRaw;
+const result = await API.createGuildRole(roleOptions);
 if (!result.ok) {
 if (refs.rolesNote) refs.rolesNote.textContent = result.error || 'Create role failed.';
 setNotice(result.error || 'Create role failed.', 'bad');
@@ -21866,6 +22439,10 @@ rolesLoaded = true;
 paintRoles();
 if (field('roleNewName')) field('roleNewName').value = '';
 if (field('roleNewColor')) field('roleNewColor').value = '';
+if (field('roleNewEmoji')) field('roleNewEmoji').value = '';
+if (field('roleNewIcon')) field('roleNewIcon').value = '';
+roleNewIconData = null;
+paintRoleIconNotes();
 if (field('roleNewHoist')) field('roleNewHoist').checked = false;
 if (field('roleNewMentionable')) field('roleNewMentionable').checked = false;
 if (refs.rolesNote) refs.rolesNote.textContent = 'Created role @' + result.role.name + '.';
@@ -23632,7 +24209,7 @@ const name = field('eventName') ? field('eventName').value.trim() : '';
 const type = field('eventType') ? field('eventType').value : 'voice';
 const location = field('eventLocation') ? field('eventLocation').value.trim() : '';
 const start = field('eventStart') ? field('eventStart').value.trim() : '';
-let hint = 'optional · list or create server events';
+let hint = 'optional · list, create or edit server events';
 if (name) {
 const short = name.length > 28 ? name.slice(0, 28) + '...' : name;
 hint = 'creates "' + short + '" · ' + type + (type === 'external' && location ? ' at ' + location : '');
@@ -23689,6 +24266,13 @@ usersButton.dataset.id = row.id;
 usersButton.textContent = 'users';
 usersButton.addEventListener('click', () => loadEventUsers(row));
 actions.appendChild(usersButton);
+const editButton = document.createElement('button');
+editButton.type = 'button';
+editButton.dataset.act = 'editEvent';
+editButton.dataset.id = row.id;
+editButton.textContent = 'edit';
+editButton.addEventListener('click', () => editEventRow(row));
+actions.appendChild(editButton);
 if (row.status === 1) {
 const startButton = document.createElement('button');
 startButton.type = 'button';
@@ -24091,7 +24675,7 @@ if (!refs.autoModHint) return;
 const name = field('autoModName') ? field('autoModName').value.trim() : '';
 const trigger = field('autoModTrigger') ? field('autoModTrigger').value : 'keyword';
 const action = field('autoModAction') ? field('autoModAction').value : 'block';
-let hint = 'optional · list or create auto mod rules';
+let hint = 'optional · list, create or edit auto mod rules';
 if (name) {
 const short = name.length > 28 ? name.slice(0, 28) + '...' : name;
 hint = 'creates "' + short + '" · ' + trigger + ' · ' + action;
@@ -24135,6 +24719,13 @@ copyButton.dataset.id = row.id;
 copyButton.textContent = 'copy';
 copyButton.addEventListener('click', () => copyAutoModId(row.id));
 actions.appendChild(copyButton);
+const editButton = document.createElement('button');
+editButton.type = 'button';
+editButton.dataset.act = 'editAutoMod';
+editButton.dataset.id = row.id;
+editButton.textContent = 'edit';
+editButton.addEventListener('click', () => editAutoModRow(row));
+actions.appendChild(editButton);
 const toggleButton = document.createElement('button');
 toggleButton.type = 'button';
 toggleButton.dataset.act = 'toggleAutoMod';
@@ -26426,10 +27017,15 @@ function fillRoleEdit(role) {
 roleEditLoaded = role;
 if (field('roleEditId')) field('roleEditId').value = role.id;
 if (field('roleEditName')) field('roleEditName').value = role.name || '';
-if (field('roleEditColor')) field('roleEditColor').value = role.color ? '#' + role.color.toString(16).padStart(6, '0') : '';
+if (field('roleEditColor')) field('roleEditColor').value = roleColorText(role);
+if (field('roleEditEmoji')) field('roleEditEmoji').value = role.unicodeEmoji || '';
 if (field('roleEditHoist')) field('roleEditHoist').checked = role.hoist === true;
 if (field('roleEditMentionable')) field('roleEditMentionable').checked = role.mentionable === true;
 if (field('roleEditPerms')) field('roleEditPerms').value = role.permissions || '';
+roleEditIconData = null;
+roleEditIconClear = false;
+if (field('roleEditIcon')) field('roleEditIcon').value = '';
+paintRoleIconNotes();
 }
 async function loadRoleEdit(roleIdValue) {
 const guildId = await serverGuild(refs.roleEditNote, 'load a role', 'Roles work in a server channel.');
@@ -26492,9 +27088,21 @@ setNotice('Role name must be 1 to 100 characters.', 'bad');
 return;
 }
 const colorRaw = field('roleEditColor') ? field('roleEditColor').value.trim() : '';
-if (colorRaw && !/^#?[0-9a-fA-F]{6}$/.test(colorRaw)) {
-if (refs.roleEditNote) refs.roleEditNote.textContent = 'Color must be a hex color like #ff0000.';
-setNotice('Color must be a hex color like #ff0000.', 'bad');
+const colorParsed = API.parseRoleColors(colorRaw);
+if (!colorParsed.ok) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = colorParsed.error;
+setNotice(colorParsed.error, 'bad');
+return;
+}
+const emojiRaw = field('roleEditEmoji') ? field('roleEditEmoji').value.trim() : '';
+if (emojiRaw.length > 64) {
+if (refs.roleEditNote) refs.roleEditNote.textContent = 'Role emoji must be 64 characters or less.';
+setNotice('Role emoji must be 64 characters or less.', 'bad');
+return;
+}
+if (roleEditIconData && emojiRaw && emojiRaw.toLowerCase() !== 'none') {
+if (refs.roleEditNote) refs.roleEditNote.textContent = 'Pick a role icon or an emoji, not both.';
+setNotice('Pick a role icon or an emoji, not both.', 'bad');
 return;
 }
 const permsRaw = field('roleEditPerms') ? field('roleEditPerms').value.trim() : '';
@@ -26510,12 +27118,29 @@ const options = {
 guildId,
 roleId,
 name,
-color: colorRaw,
 hoist: field('roleEditHoist') ? field('roleEditHoist').checked : false,
 mentionable: field('roleEditMentionable') ? field('roleEditMentionable').checked : false,
 token: apiState.token,
 origin: apiOrigin(),
 };
+const loadedColors = roleEditLoaded && roleEditLoaded.colors ? roleEditLoaded.colors : {};
+const hadGradient = loadedColors.secondaryColor != null;
+if (colorRaw.includes(',')) options.colors = colorRaw;
+else if (!colorRaw && hadGradient) options.colors = '';
+else if (hadGradient) {
+options.color = colorRaw;
+options.colors = colorRaw;
+} else options.color = colorRaw;
+if (roleEditIconData) {
+options.icon = roleEditIconData.dataUri;
+options.unicodeEmoji = null;
+} else if (roleEditIconClear) {
+options.icon = null;
+}
+if (emojiRaw) {
+if (emojiRaw.toLowerCase() === 'none') options.unicodeEmoji = null;
+else if (emojiRaw !== (roleEditLoaded.unicodeEmoji || '')) options.unicodeEmoji = emojiRaw;
+}
 if (permsRaw) options.permissions = permsRaw;
 const button = shell.querySelector('[data-act="saveRole"]');
 if (button && button.disabled) return;
@@ -26533,7 +27158,16 @@ return;
 }
 roleEditLoaded = result.role;
 fillRoleEdit(result.role);
-roleList = roleList.map((item) => item.id === result.role.id ? { ...item, name: result.role.name, color: result.role.color, mentionable: result.role.mentionable } : item);
+roleList = roleList.map((item) => item.id === result.role.id ? Object.assign({}, item, {
+name: result.role.name,
+color: result.role.color,
+colors: result.role.colors,
+hoist: result.role.hoist,
+icon: result.role.icon,
+unicodeEmoji: result.role.unicodeEmoji,
+mentionable: result.role.mentionable,
+permissions: result.role.permissions,
+}) : item);
 paintRoles();
 const text = 'Saved role "' + (result.role.name || roleId) + '".';
 if (refs.roleEditNote) refs.roleEditNote.textContent = text;
@@ -30029,6 +30663,13 @@ copyButton.textContent = 'copy';
 copyButton.addEventListener('click', () => copyRowValue(row.id, 'Webhook ID'));
 actions.appendChild(useButton);
 actions.appendChild(copyButton);
+const editButton = document.createElement('button');
+editButton.type = 'button';
+editButton.dataset.act = 'editGuildWebhook';
+editButton.dataset.id = row.id;
+editButton.textContent = 'edit';
+editButton.addEventListener('click', () => editWebhookRow(row));
+actions.appendChild(editButton);
 item.appendChild(main);
 item.appendChild(actions);
 box.appendChild(item);
@@ -30065,12 +30706,891 @@ button.textContent = 'load server webhooks';
 }
 }
 }
+// Round 139: role extras, event edit, auto mod edit, webhook edit and my DMs.
+function roleHex(value) {
+return '#' + Math.max(0, Math.round(Number(value) || 0)).toString(16).padStart(6, '0');
+}
+function roleColorText(role) {
+if (!role) return '';
+const colors = role.colors || {};
+const primary = colors.primaryColor != null ? colors.primaryColor : (role.color || 0);
+const parts = [];
+if (primary || colors.secondaryColor != null || colors.tertiaryColor != null) parts.push(roleHex(primary));
+if (colors.secondaryColor != null) parts.push(roleHex(colors.secondaryColor));
+if (colors.tertiaryColor != null) parts.push(roleHex(colors.tertiaryColor));
+return parts.join(',');
+}
+function roleColorMeta(role) {
+if (!role) return '';
+const colors = role.colors || {};
+if (colors.secondaryColor != null) {
+const parts = [roleHex(colors.primaryColor != null ? colors.primaryColor : role.color), roleHex(colors.secondaryColor)];
+if (colors.tertiaryColor != null) parts.push(roleHex(colors.tertiaryColor));
+return ' · gradient ' + parts.join(' → ');
+}
+const color = role.color || 0;
+return color ? ' · color ' + roleHex(color) : '';
+}
+function paintRoleIconNotes() {
+if (refs.roleNewIconNote) {
+refs.roleNewIconNote.textContent = roleNewIconData
+? roleNewIconData.name + ' · ' + Math.max(1, Math.round(roleNewIconData.bytes / 1024)) + ' KB ready.'
+: 'Pick a PNG, JPG or GIF file up to 256 KB, or type an emoji.';
+}
+if (refs.roleEditIconNote) {
+if (roleEditIconData) refs.roleEditIconNote.textContent = roleEditIconData.name + ' · ' + Math.max(1, Math.round(roleEditIconData.bytes / 1024)) + ' KB ready. Save to set it.';
+else if (roleEditIconClear) refs.roleEditIconNote.textContent = 'Icon will be removed on save.';
+else if (roleEditLoaded && roleEditLoaded.icon) refs.roleEditIconNote.textContent = 'This role has an icon. Pick a new file to replace it, or press clear icon.';
+else refs.roleEditIconNote.textContent = 'Pick a PNG, JPG or GIF file up to 256 KB, or type an emoji.';
+}
+}
+function readRoleIconFile(kind, file) {
+const setData = (value) => {
+if (kind === 'new') roleNewIconData = value;
+else {
+roleEditIconData = value;
+if (value) roleEditIconClear = false;
+}
+paintRoleIconNotes();
+};
+if (!file) {
+setData(null);
+return;
+}
+const name = String(file.name || 'image');
+const lower = name.toLowerCase();
+const type = String(file.type || '').toLowerCase();
+const okType = type === 'image/png' || type === 'image/jpeg' || type === 'image/jpg' || type === 'image/gif' || /\.(png|jpg|jpeg|gif)$/.test(lower);
+if (!okType) {
+setData(null);
+setNotice('Pick a PNG, JPG or GIF file.', 'bad');
+return;
+}
+if (file.size > API.ROLE_ICON_MAX_BYTES) {
+setData(null);
+setNotice('Role icon must be 256 KB or less.', 'bad');
+return;
+}
+const reader = new FileReader();
+reader.onload = () => {
+let dataUri = String(reader.result || '');
+if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(dataUri)) {
+const comma = dataUri.indexOf(',');
+if (comma === -1) {
+setData(null);
+setNotice('Could not read that file.', 'bad');
+return;
+}
+let mime = 'image/png';
+if (/\.jpe?g$/.test(lower)) mime = 'image/jpeg';
+else if (/\.gif$/.test(lower)) mime = 'image/gif';
+dataUri = 'data:' + mime + ';base64,' + dataUri.slice(comma + 1);
+}
+setData({ name, bytes: file.size, dataUri });
+setNotice('Role icon ready.');
+};
+reader.onerror = () => {
+setData(null);
+setNotice('Could not read that file.', 'bad');
+};
+reader.readAsDataURL(file);
+}
+function clearRoleIcon() {
+roleEditIconData = null;
+roleEditIconClear = true;
+if (field('roleEditIcon')) field('roleEditIcon').value = '';
+paintRoleIconNotes();
+setNotice('Icon will be removed on save.');
+}
+async function moveRole(row, dir, button) {
+if (!row || !row.id || !button || button.disabled) return;
+const guildId = await serverGuild(refs.rolesNote, 'move a role', 'Roles work in a server channel.');
+if (!guildId) return;
+const movable = roleList.filter((item) => !item.everyone).slice().sort((a, b) => (a.position - b.position) || String(a.id).localeCompare(String(b.id)));
+const index = movable.findIndex((item) => item.id === row.id);
+if (index === -1) return;
+const neighbor = movable[index + dir];
+if (!neighbor) {
+setNotice(dir > 0 ? 'That role is already at the top.' : 'That role is already at the bottom.', 'bad');
+return;
+}
+let positions;
+if (neighbor.position === row.position) {
+const target = dir > 0 ? neighbor.position + 1 : Math.max(1, neighbor.position - 1);
+positions = [{ id: row.id, position: target }];
+} else {
+positions = [{ id: row.id, position: neighbor.position }, { id: neighbor.id, position: row.position }];
+}
+button.disabled = true;
+button.textContent = '...';
+try {
+const result = await API.modifyGuildRolePositions({ guildId, positions, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.rolesNote) refs.rolesNote.textContent = result.error || 'Move role failed.';
+setNotice(result.error || 'Move role failed.', 'bad');
+logEntry('err', 'Move role failed: ' + (result.error || 'unknown error'));
+return;
+}
+if (result.roles.length) roleList = result.roles;
+paintRoles();
+const moved = roleList.find((item) => item.id === row.id);
+const text = 'Moved role @' + (row.name || row.id) + ' to position ' + (moved ? moved.position : '?') + '.';
+if (refs.rolesNote) refs.rolesNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · moved role @' + (row.name || row.id));
+} finally {
+if (button.isConnected) {
+button.disabled = false;
+button.textContent = dir > 0 ? 'up' : 'down';
+}
+}
+}
+function paintEventImageNote() {
+if (!refs.eventEditImageNote) return;
+if (eventImageData) refs.eventEditImageNote.textContent = eventImageData.name + ' · ' + Math.max(1, Math.round(eventImageData.bytes / 1024)) + ' KB ready. Save to set it.';
+else if (eventImageClear) refs.eventEditImageNote.textContent = 'Cover image will be removed on save.';
+else if (eventEditLoaded && eventEditLoaded.image) refs.eventEditImageNote.textContent = 'This event has a cover image. Pick a new file to replace it, or press clear image.';
+else refs.eventEditImageNote.textContent = 'Pick a PNG, JPG or GIF file up to 8 MB.';
+}
+function readEventImageFile(file) {
+if (!file) {
+eventImageData = null;
+paintEventImageNote();
+return;
+}
+const name = String(file.name || 'image');
+const lower = name.toLowerCase();
+const type = String(file.type || '').toLowerCase();
+const okType = type === 'image/png' || type === 'image/jpeg' || type === 'image/jpg' || type === 'image/gif' || /\.(png|jpg|jpeg|gif)$/.test(lower);
+if (!okType) {
+eventImageData = null;
+paintEventImageNote();
+setNotice('Pick a PNG, JPG or GIF file.', 'bad');
+return;
+}
+if (file.size > API.EVENT_IMAGE_MAX_BYTES) {
+eventImageData = null;
+paintEventImageNote();
+setNotice('Cover image must be 8 MB or less.', 'bad');
+return;
+}
+const reader = new FileReader();
+reader.onload = () => {
+let dataUri = String(reader.result || '');
+if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(dataUri)) {
+const comma = dataUri.indexOf(',');
+if (comma === -1) {
+eventImageData = null;
+paintEventImageNote();
+setNotice('Could not read that file.', 'bad');
+return;
+}
+let mime = 'image/png';
+if (/\.jpe?g$/.test(lower)) mime = 'image/jpeg';
+else if (/\.gif$/.test(lower)) mime = 'image/gif';
+dataUri = 'data:' + mime + ';base64,' + dataUri.slice(comma + 1);
+}
+eventImageData = { name, bytes: file.size, dataUri };
+eventImageClear = false;
+paintEventImageNote();
+setNotice('Cover image ready.');
+};
+reader.onerror = () => {
+eventImageData = null;
+paintEventImageNote();
+setNotice('Could not read that file.', 'bad');
+};
+reader.readAsDataURL(file);
+}
+function clearEventImage() {
+eventImageData = null;
+eventImageClear = true;
+if (field('eventEditImage')) field('eventEditImage').value = '';
+paintEventImageNote();
+setNotice('Cover image will be removed on save.');
+}
+function eventEntityKey(event) {
+if (!event) return 'voice';
+if (event.entityType === 3 || event.entityName === 'external') return 'external';
+if (event.entityType === 1 || event.entityName === 'stage') return 'stage';
+return 'voice';
+}
+function fillEventEdit(event) {
+eventEditLoaded = event;
+if (field('eventEditId')) field('eventEditId').value = event.id || '';
+if (field('eventEditName')) field('eventEditName').value = event.name || '';
+if (field('eventEditDesc')) field('eventEditDesc').value = event.description || '';
+if (field('eventEditStart')) field('eventEditStart').value = event.start || '';
+if (field('eventEditEnd')) field('eventEditEnd').value = event.end || '';
+if (field('eventEditType')) field('eventEditType').value = eventEntityKey(event);
+if (field('eventEditChannel')) field('eventEditChannel').value = event.channelId || '';
+if (field('eventEditLocation')) field('eventEditLocation').value = event.location || '';
+if (field('eventEditReason')) field('eventEditReason').value = '';
+eventImageData = null;
+eventImageClear = false;
+if (field('eventEditImage')) field('eventEditImage').value = '';
+paintEventImageNote();
+}
+function editEventRow(row) {
+if (!row || !row.id) return;
+fillEventEdit(row);
+const text = 'Editing event "' + (row.name || row.id) + '". Change fields and save.';
+if (refs.eventEditNote) refs.eventEditNote.textContent = text;
+setNotice(text);
+}
+async function loadEvent() {
+const guildId = await serverGuild(refs.eventEditNote, 'load an event', 'Events work in a server channel.');
+if (!guildId) return;
+const eventId = API.messageId(field('eventEditId') ? field('eventEditId').value.trim() : '');
+if (!eventId) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Event ID must be 15 to 22 digits.';
+setNotice('Event ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadEvent"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getGuildScheduledEvent({ guildId, eventId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = result.error || 'Load event failed.';
+setNotice(result.error || 'Load event failed.', 'bad');
+logEntry('err', 'Load event failed: ' + (result.error || 'unknown error'));
+return;
+}
+fillEventEdit(result.event);
+const text = 'Loaded event "' + (result.event.name || eventId) + '". Change fields and save.';
+if (refs.eventEditNote) refs.eventEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded event ' + eventId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load event';
+}
+}
+}
+async function saveEvent() {
+const guildId = await serverGuild(refs.eventEditNote, 'save an event', 'Events work in a server channel.');
+if (!guildId) return;
+const eventId = API.messageId(field('eventEditId') ? field('eventEditId').value.trim() : '');
+if (!eventId) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Event ID must be 15 to 22 digits.';
+setNotice('Event ID must be 15 to 22 digits.', 'bad');
+return;
+}
+if (!eventEditLoaded || eventEditLoaded.id !== eventId) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Load the event first.';
+setNotice('Load the event first.', 'bad');
+return;
+}
+const loaded = eventEditLoaded;
+const name = field('eventEditName') ? field('eventEditName').value.trim() : '';
+const description = field('eventEditDesc') ? field('eventEditDesc').value.trim() : '';
+const start = field('eventEditStart') ? field('eventEditStart').value.trim() : '';
+const end = field('eventEditEnd') ? field('eventEditEnd').value.trim() : '';
+const entityType = field('eventEditType') ? field('eventEditType').value : 'voice';
+const channelId = field('eventEditChannel') ? field('eventEditChannel').value.trim() : '';
+const location = field('eventEditLocation') ? field('eventEditLocation').value.trim() : '';
+const reason = field('eventEditReason') ? field('eventEditReason').value.trim() : '';
+const options = { guildId, eventId, token: apiState.token, origin: apiOrigin() };
+const loadedType = eventEntityKey(loaded);
+if (name !== (loaded.name || '')) {
+if (!name) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Add an event name.';
+setNotice('Add an event name.', 'bad');
+return;
+}
+if (name.length > 100) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Event name must be 1 to 100 characters.';
+setNotice('Event name must be 1 to 100 characters.', 'bad');
+return;
+}
+options.name = name;
+}
+if (description !== (loaded.description || '')) options.description = description;
+if (start !== (loaded.start || '')) {
+if (!start) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Add a start time.';
+setNotice('Add a start time.', 'bad');
+return;
+}
+options.start = start;
+}
+if (end !== (loaded.end || '')) options.end = end;
+if (entityType !== loadedType) options.entityType = entityType;
+if (entityType === 'external') {
+if (!end) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Add an end time.';
+setNotice('Add an end time.', 'bad');
+return;
+}
+if (entityType !== loadedType) options.end = end;
+if (location !== (loaded.location || '') || entityType !== loadedType) {
+if (!location) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Add a location.';
+setNotice('Add a location.', 'bad');
+return;
+}
+options.location = location;
+}
+} else if (channelId !== (loaded.channelId || '') || entityType !== loadedType) {
+if (!channelId) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Add a channel ID.';
+setNotice('Add a channel ID.', 'bad');
+return;
+}
+options.channelId = channelId;
+}
+const startCheck = options.start || loaded.start || '';
+const endCheck = options.end !== undefined ? options.end : (loaded.end || '');
+if (startCheck && endCheck && Date.parse(endCheck) <= Date.parse(startCheck)) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'End time must be after the start time.';
+setNotice('End time must be after the start time.', 'bad');
+return;
+}
+if (eventImageData) options.image = eventImageData.dataUri;
+else if (eventImageClear) options.image = null;
+if (reason) options.reason = reason;
+const keys = Object.keys(options).filter((key) => key !== 'guildId' && key !== 'eventId' && key !== 'token' && key !== 'origin' && key !== 'reason');
+if (!keys.length) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Nothing changed.';
+setNotice('Nothing changed.');
+return;
+}
+const button = shell.querySelector('[data-act="saveEvent"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyGuildScheduledEvent(options);
+if (!result.ok) {
+if (refs.eventEditNote) refs.eventEditNote.textContent = result.error || 'Save event failed.';
+setNotice(result.error || 'Save event failed.', 'bad');
+logEntry('err', 'Save event failed: ' + (result.error || 'unknown error'));
+return;
+}
+eventEditLoaded = result.event;
+fillEventEdit(result.event);
+eventList = eventList.map((item) => item.id === result.event.id ? result.event : item);
+paintEvents();
+const text = 'Saved event "' + (result.event.name || eventId) + '".';
+if (refs.eventEditNote) refs.eventEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved event ' + eventId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save event';
+}
+}
+}
+function autoModTriggerKey(rule) {
+const map = { 1: 'keyword', 3: 'spam', 4: 'preset', 5: 'mention', 6: 'profile' };
+return map[rule && rule.triggerType] || 'keyword';
+}
+function autoModActionKey(rule) {
+const first = rule && rule.actions && rule.actions.length ? rule.actions[0] : null;
+if (!first) return 'block';
+if (first.type === 2) return 'alert';
+if (first.type === 3) return 'timeout';
+if (first.type === 4) return 'interaction';
+return 'block';
+}
+function autoModPresetKey(rule) {
+const preset = rule && rule.presets && rule.presets.length ? rule.presets[0] : 1;
+if (preset === 2) return 'sexual';
+if (preset === 3) return 'slurs';
+return 'profanity';
+}
+function fillAutoModEdit(rule) {
+autoModEditLoaded = rule;
+if (field('autoModEditId')) field('autoModEditId').value = rule.id || '';
+if (field('autoModEditName')) field('autoModEditName').value = rule.name || '';
+if (field('autoModEditAction')) field('autoModEditAction').value = autoModActionKey(rule);
+if (field('autoModEditPreset')) field('autoModEditPreset').value = autoModPresetKey(rule);
+if (field('autoModEditKeywords')) field('autoModEditKeywords').value = (rule.keywords || []).join(', ');
+if (field('autoModEditRegex')) field('autoModEditRegex').value = (rule.regexPatterns || []).join('\n');
+if (field('autoModEditAllow')) field('autoModEditAllow').value = (rule.allowList || []).join(', ');
+if (field('autoModEditMention')) field('autoModEditMention').value = String(rule.mentionLimit == null ? 5 : rule.mentionLimit);
+const alert = (rule.actions || []).find((item) => item.type === 2);
+if (field('autoModEditAlertChannel')) field('autoModEditAlertChannel').value = alert ? alert.channelId : '';
+const timeout = (rule.actions || []).find((item) => item.type === 3);
+if (field('autoModEditMinutes')) field('autoModEditMinutes').value = String(timeout && timeout.durationSeconds ? Math.round(timeout.durationSeconds / 60) : 60);
+const block = (rule.actions || []).find((item) => item.type === 1);
+if (field('autoModEditMessage')) field('autoModEditMessage').value = block ? block.customMessage : '';
+if (field('autoModEditExemptRoles')) field('autoModEditExemptRoles').value = (rule.exemptRoles || []).join(', ');
+if (field('autoModEditExemptChannels')) field('autoModEditExemptChannels').value = (rule.exemptChannels || []).join(', ');
+if (field('autoModEditEnabled')) field('autoModEditEnabled').checked = rule.enabled === true;
+if (field('autoModEditReason')) field('autoModEditReason').value = '';
+}
+function editAutoModRow(row) {
+if (!row || !row.id) return;
+fillAutoModEdit(row);
+const text = 'Editing rule "' + (row.name || row.id) + '". Change fields and save.';
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = text;
+setNotice(text);
+}
+async function loadAutoModRule() {
+const guildId = await serverGuild(refs.autoModEditNote, 'load a rule', 'Auto mod works in a server channel.');
+if (!guildId) return;
+const ruleId = API.messageId(field('autoModEditId') ? field('autoModEditId').value.trim() : '');
+if (!ruleId) {
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = 'Rule ID must be 15 to 22 digits.';
+setNotice('Rule ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadAutoModRule"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getAutoModRule({ guildId, ruleId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = result.error || 'Load rule failed.';
+setNotice(result.error || 'Load rule failed.', 'bad');
+logEntry('err', 'Load auto mod rule failed: ' + (result.error || 'unknown error'));
+return;
+}
+fillAutoModEdit(result.rule);
+const text = 'Loaded rule "' + (result.rule.name || ruleId) + '". Change fields and save.';
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded auto mod rule ' + ruleId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load rule';
+}
+}
+}
+async function saveAutoModRule() {
+const guildId = await serverGuild(refs.autoModEditNote, 'save a rule', 'Auto mod works in a server channel.');
+if (!guildId) return;
+const ruleId = API.messageId(field('autoModEditId') ? field('autoModEditId').value.trim() : '');
+if (!ruleId) {
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = 'Rule ID must be 15 to 22 digits.';
+setNotice('Rule ID must be 15 to 22 digits.', 'bad');
+return;
+}
+if (!autoModEditLoaded || autoModEditLoaded.id !== ruleId) {
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = 'Load the rule first.';
+setNotice('Load the rule first.', 'bad');
+return;
+}
+const loaded = autoModEditLoaded;
+const triggerKey = autoModTriggerKey(loaded);
+const name = field('autoModEditName') ? field('autoModEditName').value.trim() : '';
+if (!name) {
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = 'Add a rule name.';
+setNotice('Add a rule name.', 'bad');
+return;
+}
+if (name.length > 100) {
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = 'Rule name must be 1 to 100 characters.';
+setNotice('Rule name must be 1 to 100 characters.', 'bad');
+return;
+}
+const action = field('autoModEditAction') ? field('autoModEditAction').value : 'block';
+const preset = field('autoModEditPreset') ? field('autoModEditPreset').value : 'profanity';
+const keywords = field('autoModEditKeywords') ? field('autoModEditKeywords').value : '';
+const regex = field('autoModEditRegex') ? field('autoModEditRegex').value : '';
+const allowList = field('autoModEditAllow') ? field('autoModEditAllow').value : '';
+const mentionLimit = field('autoModEditMention') ? field('autoModEditMention').value.trim() : '';
+const alertChannelId = field('autoModEditAlertChannel') ? field('autoModEditAlertChannel').value.trim() : '';
+const minutes = field('autoModEditMinutes') ? field('autoModEditMinutes').value.trim() : '';
+const customMessage = field('autoModEditMessage') ? field('autoModEditMessage').value.trim() : '';
+const exemptRoles = field('autoModEditExemptRoles') ? field('autoModEditExemptRoles').value : '';
+const exemptChannels = field('autoModEditExemptChannels') ? field('autoModEditExemptChannels').value : '';
+const enabled = field('autoModEditEnabled') ? field('autoModEditEnabled').checked : true;
+const reason = field('autoModEditReason') ? field('autoModEditReason').value.trim() : '';
+const loadedAction = autoModActionKey(loaded);
+const loadedAlert = (loaded.actions || []).find((item) => item.type === 2);
+const loadedTimeout = (loaded.actions || []).find((item) => item.type === 3);
+const loadedBlock = (loaded.actions || []).find((item) => item.type === 1);
+const changed = name !== (loaded.name || '')
+|| keywords.trim() !== (loaded.keywords || []).join(', ')
+|| regex.trim() !== (loaded.regexPatterns || []).join('\n')
+|| allowList.trim() !== (loaded.allowList || []).join(', ')
+|| (triggerKey === 'mention' && mentionLimit !== String(loaded.mentionLimit == null ? 5 : loaded.mentionLimit))
+|| (triggerKey === 'preset' && preset !== autoModPresetKey(loaded))
+|| action !== loadedAction
+|| alertChannelId !== (loadedAlert ? loadedAlert.channelId : '')
+|| (action === 'timeout' && minutes !== String(loadedTimeout && loadedTimeout.durationSeconds ? Math.round(loadedTimeout.durationSeconds / 60) : 60))
+|| (action === 'block' && customMessage !== (loadedBlock ? loadedBlock.customMessage : ''))
+|| exemptRoles.trim() !== (loaded.exemptRoles || []).join(', ')
+|| exemptChannels.trim() !== (loaded.exemptChannels || []).join(', ')
+|| enabled !== (loaded.enabled === true);
+if (!changed) {
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = 'Nothing changed.';
+setNotice('Nothing changed.');
+return;
+}
+const options = {
+guildId,
+ruleId,
+trigger: triggerKey,
+action,
+keywords,
+regex,
+allowList,
+mentionLimit,
+preset,
+alertChannelId,
+minutes,
+customMessage,
+exemptRoles,
+exemptChannels,
+enabled,
+token: apiState.token,
+origin: apiOrigin(),
+};
+if (name !== (loaded.name || '')) options.name = name;
+if (loaded.mentionRaid) options.mentionRaid = true;
+if (reason) options.reason = reason;
+const button = shell.querySelector('[data-act="saveAutoModRule"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyAutoModRule(options);
+if (!result.ok) {
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = result.error || 'Save rule failed.';
+setNotice(result.error || 'Save rule failed.', 'bad');
+logEntry('err', 'Save auto mod rule failed: ' + (result.error || 'unknown error'));
+return;
+}
+autoModEditLoaded = result.rule;
+fillAutoModEdit(result.rule);
+autoModRules = autoModRules.map((item) => item.id === result.rule.id ? result.rule : item);
+paintAutoMod();
+const text = 'Saved rule "' + (result.rule.name || ruleId) + '".';
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · saved auto mod rule ' + ruleId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save rule';
+}
+}
+}
+function paintWebhookEditNote() {
+if (!refs.webhookEditNote) return;
+if (webhookAvatarData) refs.webhookEditNote.textContent = webhookAvatarData.name + ' · ' + Math.max(1, Math.round(webhookAvatarData.bytes / 1024)) + ' KB ready. Save to set it.';
+else if (webhookAvatarClear) refs.webhookEditNote.textContent = 'Avatar will be removed on save.';
+else if (webhookEditLoaded && webhookEditLoaded.avatar) refs.webhookEditNote.textContent = 'This webhook has an avatar. Pick a new file to replace it, or press clear avatar.';
+else refs.webhookEditNote.textContent = 'Pick a PNG, JPG or GIF file up to 10 MB.';
+}
+function readWebhookAvatarFile(file) {
+if (!file) {
+webhookAvatarData = null;
+paintWebhookEditNote();
+return;
+}
+const name = String(file.name || 'image');
+const lower = name.toLowerCase();
+const type = String(file.type || '').toLowerCase();
+const okType = type === 'image/png' || type === 'image/jpeg' || type === 'image/jpg' || type === 'image/gif' || /\.(png|jpg|jpeg|gif)$/.test(lower);
+if (!okType) {
+webhookAvatarData = null;
+paintWebhookEditNote();
+setNotice('Pick a PNG, JPG or GIF file.', 'bad');
+return;
+}
+if (file.size > API.IMAGE_DATA_MAX_BYTES) {
+webhookAvatarData = null;
+paintWebhookEditNote();
+setNotice('Avatar must be 10 MB or less.', 'bad');
+return;
+}
+const reader = new FileReader();
+reader.onload = () => {
+let dataUri = String(reader.result || '');
+if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(dataUri)) {
+const comma = dataUri.indexOf(',');
+if (comma === -1) {
+webhookAvatarData = null;
+paintWebhookEditNote();
+setNotice('Could not read that file.', 'bad');
+return;
+}
+let mime = 'image/png';
+if (/\.jpe?g$/.test(lower)) mime = 'image/jpeg';
+else if (/\.gif$/.test(lower)) mime = 'image/gif';
+dataUri = 'data:' + mime + ';base64,' + dataUri.slice(comma + 1);
+}
+webhookAvatarData = { name, bytes: file.size, dataUri };
+webhookAvatarClear = false;
+paintWebhookEditNote();
+setNotice('Avatar ready.');
+};
+reader.onerror = () => {
+webhookAvatarData = null;
+paintWebhookEditNote();
+setNotice('Could not read that file.', 'bad');
+};
+reader.readAsDataURL(file);
+}
+function clearWebhookAvatar() {
+webhookAvatarData = null;
+webhookAvatarClear = true;
+if (field('webhookEditAvatar')) field('webhookEditAvatar').value = '';
+paintWebhookEditNote();
+setNotice('Avatar will be removed on save.');
+}
+function fillWebhookEdit(webhook) {
+webhookEditLoaded = webhook;
+if (field('webhookEditId')) field('webhookEditId').value = webhook.id || '';
+if (field('webhookEditName')) field('webhookEditName').value = webhook.name || '';
+if (field('webhookEditChannel')) field('webhookEditChannel').value = webhook.channelId || '';
+if (field('webhookEditReason')) field('webhookEditReason').value = '';
+webhookAvatarData = null;
+webhookAvatarClear = false;
+if (field('webhookEditAvatar')) field('webhookEditAvatar').value = '';
+paintWebhookEditNote();
+}
+function editWebhookRow(row) {
+if (!row || !row.id) return;
+fillWebhookEdit(row);
+setNotice('Editing webhook "' + (row.name || row.id) + '". Change fields and save.');
+}
+async function loadWebhookEdit() {
+if (!userToken(refs.webhookEditNote, 'load a webhook')) return;
+const webhookId = API.messageId(field('webhookEditId') ? field('webhookEditId').value.trim() : '');
+if (!webhookId) {
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = 'Webhook ID must be 15 to 22 digits.';
+setNotice('Webhook ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadWebhook"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getWebhook({ webhookId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = result.error || 'Load webhook failed.';
+setNotice(result.error || 'Load webhook failed.', 'bad');
+logEntry('err', 'Load webhook failed: ' + (result.error || 'unknown error'));
+return;
+}
+fillWebhookEdit(result.webhook);
+const text = 'Loaded webhook "' + (result.webhook.name || webhookId) + '". Change fields and save.';
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'webhook · loaded ' + webhookId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load webhook';
+}
+}
+}
+async function saveWebhookEdit() {
+if (!userToken(refs.webhookEditNote, 'save a webhook')) return;
+const webhookId = API.messageId(field('webhookEditId') ? field('webhookEditId').value.trim() : '');
+if (!webhookId) {
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = 'Webhook ID must be 15 to 22 digits.';
+setNotice('Webhook ID must be 15 to 22 digits.', 'bad');
+return;
+}
+if (!webhookEditLoaded || webhookEditLoaded.id !== webhookId) {
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = 'Load the webhook first.';
+setNotice('Load the webhook first.', 'bad');
+return;
+}
+const loaded = webhookEditLoaded;
+const name = field('webhookEditName') ? field('webhookEditName').value.trim() : '';
+const channelId = field('webhookEditChannel') ? field('webhookEditChannel').value.trim() : '';
+const reason = field('webhookEditReason') ? field('webhookEditReason').value.trim() : '';
+const options = { webhookId, token: apiState.token, origin: apiOrigin() };
+if (name && name !== (loaded.name || '')) {
+if (name.length > 80) {
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = 'Webhook name must be 1 to 80 characters.';
+setNotice('Webhook name must be 1 to 80 characters.', 'bad');
+return;
+}
+if (/clyde|discord/i.test(name)) {
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = 'Webhook name cannot contain clyde or discord.';
+setNotice('Webhook name cannot contain clyde or discord.', 'bad');
+return;
+}
+options.name = name;
+}
+if (webhookAvatarData) options.avatar = webhookAvatarData.dataUri;
+else if (webhookAvatarClear) options.avatar = null;
+if (channelId && channelId !== (loaded.channelId || '')) {
+if (!API.channelId(channelId)) {
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = 'Channel ID is not valid.';
+setNotice('Channel ID is not valid.', 'bad');
+return;
+}
+options.channelId = channelId;
+}
+if (reason) options.reason = reason;
+const keys = Object.keys(options).filter((key) => key !== 'webhookId' && key !== 'token' && key !== 'origin' && key !== 'reason');
+if (!keys.length) {
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = 'Nothing changed.';
+setNotice('Nothing changed.');
+return;
+}
+const button = shell.querySelector('[data-act="saveWebhook"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyWebhook(options);
+if (!result.ok) {
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = result.error || 'Save webhook failed.';
+setNotice(result.error || 'Save webhook failed.', 'bad');
+logEntry('err', 'Save webhook failed: ' + (result.error || 'unknown error'));
+return;
+}
+webhookEditLoaded = result.webhook;
+fillWebhookEdit(result.webhook);
+webhookList = webhookList.map((item) => item.id === result.webhook.id ? Object.assign({}, item, { name: result.webhook.name, channelId: result.webhook.channelId, avatar: result.webhook.avatar }) : item);
+guildWebhookList = guildWebhookList.map((item) => item.id === result.webhook.id ? Object.assign({}, item, { name: result.webhook.name, channelId: result.webhook.channelId, avatar: result.webhook.avatar }) : item);
+paintWebhooks();
+paintGuildWebhooks();
+const text = 'Saved webhook "' + (result.webhook.name || webhookId) + '".';
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'webhook · saved ' + webhookId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save webhook';
+}
+}
+}
+function paintDms() {
+const box = refs.dmAllList;
+if (!box) return;
+const rows = Array.isArray(dmList) ? dmList : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row dm-row';
+item.dataset.channelId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main dm-main';
+const name = document.createElement('b');
+name.textContent = row.name || 'dm';
+const meta = document.createElement('span');
+meta.textContent = 'ID ' + row.id + ' · ' + row.typeName + (row.recipientCount ? ' · ' + row.recipientCount + (row.recipientCount === 1 ? ' person' : ' people') : '');
+const small = document.createElement('small');
+small.textContent = row.recipients.length ? row.recipients.slice(0, 3).map((user) => user.name).join(', ') + (row.recipients.length > 3 ? ' +' + (row.recipients.length - 3) : '') : 'no recipients in the reply';
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copyButton = document.createElement('button');
+copyButton.type = 'button';
+copyButton.dataset.act = 'copyDmRow';
+copyButton.dataset.id = row.id;
+copyButton.textContent = 'copy';
+copyButton.addEventListener('click', () => copyRowValue(row.id, 'DM channel ID'));
+const useButton = document.createElement('button');
+useButton.type = 'button';
+useButton.dataset.act = 'useDmRow';
+useButton.dataset.id = row.id;
+useButton.textContent = 'use';
+useButton.addEventListener('click', () => useDmRow(row));
+actions.appendChild(copyButton);
+actions.appendChild(useButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+function useDmRow(row) {
+if (!row || !row.id) return;
+if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') {
+setNotice('Stop the run before changing the target.', 'bad');
+return;
+}
+readApiFields();
+const first = row.recipients[0] || {};
+const name = row.name || first.name || 'dm';
+apiState.channelId = row.id;
+if (field('apiChannel')) field('apiChannel').value = row.id;
+saveApi();
+apiChannel = {
+ok: true,
+id: row.id,
+name,
+type: row.type === 3 ? 3 : 1,
+typeName: row.typeName,
+direct: true,
+sendable: true,
+nsfw: false,
+guildId: '',
+parentId: '',
+topic: '',
+slowmode: 0,
+flags: 0,
+availableTags: [],
+};
+targetInfo[row.id] = apiChannel;
+rememberChannel({ id: row.id, name });
+paintApi();
+paint();
+setNotice('DM channel ' + row.id + ' is the target.');
+logEntry('ok', 'Target set to DM channel ' + row.id + '.');
+}
+async function loadDms() {
+if (!userToken(refs.dmAllNote, 'load your DMs')) return;
+const button = shell.querySelector('[data-act="loadDms"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listUserDms({ token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.dmAllNote) refs.dmAllNote.textContent = result.error || 'Load DMs failed.';
+setNotice(result.error || 'Load DMs failed.', 'bad');
+logEntry('err', 'Load DMs failed: ' + (result.error || 'unknown error'));
+return;
+}
+dmList = result.channels;
+dmsLoaded = true;
+paintDms();
+const text = dmList.length ? 'Loaded ' + dmList.length + (dmList.length === 1 ? ' DM channel.' : ' DM channels.') : 'No DM channels.';
+if (refs.dmAllNote) refs.dmAllNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'user · loaded ' + dmList.length + (dmList.length === 1 ? ' DM channel' : ' DM channels'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load my DMs';
+}
+}
+}
 // Round 128: channel webhook manager. The webhook token is a secret; the
 // panel only uses it to fill the webhook URL field and never logs it.
 function paintWebhooksHint() {
 if (!refs.webhooksHint) return;
 const name = field('webhookNewName') ? field('webhookNewName').value.trim() : '';
-let hint = 'optional · create or list channel webhooks';
+let hint = 'optional · create, list or edit webhooks';
 let state = 'off';
 if (name) {
 if (name.length > 80) {
@@ -30125,6 +31645,13 @@ deleteButton.dataset.id = row.id;
 deleteButton.textContent = 'delete';
 deleteButton.addEventListener('click', () => armWebhookDelete(row, deleteButton));
 actions.appendChild(useButton);
+const editButton = document.createElement('button');
+editButton.type = 'button';
+editButton.dataset.act = 'editWebhook';
+editButton.dataset.id = row.id;
+editButton.textContent = 'edit';
+editButton.addEventListener('click', () => editWebhookRow(row));
+actions.appendChild(editButton);
 actions.appendChild(deleteButton);
 item.appendChild(main);
 item.appendChild(actions);
@@ -31078,6 +32605,9 @@ if (roleDeleteTimer) {
 clearTimeout(roleDeleteTimer);
 roleDeleteTimer = null;
 }
+roleNewIconData = null;
+roleEditIconData = null;
+roleEditIconClear = false;
 inviteCheck = null;
 auditEntries = [];
 auditLoaded = false;
@@ -31101,6 +32631,9 @@ eventTimer = null;
 }
 eventUsers = [];
 eventUsersEventId = '';
+eventEditLoaded = null;
+eventImageData = null;
+eventImageClear = false;
 autoModRules = [];
 autoModLoaded = false;
 autoModArmed = '';
@@ -31108,6 +32641,7 @@ if (autoModTimer) {
 clearTimeout(autoModTimer);
 autoModTimer = null;
 }
+autoModEditLoaded = null;
 channelResult = null;
 channelDeleteArmed = '';
 if (channelDeleteTimer) {
@@ -31171,6 +32705,8 @@ myGuildList = [];
 myGuildsLoaded = false;
 disarmMyGuild();
 dmChannel = null;
+dmList = [];
+dmsLoaded = false;
 userLookup = null;
 myMemberInfo = null;
 myMemberLoaded = false;
@@ -31219,6 +32755,8 @@ if (field('permsId')) field('permsId').value = '';
 if (field('permsImplicit')) field('permsImplicit').checked = false;
 if (field('roleNewName')) field('roleNewName').value = '';
 if (field('roleNewColor')) field('roleNewColor').value = '';
+if (field('roleNewEmoji')) field('roleNewEmoji').value = '';
+if (field('roleNewIcon')) field('roleNewIcon').value = '';
 if (field('roleNewHoist')) field('roleNewHoist').checked = false;
 if (field('roleNewMentionable')) field('roleNewMentionable').checked = false;
 if (field('roleMemberUser')) field('roleMemberUser').value = '';
@@ -31244,6 +32782,16 @@ if (field('eventEnd')) field('eventEnd').value = '';
 if (field('eventType')) field('eventType').value = 'voice';
 if (field('eventChannel')) field('eventChannel').value = '';
 if (field('eventLocation')) field('eventLocation').value = '';
+if (field('eventEditId')) field('eventEditId').value = '';
+if (field('eventEditName')) field('eventEditName').value = '';
+if (field('eventEditDesc')) field('eventEditDesc').value = '';
+if (field('eventEditStart')) field('eventEditStart').value = '';
+if (field('eventEditEnd')) field('eventEditEnd').value = '';
+if (field('eventEditType')) field('eventEditType').value = 'voice';
+if (field('eventEditChannel')) field('eventEditChannel').value = '';
+if (field('eventEditLocation')) field('eventEditLocation').value = '';
+if (field('eventEditImage')) field('eventEditImage').value = '';
+if (field('eventEditReason')) field('eventEditReason').value = '';
 if (field('autoModName')) field('autoModName').value = '';
 if (field('autoModTrigger')) field('autoModTrigger').value = 'keyword';
 if (field('autoModAction')) field('autoModAction').value = 'block';
@@ -31258,6 +32806,21 @@ if (field('autoModMessage')) field('autoModMessage').value = '';
 if (field('autoModExemptRoles')) field('autoModExemptRoles').value = '';
 if (field('autoModExemptChannels')) field('autoModExemptChannels').value = '';
 if (field('autoModEnabled')) field('autoModEnabled').checked = true;
+if (field('autoModEditId')) field('autoModEditId').value = '';
+if (field('autoModEditName')) field('autoModEditName').value = '';
+if (field('autoModEditAction')) field('autoModEditAction').value = 'block';
+if (field('autoModEditPreset')) field('autoModEditPreset').value = 'profanity';
+if (field('autoModEditKeywords')) field('autoModEditKeywords').value = '';
+if (field('autoModEditRegex')) field('autoModEditRegex').value = '';
+if (field('autoModEditAllow')) field('autoModEditAllow').value = '';
+if (field('autoModEditMention')) field('autoModEditMention').value = '5';
+if (field('autoModEditAlertChannel')) field('autoModEditAlertChannel').value = '';
+if (field('autoModEditMinutes')) field('autoModEditMinutes').value = '60';
+if (field('autoModEditMessage')) field('autoModEditMessage').value = '';
+if (field('autoModEditExemptRoles')) field('autoModEditExemptRoles').value = '';
+if (field('autoModEditExemptChannels')) field('autoModEditExemptChannels').value = '';
+if (field('autoModEditEnabled')) field('autoModEditEnabled').checked = true;
+if (field('autoModEditReason')) field('autoModEditReason').value = '';
 if (field('channelNewName')) field('channelNewName').value = '';
 if (field('channelNewType')) field('channelNewType').value = 'text';
 if (field('channelNewTopic')) field('channelNewTopic').value = '';
@@ -31314,6 +32877,8 @@ if (field('roleEditColor')) field('roleEditColor').value = '';
 if (field('roleEditPerms')) field('roleEditPerms').value = '';
 if (field('roleEditHoist')) field('roleEditHoist').checked = false;
 if (field('roleEditMentionable')) field('roleEditMentionable').checked = false;
+if (field('roleEditEmoji')) field('roleEditEmoji').value = '';
+if (field('roleEditIcon')) field('roleEditIcon').value = '';
 if (field('memberEditUser')) field('memberEditUser').value = '';
 if (field('memberEditNick')) field('memberEditNick').value = '';
 if (field('memberEditChannel')) field('memberEditChannel').value = '';
@@ -31398,7 +32963,15 @@ if (field('searchFile')) field('searchFile').value = '';
 webhookList = [];
 webhooksLoaded = false;
 disarmWebhookDelete();
+webhookEditLoaded = null;
+webhookAvatarData = null;
+webhookAvatarClear = false;
 if (field('webhookNewName')) field('webhookNewName').value = '';
+if (field('webhookEditId')) field('webhookEditId').value = '';
+if (field('webhookEditName')) field('webhookEditName').value = '';
+if (field('webhookEditAvatar')) field('webhookEditAvatar').value = '';
+if (field('webhookEditChannel')) field('webhookEditChannel').value = '';
+if (field('webhookEditReason')) field('webhookEditReason').value = '';
 paintForwardHint();
 paintEditHint();
 paintReactionHint();
@@ -31414,6 +32987,7 @@ paintThreads();
 paintArchivedThreads();
 paintPrivateArchivedThreads();
 paintRoles();
+paintRoleIconNotes();
 paintChannelEditHint();
 paintPermissionsHint();
 paintPermissions();
@@ -31423,6 +32997,7 @@ paintAuditHint();
 paintAudit();
 paintEventsHint();
 paintEvents();
+paintEventImageNote();
 paintEventUsers();
 paintAutoModHint();
 paintAutoMod();
@@ -31454,6 +33029,7 @@ paintStickerPacks();
 paintGuildTemplates();
 paintMyGuilds();
 paintDm();
+paintDms();
 paintUserLookup();
 paintMyMemberNote();
 paintProfile();
@@ -31476,6 +33052,7 @@ paintInvites();
 paintInviteCheck();
 paintWebhooksHint();
 paintWebhooks();
+paintWebhookEditNote();
 if (refs.pinNote) refs.pinNote.textContent = 'Load the pins with a saved token.';
 if (refs.stickerNote) refs.stickerNote.textContent = 'Load the server stickers with a saved token.';
 if (refs.emojiNote) refs.emojiNote.textContent = 'Load the server emojis with a saved token.';
@@ -31501,6 +33078,10 @@ if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thre
 if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
 if (refs.membersNote) refs.membersNote.textContent = 'Search the server members with a saved token.';
 if (refs.webhooksNote) refs.webhooksNote.textContent = 'Load the channel webhooks with a saved token.';
+if (refs.eventEditNote) refs.eventEditNote.textContent = 'Press edit on an event or load one by ID. Empty fields stay the same.';
+if (refs.autoModEditNote) refs.autoModEditNote.textContent = 'Load a rule first, then save. The trigger type stays the same.';
+if (refs.webhookEditNote) refs.webhookEditNote.textContent = 'Press edit on a webhook or load one by ID. Empty fields stay the same.';
+if (refs.dmAllNote) refs.dmAllNote.textContent = 'List your DM and group DM channels with a saved token.';
 if (refs.pollsNote) refs.pollsNote.textContent = 'Load the voters of one poll answer, or end the poll.';
 if (refs.soundSendNote) refs.soundSendNote.textContent = 'Send a sound to a voice channel where you are connected.';
 if (refs.soundEditNote) refs.soundEditNote.textContent = 'Load a sound first, then save. Empty fields stay the same.';
@@ -34953,6 +36534,17 @@ return node === field('apiChannel') || node === field('apiExtra')
 || node === field('soundEditReason') || node === field('voiceStateUser')
 || node === field('voiceStateChannel') || node === field('inviteTargetCode')
 || node === field('inviteTargetUser') || node === field('inviteTargetBulk')
+|| node === field('roleNewEmoji') || node === field('roleEditEmoji')
+|| node === field('eventEditId') || node === field('eventEditName') || node === field('eventEditDesc')
+|| node === field('eventEditStart') || node === field('eventEditEnd') || node === field('eventEditType')
+|| node === field('eventEditChannel') || node === field('eventEditLocation') || node === field('eventEditReason')
+|| node === field('autoModEditId') || node === field('autoModEditName') || node === field('autoModEditAction')
+|| node === field('autoModEditPreset') || node === field('autoModEditKeywords') || node === field('autoModEditRegex')
+|| node === field('autoModEditAllow') || node === field('autoModEditMention') || node === field('autoModEditAlertChannel')
+|| node === field('autoModEditMinutes') || node === field('autoModEditMessage') || node === field('autoModEditExemptRoles')
+|| node === field('autoModEditExemptChannels') || node === field('autoModEditEnabled') || node === field('autoModEditReason')
+|| node === field('webhookEditId') || node === field('webhookEditName') || node === field('webhookEditChannel')
+|| node === field('webhookEditReason')
 || node === field('messages')
 || node === field('variables') || node === field('channelPickFilter')
 ? node
@@ -35635,6 +37227,16 @@ const loadEventsButton = shell.querySelector('[data-act="loadEvents"]');
 if (loadEventsButton) loadEventsButton.addEventListener('click', loadEvents);
 const createEventButton = shell.querySelector('[data-act="createEvent"]');
 if (createEventButton) createEventButton.addEventListener('click', createEvent);
+const loadEventButton = shell.querySelector('[data-act="loadEvent"]');
+if (loadEventButton) loadEventButton.addEventListener('click', loadEvent);
+const saveEventButton = shell.querySelector('[data-act="saveEvent"]');
+if (saveEventButton) saveEventButton.addEventListener('click', saveEvent);
+const clearEventImageButton = shell.querySelector('[data-act="clearEventImage"]');
+if (clearEventImageButton) clearEventImageButton.addEventListener('click', clearEventImage);
+if (field('eventEditImage')) field('eventEditImage').addEventListener('change', () => {
+const file = field('eventEditImage').files && field('eventEditImage').files[0] ? field('eventEditImage').files[0] : null;
+readEventImageFile(file);
+});
 for (const id of ['eventName', 'eventDesc', 'eventStart', 'eventEnd', 'eventType', 'eventChannel', 'eventLocation']) {
 if (field(id)) {
 field(id).addEventListener('input', paintEventsHint);
@@ -35645,6 +37247,10 @@ const loadAutoModButton = shell.querySelector('[data-act="loadAutoMod"]');
 if (loadAutoModButton) loadAutoModButton.addEventListener('click', loadAutoMod);
 const createAutoModButton = shell.querySelector('[data-act="createAutoMod"]');
 if (createAutoModButton) createAutoModButton.addEventListener('click', createAutoModRule);
+const loadAutoModRuleButton = shell.querySelector('[data-act="loadAutoModRule"]');
+if (loadAutoModRuleButton) loadAutoModRuleButton.addEventListener('click', loadAutoModRule);
+const saveAutoModRuleButton = shell.querySelector('[data-act="saveAutoModRule"]');
+if (saveAutoModRuleButton) saveAutoModRuleButton.addEventListener('click', saveAutoModRule);
 for (const id of ['autoModName', 'autoModTrigger', 'autoModAction']) {
 if (field(id)) {
 field(id).addEventListener('input', paintAutoModHint);
@@ -35753,6 +37359,16 @@ const loadRoleButton = shell.querySelector('[data-act="loadRole"]');
 if (loadRoleButton) loadRoleButton.addEventListener('click', () => loadRoleEdit());
 const saveRoleButton = shell.querySelector('[data-act="saveRole"]');
 if (saveRoleButton) saveRoleButton.addEventListener('click', saveRoleEdit);
+const clearRoleIconButton = shell.querySelector('[data-act="clearRoleIcon"]');
+if (clearRoleIconButton) clearRoleIconButton.addEventListener('click', clearRoleIcon);
+if (field('roleNewIcon')) field('roleNewIcon').addEventListener('change', () => {
+const file = field('roleNewIcon').files && field('roleNewIcon').files[0] ? field('roleNewIcon').files[0] : null;
+readRoleIconFile('new', file);
+});
+if (field('roleEditIcon')) field('roleEditIcon').addEventListener('change', () => {
+const file = field('roleEditIcon').files && field('roleEditIcon').files[0] ? field('roleEditIcon').files[0] : null;
+readRoleIconFile('edit', file);
+});
 const loadMemberEditButton = shell.querySelector('[data-act="loadMemberEdit"]');
 if (loadMemberEditButton) loadMemberEditButton.addEventListener('click', loadMemberEdit);
 const saveMemberEditButton = shell.querySelector('[data-act="saveMemberEdit"]');
@@ -35872,6 +37488,8 @@ const loadMyGuildsButton = shell.querySelector('[data-act="loadMyGuilds"]');
 if (loadMyGuildsButton) loadMyGuildsButton.addEventListener('click', loadMyGuilds);
 const createDmButton = shell.querySelector('[data-act="createDm"]');
 if (createDmButton) createDmButton.addEventListener('click', createDm);
+const loadDmsButton = shell.querySelector('[data-act="loadDms"]');
+if (loadDmsButton) loadDmsButton.addEventListener('click', loadDms);
 const sendTypingButton = shell.querySelector('[data-act="sendTyping"]');
 if (sendTypingButton) sendTypingButton.addEventListener('click', sendTyping);
 const getUserButton = shell.querySelector('[data-act="getUser"]');
@@ -35900,6 +37518,16 @@ const createWebhookButton = shell.querySelector('[data-act="createWebhook"]');
 if (createWebhookButton) createWebhookButton.addEventListener('click', createWebhook);
 const loadWebhooksButton = shell.querySelector('[data-act="loadWebhooks"]');
 if (loadWebhooksButton) loadWebhooksButton.addEventListener('click', loadWebhooks);
+const loadWebhookEditButton = shell.querySelector('[data-act="loadWebhook"]');
+if (loadWebhookEditButton) loadWebhookEditButton.addEventListener('click', loadWebhookEdit);
+const saveWebhookEditButton = shell.querySelector('[data-act="saveWebhook"]');
+if (saveWebhookEditButton) saveWebhookEditButton.addEventListener('click', saveWebhookEdit);
+const clearWebhookAvatarButton = shell.querySelector('[data-act="clearWebhookAvatar"]');
+if (clearWebhookAvatarButton) clearWebhookAvatarButton.addEventListener('click', clearWebhookAvatar);
+if (field('webhookEditAvatar')) field('webhookEditAvatar').addEventListener('change', () => {
+const file = field('webhookEditAvatar').files && field('webhookEditAvatar').files[0] ? field('webhookEditAvatar').files[0] : null;
+readWebhookAvatarFile(file);
+});
 if (field('webhookNewName')) field('webhookNewName').addEventListener('input', paintWebhooksHint);
 const startThreadButton = shell.querySelector('[data-act="startThreadFromMessage"]');
 if (startThreadButton) startThreadButton.addEventListener('click', startThreadFromMessage);
@@ -35977,10 +37605,13 @@ if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 for (const id of ['roleNewName', 'roleNewColor', 'roleMemberUser', 'roleMemberRole', 'modUserId', 'modReason', 'inviteRoleIds', 'inviteTargetUsers', 'inviteCheckCode', 'searchHost', 'searchFile', 'auditUserId', 'bulkBanIds', 'bulkBanSeconds', 'pruneDays', 'pruneRoles', 'eventName', 'eventDesc', 'eventStart', 'eventEnd', 'eventChannel', 'eventLocation', 'autoModName', 'autoModKeywords', 'autoModRegex', 'autoModAllow', 'autoModMention', 'autoModAlertChannel', 'autoModMinutes', 'autoModMessage', 'autoModExemptRoles', 'autoModExemptChannels', 'channelNewName', 'channelNewTopic', 'channelNewParent', 'channelNewSlow', 'channelNewUserLimit', 'channelDeleteId', 'channelDeleteReason', 'soundName', 'soundVolume', 'soundEmoji', 'welcomeDesc', 'welcomeChannels']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
+for (const id of ['roleNewEmoji', 'roleEditEmoji', 'eventEditId', 'eventEditName', 'eventEditDesc', 'eventEditStart', 'eventEditEnd', 'eventEditChannel', 'eventEditLocation', 'eventEditReason', 'autoModEditId', 'autoModEditName', 'autoModEditKeywords', 'autoModEditRegex', 'autoModEditAllow', 'autoModEditMention', 'autoModEditAlertChannel', 'autoModEditMinutes', 'autoModEditMessage', 'autoModEditExemptRoles', 'autoModEditExemptChannels', 'autoModEditReason', 'webhookEditId', 'webhookEditName', 'webhookEditChannel', 'webhookEditReason']) {
+if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+}
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason' || input.id === 'pollMessageId' || input.id === 'pollAnswerId' || input.id === 'pollVoterLimit' || input.id === 'pollVoterAfter' || input.id === 'soundSendChannel' || input.id === 'soundSendId' || input.id === 'soundSendGuild' || input.id === 'soundEditId' || input.id === 'soundEditName' || input.id === 'soundEditVolume' || input.id === 'soundEditEmoji' || input.id === 'soundEditReason' || input.id === 'voiceStateUser' || input.id === 'voiceStateChannel' || input.id === 'inviteTargetCode' || input.id === 'inviteTargetUser' || input.id === 'inviteTargetBulk') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason' || input.id === 'pollMessageId' || input.id === 'pollAnswerId' || input.id === 'pollVoterLimit' || input.id === 'pollVoterAfter' || input.id === 'soundSendChannel' || input.id === 'soundSendId' || input.id === 'soundSendGuild' || input.id === 'soundEditId' || input.id === 'soundEditName' || input.id === 'soundEditVolume' || input.id === 'soundEditEmoji' || input.id === 'soundEditReason' || input.id === 'voiceStateUser' || input.id === 'voiceStateChannel' || input.id === 'inviteTargetCode' || input.id === 'inviteTargetUser' || input.id === 'roleNewEmoji' || input.id === 'roleNewIcon' || input.id === 'roleEditEmoji' || input.id === 'roleEditIcon' || input.id === 'eventEditId' || input.id === 'eventEditName' || input.id === 'eventEditDesc' || input.id === 'eventEditStart' || input.id === 'eventEditEnd' || input.id === 'eventEditType' || input.id === 'eventEditChannel' || input.id === 'eventEditLocation' || input.id === 'eventEditImage' || input.id === 'eventEditReason' || input.id === 'autoModEditId' || input.id === 'autoModEditName' || input.id === 'autoModEditAction' || input.id === 'autoModEditPreset' || input.id === 'autoModEditKeywords' || input.id === 'autoModEditRegex' || input.id === 'autoModEditAllow' || input.id === 'autoModEditMention' || input.id === 'autoModEditAlertChannel' || input.id === 'autoModEditMinutes' || input.id === 'autoModEditMessage' || input.id === 'autoModEditExemptRoles' || input.id === 'autoModEditExemptChannels' || input.id === 'autoModEditEnabled' || input.id === 'autoModEditReason' || input.id === 'webhookEditId' || input.id === 'webhookEditName' || input.id === 'webhookEditAvatar' || input.id === 'webhookEditChannel' || input.id === 'webhookEditReason' || input.id === 'inviteTargetBulk') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -36262,10 +37893,38 @@ eventsNote: $('#eventsNote'),
 eventList: $('#eventList'),
 eventUserNote: $('#eventUserNote'),
 eventUserList: $('#eventUserList'),
+eventEditId: $('#eventEditId'),
+eventEditName: $('#eventEditName'),
+eventEditDesc: $('#eventEditDesc'),
+eventEditStart: $('#eventEditStart'),
+eventEditEnd: $('#eventEditEnd'),
+eventEditType: $('#eventEditType'),
+eventEditChannel: $('#eventEditChannel'),
+eventEditLocation: $('#eventEditLocation'),
+eventEditImage: $('#eventEditImage'),
+eventEditReason: $('#eventEditReason'),
+eventEditNote: $('#eventEditNote'),
+eventEditImageNote: $('#eventEditImageNote'),
 autoModBox: $('#autoModBox'),
 autoModHint: $('#autoModHint'),
 autoModNote: $('#autoModNote'),
 autoModList: $('#autoModList'),
+autoModEditId: $('#autoModEditId'),
+autoModEditName: $('#autoModEditName'),
+autoModEditAction: $('#autoModEditAction'),
+autoModEditPreset: $('#autoModEditPreset'),
+autoModEditKeywords: $('#autoModEditKeywords'),
+autoModEditRegex: $('#autoModEditRegex'),
+autoModEditAllow: $('#autoModEditAllow'),
+autoModEditMention: $('#autoModEditMention'),
+autoModEditAlertChannel: $('#autoModEditAlertChannel'),
+autoModEditMinutes: $('#autoModEditMinutes'),
+autoModEditMessage: $('#autoModEditMessage'),
+autoModEditExemptRoles: $('#autoModEditExemptRoles'),
+autoModEditExemptChannels: $('#autoModEditExemptChannels'),
+autoModEditEnabled: $('#autoModEditEnabled'),
+autoModEditReason: $('#autoModEditReason'),
+autoModEditNote: $('#autoModEditNote'),
 channelsBox: $('#channelsBox'),
 channelsHint: $('#channelsHint'),
 channelsNote: $('#channelsNote'),
@@ -36315,6 +37974,12 @@ voiceNote: $('#voiceNote'),
 regionList: $('#regionList'),
 voiceStatusNote: $('#voiceStatusNote'),
 roleEditNote: $('#roleEditNote'),
+roleNewIcon: $('#roleNewIcon'),
+roleNewEmoji: $('#roleNewEmoji'),
+roleNewIconNote: $('#roleNewIconNote'),
+roleEditIcon: $('#roleEditIcon'),
+roleEditEmoji: $('#roleEditEmoji'),
+roleEditIconNote: $('#roleEditIconNote'),
 memberEditNote: $('#memberEditNote'),
 overwriteNote: $('#overwriteNote'),
 overwriteList: $('#overwriteList'),
@@ -36406,6 +38071,8 @@ userGuildList: $('#userGuildList'),
 dmUserId: $('#dmUserId'),
 dmNote: $('#dmNote'),
 dmList: $('#dmList'),
+dmAllList: $('#dmAllList'),
+dmAllNote: $('#dmAllNote'),
 typingChannel: $('#typingChannel'),
 typingNote: $('#typingNote'),
 userLookupId: $('#userLookupId'),
@@ -36431,6 +38098,12 @@ webhooksBox: $('#webhooksBox'),
 webhooksHint: $('#webhooksHint'),
 webhookList: $('#webhookList'),
 webhooksNote: $('#webhooksNote'),
+webhookEditId: $('#webhookEditId'),
+webhookEditName: $('#webhookEditName'),
+webhookEditAvatar: $('#webhookEditAvatar'),
+webhookEditChannel: $('#webhookEditChannel'),
+webhookEditReason: $('#webhookEditReason'),
+webhookEditNote: $('#webhookEditNote'),
 threadToolBox: $('#threadToolBox'),
 threadToolHint: $('#threadToolHint'),
 threadList: $('#threadList'),

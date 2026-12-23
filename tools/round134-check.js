@@ -394,7 +394,7 @@ async function tokenSetup(t) {
     // A) Auto mod.
     await tokenSetup(t);
     await openFold('autoModBox');
-    assert.match(await text('#autoModHint'), /optional · list or create auto mod rules/);
+    assert.match(await text('#autoModHint'), /optional · list, create or edit auto mod rules/);
     assert.match(await host.locator('#autoModNote').textContent(), /Load the server auto mod rules with a saved token\./);
     await setValue('#autoModName', 'Block bad words');
     assert.equal(await text('#autoModHint'), 'creates "Block bad words" · keyword · block');
@@ -403,7 +403,7 @@ async function tokenSetup(t) {
     await setValue('#autoModAction', 'timeout');
     assert.equal(await text('#autoModHint'), 'creates "Block bad words" · mention · timeout');
     await setValue('#autoModName', '');
-    assert.equal(await text('#autoModHint'), 'optional · list or create auto mod rules');
+    assert.equal(await text('#autoModHint'), 'optional · list, create or edit auto mod rules');
     await host.locator('[data-act="loadAutoMod"]').click();
     await waitUntil(() => state.autoModReads.length === 1, 8000, 'auto mod load');
     assert.equal(state.autoModReads[0].url, 'https://discord.com/api/v9/guilds/' + GUILD + '/auto-moderation/rules');
@@ -882,7 +882,7 @@ async function tokenSetup(t) {
     assert.equal(await host.locator('#autoModMention').inputValue(), '5');
     assert.equal(await host.locator('#autoModMinutes').inputValue(), '60');
     assert.equal(await host.locator('#autoModEnabled').isChecked(), true);
-    assert.match(await host.locator('#autoModHint').textContent(), /optional · list or create auto mod rules/);
+    assert.match(await host.locator('#autoModHint').textContent(), /optional · list, create or edit auto mod rules/);
     assert.match(await host.locator('#autoModNote').textContent(), /Load the server auto mod rules with a saved token\./);
     assert.equal(await host.locator('#autoModList .automod-row').count(), 0);
     assert.equal(await host.locator('#channelNewName').inputValue(), '');
@@ -938,7 +938,7 @@ async function tokenSetup(t) {
     assert.equal(await host.locator('#welcomeDesc').inputValue(), '');
     assert.equal(await host.locator('#welcomeChannels').inputValue(), '');
     assert.equal(await host.locator('#welcomeEnabled').isChecked(), false);
-    assert.match(await host.locator('#autoModHint').textContent(), /optional · list or create auto mod rules/);
+    assert.match(await host.locator('#autoModHint').textContent(), /optional · list, create or edit auto mod rules/);
     assert.match(await host.locator('#autoModNote').textContent(), /Load the server auto mod rules with a saved token\./);
     assert.match(await host.locator('#channelsHint').textContent(), /optional · create or delete a channel/);
     assert.match(await host.locator('#channelsNote').textContent(), /Create a channel or delete one with a saved token\./);

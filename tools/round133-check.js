@@ -435,7 +435,7 @@ async function tokenSetup(t) {
 
     // C) Events.
     await openFold('eventsBox');
-    assert.match(await text('#eventsHint'), /optional · list or create server events/);
+    assert.match(await text('#eventsHint'), /optional · list, create or edit server events/);
     assert.match(await host.locator('#eventsNote').textContent(), /Load the server events with a saved token\./);
     await host.locator('[data-act="loadEvents"]').click();
     await waitUntil(() => state.eventReads.length === 1, 8000, 'events load');
@@ -639,7 +639,7 @@ async function tokenSetup(t) {
     assert.equal(await host.locator('#eventType').inputValue(), 'voice');
     assert.equal(await host.locator('#eventChannel').inputValue(), '');
     assert.equal(await host.locator('#eventLocation').inputValue(), '');
-    assert.match(await host.locator('#eventsHint').textContent(), /optional · list or create server events/);
+    assert.match(await host.locator('#eventsHint').textContent(), /optional · list, create or edit server events/);
     assert.match(await host.locator('#eventsNote').textContent(), /Load the server events with a saved token\./);
     assert.match(await host.locator('#eventUserNote').textContent(), /Press users on an event to see who is interested\./);
     assert.equal(await host.locator('#eventList .event-row').count(), 0);
@@ -671,7 +671,7 @@ async function tokenSetup(t) {
     assert.equal(await host.locator('#eventLocation').inputValue(), '');
     assert.match(await host.locator('#auditHint').textContent(), /optional · see who did what/);
     assert.match(await host.locator('#auditNote').textContent(), /Load the server audit log with a saved token\./);
-    assert.match(await host.locator('#eventsHint').textContent(), /optional · list or create server events/);
+    assert.match(await host.locator('#eventsHint').textContent(), /optional · list, create or edit server events/);
     assert.match(await host.locator('#eventsNote').textContent(), /Load the server events with a saved token\./);
     assert.match(await host.locator('#eventUserNote').textContent(), /Press users on an event to see who is interested\./);
     await openFold('auditBox');

@@ -3629,20 +3629,7 @@
       };
     }
     const raw = Array.isArray(json) ? json : [];
-    const roles = [];
-    for (const item of raw) {
-      const id = messageId(item && item.id);
-      if (!id) continue;
-      roles.push({
-        id,
-        name: clean(item && item.name) || id,
-        color: Math.max(0, Math.round(Number(item && item.color) || 0)),
-        position: Math.round(Number(item && item.position) || 0),
-        managed: Boolean(item && item.managed === true),
-        mentionable: Boolean(item && item.mentionable === true),
-        everyone: id === snowflake(opts.guildId),
-      });
-    }
+    const roles = raw.map((item) => roleFromJson(item, opts.guildId)).filter(Boolean);
     return { ok: true, roles, count: roles.length };
   }
 
@@ -3790,10 +3777,23 @@
     if (opts.mentionable !== undefined && opts.mentionable !== true && opts.mentionable !== false) {
       return { ok: false, error: 'Mentionable must be true or false.' };
     }
+    let colors = null;
+    if (opts.colors !== undefined) {
+      const parsed = parseRoleColors(opts.colors);
+      if (!parsed.ok) return { ok: false, error: parsed.error };
+      colors = parsed.colors;
+    }
     const body = { name };
-    if (color.color !== undefined) body.color = color.color;
+    if (colors && colors.primaryColor != null) {
+      body.color = colors.primaryColor;
+      if (colors.secondaryColor != null) body.colors = roleColorsBody(colors);
+    } else if (color.color !== undefined) {
+      body.color = color.color;
+    }
     if (opts.hoist !== undefined) body.hoist = opts.hoist;
     if (opts.mentionable !== undefined) body.mentionable = opts.mentionable;
+    const extrasError = applyRoleExtras(opts, body);
+    if (extrasError) return { ok: false, error: extrasError };
     const headers = {};
     const encoded = auditReason(opts.reason);
     if (encoded) headers['X-Audit-Log-Reason'] = encoded;
@@ -3805,18 +3805,9 @@
     const json = result.json || {};
     const id = messageId(json.id);
     if (!id) return { ok: false, status: result.status, error: 'Discord did not return a role ID.' };
-    return {
-      ok: true,
-      role: {
-        id,
-        name: clean(json.name) || name,
-        color: Math.max(0, Math.round(Number(json.color) || 0)),
-        position: Math.round(Number(json.position) || 0),
-        managed: Boolean(json.managed === true),
-        mentionable: Boolean(json.mentionable === true),
-        everyone: false,
-      },
-    };
+    const merged = Object.assign({}, json, { id });
+    if (!clean(merged.name)) merged.name = name;
+    return { ok: true, role: roleFromJson(merged, opts.guildId) };
   }
 
   async function deleteGuildRole(options) {
@@ -6509,6 +6500,7 @@
       entityType: Number.isInteger(entityType) ? entityType : 0,
       entityName: EVENT_ENTITY_NAMES[entityType] || 'unknown',
       location: clean(metadata.location),
+      image: clean(item.image),
       userCount: typeof item.user_count === 'number' ? item.user_count : null,
       creatorId: messageId(item.creator_id) || messageId(creator.id),
       creatorName,
@@ -6568,6 +6560,16 @@
       entity_type: entityType,
     };
     if (description) body.description = description;
+    if (opts.image !== undefined) {
+      const image = opts.image === null ? '' : clean(opts.image);
+      if (image) {
+        if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(image)) return { ok: false, error: 'Cover image must be a PNG, JPG or GIF data URI.' };
+        const comma = image.indexOf(',');
+        const bytes = Math.floor(((image.length - comma - 1) * 3) / 4);
+        if (bytes > EVENT_IMAGE_MAX_BYTES) return { ok: false, error: 'Cover image must be 8 MB or less.' };
+        body.image = image;
+      }
+    }
     if (entityType === 3) {
       if (!endIso) return { ok: false, error: 'Add an end time.' };
       const location = clean(opts.location);
@@ -6809,71 +6811,18 @@
     if (!triggerType) return { ok: false, error: 'Trigger must be keyword, spam, preset, mention or profile.' };
     const eventType = triggerType === 6 ? 2 : 1;
     const body = { name, event_type: eventType, trigger_type: triggerType };
-    const metadata = {};
-    if (triggerType === 1 || triggerType === 6) {
-      const keywords = parseTextList(opts.keywords, 1000, 60, 'Keyword', 'keywords', /[,\n]+/);
-      if (!keywords.ok) return keywords;
-      const regex = parseTextList(opts.regex, 10, 260, 'Regex', 'regex patterns', /\n+/);
-      if (!regex.ok) return regex;
-      if (!keywords.list.length && !regex.list.length) return { ok: false, error: 'Add at least one keyword or regex.' };
-      if (keywords.list.length) metadata.keyword_filter = keywords.list;
-      if (regex.list.length) metadata.regex_patterns = regex.list;
-      const allow = parseTextList(opts.allowList, 100, 60, 'Allow list word', 'allow list words', /[,\n]+/);
-      if (!allow.ok) return allow;
-      if (allow.list.length) metadata.allow_list = allow.list;
-    } else if (triggerType === 4) {
-      const rawPresets = Array.isArray(opts.presets) ? opts.presets : [opts.preset];
-      const presets = [];
-      for (const item of rawPresets) {
-        const key = clean(item).toLowerCase();
-        if (!key) continue;
-        const value = AUTO_MOD_PRESETS[key] || (Number.isInteger(Number(key)) ? Number(key) : 0);
-        if (!value || !AUTO_MOD_PRESET_NAMES[value]) return { ok: false, error: 'Preset must be profanity, sexual or slurs.' };
-        if (!presets.includes(value)) presets.push(value);
-      }
-      if (!presets.length) return { ok: false, error: 'Pick at least one preset.' };
-      metadata.presets = presets;
-      const allow = parseTextList(opts.allowList, 1000, 60, 'Allow list word', 'allow list words', /[,\n]+/);
-      if (!allow.ok) return allow;
-      if (allow.list.length) metadata.allow_list = allow.list;
-    } else if (triggerType === 5) {
-      const rawLimit = opts.mentionLimit === '' || opts.mentionLimit == null ? 5 : Number(opts.mentionLimit);
-      if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 50) return { ok: false, error: 'Mention limit must be 1 to 50.' };
-      metadata.mention_total_limit = rawLimit;
-      if (opts.mentionRaid === true) metadata.mention_raid_protection_enabled = true;
-    }
-    if (Object.keys(metadata).length) body.trigger_metadata = metadata;
+    const meta = autoModMetadataFor(triggerType, opts);
+    if (!meta.ok) return meta;
+    if (Object.keys(meta.metadata).length) body.trigger_metadata = meta.metadata;
     const actionKey = clean(opts.action).toLowerCase() || 'block';
     const actionType = AUTO_MOD_ACTIONS[actionKey];
     if (!actionType) return { ok: false, error: 'Action must be block, alert, timeout or interaction.' };
     if (actionType === 3 && triggerType !== 1 && triggerType !== 5) {
       return { ok: false, error: 'Timeout works only with keyword or mention spam rules.' };
     }
-    const alertRaw = clean(opts.alertChannelId);
-    let alertChannel = '';
-    if (alertRaw) {
-      alertChannel = snowflake(alertRaw);
-      if (!alertChannel) return { ok: false, error: 'Alert channel ID is not valid.' };
-    }
-    const customMessage = clean(opts.customMessage);
-    if (customMessage.length > 150) return { ok: false, error: 'Custom message must be 150 characters or less.' };
-    const actions = [];
-    if (actionType === 1) {
-      const action = { type: 1 };
-      if (customMessage) action.metadata = { custom_message: customMessage };
-      actions.push(action);
-    } else if (actionType === 2) {
-      if (!alertChannel) return { ok: false, error: 'Add an alert channel ID.' };
-      actions.push({ type: 2, metadata: { channel_id: alertChannel } });
-    } else if (actionType === 3) {
-      const minutes = opts.minutes === '' || opts.minutes == null ? 60 : Number(opts.minutes);
-      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 40320) return { ok: false, error: 'Timeout minutes must be 1 to 40320.' };
-      actions.push({ type: 3, metadata: { duration_seconds: minutes * 60 } });
-    } else {
-      actions.push({ type: 4 });
-    }
-    if (alertChannel && actionType !== 2) actions.push({ type: 2, metadata: { channel_id: alertChannel } });
-    body.actions = actions;
+    const built = autoModActionsFor(actionType, opts);
+    if (!built.ok) return built;
+    body.actions = built.actions;
     if (opts.enabled !== undefined) body.enabled = opts.enabled === true;
     const roles = parseIdList(opts.exemptRoles, 20);
     if (!roles.ok) return { ok: false, error: roles.error === 'max' ? 'Exempt roles must be 20 or less.' : 'Exempt role IDs must be 15 to 22 digits, separated by commas.' };
@@ -6914,6 +6863,37 @@
       if (!name) return { ok: false, error: 'Add a rule name.' };
       if (name.length > 100) return { ok: false, error: 'Rule name must be 1 to 100 characters.' };
       body.name = name;
+    }
+    let triggerType = 0;
+    if (opts.trigger !== undefined) {
+      const triggerKey = clean(opts.trigger).toLowerCase();
+      triggerType = AUTO_MOD_TRIGGERS[triggerKey];
+      if (!triggerType) return { ok: false, error: 'Trigger must be keyword, spam, preset, mention or profile.' };
+      const meta = autoModMetadataFor(triggerType, opts);
+      if (!meta.ok) return meta;
+      body.trigger_metadata = meta.metadata;
+      body.event_type = triggerType === 6 ? 2 : 1;
+    }
+    if (opts.action !== undefined) {
+      const actionKey = clean(opts.action).toLowerCase();
+      const actionType = AUTO_MOD_ACTIONS[actionKey];
+      if (!actionType) return { ok: false, error: 'Action must be block, alert, timeout or interaction.' };
+      if (actionType === 3 && triggerType !== 0 && triggerType !== 1 && triggerType !== 5) {
+        return { ok: false, error: 'Timeout works only with keyword or mention spam rules.' };
+      }
+      const built = autoModActionsFor(actionType, opts);
+      if (!built.ok) return built;
+      body.actions = built.actions;
+    }
+    if (opts.exemptRoles !== undefined) {
+      const roles = parseIdList(opts.exemptRoles, 20);
+      if (!roles.ok) return { ok: false, error: roles.error === 'max' ? 'Exempt roles must be 20 or less.' : 'Exempt role IDs must be 15 to 22 digits, separated by commas.' };
+      body.exempt_roles = roles.ids;
+    }
+    if (opts.exemptChannels !== undefined) {
+      const channels = parseIdList(opts.exemptChannels, 50);
+      if (!channels.ok) return { ok: false, error: channels.error === 'max' ? 'Exempt channels must be 50 or less.' : 'Exempt channel IDs must be 15 to 22 digits, separated by commas.' };
+      body.exempt_channels = channels.ids;
     }
     if (!Object.keys(body).length) return { ok: false, error: 'Add a rule change first.' };
     const reason = clean(opts.reason);
@@ -8149,20 +8129,9 @@
     if (!result.ok) return result;
     const json = result.json && typeof result.json === 'object' ? result.json : {};
     const id = messageId(json.id) || snowflake(opts.roleId);
-    return {
-      ok: true,
-      role: {
-        id,
-        name: clean(json.name) || id,
-        color: Math.max(0, Math.round(Number(json.color) || 0)),
-        hoist: json.hoist === true,
-        mentionable: json.mentionable === true,
-        permissions: clean(json.permissions) || '0',
-        position: Math.round(Number(json.position) || 0),
-        managed: json.managed === true,
-        everyone: id === snowflake(opts.guildId),
-      },
-    };
+    const role = roleFromJson(Object.assign({}, json, { id }), opts.guildId);
+    if (!role) return { ok: false, error: 'Discord did not return a role.' };
+    return { ok: true, role };
   }
 
   async function modifyGuildRole(options) {
@@ -8185,6 +8154,17 @@
       if (!color.ok) return { ok: false, error: color.error };
       body.color = color.color === undefined ? 0 : color.color;
     }
+    if (opts.colors !== undefined) {
+      const parsed = parseRoleColors(opts.colors);
+      if (!parsed.ok) return { ok: false, error: parsed.error };
+      if (parsed.colors === null) {
+        body.color = 0;
+        body.colors = roleColorsBody({ primaryColor: 0, secondaryColor: null, tertiaryColor: null });
+      } else {
+        body.color = parsed.colors.primaryColor;
+        body.colors = roleColorsBody(parsed.colors);
+      }
+    }
     if (opts.hoist !== undefined) {
       if (opts.hoist !== true && opts.hoist !== false) return { ok: false, error: 'Hoist must be true or false.' };
       body.hoist = opts.hoist;
@@ -8198,6 +8178,8 @@
       if (!parsed.ok) return { ok: false, error: parsed.error };
       body.permissions = parsed.bits;
     }
+    const extrasError = applyRoleExtras(opts, body);
+    if (extrasError) return { ok: false, error: extrasError };
     if (!Object.keys(body).length) return { ok: false, error: 'Add a role change first.' };
     const reason = clean(opts.reason);
     if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
@@ -8211,20 +8193,9 @@
     if (!result.ok) return result;
     const json = result.json && typeof result.json === 'object' ? result.json : {};
     const id = messageId(json.id) || snowflake(opts.roleId);
-    return {
-      ok: true,
-      role: {
-        id,
-        name: clean(json.name) || clean(opts.name) || id,
-        color: Math.max(0, Math.round(Number(json.color) || 0)),
-        hoist: json.hoist === true,
-        mentionable: json.mentionable === true,
-        permissions: clean(json.permissions) || '0',
-        position: Math.round(Number(json.position) || 0),
-        managed: json.managed === true,
-        everyone: id === snowflake(opts.guildId),
-      },
-    };
+    const merged = Object.assign({}, json, { id });
+    if (!clean(merged.name) && clean(opts.name)) merged.name = clean(opts.name);
+    return { ok: true, role: roleFromJson(merged, opts.guildId) };
   }
 
   function parsePermissionBits(value) {
@@ -10220,6 +10191,444 @@
     return { ok: true, webhooks, count: webhooks.length };
   }
 
+  // Round 139: role extras (gradient colors, icon, emoji, positions), event
+  // edit, auto mod edit, webhook edit and the DM channel list.
+  const ROLE_ICON_MAX_BYTES = 256 * 1024;
+  const ROLE_GRADIENT_HOLOGRAPHIC = [11127295, 16759788, 16761760];
+  const EVENT_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+
+  function roleFromJson(json, guildIdValue) {
+    const item = json && typeof json === 'object' ? json : {};
+    const id = messageId(item.id);
+    if (!id) return null;
+    const color = Math.max(0, Math.round(Number(item.color) || 0));
+    const rawColors = item.colors && typeof item.colors === 'object' ? item.colors : {};
+    const colors = {
+      primaryColor: rawColors.primary_color == null ? null : Math.max(0, Math.round(Number(rawColors.primary_color) || 0)),
+      secondaryColor: rawColors.secondary_color == null ? null : Math.max(0, Math.round(Number(rawColors.secondary_color) || 0)),
+      tertiaryColor: rawColors.tertiary_color == null ? null : Math.max(0, Math.round(Number(rawColors.tertiary_color) || 0)),
+    };
+    return {
+      id,
+      name: clean(item.name) || id,
+      color,
+      colors,
+      hoist: item.hoist === true,
+      icon: clean(item.icon),
+      unicodeEmoji: clean(item.unicode_emoji),
+      mentionable: item.mentionable === true,
+      permissions: clean(item.permissions) || '0',
+      position: Math.round(Number(item.position) || 0),
+      managed: item.managed === true,
+      everyone: guildIdValue ? id === snowflake(guildIdValue) : false,
+    };
+  }
+
+  function parseRoleColors(value) {
+    if (value == null || String(value).trim() === '') return { ok: true, colors: null };
+    if (typeof value === 'number') {
+      const single = parseRoleColor(value);
+      if (!single.ok) return single;
+      return { ok: true, colors: { primaryColor: single.color, secondaryColor: null, tertiaryColor: null } };
+    }
+    const parts = String(value).split(',').map((part) => part.trim()).filter(Boolean);
+    if (!parts.length) return { ok: true, colors: null };
+    if (parts.length > 3) return { ok: false, error: 'Gradient must be 2 or 3 hex colors like #ff0000,#00ff00.' };
+    const values = [];
+    for (const part of parts) {
+      const parsed = parseRoleColor(part);
+      if (!parsed.ok) {
+        if (parts.length === 1) return parsed;
+        return { ok: false, error: 'Gradient must be 2 or 3 hex colors like #ff0000,#00ff00.' };
+      }
+      values.push(parsed.color);
+    }
+    if (values.length === 1) return { ok: true, colors: { primaryColor: values[0], secondaryColor: null, tertiaryColor: null } };
+    if (values.length === 3) {
+      if (values[0] !== ROLE_GRADIENT_HOLOGRAPHIC[0] || values[1] !== ROLE_GRADIENT_HOLOGRAPHIC[1] || values[2] !== ROLE_GRADIENT_HOLOGRAPHIC[2]) {
+        return { ok: false, error: 'Holographic gradient must be #a9c9ff,#ffbbec,#ffc3a0.' };
+      }
+      return { ok: true, colors: { primaryColor: values[0], secondaryColor: values[1], tertiaryColor: values[2] } };
+    }
+    return { ok: true, colors: { primaryColor: values[0], secondaryColor: values[1], tertiaryColor: null } };
+  }
+
+  function roleIconCheck(value) {
+    const image = clean(value);
+    if (!image) return '';
+    if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(image)) return 'Role icon must be a PNG, JPG or GIF data URI.';
+    const comma = image.indexOf(',');
+    const bytes = Math.floor(((image.length - comma - 1) * 3) / 4);
+    if (bytes > ROLE_ICON_MAX_BYTES) return 'Role icon must be 256 KB or less.';
+    return '';
+  }
+
+  function applyRoleExtras(opts, body) {
+    const iconText = opts.icon === undefined || opts.icon === null ? '' : clean(opts.icon);
+    const emojiText = opts.unicodeEmoji === undefined || opts.unicodeEmoji === null ? '' : clean(opts.unicodeEmoji);
+    const hasEmoji = Boolean(emojiText) && emojiText.toLowerCase() !== 'none';
+    if (iconText && hasEmoji) return 'Pick a role icon or an emoji, not both.';
+    if (opts.icon !== undefined) {
+      if (!iconText) {
+        body.icon = null;
+      } else {
+        const iconError = roleIconCheck(iconText);
+        if (iconError) return iconError;
+        body.icon = iconText;
+      }
+    }
+    if (opts.unicodeEmoji !== undefined) {
+      if (!hasEmoji) {
+        body.unicode_emoji = null;
+      } else {
+        if (emojiText.length > 64) return 'Role emoji must be 64 characters or less.';
+        body.unicode_emoji = emojiText;
+        if (opts.icon === undefined) body.icon = null;
+      }
+    }
+    return '';
+  }
+
+  function roleColorsBody(colors) {
+    const body = { primary_color: colors.primaryColor, secondary_color: colors.secondaryColor == null ? null : colors.secondaryColor };
+    if (colors.tertiaryColor != null) body.tertiary_color = colors.tertiaryColor;
+    return body;
+  }
+
+  async function modifyGuildRolePositions(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildRolesUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const raw = Array.isArray(opts.positions) ? opts.positions : [];
+    if (!raw.length) return { ok: false, error: 'Add at least one role position.' };
+    if (raw.length > 100) return { ok: false, error: 'Move 100 roles or less at once.' };
+    const positions = [];
+    for (const item of raw) {
+      const id = snowflake(item && item.id);
+      if (!id) return { ok: false, error: 'Role ID is not valid.' };
+      const position = Number(item && item.position);
+      if (!Number.isInteger(position) || position < 0) return { ok: false, error: 'Role position must be 0 or more.' };
+      positions.push({ id, position });
+    }
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, positions, headers, {
+      403: 'No permission to move roles.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const list = Array.isArray(result.json) ? result.json : [];
+    const roles = list.map((item) => roleFromJson(item, opts.guildId)).filter(Boolean);
+    return { ok: true, roles, count: roles.length };
+  }
+
+  async function getGuildScheduledEvent(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildScheduledEventUrl(opts.guildId, opts.eventId, opts.origin) + '?with_user_count=true';
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that event.',
+      404: 'Event not found. Check the event ID.',
+    });
+    if (!result.ok) return result;
+    const event = scheduledEventFromJson(result.json);
+    if (!event.id) return { ok: false, error: 'Discord did not return an event.' };
+    return { ok: true, event };
+  }
+
+  async function modifyGuildScheduledEvent(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildScheduledEventUrl(opts.guildId, opts.eventId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.name !== undefined) {
+      const name = clean(opts.name);
+      if (!name) return { ok: false, error: 'Add an event name.' };
+      if (name.length > 100) return { ok: false, error: 'Event name must be 1 to 100 characters.' };
+      body.name = name;
+    }
+    if (opts.description !== undefined) {
+      const description = clean(opts.description);
+      if (description.length > 1000) return { ok: false, error: 'Description must be 1000 characters or less.' };
+      body.description = description || null;
+    }
+    if (opts.start !== undefined) {
+      const start = eventTime(opts.start, 'Start time');
+      if (!start.ok) return { ok: false, error: start.error };
+      if (!start.iso) return { ok: false, error: 'Add a start time.' };
+      body.scheduled_start_time = start.iso;
+    }
+    if (opts.end !== undefined) {
+      const end = eventTime(opts.end, 'End time');
+      if (!end.ok) return { ok: false, error: end.error };
+      body.scheduled_end_time = end.iso || null;
+    }
+    if (body.scheduled_start_time && body.scheduled_end_time && Date.parse(body.scheduled_end_time) <= Date.parse(body.scheduled_start_time)) {
+      return { ok: false, error: 'End time must be after the start time.' };
+    }
+    if (opts.entityType !== undefined) {
+      const kind = clean(opts.entityType).toLowerCase();
+      const entityType = EVENT_ENTITY_TYPES[kind];
+      if (!entityType) return { ok: false, error: 'Event type must be voice, stage or external.' };
+      body.entity_type = entityType;
+      if (entityType === 3) body.channel_id = null;
+    }
+    if (opts.channelId !== undefined) {
+      const channelRaw = clean(opts.channelId);
+      if (!channelRaw) {
+        body.channel_id = null;
+      } else {
+        const channel = snowflake(channelRaw);
+        if (!channel) return { ok: false, error: 'Channel ID is not valid.' };
+        body.channel_id = channel;
+      }
+    }
+    if (opts.location !== undefined) {
+      const location = clean(opts.location);
+      if (location.length > 100) return { ok: false, error: 'Location must be 1 to 100 characters.' };
+      body.entity_metadata = location ? { location } : null;
+    }
+    if (opts.image !== undefined) {
+      const image = opts.image === null ? '' : clean(opts.image);
+      if (!image) {
+        body.image = null;
+      } else {
+        if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(image)) return { ok: false, error: 'Cover image must be a PNG, JPG or GIF data URI.' };
+        const comma = image.indexOf(',');
+        const bytes = Math.floor(((image.length - comma - 1) * 3) / 4);
+        if (bytes > EVENT_IMAGE_MAX_BYTES) return { ok: false, error: 'Cover image must be 8 MB or less.' };
+        body.image = image;
+      }
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add an event change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit that event.',
+      404: 'Event not found. Check the event ID.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, event: scheduledEventFromJson(result.json) };
+  }
+
+  function autoModMetadataFor(triggerType, opts) {
+    const metadata = {};
+    if (triggerType === 1 || triggerType === 6) {
+      const keywords = parseTextList(opts.keywords, 1000, 60, 'Keyword', 'keywords', /[,\n]+/);
+      if (!keywords.ok) return keywords;
+      const regex = parseTextList(opts.regex, 10, 260, 'Regex', 'regex patterns', /\n+/);
+      if (!regex.ok) return regex;
+      if (!keywords.list.length && !regex.list.length) return { ok: false, error: 'Add at least one keyword or regex.' };
+      if (keywords.list.length) metadata.keyword_filter = keywords.list;
+      if (regex.list.length) metadata.regex_patterns = regex.list;
+      const allow = parseTextList(opts.allowList, 100, 60, 'Allow list word', 'allow list words', /[,\n]+/);
+      if (!allow.ok) return allow;
+      if (allow.list.length) metadata.allow_list = allow.list;
+    } else if (triggerType === 4) {
+      const rawPresets = Array.isArray(opts.presets) ? opts.presets : [opts.preset];
+      const presets = [];
+      for (const item of rawPresets) {
+        const key = clean(item).toLowerCase();
+        if (!key) continue;
+        const value = AUTO_MOD_PRESETS[key] || (Number.isInteger(Number(key)) ? Number(key) : 0);
+        if (!value || !AUTO_MOD_PRESET_NAMES[value]) return { ok: false, error: 'Preset must be profanity, sexual or slurs.' };
+        if (!presets.includes(value)) presets.push(value);
+      }
+      if (!presets.length) return { ok: false, error: 'Pick at least one preset.' };
+      metadata.presets = presets;
+      const allow = parseTextList(opts.allowList, 1000, 60, 'Allow list word', 'allow list words', /[,\n]+/);
+      if (!allow.ok) return allow;
+      if (allow.list.length) metadata.allow_list = allow.list;
+    } else if (triggerType === 5) {
+      const rawLimit = opts.mentionLimit === '' || opts.mentionLimit == null ? 5 : Number(opts.mentionLimit);
+      if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 50) return { ok: false, error: 'Mention limit must be 1 to 50.' };
+      metadata.mention_total_limit = rawLimit;
+      if (opts.mentionRaid === true) metadata.mention_raid_protection_enabled = true;
+    }
+    return { ok: true, metadata };
+  }
+
+  function autoModActionsFor(actionType, opts) {
+    const alertRaw = clean(opts.alertChannelId);
+    let alertChannel = '';
+    if (alertRaw) {
+      alertChannel = snowflake(alertRaw);
+      if (!alertChannel) return { ok: false, error: 'Alert channel ID is not valid.' };
+    }
+    const customMessage = clean(opts.customMessage);
+    if (customMessage.length > 150) return { ok: false, error: 'Custom message must be 150 characters or less.' };
+    const actions = [];
+    if (actionType === 1) {
+      const action = { type: 1 };
+      if (customMessage) action.metadata = { custom_message: customMessage };
+      actions.push(action);
+    } else if (actionType === 2) {
+      if (!alertChannel) return { ok: false, error: 'Add an alert channel ID.' };
+      actions.push({ type: 2, metadata: { channel_id: alertChannel } });
+    } else if (actionType === 3) {
+      const minutes = opts.minutes === '' || opts.minutes == null ? 60 : Number(opts.minutes);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 40320) return { ok: false, error: 'Timeout minutes must be 1 to 40320.' };
+      actions.push({ type: 3, metadata: { duration_seconds: minutes * 60 } });
+    } else {
+      actions.push({ type: 4 });
+    }
+    if (alertChannel && actionType !== 2) actions.push({ type: 2, metadata: { channel_id: alertChannel } });
+    return { ok: true, actions };
+  }
+
+  async function getAutoModRule(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildAutoModRuleUrl(opts.guildId, opts.ruleId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read auto mod rules.',
+      404: 'Rule not found. Check the rule ID.',
+    });
+    if (!result.ok) return result;
+    const rule = autoModRuleFromJson(result.json);
+    if (!rule.id) return { ok: false, error: 'Discord did not return a rule.' };
+    return { ok: true, rule };
+  }
+
+  async function getWebhook(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = webhookUrl(opts.webhookId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that webhook.',
+      404: 'Webhook not found. Check the webhook ID.',
+    });
+    if (!result.ok) return result;
+    const webhook = webhookFromJson(result.json, opts.origin);
+    if (!webhook) return { ok: false, error: 'Discord did not return a webhook.' };
+    return { ok: true, webhook };
+  }
+
+  async function modifyWebhook(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = webhookUrl(opts.webhookId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.name !== undefined) {
+      const name = clean(opts.name);
+      if (!name) return { ok: false, error: 'Add a webhook name.' };
+      if (name.length > 80) return { ok: false, error: 'Webhook name must be 1 to 80 characters.' };
+      if (/clyde|discord/i.test(name)) return { ok: false, error: 'Webhook name cannot contain clyde or discord.' };
+      body.name = name;
+    }
+    if (opts.avatar !== undefined) {
+      const avatar = opts.avatar === null ? '' : clean(opts.avatar);
+      if (!avatar) {
+        body.avatar = null;
+      } else {
+        const avatarError = imageDataCheck(avatar, 'Avatar');
+        if (avatarError) return { ok: false, error: avatarError };
+        body.avatar = avatar;
+      }
+    }
+    if (opts.channelId !== undefined) {
+      const channelRaw = clean(opts.channelId);
+      if (!channelRaw) return { ok: false, error: 'Add a channel ID.' };
+      const channel = snowflake(channelRaw);
+      if (!channel) return { ok: false, error: 'Channel ID is not valid.' };
+      body.channel_id = channel;
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a webhook change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit that webhook.',
+      404: 'Webhook not found. Check the webhook ID.',
+    });
+    if (!result.ok) return result;
+    const webhook = webhookFromJson(result.json, opts.origin);
+    if (!webhook) return { ok: false, error: 'Discord did not return a webhook.' };
+    return { ok: true, webhook };
+  }
+
+  function userDmsUrl(origin) {
+    return baseFor(origin) + '/users/@me/channels';
+  }
+
+  function dmChannelFromJson(json) {
+    const item = json && typeof json === 'object' ? json : {};
+    const id = messageId(item.id);
+    if (!id) return null;
+    const type = Number(item.type) || 1;
+    const recipients = Array.isArray(item.recipients)
+      ? item.recipients.map((raw) => {
+          const user = raw && typeof raw === 'object' ? raw : {};
+          const uid = messageId(user.id);
+          if (!uid) return null;
+          const username = clean(user.username);
+          const globalName = clean(user.global_name);
+          return { id: uid, username, globalName, name: globalName || username || ('user ' + uid), bot: user.bot === true };
+        }).filter(Boolean)
+      : [];
+    const first = recipients[0] || {};
+    const name = clean(item.name) || first.name || (type === 3 ? 'group dm' : 'dm');
+    return {
+      id,
+      type,
+      typeName: type === 3 ? 'group dm' : 'dm',
+      name,
+      recipients,
+      recipientCount: recipients.length,
+      lastMessageId: messageId(item.last_message_id),
+    };
+  }
+
+  async function listUserDms(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = userDmsUrl(opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read your DMs.',
+      404: 'User not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const channels = raw.map(dmChannelFromJson).filter(Boolean);
+    return { ok: true, channels, count: channels.length };
+  }
+
   return {
     BASE,
     baseFor,
@@ -10408,6 +10817,9 @@
     listGuildScheduledEvents,
     createGuildScheduledEvent,
     modifyGuildScheduledEventStatus,
+    EVENT_IMAGE_MAX_BYTES,
+    getGuildScheduledEvent,
+    modifyGuildScheduledEvent,
     deleteGuildScheduledEvent,
     listGuildScheduledEventUsers,
     AUTO_MOD_TRIGGERS,
@@ -10422,6 +10834,7 @@
     listAutoModRules,
     createAutoModRule,
     modifyAutoModRule,
+    getAutoModRule,
     deleteAutoModRule,
     CHANNEL_CREATE_TYPES,
     createGuildChannel,
@@ -10509,6 +10922,12 @@
     setVoiceChannelStatus,
     getGuildRole,
     modifyGuildRole,
+    ROLE_ICON_MAX_BYTES,
+    ROLE_GRADIENT_HOLOGRAPHIC,
+    roleFromJson,
+    parseRoleColors,
+    roleIconCheck,
+    modifyGuildRolePositions,
     parsePermissionBits,
     guildMemberDetails,
     modifyGuildMember,
@@ -10582,6 +11001,9 @@
     currentUserGuildsUrl,
     leaveGuildUrl,
     createDmUrl,
+    userDmsUrl,
+    dmChannelFromJson,
+    listUserDms,
     typingUrl,
     userByIdUrl,
     currentUserGuildMemberUrl,
@@ -10651,6 +11073,8 @@
     getInviteTargetJob,
     guildWebhooksUrl,
     listGuildWebhooks,
+    getWebhook,
+    modifyWebhook,
     createInvite,
     listInvites,
     deleteInvite,

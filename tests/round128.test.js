@@ -461,7 +461,7 @@ test('the shell ships the search, webhooks and archived thread controls', () => 
     'Finds messages in the target channel by text, author or type.',
     'id="webhooksBox"',
     'id="webhooksHint"',
-    'optional · create or list channel webhooks',
+    'optional · create, list or edit webhooks',
     'id="webhookNewName"',
     'data-act="createWebhook"',
     'data-act="loadWebhooks"',
@@ -544,7 +544,7 @@ test('the panel wires search, archived threads and webhooks', () => {
     "setNotice('Loaded ' + archivedThreads.length + (archivedThreads.length === 1 ? ' archived thread.' : ' archived threads.'));",
     "' · archived ' + row.archiveTimestamp.slice(0, 10)",
     "' · locked'",
-    "hint = 'optional · create or list channel webhooks';",
+    "hint = 'optional · create, list or edit webhooks';",
     "hint = 'webhook name is over 80 characters';",
     "hint = 'name cannot contain clyde or discord';",
     "setNotice('Add a webhook name.', 'bad');",
@@ -599,13 +599,13 @@ test('the panel wires search, archived threads and webhooks', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.80.0', () => {
-  assert.equal(pkg.version, '1.80.0');
-  assert.match(built, /\/\/ @version\s+1.80.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.80.0';"));
-  assert.match(meta, /\/\/ @version\s+1.80.0\b/);
-  assert.match(changelog, /^## 1\.80\.0 /m);
-  assert.match(readme, /1\.80\.0/);
+test('docs, package and built bundle agree on 1.81.0', () => {
+  assert.equal(pkg.version, '1.81.0');
+  assert.match(built, /\/\/ @version\s+1.81.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.81.0';"));
+  assert.match(meta, /\/\/ @version\s+1.81.0\b/);
+  assert.match(changelog, /^## 1\.81\.0 /m);
+  assert.match(readme, /1\.81\.0/);
   assert.ok(verify.includes('## 82. Message search, archived threads and channel webhooks (1.70.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND128.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.70.0.md')));

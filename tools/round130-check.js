@@ -237,7 +237,7 @@ async function tokenSetup(t) {
     // A) Roles.
     await tokenSetup(t);
     await openFold('rolesBox');
-    assert.match(await text('#rolesHint'), /optional · list server roles/);
+    assert.match(await text('#rolesHint'), /optional · list, edit, move, colors and icons/);
     assert.match(await host.locator('#rolesNote').textContent(), /Load the server roles with a saved token\./);
     await host.locator('[data-act="loadRoles"]').click();
     await waitUntil(() => state.roleReads.length === 1, 8000, 'roles load');
@@ -266,7 +266,7 @@ async function tokenSetup(t) {
     await waitNotice('No roles found.');
     assert.match(await text('#rolesNote'), /No roles found\./);
     assert.equal(await host.locator('#roleList').isHidden(), true);
-    assert.match(await text('#rolesHint'), /optional · list server roles/);
+    assert.match(await text('#rolesHint'), /optional · list, edit, move, colors and icons/);
     state.rolesEmpty = false;
     console.log('A) roles ok');
 
@@ -368,7 +368,7 @@ async function tokenSetup(t) {
     assert.equal(await host.locator('#searchMention').inputValue(), '');
     assert.equal(await host.locator('#searchMentionRole').inputValue(), '');
     assert.match(await host.locator('#searchHint').textContent(), /optional · find messages in this channel/);
-    assert.match(await host.locator('#rolesHint').textContent(), /optional · list server roles/);
+    assert.match(await host.locator('#rolesHint').textContent(), /optional · list, edit, move, colors and icons/);
     assert.match(await host.locator('#rolesNote').textContent(), /Load the server roles with a saved token\./);
     assert.equal(await host.locator('#roleList .role-row').count(), 0);
     assert.match(await host.locator('#privateArchivedNote').textContent(), /Load your private archived threads with a saved token\./);
@@ -388,7 +388,7 @@ async function tokenSetup(t) {
     assert.equal(await host.locator('#searchMention').inputValue(), '');
     assert.equal(await host.locator('#searchMentionRole').inputValue(), '');
     assert.match(await host.locator('#searchHint').textContent(), /optional · find messages in this channel/);
-    assert.match(await host.locator('#rolesHint').textContent(), /optional · list server roles/);
+    assert.match(await host.locator('#rolesHint').textContent(), /optional · list, edit, move, colors and icons/);
     assert.match(await host.locator('#rolesNote').textContent(), /Load the server roles with a saved token\./);
     assert.match(await host.locator('#privateArchivedNote').textContent(), /Load your private archived threads with a saved token\./);
     await openFold('rolesBox');

@@ -335,6 +335,7 @@ test('scheduledEventFromJson reads the event fields', () => {
     entityType: 3,
     entityName: 'external',
     location: 'Park',
+    image: '',
     userCount: 12,
     creatorId: USER,
     creatorName: 'Bob',
@@ -586,7 +587,7 @@ test('the shell ships audit log, bulk ban, prune and scheduled events', () => {
     'id="auditHelp"',
     'id="eventsBox"',
     'id="eventsHint"',
-    'optional · list or create server events',
+    'optional · list, create or edit server events',
     'id="eventsNote"',
     'Load the server events with a saved token.',
     'id="eventList"',
@@ -718,13 +719,13 @@ test('the panel wires audit log, bulk ban, prune and scheduled events', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.80.0', () => {
-  assert.equal(pkg.version, '1.80.0');
-  assert.match(built, /\/\/ @version\s+1.80.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.80.0';"));
-  assert.match(meta, /\/\/ @version\s+1.80.0\b/);
-  assert.match(changelog, /^## 1\.80\.0 /m);
-  assert.match(readme, /1\.80\.0/);
+test('docs, package and built bundle agree on 1.81.0', () => {
+  assert.equal(pkg.version, '1.81.0');
+  assert.match(built, /\/\/ @version\s+1.81.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.81.0';"));
+  assert.match(meta, /\/\/ @version\s+1.81.0\b/);
+  assert.match(changelog, /^## 1\.81\.0 /m);
+  assert.match(readme, /1\.81\.0/);
   assert.ok(verify.includes('## 87. Audit log, bulk ban, prune and scheduled events (1.75.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND133.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.75.0.md')));

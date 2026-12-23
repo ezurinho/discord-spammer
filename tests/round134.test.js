@@ -674,7 +674,7 @@ test('the shell ships auto mod, channels, soundboard and welcome folds', () => {
   for (const pin of [
     'id="autoModBox"',
     'id="autoModHint"',
-    'optional · list or create auto mod rules',
+    'optional · list, create or edit auto mod rules',
     'data-act="loadAutoMod"',
     'id="autoModNote"',
     'Load the server auto mod rules with a saved token.',
@@ -900,13 +900,13 @@ test('the panel wires auto mod, channels, soundboard and welcome', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.80.0', () => {
-  assert.equal(pkg.version, '1.80.0');
-  assert.match(built, /\/\/ @version\s+1.80.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.80.0';"));
-  assert.match(meta, /\/\/ @version\s+1.80.0\b/);
-  assert.match(changelog, /^## 1\.80\.0 /m);
-  assert.match(readme, /1\.80\.0/);
+test('docs, package and built bundle agree on 1.81.0', () => {
+  assert.equal(pkg.version, '1.81.0');
+  assert.match(built, /\/\/ @version\s+1.81.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.81.0';"));
+  assert.match(meta, /\/\/ @version\s+1.81.0\b/);
+  assert.match(changelog, /^## 1\.81\.0 /m);
+  assert.match(readme, /1\.81\.0/);
   assert.ok(verify.includes('## 88. Auto mod, channels, soundboard and welcome screen (1.76.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND134.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.76.0.md')));

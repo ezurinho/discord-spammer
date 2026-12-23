@@ -407,7 +407,7 @@ async function tokenSetup(t) {
 
     // C) Webhooks.
     await openFold('webhooksBox');
-    assert.match(await text('#webhooksHint'), /optional · create or list channel webhooks/);
+    assert.match(await text('#webhooksHint'), /optional · create, list or edit webhooks/);
     assert.match(await host.locator('#webhooksNote').textContent(), /Load the channel webhooks with a saved token\./);
     await setValue('#webhookNewName', 'News');
     assert.equal(await text('#webhooksHint'), 'creates webhook "News"');
@@ -429,7 +429,7 @@ async function tokenSetup(t) {
     await waitNotice('Created webhook "News".');
     assert.match(await text('#log'), new RegExp('created webhook ' + NEWHOOK + ' · News'));
     assert.equal(await host.locator('#webhookNewName').inputValue(), '');
-    assert.match(await text('#webhooksHint'), /optional · create or list channel webhooks/);
+    assert.match(await text('#webhooksHint'), /optional · create, list or edit webhooks/);
     await host.locator('[data-act="loadWebhooks"]').click();
     await waitUntil(() => state.webhookReads.length === 1, 8000, 'webhook read');
     assert.equal(state.webhookReads[0].url, 'https://discord.com/api/v9/channels/' + A + '/webhooks');
@@ -531,7 +531,7 @@ async function tokenSetup(t) {
     assert.equal(await host.locator('#searchWhole').isChecked(), false);
     assert.equal(await host.locator('#webhookNewName').inputValue(), '');
     assert.match(await host.locator('#searchHint').textContent(), /optional · find messages in this channel/);
-    assert.match(await host.locator('#webhooksHint').textContent(), /optional · create or list channel webhooks/);
+    assert.match(await host.locator('#webhooksHint').textContent(), /optional · create, list or edit webhooks/);
     assert.match(await host.locator('#searchNote').textContent(), /Search the target channel with a saved token\./);
     assert.match(await host.locator('#archivedNote').textContent(), /Load the archived threads with a saved token\./);
     assert.match(await host.locator('#webhooksNote').textContent(), /Load the channel webhooks with a saved token\./);

@@ -313,9 +313,14 @@ test('createGuildRole sends a POST and parses the new role', async () => {
     id: ROLE,
     name: 'Mods',
     color: 16711680,
+    colors: { primaryColor: null, secondaryColor: null, tertiaryColor: null },
+    hoist: false,
+    icon: '',
+    unicodeEmoji: '',
+    mentionable: true,
+    permissions: '0',
     position: 1,
     managed: false,
-    mentionable: true,
     everyone: false,
   });
 });
@@ -612,7 +617,7 @@ test('the shell ships moderation, role management, invite upgrades and search fi
     'id="roleMemberRole"',
     'data-act="addMemberRole"',
     'data-act="removeMemberRole"',
-    'create role makes a new role; delete removes one after a second press',
+    'create role makes a new role; edit loads one role and saves its name, color, gradient, icon, emoji and permissions; up and down move a role; delete removes one after a second press',
     'id="inviteRoleIds"',
     'id="inviteTargetUsers"',
     'id="inviteCheckCode"',
@@ -729,13 +734,13 @@ test('the panel wires moderation, role management, invite upgrades and search fi
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.80.0', () => {
-  assert.equal(pkg.version, '1.80.0');
-  assert.match(built, /\/\/ @version\s+1.80.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.80.0';"));
-  assert.match(meta, /\/\/ @version\s+1.80.0\b/);
-  assert.match(changelog, /^## 1\.80\.0 /m);
-  assert.match(readme, /1\.80\.0/);
+test('docs, package and built bundle agree on 1.81.0', () => {
+  assert.equal(pkg.version, '1.81.0');
+  assert.match(built, /\/\/ @version\s+1.81.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.81.0';"));
+  assert.match(meta, /\/\/ @version\s+1.81.0\b/);
+  assert.match(changelog, /^## 1\.81\.0 /m);
+  assert.match(readme, /1\.81\.0/);
   assert.ok(verify.includes('## 86. Moderation, role management, invite upgrades and search filters (1.74.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND132.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.74.0.md')));

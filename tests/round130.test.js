@@ -59,10 +59,11 @@ test('guildRoles sends a GET and parses the role rows', async () => {
   assert.equal(seen.options.method, 'GET');
   assert.equal(seen.options.headers.Authorization, TOKEN);
   assert.equal(result.count, 3);
+  const plain = { primaryColor: null, secondaryColor: null, tertiaryColor: null };
   assert.deepEqual(result.roles, [
-    { id: GUILD, name: '@everyone', color: 0, position: 0, managed: false, mentionable: false, everyone: true },
-    { id: ROLE, name: 'Mods', color: 16711680, position: 5, managed: true, mentionable: true, everyone: false },
-    { id: ROLE2, name: 'News', color: 0, position: 2, managed: false, mentionable: false, everyone: false },
+    { id: GUILD, name: '@everyone', color: 0, colors: plain, hoist: false, icon: '', unicodeEmoji: '', mentionable: false, permissions: '0', position: 0, managed: false, everyone: true },
+    { id: ROLE, name: 'Mods', color: 16711680, colors: plain, hoist: false, icon: '', unicodeEmoji: '', mentionable: true, permissions: '0', position: 5, managed: true, everyone: false },
+    { id: ROLE2, name: 'News', color: 0, colors: plain, hoist: false, icon: '', unicodeEmoji: '', mentionable: false, permissions: '0', position: 2, managed: false, everyone: false },
   ]);
 });
 
@@ -240,7 +241,7 @@ test('the shell ships the roles fold, private archived controls and search filte
   for (const pin of [
     'id="rolesBox"',
     'id="rolesHint"',
-    'optional · list server roles',
+    'optional · list, edit, move, colors and icons',
     'data-act="loadRoles"',
     'id="rolesNote"',
     'Load the server roles with a saved token.',
@@ -326,13 +327,13 @@ test('the panel wires roles, private archived threads and search filters', () =>
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.80.0', () => {
-  assert.equal(pkg.version, '1.80.0');
-  assert.match(built, /\/\/ @version\s+1.80.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.80.0';"));
-  assert.match(meta, /\/\/ @version\s+1.80.0\b/);
-  assert.match(changelog, /^## 1\.80\.0 /m);
-  assert.match(readme, /1\.80\.0/);
+test('docs, package and built bundle agree on 1.81.0', () => {
+  assert.equal(pkg.version, '1.81.0');
+  assert.match(built, /\/\/ @version\s+1.81.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.81.0';"));
+  assert.match(meta, /\/\/ @version\s+1.81.0\b/);
+  assert.match(changelog, /^## 1\.81\.0 /m);
+  assert.match(readme, /1\.81\.0/);
   assert.ok(verify.includes('## 84. Server roles, private archived threads and search filters (1.72.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND130.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.72.0.md')));

@@ -2055,7 +2055,7 @@ const DS_UI_SHELL = (function () {
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="rolesBox" data-token-only>
-                  <summary><span>ROLES</span><small id="rolesHint">optional · list server roles</small></summary>
+                  <summary><span>ROLES</span><small id="rolesHint">optional · list, edit, move, colors and icons</small></summary>
                   <div class="embed-body">
                     <div class="embed-actions">
                       <button data-act="loadRoles" type="button">load roles</button>
@@ -2067,7 +2067,14 @@ const DS_UI_SHELL = (function () {
                     <div class="pin-list role-list" id="roleList" role="group" aria-label="Server roles" hidden></div>
                     <div class="group-head"><span>create role</span></div>
                     <label class="field" for="roleNewName">ROLE NAME <span>1–100 chars</span><input id="roleNewName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="New role"></label>
-                    <label class="field" for="roleNewColor">COLOR <span>optional · #rrggbb</span><input id="roleNewColor" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#ff0000"></label>
+                    <label class="field" for="roleNewColor">COLOR <span>optional · #rrggbb or gradient #a,#b</span><input id="roleNewColor" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="#ff0000 or #ff0000,#00ff00"></label>
+                    <div class="two">
+                      <label class="field" for="roleNewIcon">ROLE ICON <span>optional · png, jpg or gif · max 256 KB</span><input id="roleNewIcon" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+                      <label class="field" for="roleNewEmoji">OR EMOJI <span>optional · one emoji</span><input id="roleNewEmoji" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="🔥"></label>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="roleNewIconNote">Pick a PNG, JPG or GIF file up to 256 KB, or type an emoji.</span>
+                    </div>
                     <div class="two">
                       <label class="switch"><input id="roleNewHoist" type="checkbox"><i></i><span><b>hoist</b><small>Show this role on its own in the member list.</small></span></label>
                       <label class="switch"><input id="roleNewMentionable" type="checkbox"><i></i><span><b>mentionable</b><small>Anyone can mention this role.</small></span></label>
@@ -2079,16 +2086,24 @@ const DS_UI_SHELL = (function () {
                       <label class="field" for="roleEditName">ROLE NAME <span>1–100 chars</span><input id="roleEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Mods"></label>
                     </div>
                     <div class="two">
-                      <label class="field" for="roleEditColor">COLOR <span>optional · #rrggbb</span><input id="roleEditColor" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#ff0000"></label>
+                      <label class="field" for="roleEditColor">COLOR <span>optional · #rrggbb or gradient #a,#b</span><input id="roleEditColor" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="#ff0000 or #ff0000,#00ff00"></label>
                       <label class="field" for="roleEditPerms">PERMISSIONS <span>optional · names or number</span><input id="roleEditPerms" type="text" autocomplete="off" spellcheck="false" placeholder="view_channel, send_messages"></label>
                     </div>
                     <div class="two">
                       <label class="switch"><input id="roleEditHoist" type="checkbox"><i></i><span><b>hoist</b><small>Show this role on its own in the member list.</small></span></label>
                       <label class="switch"><input id="roleEditMentionable" type="checkbox"><i></i><span><b>mentionable</b><small>Anyone can mention this role.</small></span></label>
                     </div>
+                    <div class="two">
+                      <label class="field" for="roleEditIcon">ROLE ICON <span>optional · png, jpg or gif · max 256 KB</span><input id="roleEditIcon" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+                      <label class="field" for="roleEditEmoji">OR EMOJI <span>optional · one emoji · none clears</span><input id="roleEditEmoji" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="🔥"></label>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="roleEditIconNote">Pick a PNG, JPG or GIF file up to 256 KB, or type an emoji.</span>
+                    </div>
                     <div class="embed-actions">
                       <button data-act="loadRole" type="button">load role</button>
                       <button data-act="saveRole" type="button">save role</button>
+                      <button data-act="clearRoleIcon" type="button">clear icon</button>
                     </div>
                     <div class="tag-row">
                       <span class="tag-note" id="roleEditNote">Press edit on a role or load one by ID.</span>
@@ -2102,7 +2117,7 @@ const DS_UI_SHELL = (function () {
                       <button data-act="addMemberRole" type="button">add role</button>
                       <button data-act="removeMemberRole" type="button">remove role</button>
                     </div>
-                    <p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. load counts shows how many members have each role. create role makes a new role; delete removes one after a second press; add role and remove role change one member. Token mode only.</p>
+                    <p class="api-note" id="rolesHelp">Lists the server roles. copy copies the role ID; mention adds &lt;@&amp;ID&gt; to the message box. load counts shows how many members have each role. create role makes a new role; edit loads one role and saves its name, color, gradient, icon, emoji and permissions; up and down move a role; delete removes one after a second press; add role and remove role change one member. Gradients need the server ENHANCED_ROLE_COLORS feature; icons need ROLE_ICONS. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="channelEditBox" data-token-only>
@@ -2324,7 +2339,7 @@ const DS_UI_SHELL = (function () {
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="autoModBox" data-token-only>
-                  <summary><span>AUTO MOD</span><small id="autoModHint">optional · list or create auto mod rules</small></summary>
+                  <summary><span>AUTO MOD</span><small id="autoModHint">optional · list, create or edit auto mod rules</small></summary>
                   <div class="embed-body">
                     <div class="embed-actions">
                       <button data-act="loadAutoMod" type="button">load rules</button>
@@ -2372,7 +2387,51 @@ const DS_UI_SHELL = (function () {
                     </div>
                     <label class="switch"><input id="autoModEnabled" type="checkbox" checked><i></i><span><b>enabled</b><small>Turn the rule on right away.</small></span></label>
                     <div class="embed-actions"><button data-act="createAutoMod" type="button">create rule</button></div>
-                    <p class="api-note" id="autoModHelp">Lists the server auto mod rules. toggle turns one on or off; delete removes one after a second press; copy copies the rule ID. create rule makes a keyword, spam, keyword preset, mention spam or member profile rule. Needs Manage Server. Token mode only.</p>
+                    <div class="group-head"><span>edit rule</span></div>
+                    <div class="two">
+                      <label class="field" for="autoModEditId">RULE ID <span>15 to 22 digits</span><input id="autoModEditId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="autoModEditName">RULE NAME <span>1–100 chars</span><input id="autoModEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Block bad words"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="autoModEditAction">ACTION<select id="autoModEditAction" aria-label="Auto mod edit action">
+                        <option value="block" selected>block message</option>
+                        <option value="alert">send alert</option>
+                        <option value="timeout">timeout</option>
+                        <option value="interaction">block interaction</option>
+                      </select></label>
+                      <label class="field" for="autoModEditPreset">PRESET <span>keyword preset only</span><select id="autoModEditPreset" aria-label="Edit keyword preset">
+                        <option value="profanity" selected>profanity</option>
+                        <option value="sexual">sexual content</option>
+                        <option value="slurs">slurs</option>
+                      </select></label>
+                    </div>
+                    <label class="field" for="autoModEditKeywords">KEYWORDS <span>comma separated · keyword or profile · max 60 chars each</span><input id="autoModEditKeywords" type="text" autocomplete="off" spellcheck="false" placeholder="badword, scam*"></label>
+                    <label class="field" for="autoModEditRegex">REGEX <span>one per line · max 10 · max 260 chars each</span><textarea id="autoModEditRegex" rows="2" spellcheck="false" placeholder="(b|c)at"></textarea></label>
+                    <label class="field" for="autoModEditAllow">ALLOW LIST <span>comma separated · words that never trigger</span><input id="autoModEditAllow" type="text" autocomplete="off" spellcheck="false" placeholder="goodword"></label>
+                    <div class="two">
+                      <label class="field" for="autoModEditMention">MENTION LIMIT <span>mention spam · 1–50</span><input id="autoModEditMention" type="number" min="1" max="50" step="1" value="5"></label>
+                      <label class="field" for="autoModEditAlertChannel">ALERT CHANNEL ID <span>optional · logs triggers</span><input id="autoModEditAlertChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="autoModEditMinutes">TIMEOUT MINUTES <span>timeout only · 1–40320</span><input id="autoModEditMinutes" type="number" min="1" max="40320" step="1" value="60"></label>
+                      <label class="field" for="autoModEditMessage">CUSTOM MESSAGE <span>block message only · max 150 chars</span><input id="autoModEditMessage" type="text" maxlength="150" autocomplete="off" spellcheck="false" placeholder="Keep it friendly"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="autoModEditExemptRoles">EXEMPT ROLE IDS <span>optional · comma separated · max 20</span><input id="autoModEditExemptRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="autoModEditExemptChannels">EXEMPT CHANNEL IDS <span>optional · comma separated · max 50</span><input id="autoModEditExemptChannels" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="two">
+                      <label class="switch"><input id="autoModEditEnabled" type="checkbox" checked><i></i><span><b>enabled</b><small>Rule is on.</small></span></label>
+                      <label class="field" for="autoModEditReason">REASON <span>optional · max 512 chars</span><input id="autoModEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="loadAutoModRule" type="button">load rule</button>
+                      <button data-act="saveAutoModRule" type="button">save rule</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="autoModEditNote">Load a rule first, then save. The trigger type stays the same.</span>
+                    </div>
+                    <p class="api-note" id="autoModHelp">Lists the server auto mod rules. toggle turns one on or off; delete removes one after a second press; copy copies the rule ID. create rule makes a keyword, spam, keyword preset, mention spam or member profile rule. edit loads one rule and saves its name, trigger details, action, exempt lists and on/off state. Needs Manage Server. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="auditBox" data-token-only>
@@ -2420,7 +2479,7 @@ const DS_UI_SHELL = (function () {
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="eventsBox" data-token-only>
-                  <summary><span>EVENTS</span><small id="eventsHint">optional · list or create server events</small></summary>
+                  <summary><span>EVENTS</span><small id="eventsHint">optional · list, create or edit server events</small></summary>
                   <div class="embed-body">
                     <div class="embed-actions">
                       <button data-act="loadEvents" type="button">load events</button>
@@ -2446,12 +2505,46 @@ const DS_UI_SHELL = (function () {
                     </div>
                     <label class="field" for="eventLocation">LOCATION <span>external only · 1–100 chars</span><input id="eventLocation" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Park or address"></label>
                     <div class="embed-actions"><button data-act="createEvent" type="button">create event</button></div>
+                    <div class="group-head"><span>edit event</span></div>
+                    <div class="two">
+                      <label class="field" for="eventEditId">EVENT ID <span>15 to 22 digits</span><input id="eventEditId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="eventEditName">EVENT NAME <span>1–100 chars</span><input id="eventEditName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Game night"></label>
+                    </div>
+                    <label class="field" for="eventEditDesc">DESCRIPTION <span>optional · 0–1000 chars</span><textarea id="eventEditDesc" rows="2" maxlength="1000" spellcheck="false" placeholder="What is the event about?"></textarea></label>
+                    <div class="two">
+                      <label class="field" for="eventEditStart">START TIME <span>ISO or date</span><input id="eventEditStart" type="text" autocomplete="off" spellcheck="false" placeholder="2026-12-31T18:00:00Z"></label>
+                      <label class="field" for="eventEditEnd">END TIME <span>required for external</span><input id="eventEditEnd" type="text" autocomplete="off" spellcheck="false" placeholder="2026-12-31T20:00:00Z"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="eventEditType">TYPE<select id="eventEditType" aria-label="Event edit type">
+                        <option value="voice" selected>voice</option>
+                        <option value="stage">stage</option>
+                        <option value="external">external</option>
+                      </select></label>
+                      <label class="field" for="eventEditChannel">CHANNEL ID <span>voice or stage</span><input id="eventEditChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <label class="field" for="eventEditLocation">LOCATION <span>external only · 1–100 chars</span><input id="eventEditLocation" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Park or address"></label>
+                    <div class="two">
+                      <label class="field" for="eventEditImage">COVER IMAGE <span>optional · png, jpg or gif · max 8 MB</span><input id="eventEditImage" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+                      <label class="field" for="eventEditReason">REASON <span>optional · max 512 chars</span><input id="eventEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="loadEvent" type="button">load event</button>
+                      <button data-act="saveEvent" type="button">save event</button>
+                      <button data-act="clearEventImage" type="button">clear image</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="eventEditNote">Press edit on an event or load one by ID. Empty fields stay the same.</span>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="eventEditImageNote">Pick a PNG, JPG or GIF file up to 8 MB.</span>
+                    </div>
                     <div class="group-head"><span>event users</span></div>
                     <div class="tag-row">
                       <span class="tag-note" id="eventUserNote">Press users on an event to see who is interested.</span>
                     </div>
                     <div class="pin-list event-user-list" id="eventUserList" role="group" aria-label="Event users" hidden></div>
-                    <p class="api-note" id="eventsHelp">Lists the server events and creates a voice, stage or external event. start, end, cancel and delete change one event; end, cancel and delete need a second press. users lists who is interested. Token mode only.</p>
+                    <p class="api-note" id="eventsHelp">Lists the server events and creates a voice, stage or external event. start, end, cancel and delete change one event; end, cancel and delete need a second press. edit loads one event and saves its name, description, times, type, channel, location, cover image and reason. users lists who is interested. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="soundboardBox" data-token-only>
@@ -2868,6 +2961,12 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="dmNote">Open a DM channel with a user ID.</span>
                     </div>
                     <div class="pin-list dm-list" id="dmList" role="group" aria-label="DM channel" hidden></div>
+                    <div class="group-head"><span>my DMs</span></div>
+                    <div class="embed-actions"><button data-act="loadDms" type="button">load my DMs</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="dmAllNote">List your DM and group DM channels with a saved token.</span>
+                    </div>
+                    <div class="pin-list dm-list" id="dmAllList" role="group" aria-label="My DMs" hidden></div>
                     <div class="group-head"><span>typing and user lookup</span></div>
                     <div class="two">
                       <label class="field" for="typingChannel">CHANNEL ID <span>empty = target channel</span><input id="typingChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
@@ -2899,7 +2998,7 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="myMemberNote">Load your member profile first, then save.</span>
                     </div>
-                    <p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. send typing posts a typing indicator. get user reads a public user profile. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
+                    <p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. load my DMs lists your DM and group DM channels with copy and use. send typing posts a typing indicator. get user reads a public user profile. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="profileBox" data-token-only>
@@ -3005,7 +3104,7 @@ const DS_UI_SHELL = (function () {
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="webhooksBox" data-token-only>
-                  <summary><span>WEBHOOKS</span><small id="webhooksHint">optional · create or list channel webhooks</small></summary>
+                  <summary><span>WEBHOOKS</span><small id="webhooksHint">optional · create, list or edit webhooks</small></summary>
                   <div class="embed-body">
                     <label class="field" for="webhookNewName">WEBHOOK NAME <span>1–80 chars</span><input id="webhookNewName" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="My webhook"></label>
                     <div class="embed-actions">
@@ -3016,13 +3115,31 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="webhooksNote">Load the channel webhooks with a saved token.</span>
                     </div>
                     <div class="pin-list webhook-list" id="webhookList" role="group" aria-label="Channel webhooks" hidden></div>
+                    <div class="group-head"><span>edit webhook</span></div>
+                    <div class="two">
+                      <label class="field" for="webhookEditId">WEBHOOK ID <span>15 to 22 digits</span><input id="webhookEditId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="webhookEditName">NEW NAME <span>1–80 chars · empty = keep</span><input id="webhookEditName" type="text" maxlength="80" autocomplete="off" spellcheck="false" placeholder="My webhook"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="webhookEditAvatar">NEW AVATAR <span>optional · png, jpg or gif · max 10 MB</span><input id="webhookEditAvatar" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+                      <label class="field" for="webhookEditChannel">MOVE TO CHANNEL ID <span>optional · 15–22 digits</span><input id="webhookEditChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <label class="field" for="webhookEditReason">REASON <span>optional · max 512 chars</span><input id="webhookEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
+                    <div class="embed-actions">
+                      <button data-act="loadWebhook" type="button">load webhook</button>
+                      <button data-act="saveWebhook" type="button">save webhook</button>
+                      <button data-act="clearWebhookAvatar" type="button">clear avatar</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="webhookEditNote">Press edit on a webhook or load one by ID. Empty fields stay the same.</span>
+                    </div>
                     <div class="group-head"><span>server webhooks</span></div>
                     <div class="embed-actions"><button data-act="loadGuildWebhooks" type="button">load server webhooks</button></div>
                     <div class="tag-row">
                       <span class="tag-note" id="guildWebhookNote">List every webhook in the server with a saved token.</span>
                     </div>
                     <div class="pin-list webhook-list" id="guildWebhookList" role="group" aria-label="Server webhooks" hidden></div>
-                    <p class="api-note" id="webhooksHelp">Creates or lists the webhooks in the target channel. load server webhooks lists every webhook in the server. use fills the webhook URL and turns on webhook mode; delete removes the webhook after a second press. Needs Manage Webhooks. Token mode only.</p>
+                    <p class="api-note" id="webhooksHelp">Creates or lists the webhooks in the target channel. load server webhooks lists every webhook in the server. edit loads one webhook and saves a new name, avatar, channel or reason. use fills the webhook URL and turns on webhook mode; delete removes the webhook after a second press. Needs Manage Webhooks. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="threadToolBox" data-token-only>
