@@ -33,7 +33,7 @@ test('finishClock never invents a clock from zero, negative or junk', () => {
   for (const bad of [0, -5, null, undefined, NaN, 'abc', Infinity]) {
     assert.equal(core.finishClock(bad, at(12, 0)), '', 'bad seconds: ' + String(bad));
   }
-  assert.match(core.finishClock(60, 'nope'), /^ends \d\d:\d\d$/, 'bad now falls back to the real clock');
+  assert.match(core.finishClock(60, 'nope'), /^ends (tomorrow )?\d\d:\d\d$/, 'bad now falls back to the real clock');
 });
 
 test('the run monitor wires the finish clock into running and paused ETA text', () => {
