@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.66.0 - 2026-12-23
+
+- **Thread from message**: the API box has a `THREADS` fold in token mode. Fill `MESSAGE ID` (15 to 22 digits), `THREAD NAME` (1 to 100 chars) and pick `ARCHIVE AFTER`, then press `start thread`. It sends `POST /channels/{id}/messages/{messageId}/threads` with `{ name }` and, when picked, `auto_archive_duration` (60, 1440, 4320 or 10080). On success the new thread becomes the target channel, the fields clear, the notice says `Started thread #<name>. It is the target channel.` and the log says `started thread <id> · <name>`. Bad input stops before any request. A forum or media channel says `Thread from message works in a text or announcement channel.` `api.threadFromMessageUrl` and `api.startThreadFromMessage` hold the request side.
+- **Active threads and join**: `load threads` reads the target channel to find its server, then calls `GET /guilds/{guildId}/threads/active` with the saved token. Rows show `#name`, `ID <id> · in <parentId>`, `N messages` and `joined` when the member list names the thread. `use` sets a thread as the target channel. `join` sends `PUT /channels/{id}/thread-members/@me` and turns into a disabled `joined` label. The note says `N threads loaded.`, `No active threads.` or `Add a token in token mode to load threads.` Changing the target is blocked while a run is active. `api.activeThreadsUrl`, `api.guildActiveThreads`, `api.joinThreadUrl` and `api.joinThread` hold the request side.
+- `src/api.js`: `threadFromMessageUrl`, `startThreadFromMessage`, `activeThreadsUrl`, `guildActiveThreads`, `joinThreadUrl`, `joinThread`; `src/ui.js`: threads fold hint, rows, use and join, start thread, listeners and clear; `src/ui-shell.js`: threads fold, fields and CSS.
+- `tests/round124.test.js` and `tools/round124-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.66.0.md`; renders `docs/renders/panel-round124-*`.
+- Version 1.66.0.
+
 ## 1.65.0 - 2026-12-23
 
 - **Server sticker picker**: the STICKERS field has a `load stickers` button and note. It reads the channel to find its server, then calls `GET /guilds/{id}/stickers` with the saved token. Stickers show as chips; click a chip to add or remove its ID, up to 3. A fourth click says `Use up to 3 sticker IDs.` The note says `N stickers loaded · M picked`. A direct message says `This channel is not in a server.` An empty server says `This server has no stickers.` `api.guildStickersUrl` and `api.guildStickers` hold the request side.

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.65.0';
+  const VERSION = '1.66.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -78,6 +78,7 @@ const DS_UI = (function () {
   let recentLoaded = false;
   let recentDeleteArmed = '';
   let recentDeleteTimer = null;
+  let threadList = [];
   let guildChannelList = [];
   let attachmentFiles = [];
   let attachmentAlts = [];
@@ -2344,6 +2345,303 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 124: thread tools. Start a public thread on a message, list active
+  // server threads and use or join one.
+  function paintThreadToolHint() {
+    if (!refs.threadToolHint) return;
+    const messageRaw = field('threadFromMessage') ? field('threadFromMessage').value.trim() : '';
+    const name = field('threadFromName') ? field('threadFromName').value.trim() : '';
+    let hint = 'optional · start or pick a thread';
+    let state = 'off';
+    if (messageRaw || name) {
+      if (!C.messageId(messageRaw)) {
+        hint = 'message ID must be 15 to 22 digits';
+        state = 'bad';
+      } else if (!name) {
+        hint = 'add a thread name';
+        state = 'bad';
+      } else if (name.length > 100) {
+        hint = 'thread name is over 100 characters';
+        state = 'bad';
+      } else {
+        hint = 'starts a thread on message ' + messageRaw;
+        state = 'on';
+      }
+    }
+    refs.threadToolHint.textContent = hint;
+    if (refs.threadToolBox) refs.threadToolBox.dataset.state = state;
+  }
+
+  function paintThreads() {
+    const box = refs.threadList;
+    if (!box) return;
+    const rows = Array.isArray(threadList) ? threadList : [];
+    box.hidden = !rows.length;
+    box.textContent = '';
+    if (!rows.length) return;
+    for (const row of rows) {
+      const item = document.createElement('div');
+      item.className = 'pin-row thread-row';
+      item.dataset.threadId = row.id;
+      const main = document.createElement('div');
+      main.className = 'pin-main thread-main';
+      const name = document.createElement('b');
+      name.textContent = '#' + (row.name || row.id);
+      const meta = document.createElement('span');
+      meta.textContent = 'ID ' + row.id + (row.parentId ? ' · in ' + row.parentId : '');
+      const small = document.createElement('small');
+      small.textContent = (row.messageCount || 0) + (row.messageCount === 1 ? ' message' : ' messages') + (row.joined ? ' · joined' : '');
+      main.appendChild(name);
+      main.appendChild(meta);
+      main.appendChild(small);
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+      const useButton = document.createElement('button');
+      useButton.type = 'button';
+      useButton.dataset.act = 'useThread';
+      useButton.dataset.id = row.id;
+      useButton.textContent = 'use';
+      useButton.addEventListener('click', () => useThread(row));
+      const joinButton = document.createElement('button');
+      joinButton.type = 'button';
+      joinButton.dataset.act = 'joinThread';
+      joinButton.dataset.id = row.id;
+      joinButton.textContent = row.joined ? 'joined' : 'join';
+      joinButton.disabled = Boolean(row.joined);
+      if (!row.joined) joinButton.addEventListener('click', () => joinThread(row, joinButton));
+      actions.appendChild(useButton);
+      actions.appendChild(joinButton);
+      item.appendChild(main);
+      item.appendChild(actions);
+      box.appendChild(item);
+    }
+  }
+
+  function useThread(row) {
+    if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') {
+      setNotice('Stop the run before changing the target.', 'bad');
+      return;
+    }
+    readApiFields();
+    const kind = API.channelTypeInfo ? API.channelTypeInfo(11) : { type: 11, typeName: 'thread', direct: false, sendable: true };
+    const name = row.name || row.id;
+    apiState.channelId = row.id;
+    if (field('apiChannel')) field('apiChannel').value = row.id;
+    saveApi();
+    apiChannel = {
+      ok: true,
+      id: row.id,
+      name,
+      type: kind.type,
+      typeName: kind.typeName,
+      direct: kind.direct,
+      sendable: kind.sendable,
+      nsfw: false,
+      guildId: row.guildId || '',
+      parentId: row.parentId || '',
+      topic: '',
+      slowmode: 0,
+      flags: 0,
+      availableTags: [],
+    };
+    targetInfo[row.id] = apiChannel;
+    rememberChannel({ id: row.id, name });
+    paintApi();
+    paint();
+    setNotice('Thread #' + name + ' is the target.');
+    logEntry('ok', 'Target set to thread #' + name + ' (' + row.id + ').');
+  }
+
+  async function joinThread(row, button) {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Joining...';
+    }
+    try {
+      const result = await API.joinThread({ channelId: row.id, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        setNotice(result.error || 'Join failed.', 'bad');
+        logEntry('err', 'Join thread failed: ' + (result.error || 'unknown error'));
+        if (button && button.isConnected) {
+          button.disabled = false;
+          button.textContent = 'join';
+        }
+        return;
+      }
+      row.joined = true;
+      paintThreads();
+      setNotice('Joined thread ' + row.id + '.');
+      logEntry('ok', 'joined thread #' + (row.name || row.id) + ' (' + row.id + ')');
+    } catch (error) {
+      setNotice('Join failed.', 'bad');
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'join';
+      }
+    }
+  }
+
+  async function loadThreads() {
+    readApiFields();
+    saveApi();
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      if (refs.threadListNote) refs.threadListNote.textContent = 'Add a token in token mode to load threads.';
+      setNotice('Add a token in token mode to load threads.', 'bad');
+      return;
+    }
+    if (!API.channelId(apiState.channelId)) {
+      if (refs.threadListNote) refs.threadListNote.textContent = 'Add a channel ID first.';
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="loadThreads"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const channel = await API.channelInfo({ channelId: apiState.channelId, token: apiState.token, origin: apiOrigin() });
+      if (!channel.ok) {
+        if (refs.threadListNote) refs.threadListNote.textContent = channel.error || 'Channel check failed.';
+        setNotice(channel.error || 'Channel check failed.', 'bad');
+        return;
+      }
+      if (!channel.guildId) {
+        if (refs.threadListNote) refs.threadListNote.textContent = 'This channel is not in a server.';
+        setNotice('This channel is not in a server.', 'bad');
+        return;
+      }
+      const result = await API.guildActiveThreads({ guildId: channel.guildId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.threadListNote) refs.threadListNote.textContent = result.error || 'Load threads failed.';
+        setNotice(result.error || 'Load threads failed.', 'bad');
+        logEntry('err', 'Load threads failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      threadList = result.threads;
+      paintThreads();
+      if (!threadList.length) {
+        if (refs.threadListNote) refs.threadListNote.textContent = 'No active threads.';
+        setNotice('No active threads.');
+        return;
+      }
+      if (refs.threadListNote) refs.threadListNote.textContent = threadList.length + (threadList.length === 1 ? ' thread loaded.' : ' threads loaded.');
+      setNotice('Loaded ' + threadList.length + (threadList.length === 1 ? ' thread.' : ' threads.'));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load threads';
+      }
+    }
+  }
+
+  async function startThreadFromMessage() {
+    readApiFields();
+    saveApi();
+    if (state === 'running' || state === 'waiting' || state === 'window' || state === 'paused' || state === 'scheduled') {
+      setNotice('Stop the run before changing the target.', 'bad');
+      return;
+    }
+    if (!TOKEN || !TOKEN.isToken(apiState.token)) {
+      setNotice('The token must have three parts separated by dots.', 'bad');
+      paintToken();
+      return;
+    }
+    const channelRaw = apiState.channelId;
+    if (!API.channelId(channelRaw)) {
+      setNotice('Add a channel ID first.', 'bad');
+      return;
+    }
+    if (apiChannel && (apiChannel.type === 15 || apiChannel.type === 16)) {
+      setNotice('Thread from message works in a text or announcement channel.', 'bad');
+      return;
+    }
+    const messageRaw = field('threadFromMessage') ? field('threadFromMessage').value.trim() : '';
+    const name = field('threadFromName') ? field('threadFromName').value.trim() : '';
+    if (!C.messageId(messageRaw)) {
+      setNotice('Thread message ID must be 15 to 22 digits.', 'bad');
+      return;
+    }
+    if (!name) {
+      setNotice('Add a thread name.', 'bad');
+      return;
+    }
+    if (name.length > 100) {
+      setNotice('Thread name must be 1 to 100 characters.', 'bad');
+      return;
+    }
+    const archiveRaw = field('threadFromArchive') ? field('threadFromArchive').value : '';
+    const archive = [60, 1440, 4320, 10080].includes(Number(archiveRaw)) ? Number(archiveRaw) : undefined;
+    const startLabel = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(channelRaw);
+    const button = shell.querySelector('[data-act="startThreadFromMessage"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Starting...';
+    }
+    try {
+      const result = await API.startThreadFromMessage({
+        channelId: channelRaw,
+        token: apiState.token,
+        messageId: messageRaw,
+        name,
+        autoArchiveDuration: archive,
+        origin: apiOrigin(),
+      });
+      if (!result.ok) {
+        setNotice(result.error || 'Start thread failed.', 'bad');
+        logEntry('err', 'Start thread failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const thread = result.thread;
+      const kind = API.channelTypeInfo ? API.channelTypeInfo(thread.type || 11) : { type: 11, typeName: 'thread', direct: false, sendable: true };
+      const threadName = thread.name || name;
+      apiState.channelId = thread.id;
+      if (field('apiChannel')) field('apiChannel').value = thread.id;
+      saveApi();
+      apiChannel = {
+        ok: true,
+        id: thread.id,
+        name: threadName,
+        type: kind.type,
+        typeName: kind.typeName,
+        direct: kind.direct,
+        sendable: kind.sendable,
+        nsfw: false,
+        guildId: thread.guildId || '',
+        parentId: channelRaw,
+        topic: '',
+        slowmode: 0,
+        flags: 0,
+        availableTags: [],
+      };
+      targetInfo[thread.id] = apiChannel;
+      rememberChannel({ id: thread.id, name: threadName });
+      if (field('threadFromMessage')) field('threadFromMessage').value = '';
+      if (field('threadFromName')) field('threadFromName').value = '';
+      if (field('threadFromArchive')) field('threadFromArchive').value = '';
+      paintThreadToolHint();
+      paintApi();
+      paint();
+      logEntry('ok', startLabel + ' · started thread ' + thread.id + ' · ' + threadName);
+      setNotice('Started thread #' + threadName + '. It is the target channel.');
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'start thread';
+      }
+    }
+  }
+
   function clearTheme() {
     if (field('themeColors')) field('themeColors').value = '';
     if (field('themeAngle')) field('themeAngle').value = '0';
@@ -3033,6 +3331,9 @@ const DS_UI = (function () {
     if (field('editText')) field('editText').value = '';
     if (field('editThreadId')) field('editThreadId').value = '';
     if (field('pinMessageId')) field('pinMessageId').value = '';
+    if (field('threadFromMessage')) field('threadFromMessage').value = '';
+    if (field('threadFromName')) field('threadFromName').value = '';
+    if (field('threadFromArchive')) field('threadFromArchive').value = '';
     stickerList = [];
     recentMessages = [];
     recentLoaded = false;
@@ -3041,15 +3342,19 @@ const DS_UI = (function () {
       clearTimeout(recentDeleteTimer);
       recentDeleteTimer = null;
     }
+    threadList = [];
     paintForwardHint();
     paintEditHint();
     paintPinHint();
     paintPins();
     paintStickers();
     paintRecent();
+    paintThreadToolHint();
+    paintThreads();
     if (refs.pinNote) refs.pinNote.textContent = 'Load the pins with a saved token.';
     if (refs.stickerNote) refs.stickerNote.textContent = 'Load the server stickers with a saved token.';
     if (refs.recentNote) refs.recentNote.textContent = 'Load the last messages with a saved token.';
+    if (refs.threadListNote) refs.threadListNote.textContent = 'Load the active threads with a saved token.';
     paintWebhookTags();
     if (refs.channelPickRow) refs.channelPickRow.hidden = true;
     if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
@@ -4074,6 +4379,7 @@ const DS_UI = (function () {
     paintEditHint();
     paintPinHint();
     paintStickers();
+    paintThreadToolHint();
     paintUndo();
     if (refs.replaceBox && !refs.replaceBox.hidden) updateReplaceHint();
     paintWindowNote();
@@ -4301,6 +4607,8 @@ const DS_UI = (function () {
     paintPins();
     paintStickers();
     paintRecent();
+    paintThreadToolHint();
+    paintThreads();
     paintWebhookTags();
     summary();
   }
@@ -6473,6 +6781,7 @@ const DS_UI = (function () {
       || node === field('forwardMessage') || node === field('forwardChannel')
       || node === field('editMessageId') || node === field('editText')
       || node === field('editThreadId') || node === field('pinMessageId')
+      || node === field('threadFromMessage') || node === field('threadFromName')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
       ? node
@@ -6494,6 +6803,10 @@ const DS_UI = (function () {
     }
     if (input.id === 'pinMessageId') {
       paintPinHint();
+      return;
+    }
+    if (input.id === 'threadFromMessage' || input.id === 'threadFromName') {
+      paintThreadToolHint();
       return;
     }
     if (input.id === 'apiChannel' || input.id === 'apiToken' || input.id === 'apiExtra') {
@@ -6567,7 +6880,7 @@ const DS_UI = (function () {
   }
 
   function writePaste(input, raw) {
-    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editThreadId' || input.id === 'pinMessageId'
+    const kind = input.id === 'apiChannel' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'threadFromMessage'
       ? 'channel'
       : input.id === 'apiExtra'
         ? 'channels'
@@ -6984,6 +7297,13 @@ const DS_UI = (function () {
     if (loadStickersButton) loadStickersButton.addEventListener('click', loadStickers);
     const loadRecentButton = shell.querySelector('[data-act="loadRecent"]');
     if (loadRecentButton) loadRecentButton.addEventListener('click', loadRecent);
+    const startThreadButton = shell.querySelector('[data-act="startThreadFromMessage"]');
+    if (startThreadButton) startThreadButton.addEventListener('click', startThreadFromMessage);
+    const loadThreadsButton = shell.querySelector('[data-act="loadThreads"]');
+    if (loadThreadsButton) loadThreadsButton.addEventListener('click', loadThreads);
+    for (const id of ['threadFromMessage', 'threadFromName']) {
+      if (field(id)) field(id).addEventListener('input', paintThreadToolHint);
+    }
     if (field('themeBase')) field('themeBase').addEventListener('change', commitForm);
     const clearThemeButton = shell.querySelector('[data-act="clearTheme"]');
     if (clearThemeButton) clearThemeButton.addEventListener('click', clearTheme);
@@ -7014,10 +7334,13 @@ const DS_UI = (function () {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     if (field('pinMessageId')) field('pinMessageId').addEventListener('paste', pasteIntoField);
+    for (const id of ['threadFromMessage', 'threadFromName']) {
+      if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+    }
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -7271,6 +7594,10 @@ const DS_UI = (function () {
       recentBox: $('#recentBox'),
       recentList: $('#recentList'),
       recentNote: $('#recentNote'),
+      threadToolBox: $('#threadToolBox'),
+      threadToolHint: $('#threadToolHint'),
+      threadList: $('#threadList'),
+      threadListNote: $('#threadListNote'),
       stickerChips: $('#stickerChips'),
       stickerNote: $('#stickerNote'),
       threadBox: $('#threadBox'),

@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.66.0 adds **thread tools**: the API box has a `THREADS` fold that can start a thread on a message and make it the target channel, list the active server threads with `load threads`, set a thread as the target with `use`, and join a thread with `join`. Bad input stops before any request and the list stays in memory only.
+
 Release 1.65.0 adds a **server sticker picker**, a **recent messages picker** and a **two-step delete**. The STICKERS field has a `load stickers` button that reads the server stickers with the saved token and shows them as chips; click a chip to add or remove its ID, up to 3. The API box has a `RECENT MESSAGES` fold that lists the last messages in the target channel and lets you fill the edit ID, fill the reply ID or delete a message with two presses.
 
 Release 1.64.0 adds a **pins manager**, **webhook edit** and a **use last sent** button. The API box has a `PINS` fold: pin or unpin one message by ID, or press `load pins` to see the channel pins with an `unpin` button on each row. The `EDIT A MESSAGE` fold now works in webhook mode too, with an optional `THREAD ID` for thread messages. A `use last sent` button fills the edit message ID from the last sent message in the current mode.
@@ -261,13 +263,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, and a webhook mode that needs no user token. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, a webhook mode that needs no user token, and thread tools. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 712 tests, no dependencies
+npm test        # 726 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -297,6 +299,7 @@ npm run test:round120 # shared client theme, message forward and webhook tag pic
 npm run test:round121 # pin after send, edit message and is_spoiler metadata in Chromium
 npm run test:round122 # pins manager, webhook edit and use last sent in Chromium
 npm run test:round123 # server sticker picker, recent messages picker and delete message in Chromium
+npm run test:round124 # thread from message, active threads and join thread in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -371,6 +374,7 @@ Files:
 - `docs/ROUND121.md`: sources and decisions for pin after send, the edit message tool and `is_spoiler` metadata.
 - `docs/ROUND122.md`: sources and decisions for the pins manager, webhook edit and `use last sent`.
 - `docs/ROUND123.md`: sources and decisions for the server sticker picker, recent messages picker and delete message.
+- `docs/ROUND124.md`: sources and decisions for thread from message, active threads and join thread.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -389,6 +393,7 @@ Files:
 - `docs/research/round-1.63.0.md`: sources and notes behind 1.63.0.
 - `docs/research/round-1.64.0.md`: sources and notes behind 1.64.0.
 - `docs/research/round-1.65.0.md`: sources and notes behind 1.65.0.
+- `docs/research/round-1.66.0.md`: sources and notes behind 1.66.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

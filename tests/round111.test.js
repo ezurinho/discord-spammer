@@ -161,13 +161,13 @@ test('runReceipt adds a Delete after line only when deleteAfter is set', () => {
 
 test('the doctor names the delete after switch', () => {
   const report = doctor.buildReport({
-    version: '1.65.0',
+    version: '1.66.0',
     config: { messages: ['hi'], dryRun: false, deleteAfter: 5 },
   });
   const mode = report.rows.find((row) => row.key === 'mode');
   assert.match(mode.detail, /Delete after send is on \(5 s\)\./);
   const off = doctor.buildReport({
-    version: '1.65.0',
+    version: '1.66.0',
     config: { messages: ['hi'], dryRun: false, deleteAfter: 0 },
   });
   assert.equal(/Delete after send/.test(off.rows.find((row) => row.key === 'mode').detail), false);
@@ -207,13 +207,13 @@ test('the panel ships the delete sent button, delete after field, filter and arc
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.65.0', () => {
-  assert.equal(pkg.version, '1.65.0');
-  assert.match(built, /\/\/ @version\s+1\.65\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.65.0';"));
-  assert.match(meta, /\/\/ @version\s+1\.65\.0\b/);
-  assert.match(changelog, /^## 1\.65\.0 /m);
-  assert.match(readme, /1\.65\.0/);
+test('docs, package and built bundle agree on 1.66.0', () => {
+  assert.equal(pkg.version, '1.66.0');
+  assert.match(built, /\/\/ @version\s+1\.66\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.66.0';"));
+  assert.match(meta, /\/\/ @version\s+1\.66\.0\b/);
+  assert.match(changelog, /^## 1\.66\.0 /m);
+  assert.match(readme, /1\.66\.0/);
   assert.ok(verify.includes('## 65. Delete sent messages, delete after send and clearer errors (1.53.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND111.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.53.0.md')));

@@ -654,6 +654,7 @@ const DS_UI_SHELL = (function () {
         .pin-row button:hover { color: inherit; background: var(--card); }
         .pin-row button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         .pin-row button[data-armed="1"] { color: var(--bad); border-color: var(--bad); }
+        .pin-row button:disabled { opacity: .6; cursor: default; }
         .recent-actions { display: flex; gap: 4px; flex: 0 0 auto; }
         .embed-time { margin: 0; }
         .queue-board { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
@@ -1912,6 +1913,27 @@ const DS_UI_SHELL = (function () {
                     </div>
                     <div class="pin-list recent-list" id="recentList" role="group" aria-label="Recent messages" hidden></div>
                     <p class="api-note" id="recentHelp">Reads the last messages in the target channel. edit fills the edit message ID; reply fills the reply field in TIMING. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="threadToolBox" data-token-only>
+                  <summary><span>THREADS</span><small id="threadToolHint">optional · start or pick a thread</small></summary>
+                  <div class="embed-body">
+                    <label class="field" for="threadFromMessage">MESSAGE ID <span>15 to 22 digits</span><input id="threadFromMessage" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <label class="field" for="threadFromName">THREAD NAME <span>1–100 chars</span><input id="threadFromName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Thread title"></label>
+                    <label class="field" for="threadFromArchive">ARCHIVE AFTER<select id="threadFromArchive" aria-label="Thread archive time">
+                      <option value="">server default</option>
+                      <option value="60">1 hour</option>
+                      <option value="1440">1 day</option>
+                      <option value="4320">3 days</option>
+                      <option value="10080">7 days</option>
+                    </select></label>
+                    <div class="embed-actions"><button data-act="startThreadFromMessage" type="button">start thread</button></div>
+                    <div class="tag-row">
+                      <button data-act="loadThreads" type="button">load threads</button>
+                      <span class="tag-note" id="threadListNote">Load the active threads with a saved token.</span>
+                    </div>
+                    <div class="pin-list thread-list" id="threadList" role="group" aria-label="Active threads" hidden></div>
+                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. use sets a thread as the target channel; join adds you to it. Token mode only.</p>
                   </div>
                 </details>
                 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>
