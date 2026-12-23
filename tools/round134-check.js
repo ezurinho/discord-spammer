@@ -655,12 +655,12 @@ async function tokenSetup(t) {
 
     // C) Soundboard.
     await openFold('soundboardBox');
-    assert.match(await text('#soundboardHint'), /optional · list or add server sounds/);
+    assert.match(await text('#soundboardHint'), /optional · list, add, send or edit sounds/);
     assert.match(await host.locator('#soundboardNote').textContent(), /Load the server soundboard sounds with a saved token\./);
     await setValue('#soundName', 'Air horn');
     assert.equal(await text('#soundboardHint'), 'adds "Air horn"');
     await setValue('#soundName', '');
-    assert.equal(await text('#soundboardHint'), 'optional · list or add server sounds');
+    assert.equal(await text('#soundboardHint'), 'optional · list, add, send or edit sounds');
     await host.locator('[data-act="loadSounds"]').click();
     await waitUntil(() => state.soundReads.length === 1, 8000, 'load sounds');
     assert.equal(state.soundReads[0].url, 'https://discord.com/api/v9/guilds/' + GUILD + '/soundboard-sounds');
@@ -899,7 +899,7 @@ async function tokenSetup(t) {
     assert.equal(await host.locator('#soundName').inputValue(), '');
     assert.equal(await host.locator('#soundVolume').inputValue(), '100');
     assert.equal(await host.locator('#soundEmoji').inputValue(), '');
-    assert.match(await host.locator('#soundboardHint').textContent(), /optional · list or add server sounds/);
+    assert.match(await host.locator('#soundboardHint').textContent(), /optional · list, add, send or edit sounds/);
     assert.match(await host.locator('#soundboardNote').textContent(), /Load the server soundboard sounds with a saved token\./);
     assert.match(await host.locator('#soundFileNote').textContent(), /Pick an mp3 or ogg file up to 512 KB\./);
     assert.equal(await host.locator('#soundList .sound-row').count(), 0);
@@ -942,7 +942,7 @@ async function tokenSetup(t) {
     assert.match(await host.locator('#autoModNote').textContent(), /Load the server auto mod rules with a saved token\./);
     assert.match(await host.locator('#channelsHint').textContent(), /optional · create or delete a channel/);
     assert.match(await host.locator('#channelsNote').textContent(), /Create a channel or delete one with a saved token\./);
-    assert.match(await host.locator('#soundboardHint').textContent(), /optional · list or add server sounds/);
+    assert.match(await host.locator('#soundboardHint').textContent(), /optional · list, add, send or edit sounds/);
     assert.match(await host.locator('#soundboardNote').textContent(), /Load the server soundboard sounds with a saved token\./);
     assert.match(await host.locator('#welcomeHint').textContent(), /optional · welcome screen text and channels/);
     assert.match(await host.locator('#welcomeNote').textContent(), /Load the server welcome screen with a saved token\./);

@@ -9666,6 +9666,560 @@
     return { ok: true, user: userFromJson(result.json) };
   }
 
+  // Round 138: polls, soundboard send and edit, voice states, invite target
+  // users, server invites and server webhooks. The token stays in the header.
+  const POLL_ANSWER_ID_MIN = 1;
+  const POLL_ANSWER_ID_MAX = 10;
+  const POLL_VOTERS_LIMIT_MAX = 100;
+  const INVITE_TARGET_MAX = 1000;
+  const VOICE_STATE_JOB_NAMES = { 0: 'unspecified', 1: 'processing', 2: 'completed', 3: 'failed' };
+
+  function pollAnswerFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const media = row.poll_media && typeof row.poll_media === 'object' ? row.poll_media : {};
+    const emoji = media.emoji && typeof media.emoji === 'object' ? media.emoji : null;
+    return {
+      answerId: Math.max(0, Math.round(Number(row.answer_id) || 0)),
+      text: clean(media.text).slice(0, 55),
+      emojiId: clean(emoji && emoji.id),
+      emojiName: clean(emoji && emoji.name),
+    };
+  }
+
+  function pollFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const question = row.question && typeof row.question === 'object' ? row.question : {};
+    const results = row.results && typeof row.results === 'object' ? row.results : null;
+    const counts = results && Array.isArray(results.answer_counts) ? results.answer_counts : [];
+    const answers = Array.isArray(row.answers) ? row.answers.map((item) => {
+      const answer = pollAnswerFromJson(item);
+      const count = counts.find((entry) => Number(entry && entry.id) === answer.answerId);
+      answer.count = count ? Math.max(0, Math.round(Number(count.count) || 0)) : 0;
+      answer.meVoted = Boolean(count && count.me_voted === true);
+      return answer;
+    }) : [];
+    return {
+      question: clean(question.text).slice(0, 300),
+      answers,
+      expiry: clean(row.expiry),
+      allowMultiselect: row.allow_multiselect === true,
+      layoutType: Math.max(1, Math.round(Number(row.layout_type) || 1)),
+      finalized: Boolean(results && results.is_finalized === true),
+      hasResults: Boolean(results),
+    };
+  }
+
+  function pollAnswersUrl(channelIdValue, messageIdValue, answerIdValue, origin) {
+    const cid = channelId(channelIdValue);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const mid = messageId(messageIdValue);
+    if (!mid) throw new Error('Message ID is not valid.');
+    const answer = Number(answerIdValue);
+    if (!Number.isInteger(answer) || answer < POLL_ANSWER_ID_MIN || answer > POLL_ANSWER_ID_MAX) {
+      throw new Error('Answer ID must be 1 to 10.');
+    }
+    return baseFor(origin) + '/channels/' + cid + '/polls/' + mid + '/answers/' + answer;
+  }
+
+  function pollExpireUrl(channelIdValue, messageIdValue, origin) {
+    const cid = channelId(channelIdValue);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const mid = messageId(messageIdValue);
+    if (!mid) throw new Error('Message ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/polls/' + mid + '/expire';
+  }
+
+  async function getPollVoters(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = pollAnswersUrl(opts.channelId, opts.messageId, opts.answerId, opts.origin);
+      const limit = Math.max(1, Math.min(POLL_VOTERS_LIMIT_MAX, Math.round(Number(opts.limit) || 25)));
+      const query = ['limit=' + limit];
+      const afterRaw = clean(opts.after);
+      if (afterRaw) {
+        const after = messageId(afterRaw);
+        if (!after) throw new Error('Message ID is not valid.');
+        query.push('after=' + after);
+      }
+      url += '?' + query.join('&');
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read poll voters.',
+      404: 'Poll or answer not found.',
+    });
+    if (!result.ok) return result;
+    const raw = result.json && typeof result.json === 'object' ? result.json : {};
+    const users = Array.isArray(raw.users) ? raw.users.map(userFromJson).filter((user) => user.id) : [];
+    return { ok: true, users, count: users.length };
+  }
+
+  async function endPoll(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = pollExpireUrl(opts.channelId, opts.messageId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'POST', url, undefined, null, {
+      403: 'No permission to end that poll.',
+      404: 'Poll not found.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    return { ok: true, messageId: messageId(json.id) || messageId(opts.messageId), poll: pollFromJson(json.poll) };
+  }
+
+  function sendSoundboardSoundUrl(channelIdValue, origin) {
+    const cid = channelId(channelIdValue);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/send-soundboard-sound';
+  }
+
+  async function sendSoundboardSound(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = sendSoundboardSoundUrl(opts.channelId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const soundId = messageId(opts.soundId);
+    if (!soundId) return { ok: false, error: 'Sound ID must be 15 to 22 digits.' };
+    const body = { sound_id: soundId };
+    if (opts.sourceGuildId !== undefined && clean(opts.sourceGuildId) !== '') {
+      const source = messageId(opts.sourceGuildId);
+      if (!source) return { ok: false, error: 'Source server ID must be 15 to 22 digits.' };
+      body.source_guild_id = source;
+    }
+    const result = await jsonRequest(opts, 'POST', url, body, null, {
+      403: 'No permission to send that sound.',
+      404: 'Voice channel or sound not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, channelId: channelId(opts.channelId), soundId };
+  }
+
+  async function getGuildSoundboardSound(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildSoundboardSoundUrl(opts.guildId, opts.soundId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that sound.',
+      404: 'Sound not found. Check the sound ID.',
+    });
+    if (!result.ok) return result;
+    const sound = soundboardSoundFromJson(result.json);
+    if (!sound.id) return { ok: false, error: 'Discord did not return a sound ID.' };
+    return { ok: true, sound };
+  }
+
+  async function modifyGuildSoundboardSound(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildSoundboardSoundUrl(opts.guildId, opts.soundId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.name !== undefined) {
+      const name = clean(opts.name);
+      if (name.length < 2 || name.length > 32) return { ok: false, error: 'Sound name must be 2 to 32 characters.' };
+      body.name = name;
+    }
+    if (opts.volume !== undefined && opts.volume !== '' && opts.volume !== null) {
+      const volume = Number(opts.volume);
+      if (!Number.isFinite(volume) || volume < 0 || volume > 1) return { ok: false, error: 'Volume must be 0 to 1.' };
+      body.volume = volume;
+    }
+    if (opts.emoji !== undefined) {
+      const raw = clean(opts.emoji);
+      if (!raw) {
+        body.emoji_id = null;
+        body.emoji_name = null;
+      } else if (/^\d{15,22}$/.test(raw)) {
+        body.emoji_id = raw;
+        body.emoji_name = null;
+      } else {
+        body.emoji_id = null;
+        body.emoji_name = raw;
+      }
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a sound change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+    const headers = {};
+    const encoded = auditReason(reason);
+    if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+    const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+      403: 'No permission to edit that sound.',
+      404: 'Sound not found. Check the sound ID.',
+    });
+    if (!result.ok) return result;
+    const sound = soundboardSoundFromJson(result.json);
+    if (!sound.id) return { ok: false, error: 'Discord did not return a sound ID.' };
+    return { ok: true, sound };
+  }
+
+  function voiceRegionsUrl(origin) {
+    return baseFor(origin) + '/voice/regions';
+  }
+
+  async function listVoiceRegions(options) {
+    const opts = options || {};
+    const result = await jsonRequest(opts, 'GET', voiceRegionsUrl(opts.origin), undefined, null, {
+      403: 'No permission to read voice regions.',
+      404: 'Voice regions not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const regions = raw.map(voiceRegionFromJson).filter((region) => region.id);
+    return { ok: true, regions, count: regions.length };
+  }
+
+  function guildVoiceStateUrl(guildIdValue, userIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    const uid = messageId(userIdValue);
+    return baseFor(origin) + '/guilds/' + gid + '/voice-states/' + (uid || '@me');
+  }
+
+  function voiceStateFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const member = row.member && typeof row.member === 'object' ? row.member : {};
+    const user = member.user && typeof member.user === 'object' ? member.user : {};
+    return {
+      guildId: messageId(row.guild_id),
+      channelId: messageId(row.channel_id),
+      userId: messageId(row.user_id) || messageId(user.id),
+      userName: clean(user.global_name) || clean(user.username),
+      sessionId: clean(row.session_id),
+      deaf: row.deaf === true,
+      mute: row.mute === true,
+      selfDeaf: row.self_deaf === true,
+      selfMute: row.self_mute === true,
+      selfStream: row.self_stream === true,
+      selfVideo: row.self_video === true,
+      suppress: row.suppress === true,
+      requestToSpeakTimestamp: clean(row.request_to_speak_timestamp),
+    };
+  }
+
+  async function getVoiceState(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildVoiceStateUrl(opts.guildId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read that voice state.',
+      404: 'Voice state not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, state: voiceStateFromJson(result.json) };
+  }
+
+  async function modifyVoiceState(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildVoiceStateUrl(opts.guildId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = {};
+    if (opts.suppress !== undefined) {
+      if (opts.suppress !== true && opts.suppress !== false) return { ok: false, error: 'Suppress must be true or false.' };
+      body.suppress = opts.suppress;
+    }
+    if (opts.channelId !== undefined && clean(opts.channelId) !== '') {
+      const cid = channelId(opts.channelId);
+      if (!cid) return { ok: false, error: 'Channel ID must be 15 to 22 digits.' };
+      body.channel_id = cid;
+    }
+    if (opts.requestToSpeak !== undefined) {
+      if (opts.requestToSpeak === null || opts.requestToSpeak === '') {
+        body.request_to_speak_timestamp = null;
+      } else {
+        const when = new Date(String(opts.requestToSpeak));
+        if (Number.isNaN(when.getTime())) return { ok: false, error: 'Speak time must be a valid date.' };
+        body.request_to_speak_timestamp = when.toISOString();
+      }
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a voice state change first.' };
+    const result = await jsonRequest(opts, 'PATCH', url, body, null, {
+      403: 'No permission to change that voice state.',
+      404: 'Voice state not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, userId: messageId(opts.userId) || '@me' };
+  }
+
+  function guildInvitesUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/invites';
+  }
+
+  async function listGuildInvites(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildInvitesUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read server invites.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const invites = [];
+    for (const item of raw) {
+      const invite = inviteFromJson(item, '');
+      if (!invite) continue;
+      const inviter = item && item.inviter && typeof item.inviter === 'object' ? item.inviter : {};
+      const channel = item && item.channel && typeof item.channel === 'object' ? item.channel : {};
+      invite.inviterId = messageId(inviter.id);
+      invite.inviterName = clean(inviter.global_name) || clean(inviter.username);
+      invite.channelName = clean(channel.name);
+      invites.push(invite);
+    }
+    return { ok: true, invites, count: invites.length };
+  }
+
+  function inviteTargetUsersUrl(codeValue, userIdValue, origin) {
+    const code = inviteCode(codeValue);
+    if (!code) throw new Error('Invite code is not valid.');
+    const uid = messageId(userIdValue);
+    if (!uid) throw new Error('User ID must be 15 to 22 digits.');
+    return baseFor(origin) + '/invites/' + code + '/target-users/' + uid;
+  }
+
+  function inviteTargetBulkUrl(codeValue, action, origin) {
+    const code = inviteCode(codeValue);
+    if (!code) throw new Error('Invite code is not valid.');
+    return baseFor(origin) + '/invites/' + code + '/target-users/' + (action === 'delete' ? 'bulk-delete' : 'bulk-add');
+  }
+
+  function inviteTargetJobUrl(codeValue, origin) {
+    const code = inviteCode(codeValue);
+    if (!code) throw new Error('Invite code is not valid.');
+    return baseFor(origin) + '/invites/' + code + '/target-users/job-status';
+  }
+
+  function parseTargetUsersCsv(text) {
+    const lines = String(text == null ? '' : text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const ids = [];
+    for (const line of lines) {
+      if (line.toLowerCase() === 'user_id') continue;
+      const id = snowflake(line);
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    return ids;
+  }
+
+  async function textRequest(opts, method, url, errorMap) {
+    const secret = token(opts.token);
+    if (!secret) return { ok: false, error: 'Add a token.' };
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method, headers: { Authorization: secret }, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let text = '';
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      text = await response.text();
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    const map = errorMap || {};
+    if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+    if (response.status === 403) return { ok: false, status: 403, error: map[403] || 'No permission.' };
+    if (response.status === 404) return { ok: false, status: 404, error: map[404] || 'Not found.' };
+    if (response.status === 429) {
+      const wait = retryAfter(null, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      return { ok: false, status: response.status, error: 'Discord answered ' + response.status + '.' };
+    }
+    return { ok: true, text };
+  }
+
+  async function getInviteTargetUsers(options) {
+    const opts = options || {};
+    let url;
+    try {
+      const code = inviteCode(opts.code);
+      if (!code) throw new Error('Invite code is not valid.');
+      url = baseFor(opts.origin) + '/invites/' + code + '/target-users';
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await textRequest(opts, 'GET', url, {
+      403: 'No permission to read invite target users.',
+      404: 'Invite not found.',
+    });
+    if (!result.ok) return result;
+    const users = parseTargetUsersCsv(result.text);
+    return { ok: true, users, count: users.length };
+  }
+
+  async function addInviteTargetUser(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = inviteTargetUsersUrl(opts.code, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'PUT', url, undefined, null, {
+      403: 'No permission to change invite target users.',
+      404: 'Invite or user not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, code: inviteCode(opts.code), userId: messageId(opts.userId) };
+  }
+
+  async function removeInviteTargetUser(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = inviteTargetUsersUrl(opts.code, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
+      403: 'No permission to change invite target users.',
+      404: 'Invite or user not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, code: inviteCode(opts.code), userId: messageId(opts.userId) };
+  }
+
+  async function bulkInviteTargetUsers(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = inviteTargetBulkUrl(opts.code, opts.action === 'delete' ? 'delete' : 'add', opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const parsed = parseIdList(opts.userIds, INVITE_TARGET_MAX);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        error: parsed.error === 'max' ? 'Add up to 1000 user IDs.' : 'User IDs must be 15 to 22 digits, separated by commas.',
+      };
+    }
+    if (!parsed.ids.length) return { ok: false, error: 'Add at least one user ID.' };
+    const result = await jsonRequest(opts, 'POST', url, { user_ids: parsed.ids }, null, {
+      403: 'No permission to change invite target users.',
+      404: 'Invite not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, code: inviteCode(opts.code), count: parsed.ids.length, action: opts.action === 'delete' ? 'delete' : 'add' };
+  }
+
+  async function getInviteTargetJob(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = inviteTargetJobUrl(opts.code, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read the invite target job.',
+      404: 'Invite not found.',
+    });
+    if (!result.ok) return result;
+    const raw = result.json && typeof result.json === 'object' ? result.json : {};
+    const status = Math.max(0, Math.round(Number(raw.status) || 0));
+    return {
+      ok: true,
+      job: {
+        status,
+        statusName: VOICE_STATE_JOB_NAMES[status] || 'unknown',
+        totalUsers: Math.max(0, Math.round(Number(raw.total_users) || 0)),
+        processedUsers: Math.max(0, Math.round(Number(raw.processed_users) || 0)),
+        createdAt: clean(raw.created_at),
+        completedAt: clean(raw.completed_at),
+        errorMessage: clean(raw.error_message),
+      },
+    };
+  }
+
+  function guildWebhooksUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/webhooks';
+  }
+
+  async function listGuildWebhooks(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildWebhooksUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read server webhooks.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const webhooks = raw.map((item) => webhookFromJson(item, opts.origin)).filter(Boolean);
+    return { ok: true, webhooks, count: webhooks.length };
+  }
+
   return {
     BASE,
     baseFor,
@@ -10062,6 +10616,41 @@
     channelExtrasFallback,
     getCurrentUser,
     modifyCurrentUser,
+    POLL_ANSWER_ID_MIN,
+    POLL_ANSWER_ID_MAX,
+    POLL_VOTERS_LIMIT_MAX,
+    INVITE_TARGET_MAX,
+    VOICE_STATE_JOB_NAMES,
+    pollAnswerFromJson,
+    pollFromJson,
+    pollAnswersUrl,
+    pollExpireUrl,
+    getPollVoters,
+    endPoll,
+    sendSoundboardSoundUrl,
+    sendSoundboardSound,
+    getGuildSoundboardSound,
+    modifyGuildSoundboardSound,
+    voiceRegionsUrl,
+    listVoiceRegions,
+    guildVoiceStateUrl,
+    voiceStateFromJson,
+    getVoiceState,
+    modifyVoiceState,
+    guildInvitesUrl,
+    listGuildInvites,
+    inviteTargetUsersUrl,
+    inviteTargetBulkUrl,
+    inviteTargetJobUrl,
+    parseTargetUsersCsv,
+    textRequest,
+    getInviteTargetUsers,
+    addInviteTargetUser,
+    removeInviteTargetUser,
+    bulkInviteTargetUsers,
+    getInviteTargetJob,
+    guildWebhooksUrl,
+    listGuildWebhooks,
     createInvite,
     listInvites,
     deleteInvite,

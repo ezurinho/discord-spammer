@@ -209,11 +209,11 @@ async function tokenSetup(t) {
 
     // A) Fold filter.
     const foldCount = await host.locator('#apiBox details.embed-box').count();
-    assert.equal(foldCount, 31);
-    assert.equal(await text('#foldFilterNote'), '31 tools');
+    assert.equal(foldCount, 32);
+    assert.equal(await text('#foldFilterNote'), '32 tools');
     assert.equal(await host.locator('#profileBox').isVisible(), true);
     await setValue('#foldFilter', 'profile');
-    assert.equal(await text('#foldFilterNote'), '1 of 31 tools');
+    assert.equal(await text('#foldFilterNote'), '1 of 32 tools');
     assert.equal(await host.locator('#profileBox').isVisible(), true);
     assert.equal(await host.locator('#profileBox').evaluate((node) => node.open), true);
     assert.equal(await host.locator('#channelEditBox').isVisible(), false);
@@ -222,15 +222,15 @@ async function tokenSetup(t) {
     assert.equal(await text('#foldFilterNote'), 'no tools match');
     assert.equal(await host.locator('#profileBox').isVisible(), false);
     await host.locator('[data-act="clearFoldFilter"]').click();
-    assert.equal(await text('#foldFilterNote'), '31 tools');
+    assert.equal(await text('#foldFilterNote'), '32 tools');
     assert.equal(await host.locator('#channelEditBox').isVisible(), true);
     assert.equal(await host.locator('#foldFilter').inputValue(), '');
     await setValue('#foldFilter', 'channel edit');
-    assert.equal(await text('#foldFilterNote'), '1 of 31 tools');
+    assert.equal(await text('#foldFilterNote'), '1 of 32 tools');
     assert.equal(await host.locator('#channelEditBox').isVisible(), true);
     assert.equal(await host.locator('#profileBox').isVisible(), false);
     await host.locator('#foldFilter').press('Escape');
-    assert.equal(await text('#foldFilterNote'), '31 tools');
+    assert.equal(await text('#foldFilterNote'), '32 tools');
     assert.equal(await host.locator('#profileBox').isVisible(), true);
     await host.locator('[data-api-mode="webhook"]').click();
     assert.equal(await host.locator('#foldFilterRow').isVisible(), false);
@@ -417,7 +417,7 @@ async function tokenSetup(t) {
     assert.equal(await host2.locator('#channelEditTags').inputValue(), '');
     assert.equal(await host2.locator('#profileList').isVisible(), false);
     assert.match(await host2.locator('#profileNote').textContent(), /Load your profile first, then save\./);
-    assert.match(await host2.locator('#foldFilterNote').textContent(), /31 tools/);
+    assert.match(await host2.locator('#foldFilterNote').textContent(), /32 tools/);
     await tokenSetup({ ...t, host: host2 });
     await host2.locator('[data-act="clearApi"]').click();
     assert.equal(await host2.locator('#profileUsername').inputValue(), '');

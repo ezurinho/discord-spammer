@@ -2455,7 +2455,7 @@ const DS_UI_SHELL = (function () {
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="soundboardBox" data-token-only>
-                  <summary><span>SOUNDBOARD</span><small id="soundboardHint">optional · list or add server sounds</small></summary>
+                  <summary><span>SOUNDBOARD</span><small id="soundboardHint">optional · list, add, send or edit sounds</small></summary>
                   <div class="embed-body">
                     <div class="embed-actions">
                       <button data-act="loadSounds" type="button">load sounds</button>
@@ -2476,9 +2476,36 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="soundFileNote">Pick an mp3 or ogg file up to 512 KB.</span>
                     </div>
+                    <div class="group-head"><span>send sound</span></div>
+                    <div class="two">
+                      <label class="field" for="soundSendChannel">VOICE CHANNEL ID <span>empty = target channel</span><input id="soundSendChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="soundSendId">SOUND ID <span>15–22 digits</span><input id="soundSendId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <label class="field" for="soundSendGuild">SOURCE SERVER ID <span>optional · for sounds from another server</span><input id="soundSendGuild" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    <div class="embed-actions"><button data-act="sendSound" type="button">send sound</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="soundSendNote">Send a sound to a voice channel where you are connected.</span>
+                    </div>
+                    <div class="group-head"><span>edit sound</span></div>
+                    <div class="two">
+                      <label class="field" for="soundEditId">SOUND ID <span>15–22 digits</span><input id="soundEditId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="soundEditName">NEW NAME <span>2–32 chars · empty = keep</span><input id="soundEditName" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="Air horn"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="soundEditVolume">NEW VOLUME <span>0–1 · empty = keep</span><input id="soundEditVolume" type="number" min="0" max="1" step="0.05" placeholder="1"></label>
+                      <label class="field" for="soundEditEmoji">NEW EMOJI <span>optional · emoji or ID · "none" clears</span><input id="soundEditEmoji" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="🔊"></label>
+                    </div>
+                    <label class="field" for="soundEditReason">REASON <span>optional · audit log · max 512 chars</span><input id="soundEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Fix the name"></label>
+                    <div class="embed-actions">
+                      <button data-act="loadSound" type="button">load sound</button>
+                      <button data-act="saveSound" type="button">save sound</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="soundEditNote">Load a sound first, then save. Empty fields stay the same.</span>
+                    </div>
                     <div class="group-head"><span>default sounds</span></div>
                     <div class="pin-list soundboard-list" id="defaultSoundList" role="group" aria-label="Default soundboard sounds" hidden></div>
-                    <p class="api-note" id="soundboardHelp">Lists the server soundboard sounds. copy copies the sound ID; delete removes one after a second press. add sound uploads a small mp3 or ogg file as a data URI. default sounds lists the built-in Discord sounds. Token mode only.</p>
+                    <p class="api-note" id="soundboardHelp">Lists the server soundboard sounds. copy copies the sound ID; delete removes one after a second press. add sound uploads a small mp3 or ogg file as a data URI. send sound plays a sound in a voice channel where you are connected. load sound fills the edit fields; save sound changes the name, volume or emoji. default sounds lists the built-in Discord sounds. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="welcomeBox" data-token-only>
@@ -2671,7 +2698,10 @@ const DS_UI_SHELL = (function () {
                 <details class="embed-box forward-box" id="voiceBox" data-token-only>
                   <summary><span>VOICE</span><small id="voiceHint">optional · voice regions and channel status</small></summary>
                   <div class="embed-body">
-                    <div class="embed-actions"><button data-act="loadRegions" type="button">load regions</button></div>
+                    <div class="embed-actions">
+                      <button data-act="loadRegions" type="button">load regions</button>
+                      <button data-act="loadAllRegions" type="button">all regions</button>
+                    </div>
                     <div class="tag-row">
                       <span class="tag-note" id="voiceNote">Load the server voice regions with a saved token.</span>
                     </div>
@@ -2688,7 +2718,23 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="voiceStatusNote">Set a short status on a voice channel. Empty clears it.</span>
                     </div>
-                    <p class="api-note" id="voiceHelp">Lists the server voice regions. set status sets the status on a voice channel (max 500 chars); clear status removes it. Needs Set Voice Channel Status and Manage Channels if you are not in the channel. Token mode only.</p>
+                    <div class="group-head"><span>voice state</span></div>
+                    <div class="two">
+                      <label class="field" for="voiceStateUser">USER ID <span>empty = me</span><input id="voiceStateUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="voiceStateChannel">MOVE TO CHANNEL ID <span>optional · 15–22 digits</span><input id="voiceStateChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="loadVoiceState" type="button">load state</button>
+                      <button data-act="suppressVoice" type="button">suppress</button>
+                      <button data-act="unsuppressVoice" type="button">unsuppress</button>
+                      <button data-act="requestToSpeak" type="button">request to speak</button>
+                      <button data-act="clearSpeakRequest" type="button">clear request</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="voiceStateNote">Load a voice state, then change it. Empty user ID means you.</span>
+                    </div>
+                    <div class="pin-list voice-state-list" id="voiceStateList" role="group" aria-label="Voice state" hidden></div>
+                    <p class="api-note" id="voiceHelp">Lists the server voice regions. all regions lists every voice region for the account. set status sets the status on a voice channel (max 500 chars); clear status removes it. load state reads a voice state; suppress, unsuppress, request to speak and clear request change it. Empty user ID means you. Needs Set Voice Channel Status and Manage Channels if you are not in the channel. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="emojiManageBox" data-token-only>
@@ -2873,6 +2919,29 @@ const DS_UI_SHELL = (function () {
                     <p class="api-note" id="profileHelp">load profile reads the account behind the token: name, ID, created date, avatar and banner. save profile changes the username, avatar or banner. A username change asks for a second press. Needs a user token. Token mode only.</p>
                   </div>
                 </details>
+                <details class="embed-box forward-box" id="pollsBox" data-token-only>
+                  <summary><span>POLLS</span><small id="pollsHint">optional · read voters or end a poll</small></summary>
+                  <div class="embed-body">
+                    <div class="two">
+                      <label class="field" for="pollMessageId">MESSAGE ID <span>the message with the poll</span><input id="pollMessageId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="pollAnswerId">ANSWER ID <span>1–10</span><input id="pollAnswerId" type="number" min="1" max="10" step="1" value="1"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="pollVoterLimit">LIMIT <span>1–100</span><input id="pollVoterLimit" type="number" min="1" max="100" step="1" value="25"></label>
+                      <label class="field" for="pollVoterAfter">AFTER USER ID <span>optional · next page</span><input id="pollVoterAfter" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="loadPollVoters" type="button">load voters</button>
+                      <button data-act="endPoll" type="button">end poll</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="pollsNote">Load the voters of one poll answer, or end the poll.</span>
+                    </div>
+                    <div class="pin-list poll-voter-list" id="pollVoterList" role="group" aria-label="Poll voters" hidden></div>
+                    <div class="pin-list poll-result-list" id="pollResultList" role="group" aria-label="Poll results" hidden></div>
+                    <p class="api-note" id="pollsHelp">load voters lists the users who picked one answer (answer ID 1 to 10, limit 1 to 100, after for the next page). end poll closes the poll now and asks for a second press. Needs a token that can read the channel and Send Messages. Token mode only.</p>
+                  </div>
+                </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>
                   <summary><span>INVITE</span><small id="inviteHint">optional · create or list channel invites</small></summary>
                   <div class="embed-body">
@@ -2901,6 +2970,12 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="inviteNote">Load the channel invites with a saved token.</span>
                     </div>
                     <div class="pin-list invite-list" id="inviteList" role="group" aria-label="Channel invites" hidden></div>
+                    <div class="group-head"><span>server invites</span></div>
+                    <div class="tag-row">
+                      <button data-act="loadGuildInvites" type="button">load server invites</button>
+                      <span class="tag-note" id="guildInviteNote">List every invite in the server with a saved token.</span>
+                    </div>
+                    <div class="pin-list invite-list" id="guildInviteList" role="group" aria-label="Server invites" hidden></div>
                     <div class="group-head"><span>check invite</span></div>
                     <label class="field" for="inviteCheckCode">INVITE CODE OR LINK <span>works without a token</span><input id="inviteCheckCode" type="text" autocomplete="off" spellcheck="false" placeholder="discord.gg/abc123"></label>
                     <div class="embed-actions"><button data-act="checkInvite" type="button">check invite</button></div>
@@ -2908,7 +2983,25 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="inviteCheckNote">Paste an invite code or link.</span>
                     </div>
                     <div class="pin-list invite-list" id="inviteCheckList" role="group" aria-label="Invite check" hidden></div>
-                    <p class="api-note" id="inviteHelp">Create a channel invite or list the existing invites. role IDs are given on join; target user IDs limit who can accept. check invite reads one code or link with member counts. copy puts the link on the clipboard; revoke deletes it. Token mode only.</p>
+                    <div class="group-head"><span>invite target users</span></div>
+                    <div class="two">
+                      <label class="field" for="inviteTargetCode">INVITE CODE OR LINK <span>the invite to edit</span><input id="inviteTargetCode" type="text" autocomplete="off" spellcheck="false" placeholder="discord.gg/abc123"></label>
+                      <label class="field" for="inviteTargetUser">USER ID <span>15–22 digits</span><input id="inviteTargetUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <label class="field" for="inviteTargetBulk">BULK USER IDS <span>optional · comma separated · max 1000</span><input id="inviteTargetBulk" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678, 223456789012345678"></label>
+                    <div class="embed-actions">
+                      <button data-act="loadInviteTargets" type="button">load targets</button>
+                      <button data-act="addInviteTarget" type="button">add user</button>
+                      <button data-act="removeInviteTarget" type="button">remove user</button>
+                      <button data-act="bulkAddInviteTargets" type="button">bulk add</button>
+                      <button data-act="bulkRemoveInviteTargets" type="button">bulk remove</button>
+                      <button data-act="inviteTargetJob" type="button">job status</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="inviteTargetNote">Load the target users of an invite. Add or remove one user, or many at once.</span>
+                    </div>
+                    <div class="pin-list invite-list" id="inviteTargetList" role="group" aria-label="Invite target users" hidden></div>
+                    <p class="api-note" id="inviteHelp">Create a channel invite or list the existing invites. role IDs are given on join; target user IDs limit who can accept. load server invites lists every invite in the server. check invite reads one code or link with member counts. load targets lists the users who can accept one invite; add user, remove user, bulk add and bulk remove change that list; job status shows the bulk job. copy puts the link on the clipboard; revoke deletes it. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="webhooksBox" data-token-only>
@@ -2923,7 +3016,13 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="webhooksNote">Load the channel webhooks with a saved token.</span>
                     </div>
                     <div class="pin-list webhook-list" id="webhookList" role="group" aria-label="Channel webhooks" hidden></div>
-                    <p class="api-note" id="webhooksHelp">Creates or lists the webhooks in the target channel. use fills the webhook URL and turns on webhook mode; delete removes the webhook after a second press. Needs Manage Webhooks. Token mode only.</p>
+                    <div class="group-head"><span>server webhooks</span></div>
+                    <div class="embed-actions"><button data-act="loadGuildWebhooks" type="button">load server webhooks</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="guildWebhookNote">List every webhook in the server with a saved token.</span>
+                    </div>
+                    <div class="pin-list webhook-list" id="guildWebhookList" role="group" aria-label="Server webhooks" hidden></div>
+                    <p class="api-note" id="webhooksHelp">Creates or lists the webhooks in the target channel. load server webhooks lists every webhook in the server. use fills the webhook URL and turns on webhook mode; delete removes the webhook after a second press. Needs Manage Webhooks. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="threadToolBox" data-token-only>

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.79.0
+// @version      1.80.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.79.0
+* Discord Spammer 1.80.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -14026,6 +14026,529 @@ const result = await jsonRequest(opts, 'PATCH', userUrl(opts.origin), body, null
 if (!result.ok) return result;
 return { ok: true, user: userFromJson(result.json) };
 }
+// Round 138: polls, soundboard send and edit, voice states, invite target
+// users, server invites and server webhooks. The token stays in the header.
+const POLL_ANSWER_ID_MIN = 1;
+const POLL_ANSWER_ID_MAX = 10;
+const POLL_VOTERS_LIMIT_MAX = 100;
+const INVITE_TARGET_MAX = 1000;
+const VOICE_STATE_JOB_NAMES = { 0: 'unspecified', 1: 'processing', 2: 'completed', 3: 'failed' };
+function pollAnswerFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const media = row.poll_media && typeof row.poll_media === 'object' ? row.poll_media : {};
+const emoji = media.emoji && typeof media.emoji === 'object' ? media.emoji : null;
+return {
+answerId: Math.max(0, Math.round(Number(row.answer_id) || 0)),
+text: clean(media.text).slice(0, 55),
+emojiId: clean(emoji && emoji.id),
+emojiName: clean(emoji && emoji.name),
+};
+}
+function pollFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const question = row.question && typeof row.question === 'object' ? row.question : {};
+const results = row.results && typeof row.results === 'object' ? row.results : null;
+const counts = results && Array.isArray(results.answer_counts) ? results.answer_counts : [];
+const answers = Array.isArray(row.answers) ? row.answers.map((item) => {
+const answer = pollAnswerFromJson(item);
+const count = counts.find((entry) => Number(entry && entry.id) === answer.answerId);
+answer.count = count ? Math.max(0, Math.round(Number(count.count) || 0)) : 0;
+answer.meVoted = Boolean(count && count.me_voted === true);
+return answer;
+}) : [];
+return {
+question: clean(question.text).slice(0, 300),
+answers,
+expiry: clean(row.expiry),
+allowMultiselect: row.allow_multiselect === true,
+layoutType: Math.max(1, Math.round(Number(row.layout_type) || 1)),
+finalized: Boolean(results && results.is_finalized === true),
+hasResults: Boolean(results),
+};
+}
+function pollAnswersUrl(channelIdValue, messageIdValue, answerIdValue, origin) {
+const cid = channelId(channelIdValue);
+if (!cid) throw new Error('Channel ID is not valid.');
+const mid = messageId(messageIdValue);
+if (!mid) throw new Error('Message ID is not valid.');
+const answer = Number(answerIdValue);
+if (!Number.isInteger(answer) || answer < POLL_ANSWER_ID_MIN || answer > POLL_ANSWER_ID_MAX) {
+throw new Error('Answer ID must be 1 to 10.');
+}
+return baseFor(origin) + '/channels/' + cid + '/polls/' + mid + '/answers/' + answer;
+}
+function pollExpireUrl(channelIdValue, messageIdValue, origin) {
+const cid = channelId(channelIdValue);
+if (!cid) throw new Error('Channel ID is not valid.');
+const mid = messageId(messageIdValue);
+if (!mid) throw new Error('Message ID is not valid.');
+return baseFor(origin) + '/channels/' + cid + '/polls/' + mid + '/expire';
+}
+async function getPollVoters(options) {
+const opts = options || {};
+let url;
+try {
+url = pollAnswersUrl(opts.channelId, opts.messageId, opts.answerId, opts.origin);
+const limit = Math.max(1, Math.min(POLL_VOTERS_LIMIT_MAX, Math.round(Number(opts.limit) || 25)));
+const query = ['limit=' + limit];
+const afterRaw = clean(opts.after);
+if (afterRaw) {
+const after = messageId(afterRaw);
+if (!after) throw new Error('Message ID is not valid.');
+query.push('after=' + after);
+}
+url += '?' + query.join('&');
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read poll voters.',
+404: 'Poll or answer not found.',
+});
+if (!result.ok) return result;
+const raw = result.json && typeof result.json === 'object' ? result.json : {};
+const users = Array.isArray(raw.users) ? raw.users.map(userFromJson).filter((user) => user.id) : [];
+return { ok: true, users, count: users.length };
+}
+async function endPoll(options) {
+const opts = options || {};
+let url;
+try {
+url = pollExpireUrl(opts.channelId, opts.messageId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'POST', url, undefined, null, {
+403: 'No permission to end that poll.',
+404: 'Poll not found.',
+});
+if (!result.ok) return result;
+const json = result.json && typeof result.json === 'object' ? result.json : {};
+return { ok: true, messageId: messageId(json.id) || messageId(opts.messageId), poll: pollFromJson(json.poll) };
+}
+function sendSoundboardSoundUrl(channelIdValue, origin) {
+const cid = channelId(channelIdValue);
+if (!cid) throw new Error('Channel ID is not valid.');
+return baseFor(origin) + '/channels/' + cid + '/send-soundboard-sound';
+}
+async function sendSoundboardSound(options) {
+const opts = options || {};
+let url;
+try {
+url = sendSoundboardSoundUrl(opts.channelId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const soundId = messageId(opts.soundId);
+if (!soundId) return { ok: false, error: 'Sound ID must be 15 to 22 digits.' };
+const body = { sound_id: soundId };
+if (opts.sourceGuildId !== undefined && clean(opts.sourceGuildId) !== '') {
+const source = messageId(opts.sourceGuildId);
+if (!source) return { ok: false, error: 'Source server ID must be 15 to 22 digits.' };
+body.source_guild_id = source;
+}
+const result = await jsonRequest(opts, 'POST', url, body, null, {
+403: 'No permission to send that sound.',
+404: 'Voice channel or sound not found.',
+});
+if (!result.ok) return result;
+return { ok: true, channelId: channelId(opts.channelId), soundId };
+}
+async function getGuildSoundboardSound(options) {
+const opts = options || {};
+let url;
+try {
+url = guildSoundboardSoundUrl(opts.guildId, opts.soundId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that sound.',
+404: 'Sound not found. Check the sound ID.',
+});
+if (!result.ok) return result;
+const sound = soundboardSoundFromJson(result.json);
+if (!sound.id) return { ok: false, error: 'Discord did not return a sound ID.' };
+return { ok: true, sound };
+}
+async function modifyGuildSoundboardSound(options) {
+const opts = options || {};
+let url;
+try {
+url = guildSoundboardSoundUrl(opts.guildId, opts.soundId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.name !== undefined) {
+const name = clean(opts.name);
+if (name.length < 2 || name.length > 32) return { ok: false, error: 'Sound name must be 2 to 32 characters.' };
+body.name = name;
+}
+if (opts.volume !== undefined && opts.volume !== '' && opts.volume !== null) {
+const volume = Number(opts.volume);
+if (!Number.isFinite(volume) || volume < 0 || volume > 1) return { ok: false, error: 'Volume must be 0 to 1.' };
+body.volume = volume;
+}
+if (opts.emoji !== undefined) {
+const raw = clean(opts.emoji);
+if (!raw) {
+body.emoji_id = null;
+body.emoji_name = null;
+} else if (/^\d{15,22}$/.test(raw)) {
+body.emoji_id = raw;
+body.emoji_name = null;
+} else {
+body.emoji_id = null;
+body.emoji_name = raw;
+}
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a sound change first.' };
+const reason = clean(opts.reason);
+if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
+const headers = {};
+const encoded = auditReason(reason);
+if (encoded) headers['X-Audit-Log-Reason'] = encoded;
+const result = await jsonRequest(opts, 'PATCH', url, body, headers, {
+403: 'No permission to edit that sound.',
+404: 'Sound not found. Check the sound ID.',
+});
+if (!result.ok) return result;
+const sound = soundboardSoundFromJson(result.json);
+if (!sound.id) return { ok: false, error: 'Discord did not return a sound ID.' };
+return { ok: true, sound };
+}
+function voiceRegionsUrl(origin) {
+return baseFor(origin) + '/voice/regions';
+}
+async function listVoiceRegions(options) {
+const opts = options || {};
+const result = await jsonRequest(opts, 'GET', voiceRegionsUrl(opts.origin), undefined, null, {
+403: 'No permission to read voice regions.',
+404: 'Voice regions not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const regions = raw.map(voiceRegionFromJson).filter((region) => region.id);
+return { ok: true, regions, count: regions.length };
+}
+function guildVoiceStateUrl(guildIdValue, userIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+const uid = messageId(userIdValue);
+return baseFor(origin) + '/guilds/' + gid + '/voice-states/' + (uid || '@me');
+}
+function voiceStateFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const member = row.member && typeof row.member === 'object' ? row.member : {};
+const user = member.user && typeof member.user === 'object' ? member.user : {};
+return {
+guildId: messageId(row.guild_id),
+channelId: messageId(row.channel_id),
+userId: messageId(row.user_id) || messageId(user.id),
+userName: clean(user.global_name) || clean(user.username),
+sessionId: clean(row.session_id),
+deaf: row.deaf === true,
+mute: row.mute === true,
+selfDeaf: row.self_deaf === true,
+selfMute: row.self_mute === true,
+selfStream: row.self_stream === true,
+selfVideo: row.self_video === true,
+suppress: row.suppress === true,
+requestToSpeakTimestamp: clean(row.request_to_speak_timestamp),
+};
+}
+async function getVoiceState(options) {
+const opts = options || {};
+let url;
+try {
+url = guildVoiceStateUrl(opts.guildId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read that voice state.',
+404: 'Voice state not found.',
+});
+if (!result.ok) return result;
+return { ok: true, state: voiceStateFromJson(result.json) };
+}
+async function modifyVoiceState(options) {
+const opts = options || {};
+let url;
+try {
+url = guildVoiceStateUrl(opts.guildId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = {};
+if (opts.suppress !== undefined) {
+if (opts.suppress !== true && opts.suppress !== false) return { ok: false, error: 'Suppress must be true or false.' };
+body.suppress = opts.suppress;
+}
+if (opts.channelId !== undefined && clean(opts.channelId) !== '') {
+const cid = channelId(opts.channelId);
+if (!cid) return { ok: false, error: 'Channel ID must be 15 to 22 digits.' };
+body.channel_id = cid;
+}
+if (opts.requestToSpeak !== undefined) {
+if (opts.requestToSpeak === null || opts.requestToSpeak === '') {
+body.request_to_speak_timestamp = null;
+} else {
+const when = new Date(String(opts.requestToSpeak));
+if (Number.isNaN(when.getTime())) return { ok: false, error: 'Speak time must be a valid date.' };
+body.request_to_speak_timestamp = when.toISOString();
+}
+}
+if (!Object.keys(body).length) return { ok: false, error: 'Add a voice state change first.' };
+const result = await jsonRequest(opts, 'PATCH', url, body, null, {
+403: 'No permission to change that voice state.',
+404: 'Voice state not found.',
+});
+if (!result.ok) return result;
+return { ok: true, userId: messageId(opts.userId) || '@me' };
+}
+function guildInvitesUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/invites';
+}
+async function listGuildInvites(options) {
+const opts = options || {};
+let url;
+try {
+url = guildInvitesUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read server invites.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const invites = [];
+for (const item of raw) {
+const invite = inviteFromJson(item, '');
+if (!invite) continue;
+const inviter = item && item.inviter && typeof item.inviter === 'object' ? item.inviter : {};
+const channel = item && item.channel && typeof item.channel === 'object' ? item.channel : {};
+invite.inviterId = messageId(inviter.id);
+invite.inviterName = clean(inviter.global_name) || clean(inviter.username);
+invite.channelName = clean(channel.name);
+invites.push(invite);
+}
+return { ok: true, invites, count: invites.length };
+}
+function inviteTargetUsersUrl(codeValue, userIdValue, origin) {
+const code = inviteCode(codeValue);
+if (!code) throw new Error('Invite code is not valid.');
+const uid = messageId(userIdValue);
+if (!uid) throw new Error('User ID must be 15 to 22 digits.');
+return baseFor(origin) + '/invites/' + code + '/target-users/' + uid;
+}
+function inviteTargetBulkUrl(codeValue, action, origin) {
+const code = inviteCode(codeValue);
+if (!code) throw new Error('Invite code is not valid.');
+return baseFor(origin) + '/invites/' + code + '/target-users/' + (action === 'delete' ? 'bulk-delete' : 'bulk-add');
+}
+function inviteTargetJobUrl(codeValue, origin) {
+const code = inviteCode(codeValue);
+if (!code) throw new Error('Invite code is not valid.');
+return baseFor(origin) + '/invites/' + code + '/target-users/job-status';
+}
+function parseTargetUsersCsv(text) {
+const lines = String(text == null ? '' : text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+const ids = [];
+for (const line of lines) {
+if (line.toLowerCase() === 'user_id') continue;
+const id = snowflake(line);
+if (id && !ids.includes(id)) ids.push(id);
+}
+return ids;
+}
+async function textRequest(opts, method, url, errorMap) {
+const secret = token(opts.token);
+if (!secret) return { ok: false, error: 'Add a token.' };
+const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+let timer = null;
+let timedOut = false;
+const requestOptions = { method, headers: { Authorization: secret }, cache: 'no-store' };
+if (controller) requestOptions.signal = controller.signal;
+let response;
+let text = '';
+try {
+if (controller) {
+timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+}
+response = await fetchImpl(url, requestOptions);
+text = await response.text();
+} catch (error) {
+if (timedOut || (error && error.name === 'AbortError')) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+} finally {
+if (timer) clearTimeout(timer);
+}
+if (timedOut) {
+return {
+ok: false,
+kind: 'network',
+network: true,
+retryable: true,
+error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+};
+}
+const map = errorMap || {};
+if (response.status === 401) return { ok: false, status: 401, error: 'Token expired or invalid.' };
+if (response.status === 403) return { ok: false, status: 403, error: map[403] || 'No permission.' };
+if (response.status === 404) return { ok: false, status: 404, error: map[404] || 'Not found.' };
+if (response.status === 429) {
+const wait = retryAfter(null, response.headers);
+return {
+ok: false,
+status: 429,
+rateLimited: true,
+retryAfter: wait,
+error: 'Discord rate limit. Try again in ' + Math.ceil(wait) + ' s.',
+};
+}
+if (response.status < 200 || response.status >= 300) {
+return { ok: false, status: response.status, error: 'Discord answered ' + response.status + '.' };
+}
+return { ok: true, text };
+}
+async function getInviteTargetUsers(options) {
+const opts = options || {};
+let url;
+try {
+const code = inviteCode(opts.code);
+if (!code) throw new Error('Invite code is not valid.');
+url = baseFor(opts.origin) + '/invites/' + code + '/target-users';
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await textRequest(opts, 'GET', url, {
+403: 'No permission to read invite target users.',
+404: 'Invite not found.',
+});
+if (!result.ok) return result;
+const users = parseTargetUsersCsv(result.text);
+return { ok: true, users, count: users.length };
+}
+async function addInviteTargetUser(options) {
+const opts = options || {};
+let url;
+try {
+url = inviteTargetUsersUrl(opts.code, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'PUT', url, undefined, null, {
+403: 'No permission to change invite target users.',
+404: 'Invite or user not found.',
+});
+if (!result.ok) return result;
+return { ok: true, code: inviteCode(opts.code), userId: messageId(opts.userId) };
+}
+async function removeInviteTargetUser(options) {
+const opts = options || {};
+let url;
+try {
+url = inviteTargetUsersUrl(opts.code, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
+403: 'No permission to change invite target users.',
+404: 'Invite or user not found.',
+});
+if (!result.ok) return result;
+return { ok: true, code: inviteCode(opts.code), userId: messageId(opts.userId) };
+}
+async function bulkInviteTargetUsers(options) {
+const opts = options || {};
+let url;
+try {
+url = inviteTargetBulkUrl(opts.code, opts.action === 'delete' ? 'delete' : 'add', opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const parsed = parseIdList(opts.userIds, INVITE_TARGET_MAX);
+if (!parsed.ok) {
+return {
+ok: false,
+error: parsed.error === 'max' ? 'Add up to 1000 user IDs.' : 'User IDs must be 15 to 22 digits, separated by commas.',
+};
+}
+if (!parsed.ids.length) return { ok: false, error: 'Add at least one user ID.' };
+const result = await jsonRequest(opts, 'POST', url, { user_ids: parsed.ids }, null, {
+403: 'No permission to change invite target users.',
+404: 'Invite not found.',
+});
+if (!result.ok) return result;
+return { ok: true, code: inviteCode(opts.code), count: parsed.ids.length, action: opts.action === 'delete' ? 'delete' : 'add' };
+}
+async function getInviteTargetJob(options) {
+const opts = options || {};
+let url;
+try {
+url = inviteTargetJobUrl(opts.code, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read the invite target job.',
+404: 'Invite not found.',
+});
+if (!result.ok) return result;
+const raw = result.json && typeof result.json === 'object' ? result.json : {};
+const status = Math.max(0, Math.round(Number(raw.status) || 0));
+return {
+ok: true,
+job: {
+status,
+statusName: VOICE_STATE_JOB_NAMES[status] || 'unknown',
+totalUsers: Math.max(0, Math.round(Number(raw.total_users) || 0)),
+processedUsers: Math.max(0, Math.round(Number(raw.processed_users) || 0)),
+createdAt: clean(raw.created_at),
+completedAt: clean(raw.completed_at),
+errorMessage: clean(raw.error_message),
+},
+};
+}
+function guildWebhooksUrl(guildIdValue, origin) {
+const gid = snowflake(guildIdValue);
+if (!gid) throw new Error('Guild ID is not valid.');
+return baseFor(origin) + '/guilds/' + gid + '/webhooks';
+}
+async function listGuildWebhooks(options) {
+const opts = options || {};
+let url;
+try {
+url = guildWebhooksUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read server webhooks.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const webhooks = raw.map((item) => webhookFromJson(item, opts.origin)).filter(Boolean);
+return { ok: true, webhooks, count: webhooks.length };
+}
 return {
 BASE,
 baseFor,
@@ -14422,6 +14945,41 @@ channelExtrasFromJson,
 channelExtrasFallback,
 getCurrentUser,
 modifyCurrentUser,
+POLL_ANSWER_ID_MIN,
+POLL_ANSWER_ID_MAX,
+POLL_VOTERS_LIMIT_MAX,
+INVITE_TARGET_MAX,
+VOICE_STATE_JOB_NAMES,
+pollAnswerFromJson,
+pollFromJson,
+pollAnswersUrl,
+pollExpireUrl,
+getPollVoters,
+endPoll,
+sendSoundboardSoundUrl,
+sendSoundboardSound,
+getGuildSoundboardSound,
+modifyGuildSoundboardSound,
+voiceRegionsUrl,
+listVoiceRegions,
+guildVoiceStateUrl,
+voiceStateFromJson,
+getVoiceState,
+modifyVoiceState,
+guildInvitesUrl,
+listGuildInvites,
+inviteTargetUsersUrl,
+inviteTargetBulkUrl,
+inviteTargetJobUrl,
+parseTargetUsersCsv,
+textRequest,
+getInviteTargetUsers,
+addInviteTargetUser,
+removeInviteTargetUser,
+bulkInviteTargetUsers,
+getInviteTargetJob,
+guildWebhooksUrl,
+listGuildWebhooks,
 createInvite,
 listInvites,
 deleteInvite,
@@ -15436,7 +15994,7 @@ return `
 </div>
 </details>
 <details class="embed-box forward-box" id="soundboardBox" data-token-only>
-<summary><span>SOUNDBOARD</span><small id="soundboardHint">optional · list or add server sounds</small></summary>
+<summary><span>SOUNDBOARD</span><small id="soundboardHint">optional · list, add, send or edit sounds</small></summary>
 <div class="embed-body">
 <div class="embed-actions">
 <button data-act="loadSounds" type="button">load sounds</button>
@@ -15457,9 +16015,36 @@ return `
 <div class="tag-row">
 <span class="tag-note" id="soundFileNote">Pick an mp3 or ogg file up to 512 KB.</span>
 </div>
+<div class="group-head"><span>send sound</span></div>
+<div class="two">
+<label class="field" for="soundSendChannel">VOICE CHANNEL ID <span>empty = target channel</span><input id="soundSendChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="soundSendId">SOUND ID <span>15–22 digits</span><input id="soundSendId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<label class="field" for="soundSendGuild">SOURCE SERVER ID <span>optional · for sounds from another server</span><input id="soundSendGuild" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<div class="embed-actions"><button data-act="sendSound" type="button">send sound</button></div>
+<div class="tag-row">
+<span class="tag-note" id="soundSendNote">Send a sound to a voice channel where you are connected.</span>
+</div>
+<div class="group-head"><span>edit sound</span></div>
+<div class="two">
+<label class="field" for="soundEditId">SOUND ID <span>15–22 digits</span><input id="soundEditId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="soundEditName">NEW NAME <span>2–32 chars · empty = keep</span><input id="soundEditName" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="Air horn"></label>
+</div>
+<div class="two">
+<label class="field" for="soundEditVolume">NEW VOLUME <span>0–1 · empty = keep</span><input id="soundEditVolume" type="number" min="0" max="1" step="0.05" placeholder="1"></label>
+<label class="field" for="soundEditEmoji">NEW EMOJI <span>optional · emoji or ID · "none" clears</span><input id="soundEditEmoji" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="🔊"></label>
+</div>
+<label class="field" for="soundEditReason">REASON <span>optional · audit log · max 512 chars</span><input id="soundEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="Fix the name"></label>
+<div class="embed-actions">
+<button data-act="loadSound" type="button">load sound</button>
+<button data-act="saveSound" type="button">save sound</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="soundEditNote">Load a sound first, then save. Empty fields stay the same.</span>
+</div>
 <div class="group-head"><span>default sounds</span></div>
 <div class="pin-list soundboard-list" id="defaultSoundList" role="group" aria-label="Default soundboard sounds" hidden></div>
-<p class="api-note" id="soundboardHelp">Lists the server soundboard sounds. copy copies the sound ID; delete removes one after a second press. add sound uploads a small mp3 or ogg file as a data URI. default sounds lists the built-in Discord sounds. Token mode only.</p>
+<p class="api-note" id="soundboardHelp">Lists the server soundboard sounds. copy copies the sound ID; delete removes one after a second press. add sound uploads a small mp3 or ogg file as a data URI. send sound plays a sound in a voice channel where you are connected. load sound fills the edit fields; save sound changes the name, volume or emoji. default sounds lists the built-in Discord sounds. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="welcomeBox" data-token-only>
@@ -15652,7 +16237,10 @@ return `
 <details class="embed-box forward-box" id="voiceBox" data-token-only>
 <summary><span>VOICE</span><small id="voiceHint">optional · voice regions and channel status</small></summary>
 <div class="embed-body">
-<div class="embed-actions"><button data-act="loadRegions" type="button">load regions</button></div>
+<div class="embed-actions">
+<button data-act="loadRegions" type="button">load regions</button>
+<button data-act="loadAllRegions" type="button">all regions</button>
+</div>
 <div class="tag-row">
 <span class="tag-note" id="voiceNote">Load the server voice regions with a saved token.</span>
 </div>
@@ -15669,7 +16257,23 @@ return `
 <div class="tag-row">
 <span class="tag-note" id="voiceStatusNote">Set a short status on a voice channel. Empty clears it.</span>
 </div>
-<p class="api-note" id="voiceHelp">Lists the server voice regions. set status sets the status on a voice channel (max 500 chars); clear status removes it. Needs Set Voice Channel Status and Manage Channels if you are not in the channel. Token mode only.</p>
+<div class="group-head"><span>voice state</span></div>
+<div class="two">
+<label class="field" for="voiceStateUser">USER ID <span>empty = me</span><input id="voiceStateUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="voiceStateChannel">MOVE TO CHANNEL ID <span>optional · 15–22 digits</span><input id="voiceStateChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="embed-actions">
+<button data-act="loadVoiceState" type="button">load state</button>
+<button data-act="suppressVoice" type="button">suppress</button>
+<button data-act="unsuppressVoice" type="button">unsuppress</button>
+<button data-act="requestToSpeak" type="button">request to speak</button>
+<button data-act="clearSpeakRequest" type="button">clear request</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="voiceStateNote">Load a voice state, then change it. Empty user ID means you.</span>
+</div>
+<div class="pin-list voice-state-list" id="voiceStateList" role="group" aria-label="Voice state" hidden></div>
+<p class="api-note" id="voiceHelp">Lists the server voice regions. all regions lists every voice region for the account. set status sets the status on a voice channel (max 500 chars); clear status removes it. load state reads a voice state; suppress, unsuppress, request to speak and clear request change it. Empty user ID means you. Needs Set Voice Channel Status and Manage Channels if you are not in the channel. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="emojiManageBox" data-token-only>
@@ -15854,6 +16458,29 @@ return `
 <p class="api-note" id="profileHelp">load profile reads the account behind the token: name, ID, created date, avatar and banner. save profile changes the username, avatar or banner. A username change asks for a second press. Needs a user token. Token mode only.</p>
 </div>
 </details>
+<details class="embed-box forward-box" id="pollsBox" data-token-only>
+<summary><span>POLLS</span><small id="pollsHint">optional · read voters or end a poll</small></summary>
+<div class="embed-body">
+<div class="two">
+<label class="field" for="pollMessageId">MESSAGE ID <span>the message with the poll</span><input id="pollMessageId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="pollAnswerId">ANSWER ID <span>1–10</span><input id="pollAnswerId" type="number" min="1" max="10" step="1" value="1"></label>
+</div>
+<div class="two">
+<label class="field" for="pollVoterLimit">LIMIT <span>1–100</span><input id="pollVoterLimit" type="number" min="1" max="100" step="1" value="25"></label>
+<label class="field" for="pollVoterAfter">AFTER USER ID <span>optional · next page</span><input id="pollVoterAfter" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="embed-actions">
+<button data-act="loadPollVoters" type="button">load voters</button>
+<button data-act="endPoll" type="button">end poll</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="pollsNote">Load the voters of one poll answer, or end the poll.</span>
+</div>
+<div class="pin-list poll-voter-list" id="pollVoterList" role="group" aria-label="Poll voters" hidden></div>
+<div class="pin-list poll-result-list" id="pollResultList" role="group" aria-label="Poll results" hidden></div>
+<p class="api-note" id="pollsHelp">load voters lists the users who picked one answer (answer ID 1 to 10, limit 1 to 100, after for the next page). end poll closes the poll now and asks for a second press. Needs a token that can read the channel and Send Messages. Token mode only.</p>
+</div>
+</details>
 <details class="embed-box forward-box" id="inviteBox" data-token-only>
 <summary><span>INVITE</span><small id="inviteHint">optional · create or list channel invites</small></summary>
 <div class="embed-body">
@@ -15882,6 +16509,12 @@ return `
 <span class="tag-note" id="inviteNote">Load the channel invites with a saved token.</span>
 </div>
 <div class="pin-list invite-list" id="inviteList" role="group" aria-label="Channel invites" hidden></div>
+<div class="group-head"><span>server invites</span></div>
+<div class="tag-row">
+<button data-act="loadGuildInvites" type="button">load server invites</button>
+<span class="tag-note" id="guildInviteNote">List every invite in the server with a saved token.</span>
+</div>
+<div class="pin-list invite-list" id="guildInviteList" role="group" aria-label="Server invites" hidden></div>
 <div class="group-head"><span>check invite</span></div>
 <label class="field" for="inviteCheckCode">INVITE CODE OR LINK <span>works without a token</span><input id="inviteCheckCode" type="text" autocomplete="off" spellcheck="false" placeholder="discord.gg/abc123"></label>
 <div class="embed-actions"><button data-act="checkInvite" type="button">check invite</button></div>
@@ -15889,7 +16522,25 @@ return `
 <span class="tag-note" id="inviteCheckNote">Paste an invite code or link.</span>
 </div>
 <div class="pin-list invite-list" id="inviteCheckList" role="group" aria-label="Invite check" hidden></div>
-<p class="api-note" id="inviteHelp">Create a channel invite or list the existing invites. role IDs are given on join; target user IDs limit who can accept. check invite reads one code or link with member counts. copy puts the link on the clipboard; revoke deletes it. Token mode only.</p>
+<div class="group-head"><span>invite target users</span></div>
+<div class="two">
+<label class="field" for="inviteTargetCode">INVITE CODE OR LINK <span>the invite to edit</span><input id="inviteTargetCode" type="text" autocomplete="off" spellcheck="false" placeholder="discord.gg/abc123"></label>
+<label class="field" for="inviteTargetUser">USER ID <span>15–22 digits</span><input id="inviteTargetUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<label class="field" for="inviteTargetBulk">BULK USER IDS <span>optional · comma separated · max 1000</span><input id="inviteTargetBulk" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678, 223456789012345678"></label>
+<div class="embed-actions">
+<button data-act="loadInviteTargets" type="button">load targets</button>
+<button data-act="addInviteTarget" type="button">add user</button>
+<button data-act="removeInviteTarget" type="button">remove user</button>
+<button data-act="bulkAddInviteTargets" type="button">bulk add</button>
+<button data-act="bulkRemoveInviteTargets" type="button">bulk remove</button>
+<button data-act="inviteTargetJob" type="button">job status</button>
+</div>
+<div class="tag-row">
+<span class="tag-note" id="inviteTargetNote">Load the target users of an invite. Add or remove one user, or many at once.</span>
+</div>
+<div class="pin-list invite-list" id="inviteTargetList" role="group" aria-label="Invite target users" hidden></div>
+<p class="api-note" id="inviteHelp">Create a channel invite or list the existing invites. role IDs are given on join; target user IDs limit who can accept. load server invites lists every invite in the server. check invite reads one code or link with member counts. load targets lists the users who can accept one invite; add user, remove user, bulk add and bulk remove change that list; job status shows the bulk job. copy puts the link on the clipboard; revoke deletes it. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="webhooksBox" data-token-only>
@@ -15904,7 +16555,13 @@ return `
 <span class="tag-note" id="webhooksNote">Load the channel webhooks with a saved token.</span>
 </div>
 <div class="pin-list webhook-list" id="webhookList" role="group" aria-label="Channel webhooks" hidden></div>
-<p class="api-note" id="webhooksHelp">Creates or lists the webhooks in the target channel. use fills the webhook URL and turns on webhook mode; delete removes the webhook after a second press. Needs Manage Webhooks. Token mode only.</p>
+<div class="group-head"><span>server webhooks</span></div>
+<div class="embed-actions"><button data-act="loadGuildWebhooks" type="button">load server webhooks</button></div>
+<div class="tag-row">
+<span class="tag-note" id="guildWebhookNote">List every webhook in the server with a saved token.</span>
+</div>
+<div class="pin-list webhook-list" id="guildWebhookList" role="group" aria-label="Server webhooks" hidden></div>
+<p class="api-note" id="webhooksHelp">Creates or lists the webhooks in the target channel. load server webhooks lists every webhook in the server. use fills the webhook URL and turns on webhook mode; delete removes the webhook after a second press. Needs Manage Webhooks. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="threadToolBox" data-token-only>
@@ -16122,7 +16779,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.79.0';
+const VERSION = '1.80.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -16288,6 +16945,23 @@ let profileAvatarData = null;
 let profileBannerData = null;
 let profileArmed = '';
 let profileTimer = null;
+let pollVoters = [];
+let pollVotersLoaded = false;
+let pollResult = null;
+let pollArmed = '';
+let pollTimer = null;
+let soundEditLoaded = null;
+let voiceStateInfo = null;
+let voiceStateLoaded = false;
+let guildInviteList = [];
+let guildInvitesLoaded = false;
+let guildInviteArmed = '';
+let guildInviteTimer = null;
+let inviteTargetList = [];
+let inviteTargetsLoaded = false;
+let inviteTargetJob = null;
+let guildWebhookList = [];
+let guildWebhooksLoaded = false;
 let emojiManagerList = [];
 let emojiManagerLoaded = false;
 let emojiManagerGuild = '';
@@ -23930,7 +24604,7 @@ delete button.dataset.armed;
 function paintSoundboardHint() {
 if (!refs.soundboardHint) return;
 const name = field('soundName') ? field('soundName').value.trim() : '';
-let hint = 'optional · list or add server sounds';
+let hint = 'optional · list, add, send or edit sounds';
 if (name) {
 const short = name.length > 28 ? name.slice(0, 28) + '...' : name;
 hint = 'adds "' + short + '"';
@@ -28401,6 +29075,996 @@ if (field('channelEditReaction')) field('channelEditReaction').value = channelEd
 if (field('channelEditTags')) field('channelEditTags').value = channelEditTagsText(loaded);
 if (field('channelEditReason')) field('channelEditReason').value = '';
 }
+// Round 138: polls, soundboard send and edit, voice states, server invites,
+// invite target users and server webhooks.
+async function copyRowValue(text, label) {
+if (!text) return;
+try {
+await navigator.clipboard.writeText(text);
+setNotice(label + ' copied.');
+} catch (_) {
+setNotice('Copy failed. The value stays in the panel.', 'bad');
+}
+}
+function pollAnswerLabel(answer) {
+const emoji = answer.emojiName || (answer.emojiId ? 'emoji ' + answer.emojiId : '');
+const text = answer.text || ('answer ' + answer.answerId);
+return (emoji ? emoji + ' ' : '') + text;
+}
+function disarmPoll() {
+pollArmed = '';
+if (pollTimer) {
+clearTimeout(pollTimer);
+pollTimer = null;
+}
+}
+function paintPollVoters() {
+const box = refs.pollVoterList;
+if (!box) return;
+const rows = Array.isArray(pollVoters) ? pollVoters : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const user of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row poll-voter-row';
+item.dataset.userId = user.id;
+const main = document.createElement('div');
+main.className = 'pin-main poll-voter-main';
+const name = document.createElement('b');
+name.textContent = user.globalName ? user.globalName + ' (@' + user.username + ')' : '@' + (user.username || user.id);
+const meta = document.createElement('span');
+meta.textContent = 'ID ' + user.id + (user.bot ? ' · bot' : '');
+main.appendChild(name);
+main.appendChild(meta);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyPollVoterId';
+copy.dataset.id = user.id;
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyRowValue(user.id, 'User ID'));
+actions.appendChild(copy);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+function paintPollResult() {
+const box = refs.pollResultList;
+if (!box) return;
+const result = pollResult;
+box.textContent = '';
+if (!result || !result.poll) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+const poll = result.poll;
+const item = document.createElement('div');
+item.className = 'pin-row poll-result-row';
+item.dataset.messageId = result.messageId || '';
+const main = document.createElement('div');
+main.className = 'pin-main poll-result-main';
+const title = document.createElement('b');
+title.textContent = poll.question || 'Poll';
+const meta = document.createElement('span');
+const bits = ['message ' + (result.messageId || '?'), poll.finalized ? 'ended' : 'open'];
+if (poll.expiry) bits.push('ends ' + poll.expiry);
+if (poll.allowMultiselect) bits.push('multi pick');
+meta.textContent = bits.join(' · ');
+main.appendChild(title);
+main.appendChild(meta);
+if (!poll.answers.length) {
+const empty = document.createElement('small');
+empty.textContent = 'No answers in the reply.';
+main.appendChild(empty);
+}
+for (const answer of poll.answers) {
+const line = document.createElement('small');
+line.textContent = answer.answerId + '. ' + pollAnswerLabel(answer) + ' · ' + answer.count + (answer.count === 1 ? ' vote' : ' votes') + (answer.meVoted ? ' · my vote' : '');
+main.appendChild(line);
+}
+item.appendChild(main);
+box.appendChild(item);
+}
+async function loadPollVoters() {
+if (!userToken(refs.pollsNote, 'load poll voters')) return;
+const channelId = apiState.channelId;
+if (!API.channelId(channelId)) {
+if (refs.pollsNote) refs.pollsNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const messageId = field('pollMessageId') ? field('pollMessageId').value.trim() : '';
+if (!API.messageId(messageId)) {
+if (refs.pollsNote) refs.pollsNote.textContent = 'Message ID must be 15 to 22 digits.';
+setNotice('Message ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const answerRaw = field('pollAnswerId') ? field('pollAnswerId').value.trim() : '1';
+const answerId = Number(answerRaw);
+if (!Number.isInteger(answerId) || answerId < API.POLL_ANSWER_ID_MIN || answerId > API.POLL_ANSWER_ID_MAX) {
+if (refs.pollsNote) refs.pollsNote.textContent = 'Answer ID must be 1 to 10.';
+setNotice('Answer ID must be 1 to 10.', 'bad');
+return;
+}
+const limitRaw = field('pollVoterLimit') ? field('pollVoterLimit').value.trim() : '25';
+const limit = Number(limitRaw);
+if (!Number.isInteger(limit) || limit < 1 || limit > API.POLL_VOTERS_LIMIT_MAX) {
+if (refs.pollsNote) refs.pollsNote.textContent = 'Limit must be 1 to 100.';
+setNotice('Limit must be 1 to 100.', 'bad');
+return;
+}
+const after = field('pollVoterAfter') ? field('pollVoterAfter').value.trim() : '';
+if (after && !API.messageId(after)) {
+if (refs.pollsNote) refs.pollsNote.textContent = 'After user ID must be 15 to 22 digits.';
+setNotice('After user ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadPollVoters"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getPollVoters({ channelId, messageId, answerId, limit, after, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.pollsNote) refs.pollsNote.textContent = result.error || 'Load voters failed.';
+setNotice(result.error || 'Load voters failed.', 'bad');
+logEntry('err', 'Load poll voters failed: ' + (result.error || 'unknown error'));
+return;
+}
+pollVoters = result.users;
+pollVotersLoaded = true;
+paintPollVoters();
+const text = pollVoters.length
+? 'Loaded ' + pollVoters.length + (pollVoters.length === 1 ? ' voter for answer ' : ' voters for answer ') + answerId + '.'
+: 'No voters for answer ' + answerId + '.';
+if (refs.pollsNote) refs.pollsNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · loaded ' + pollVoters.length + (pollVoters.length === 1 ? ' poll voter' : ' poll voters'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load voters';
+}
+}
+}
+async function endPoll() {
+if (!userToken(refs.pollsNote, 'end a poll')) return;
+const channelId = apiState.channelId;
+if (!API.channelId(channelId)) {
+if (refs.pollsNote) refs.pollsNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+const messageId = field('pollMessageId') ? field('pollMessageId').value.trim() : '';
+if (!API.messageId(messageId)) {
+if (refs.pollsNote) refs.pollsNote.textContent = 'Message ID must be 15 to 22 digits.';
+setNotice('Message ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="endPoll"]');
+if (!button || button.disabled) return;
+if (pollArmed !== messageId) {
+disarmPoll();
+pollArmed = messageId;
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+const text = 'Press end poll again to close the poll on message ' + messageId + '.';
+if (refs.pollsNote) refs.pollsNote.textContent = text;
+setNotice(text);
+pollTimer = setTimeout(() => {
+if (pollArmed === messageId) {
+disarmPoll();
+if (button.isConnected) {
+button.disabled = false;
+button.textContent = 'end poll';
+delete button.dataset.armed;
+}
+}
+}, 4000);
+return;
+}
+disarmPoll();
+button.disabled = true;
+button.textContent = 'Ending...';
+try {
+const result = await API.endPoll({ channelId, messageId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.pollsNote) refs.pollsNote.textContent = result.error || 'End poll failed.';
+setNotice(result.error || 'End poll failed.', 'bad');
+logEntry('err', 'End poll failed: ' + (result.error || 'unknown error'));
+return;
+}
+pollResult = { messageId: result.messageId, poll: result.poll };
+paintPollResult();
+const text = 'Poll ended on message ' + result.messageId + '.';
+if (refs.pollsNote) refs.pollsNote.textContent = text;
+setNotice(text);
+logEntry('ok', channelLogLabel() + ' · ended poll on message ' + result.messageId);
+} finally {
+if (button.isConnected) {
+button.disabled = false;
+button.textContent = 'end poll';
+delete button.dataset.armed;
+}
+}
+}
+async function sendSound() {
+if (!userToken(refs.soundSendNote, 'send a sound')) return;
+const channelId = (field('soundSendChannel') ? field('soundSendChannel').value.trim() : '') || apiState.channelId;
+if (!API.channelId(channelId)) {
+if (refs.soundSendNote) refs.soundSendNote.textContent = 'Channel ID must be 15 to 22 digits.';
+setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const soundId = field('soundSendId') ? field('soundSendId').value.trim() : '';
+if (!API.messageId(soundId)) {
+if (refs.soundSendNote) refs.soundSendNote.textContent = 'Sound ID must be 15 to 22 digits.';
+setNotice('Sound ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const sourceGuildId = field('soundSendGuild') ? field('soundSendGuild').value.trim() : '';
+if (sourceGuildId && !API.messageId(sourceGuildId)) {
+if (refs.soundSendNote) refs.soundSendNote.textContent = 'Source server ID must be 15 to 22 digits.';
+setNotice('Source server ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="sendSound"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Sending...';
+}
+try {
+const result = await API.sendSoundboardSound({ channelId, soundId, sourceGuildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.soundSendNote) refs.soundSendNote.textContent = result.error || 'Send sound failed.';
+setNotice(result.error || 'Send sound failed.', 'bad');
+logEntry('err', 'Send sound failed: ' + (result.error || 'unknown error'));
+return;
+}
+const text = 'Sound ' + soundId + ' sent to channel ' + channelId + '.';
+if (refs.soundSendNote) refs.soundSendNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'soundboard · sent sound ' + soundId + ' to channel ' + channelId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'send sound';
+}
+}
+}
+function soundEditEmojiText(sound) {
+if (!sound) return '';
+return sound.emojiId || sound.emojiName || '';
+}
+function fillSoundEdit(sound) {
+soundEditLoaded = sound;
+if (field('soundEditId')) field('soundEditId').value = sound.id;
+if (field('soundEditName')) field('soundEditName').value = sound.name || '';
+if (field('soundEditVolume')) field('soundEditVolume').value = String(sound.volume);
+if (field('soundEditEmoji')) field('soundEditEmoji').value = soundEditEmojiText(sound);
+if (field('soundEditReason')) field('soundEditReason').value = '';
+}
+async function loadSound() {
+const guildId = await serverGuild(refs.soundEditNote, 'load a sound', 'Sounds work in a server channel.');
+if (!guildId) return;
+const soundId = field('soundEditId') ? field('soundEditId').value.trim() : '';
+if (!API.messageId(soundId)) {
+if (refs.soundEditNote) refs.soundEditNote.textContent = 'Sound ID must be 15 to 22 digits.';
+setNotice('Sound ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadSound"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getGuildSoundboardSound({ guildId, soundId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.soundEditNote) refs.soundEditNote.textContent = result.error || 'Load sound failed.';
+setNotice(result.error || 'Load sound failed.', 'bad');
+logEntry('err', 'Load sound failed: ' + (result.error || 'unknown error'));
+return;
+}
+fillSoundEdit(result.sound);
+const text = 'Loaded sound "' + (result.sound.name || result.sound.id) + '".';
+if (refs.soundEditNote) refs.soundEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'soundboard · loaded sound ' + result.sound.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load sound';
+}
+}
+}
+async function saveSound() {
+const guildId = await serverGuild(refs.soundEditNote, 'save a sound', 'Sounds work in a server channel.');
+if (!guildId) return;
+const soundId = field('soundEditId') ? field('soundEditId').value.trim() : '';
+if (!API.messageId(soundId)) {
+if (refs.soundEditNote) refs.soundEditNote.textContent = 'Sound ID must be 15 to 22 digits.';
+setNotice('Sound ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const loaded = soundEditLoaded && soundEditLoaded.id === soundId ? soundEditLoaded : null;
+const options = { guildId, soundId, token: apiState.token, origin: apiOrigin() };
+const name = field('soundEditName') ? field('soundEditName').value.trim() : '';
+if (name && (!loaded || name !== loaded.name)) options.name = name;
+const volumeRaw = field('soundEditVolume') ? field('soundEditVolume').value.trim() : '';
+if (volumeRaw !== '') {
+const volume = Number(volumeRaw);
+if (!Number.isFinite(volume) || volume < 0 || volume > 1) {
+if (refs.soundEditNote) refs.soundEditNote.textContent = 'Volume must be 0 to 1.';
+setNotice('Volume must be 0 to 1.', 'bad');
+return;
+}
+if (!loaded || volume !== loaded.volume) options.volume = volume;
+}
+const emojiRaw = field('soundEditEmoji') ? field('soundEditEmoji').value.trim() : '';
+if (emojiRaw !== '') {
+const next = emojiRaw.toLowerCase() === 'none' ? '' : emojiRaw;
+const current = loaded ? soundEditEmojiText(loaded) : null;
+if (current === null || next !== current) options.emoji = next;
+}
+const reason = field('soundEditReason') ? field('soundEditReason').value.trim() : '';
+if (reason) options.reason = reason;
+if (options.name === undefined && options.volume === undefined && options.emoji === undefined) {
+const text = loaded ? 'Nothing changed.' : 'Add a sound change first.';
+if (refs.soundEditNote) refs.soundEditNote.textContent = text;
+setNotice(text, loaded ? undefined : 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="saveSound"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyGuildSoundboardSound(options);
+if (!result.ok) {
+if (refs.soundEditNote) refs.soundEditNote.textContent = result.error || 'Save sound failed.';
+setNotice(result.error || 'Save sound failed.', 'bad');
+logEntry('err', 'Save sound failed: ' + (result.error || 'unknown error'));
+return;
+}
+fillSoundEdit(result.sound);
+const text = 'Saved sound "' + (result.sound.name || result.sound.id) + '".';
+if (refs.soundEditNote) refs.soundEditNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'soundboard · saved sound ' + result.sound.id);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'save sound';
+}
+}
+}
+function paintVoiceState() {
+const box = refs.voiceStateList;
+if (!box) return;
+const state = voiceStateInfo;
+box.textContent = '';
+if (!state) {
+box.hidden = true;
+return;
+}
+box.hidden = false;
+const item = document.createElement('div');
+item.className = 'pin-row voice-state-row';
+const main = document.createElement('div');
+main.className = 'pin-main voice-state-main';
+const name = document.createElement('b');
+name.textContent = state.userName ? state.userName + ' (' + (state.userId || 'me') + ')' : (state.userId || 'me');
+const meta = document.createElement('span');
+const bits = [];
+bits.push(state.channelId ? 'channel ' + state.channelId : 'not in a voice channel');
+if (state.suppress) bits.push('suppressed');
+if (state.requestToSpeakTimestamp) bits.push('wants to speak');
+meta.textContent = bits.join(' · ');
+const small = document.createElement('small');
+const flags = [];
+if (state.mute) flags.push('server mute');
+if (state.deaf) flags.push('server deaf');
+if (state.selfMute) flags.push('self mute');
+if (state.selfDeaf) flags.push('self deaf');
+if (state.selfVideo) flags.push('camera on');
+if (state.selfStream) flags.push('streaming');
+if (state.requestToSpeakTimestamp) flags.push('asked at ' + state.requestToSpeakTimestamp);
+small.textContent = flags.length ? flags.join(' · ') : 'no extra flags';
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+item.appendChild(main);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyVoiceStateUser';
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyRowValue(state.userId, 'User ID'));
+actions.appendChild(copy);
+item.appendChild(actions);
+box.appendChild(item);
+}
+async function loadVoiceState() {
+const guildId = await serverGuild(refs.voiceStateNote, 'load a voice state', 'Voice states work in a server channel.');
+if (!guildId) return;
+const userId = field('voiceStateUser') ? field('voiceStateUser').value.trim() : '';
+if (userId && !API.messageId(userId)) {
+if (refs.voiceStateNote) refs.voiceStateNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadVoiceState"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getVoiceState({ guildId, userId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.voiceStateNote) refs.voiceStateNote.textContent = result.error || 'Load voice state failed.';
+setNotice(result.error || 'Load voice state failed.', 'bad');
+logEntry('err', 'Load voice state failed: ' + (result.error || 'unknown error'));
+return;
+}
+voiceStateInfo = result.state;
+voiceStateLoaded = true;
+paintVoiceState();
+const text = 'Loaded voice state for ' + (result.state.userName || result.state.userId || 'me') + '.';
+if (refs.voiceStateNote) refs.voiceStateNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'voice · loaded state for ' + (result.state.userId || 'me'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load state';
+}
+}
+}
+async function changeVoiceState(kind) {
+const labels = {
+suppress: ['suppress', 'Suppress', 'suppress a voice state'],
+unsuppress: ['unsuppress', 'Unsuppress', 'unsuppress a voice state'],
+requestToSpeak: ['request to speak', 'Request to speak', 'request to speak'],
+clearSpeakRequest: ['clear request', 'Clear request', 'clear the speak request'],
+};
+const entry = labels[kind];
+if (!entry) return;
+const guildId = await serverGuild(refs.voiceStateNote, entry[2], 'Voice states work in a server channel.');
+if (!guildId) return;
+const userId = field('voiceStateUser') ? field('voiceStateUser').value.trim() : '';
+if (userId && !API.messageId(userId)) {
+if (refs.voiceStateNote) refs.voiceStateNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const channelId = field('voiceStateChannel') ? field('voiceStateChannel').value.trim() : '';
+if (channelId && !API.channelId(channelId)) {
+if (refs.voiceStateNote) refs.voiceStateNote.textContent = 'Channel ID must be 15 to 22 digits.';
+setNotice('Channel ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const options = { guildId, userId, token: apiState.token, origin: apiOrigin() };
+if (channelId) options.channelId = channelId;
+if (kind === 'suppress') options.suppress = true;
+else if (kind === 'unsuppress') options.suppress = false;
+else if (kind === 'requestToSpeak') options.requestToSpeak = new Date().toISOString();
+else if (kind === 'clearSpeakRequest') options.requestToSpeak = null;
+const act = kind === 'suppress' ? 'suppressVoice' : kind === 'unsuppress' ? 'unsuppressVoice' : kind;
+const button = shell.querySelector('[data-act="' + act + '"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Saving...';
+}
+try {
+const result = await API.modifyVoiceState(options);
+if (!result.ok) {
+if (refs.voiceStateNote) refs.voiceStateNote.textContent = result.error || 'Voice state change failed.';
+setNotice(result.error || 'Voice state change failed.', 'bad');
+logEntry('err', 'Voice state change failed: ' + (result.error || 'unknown error'));
+return;
+}
+const text = entry[1] + ' done for ' + (userId || 'me') + '.';
+if (refs.voiceStateNote) refs.voiceStateNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'voice · ' + entry[0] + ' for ' + (userId || 'me'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = entry[0];
+}
+}
+}
+async function loadAllRegions() {
+if (!userToken(refs.voiceNote, 'load all voice regions')) return;
+const button = shell.querySelector('[data-act="loadAllRegions"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listVoiceRegions({ token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.voiceNote) refs.voiceNote.textContent = result.error || 'Load all regions failed.';
+setNotice(result.error || 'Load all regions failed.', 'bad');
+logEntry('err', 'Load all regions failed: ' + (result.error || 'unknown error'));
+return;
+}
+regionList = result.regions;
+regionsLoaded = true;
+paintRegions();
+const text = regionList.length ? 'Loaded ' + regionList.length + (regionList.length === 1 ? ' voice region.' : ' voice regions.') : 'No voice regions found.';
+if (refs.voiceNote) refs.voiceNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'voice · loaded ' + regionList.length + (regionList.length === 1 ? ' region' : ' regions'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'all regions';
+}
+}
+}
+function guildInviteMeta(invite) {
+const bits = [inviteMetaText(invite)];
+if (invite.inviterName) bits.push('by ' + invite.inviterName);
+if (invite.channelName) bits.push('#' + invite.channelName);
+else if (invite.channelId) bits.push('channel ' + invite.channelId);
+return bits.join(' · ');
+}
+function disarmGuildInvite() {
+guildInviteArmed = '';
+if (guildInviteTimer) {
+clearTimeout(guildInviteTimer);
+guildInviteTimer = null;
+}
+}
+function paintGuildInvites() {
+const box = refs.guildInviteList;
+if (!box) return;
+const rows = Array.isArray(guildInviteList) ? guildInviteList : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const invite of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row invite-row';
+item.dataset.inviteCode = invite.code;
+const main = document.createElement('div');
+main.className = 'pin-main invite-main';
+const code = document.createElement('b');
+code.textContent = 'discord.gg/' + invite.code;
+const meta = document.createElement('span');
+meta.textContent = guildInviteMeta(invite);
+main.appendChild(code);
+main.appendChild(meta);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copyButton = document.createElement('button');
+copyButton.type = 'button';
+copyButton.dataset.act = 'copyGuildInvite';
+copyButton.dataset.code = invite.code;
+copyButton.textContent = 'copy';
+copyButton.addEventListener('click', () => copyInviteLink(invite.url));
+const revokeButton = document.createElement('button');
+revokeButton.type = 'button';
+revokeButton.dataset.act = 'revokeGuildInvite';
+revokeButton.dataset.code = invite.code;
+revokeButton.textContent = 'revoke';
+revokeButton.addEventListener('click', () => revokeGuildInvite(invite.code, revokeButton));
+actions.appendChild(copyButton);
+actions.appendChild(revokeButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function loadGuildInvites() {
+const guildId = await serverGuild(refs.guildInviteNote, 'load server invites', 'Server invites work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadGuildInvites"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listGuildInvites({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.guildInviteNote) refs.guildInviteNote.textContent = result.error || 'Load server invites failed.';
+setNotice(result.error || 'Load server invites failed.', 'bad');
+logEntry('err', 'Load server invites failed: ' + (result.error || 'unknown error'));
+return;
+}
+guildInviteList = result.invites;
+guildInvitesLoaded = true;
+disarmGuildInvite();
+paintGuildInvites();
+const text = guildInviteList.length ? 'Loaded ' + guildInviteList.length + (guildInviteList.length === 1 ? ' server invite.' : ' server invites.') : 'No server invites.';
+if (refs.guildInviteNote) refs.guildInviteNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'server · loaded ' + guildInviteList.length + (guildInviteList.length === 1 ? ' invite' : ' invites'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load server invites';
+}
+}
+}
+async function revokeGuildInvite(code, button) {
+if (!userToken(refs.guildInviteNote, 'revoke a server invite')) return;
+if (!button || button.disabled) return;
+if (guildInviteArmed !== code) {
+disarmGuildInvite();
+guildInviteArmed = code;
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+setNotice('Press revoke again to delete invite ' + code + '.');
+guildInviteTimer = setTimeout(() => {
+if (guildInviteArmed === code) {
+disarmGuildInvite();
+if (button.isConnected) {
+button.disabled = false;
+button.textContent = 'revoke';
+delete button.dataset.armed;
+}
+}
+}, 4000);
+return;
+}
+disarmGuildInvite();
+button.disabled = true;
+button.textContent = 'Revoking...';
+try {
+const result = await API.deleteInvite({ code, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+setNotice(result.error || 'Revoke failed.', 'bad');
+logEntry('err', 'Revoke server invite failed: ' + (result.error || 'unknown error'));
+return;
+}
+guildInviteList = guildInviteList.filter((row) => row.code !== code);
+paintGuildInvites();
+const remaining = guildInviteList.length;
+if (refs.guildInviteNote) refs.guildInviteNote.textContent = remaining ? remaining + (remaining === 1 ? ' server invite.' : ' server invites.') : 'No server invites.';
+setNotice(result.already ? 'Invite was already gone.' : 'Revoked invite ' + code + '.');
+logEntry('ok', 'server · revoked invite ' + code);
+} catch (error) {
+setNotice('Revoke failed.', 'bad');
+} finally {
+if (button.isConnected) {
+button.disabled = false;
+button.textContent = 'revoke';
+delete button.dataset.armed;
+}
+}
+}
+function inviteTargetCodeValue() {
+return API.inviteCodeFromInput(field('inviteTargetCode') ? field('inviteTargetCode').value : '');
+}
+function paintInviteTargets() {
+const box = refs.inviteTargetList;
+if (!box) return;
+const rows = Array.isArray(inviteTargetList) ? inviteTargetList : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const userId of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row invite-target-row';
+item.dataset.userId = userId;
+const main = document.createElement('div');
+main.className = 'pin-main invite-target-main';
+const id = document.createElement('b');
+id.textContent = 'user ' + userId;
+main.appendChild(id);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyInviteTarget';
+copy.dataset.id = userId;
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyRowValue(userId, 'User ID'));
+const remove = document.createElement('button');
+remove.type = 'button';
+remove.dataset.act = 'removeInviteTargetRow';
+remove.dataset.id = userId;
+remove.textContent = 'remove';
+remove.addEventListener('click', () => removeInviteTargetFor(userId, remove, 'remove'));
+actions.appendChild(copy);
+actions.appendChild(remove);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function loadInviteTargets() {
+if (!userToken(refs.inviteTargetNote, 'load invite target users')) return;
+const code = inviteTargetCodeValue();
+if (!code) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = 'Invite code is not valid.';
+setNotice('Invite code is not valid.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="loadInviteTargets"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getInviteTargetUsers({ code, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = result.error || 'Load targets failed.';
+setNotice(result.error || 'Load targets failed.', 'bad');
+logEntry('err', 'Load invite targets failed: ' + (result.error || 'unknown error'));
+return;
+}
+inviteTargetList = result.users;
+inviteTargetsLoaded = true;
+inviteTargetJob = null;
+paintInviteTargets();
+const text = inviteTargetList.length
+? 'Loaded ' + inviteTargetList.length + (inviteTargetList.length === 1 ? ' target user.' : ' target users.')
+: 'No target users. Anyone with the link can join.';
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'invite ' + code + ' · loaded ' + inviteTargetList.length + (inviteTargetList.length === 1 ? ' target user' : ' target users'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load targets';
+}
+}
+}
+async function addInviteTarget() {
+if (!userToken(refs.inviteTargetNote, 'add an invite target user')) return;
+const code = inviteTargetCodeValue();
+if (!code) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = 'Invite code is not valid.';
+setNotice('Invite code is not valid.', 'bad');
+return;
+}
+const userId = field('inviteTargetUser') ? field('inviteTargetUser').value.trim() : '';
+if (!API.messageId(userId)) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="addInviteTarget"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Adding...';
+}
+try {
+const result = await API.addInviteTargetUser({ code, userId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = result.error || 'Add user failed.';
+setNotice(result.error || 'Add user failed.', 'bad');
+logEntry('err', 'Add invite target failed: ' + (result.error || 'unknown error'));
+return;
+}
+if (!inviteTargetList.includes(userId)) inviteTargetList = inviteTargetList.concat([userId]);
+paintInviteTargets();
+const text = 'Added user ' + userId + ' to invite ' + code + '.';
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'invite ' + code + ' · added target user ' + userId);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'add user';
+}
+}
+}
+async function removeInviteTargetFor(userId, button, label) {
+if (!userToken(refs.inviteTargetNote, 'remove an invite target user')) return;
+const code = inviteTargetCodeValue();
+if (!code) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = 'Invite code is not valid.';
+setNotice('Invite code is not valid.', 'bad');
+return;
+}
+if (!button || button.disabled) return;
+button.disabled = true;
+button.textContent = 'Removing...';
+try {
+const result = await API.removeInviteTargetUser({ code, userId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = result.error || 'Remove user failed.';
+setNotice(result.error || 'Remove user failed.', 'bad');
+logEntry('err', 'Remove invite target failed: ' + (result.error || 'unknown error'));
+return;
+}
+inviteTargetList = inviteTargetList.filter((id) => id !== userId);
+paintInviteTargets();
+const text = 'Removed user ' + userId + ' from invite ' + code + '.';
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'invite ' + code + ' · removed target user ' + userId);
+} finally {
+if (button.isConnected) {
+button.disabled = false;
+button.textContent = label || 'remove';
+}
+}
+}
+async function removeInviteTarget() {
+const userId = field('inviteTargetUser') ? field('inviteTargetUser').value.trim() : '';
+if (!API.messageId(userId)) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="removeInviteTarget"]');
+await removeInviteTargetFor(userId, button, 'remove user');
+}
+async function bulkInviteTargets(action) {
+const remove = action === 'delete';
+if (!userToken(refs.inviteTargetNote, remove ? 'bulk remove invite target users' : 'bulk add invite target users')) return;
+const code = inviteTargetCodeValue();
+if (!code) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = 'Invite code is not valid.';
+setNotice('Invite code is not valid.', 'bad');
+return;
+}
+const raw = field('inviteTargetBulk') ? field('inviteTargetBulk').value.trim() : '';
+if (!raw) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = 'Add user IDs in bulk first.';
+setNotice('Add user IDs in bulk first.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="' + (remove ? 'bulkRemoveInviteTargets' : 'bulkAddInviteTargets') + '"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Sending...';
+}
+try {
+const result = await API.bulkInviteTargetUsers({ code, userIds: raw, action: remove ? 'delete' : 'add', token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = result.error || 'Bulk change failed.';
+setNotice(result.error || 'Bulk change failed.', 'bad');
+logEntry('err', 'Bulk invite target failed: ' + (result.error || 'unknown error'));
+return;
+}
+const text = 'Bulk ' + (remove ? 'remove' : 'add') + ' sent for ' + result.count + (result.count === 1 ? ' user.' : ' users.') + ' Press job status to check.';
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'invite ' + code + ' · bulk ' + (remove ? 'remove' : 'add') + ' ' + result.count + (result.count === 1 ? ' user' : ' users'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = remove ? 'bulk remove' : 'bulk add';
+}
+}
+}
+async function loadInviteTargetJob() {
+if (!userToken(refs.inviteTargetNote, 'read the invite target job')) return;
+const code = inviteTargetCodeValue();
+if (!code) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = 'Invite code is not valid.';
+setNotice('Invite code is not valid.', 'bad');
+return;
+}
+const button = shell.querySelector('[data-act="inviteTargetJob"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.getInviteTargetJob({ code, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = result.error || 'Job status failed.';
+setNotice(result.error || 'Job status failed.', 'bad');
+logEntry('err', 'Invite target job failed: ' + (result.error || 'unknown error'));
+return;
+}
+inviteTargetJob = result.job;
+const job = result.job;
+const bits = ['job ' + job.statusName, job.processedUsers + ' of ' + job.totalUsers + ' users'];
+if (job.errorMessage) bits.push('error: ' + job.errorMessage);
+const text = bits.join(' · ') + '.';
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'invite ' + code + ' · target job ' + job.statusName + ' ' + job.processedUsers + '/' + job.totalUsers);
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'job status';
+}
+}
+}
+function paintGuildWebhooks() {
+const box = refs.guildWebhookList;
+if (!box) return;
+const rows = Array.isArray(guildWebhookList) ? guildWebhookList : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row webhook-row';
+item.dataset.webhookId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main webhook-main';
+const name = document.createElement('b');
+name.textContent = row.name || 'webhook';
+const meta = document.createElement('span');
+meta.textContent = 'ID ' + row.id + ' · type ' + row.type + (row.channelId ? ' · channel ' + row.channelId : '');
+const small = document.createElement('small');
+small.textContent = row.url ? 'token ready · use fills the webhook URL' : 'no token in the reply';
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const useButton = document.createElement('button');
+useButton.type = 'button';
+useButton.dataset.act = 'useGuildWebhook';
+useButton.dataset.id = row.id;
+useButton.textContent = 'use';
+useButton.disabled = !row.url;
+if (row.url) useButton.addEventListener('click', () => useWebhook(row));
+const copyButton = document.createElement('button');
+copyButton.type = 'button';
+copyButton.dataset.act = 'copyGuildWebhookId';
+copyButton.dataset.id = row.id;
+copyButton.textContent = 'copy';
+copyButton.addEventListener('click', () => copyRowValue(row.id, 'Webhook ID'));
+actions.appendChild(useButton);
+actions.appendChild(copyButton);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function loadGuildWebhooks() {
+const guildId = await serverGuild(refs.guildWebhookNote, 'load server webhooks', 'Server webhooks work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="loadGuildWebhooks"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listGuildWebhooks({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+if (refs.guildWebhookNote) refs.guildWebhookNote.textContent = result.error || 'Load server webhooks failed.';
+setNotice(result.error || 'Load server webhooks failed.', 'bad');
+logEntry('err', 'Load server webhooks failed: ' + (result.error || 'unknown error'));
+return;
+}
+guildWebhookList = result.webhooks;
+guildWebhooksLoaded = true;
+paintGuildWebhooks();
+const text = guildWebhookList.length ? 'Loaded ' + guildWebhookList.length + (guildWebhookList.length === 1 ? ' server webhook.' : ' server webhooks.') : 'No server webhooks.';
+if (refs.guildWebhookNote) refs.guildWebhookNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'server · loaded ' + guildWebhookList.length + (guildWebhookList.length === 1 ? ' webhook' : ' webhooks'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load server webhooks';
+}
+}
+}
 // Round 128: channel webhook manager. The webhook token is a secret; the
 // panel only uses it to fill the webhook URL field and never logs it.
 function paintWebhooksHint() {
@@ -29517,6 +31181,21 @@ profileLoaded = false;
 profileAvatarData = null;
 profileBannerData = null;
 disarmProfile();
+pollVoters = [];
+pollVotersLoaded = false;
+pollResult = null;
+disarmPoll();
+soundEditLoaded = null;
+voiceStateInfo = null;
+voiceStateLoaded = false;
+guildInviteList = [];
+guildInvitesLoaded = false;
+disarmGuildInvite();
+inviteTargetList = [];
+inviteTargetsLoaded = false;
+inviteTargetJob = null;
+guildWebhookList = [];
+guildWebhooksLoaded = false;
 threadEditLoaded = null;
 threadMembers = [];
 threadMembersLoaded = false;
@@ -29695,6 +31374,23 @@ if (field('channelEditLayout')) field('channelEditLayout').value = '';
 if (field('channelEditReaction')) field('channelEditReaction').value = '';
 if (field('channelEditTags')) field('channelEditTags').value = '';
 if (field('channelEditReason')) field('channelEditReason').value = '';
+if (field('pollMessageId')) field('pollMessageId').value = '';
+if (field('pollAnswerId')) field('pollAnswerId').value = '1';
+if (field('pollVoterLimit')) field('pollVoterLimit').value = '25';
+if (field('pollVoterAfter')) field('pollVoterAfter').value = '';
+if (field('soundSendChannel')) field('soundSendChannel').value = '';
+if (field('soundSendId')) field('soundSendId').value = '';
+if (field('soundSendGuild')) field('soundSendGuild').value = '';
+if (field('soundEditId')) field('soundEditId').value = '';
+if (field('soundEditName')) field('soundEditName').value = '';
+if (field('soundEditVolume')) field('soundEditVolume').value = '';
+if (field('soundEditEmoji')) field('soundEditEmoji').value = '';
+if (field('soundEditReason')) field('soundEditReason').value = '';
+if (field('voiceStateUser')) field('voiceStateUser').value = '';
+if (field('voiceStateChannel')) field('voiceStateChannel').value = '';
+if (field('inviteTargetCode')) field('inviteTargetCode').value = '';
+if (field('inviteTargetUser')) field('inviteTargetUser').value = '';
+if (field('inviteTargetBulk')) field('inviteTargetBulk').value = '';
 if (field('searchEveryone')) field('searchEveryone').value = '';
 if (field('searchNsfw')) field('searchNsfw').checked = false;
 if (field('searchHost')) field('searchHost').value = '';
@@ -29761,6 +31457,12 @@ paintDm();
 paintUserLookup();
 paintMyMemberNote();
 paintProfile();
+paintPollVoters();
+paintPollResult();
+paintVoiceState();
+paintGuildInvites();
+paintInviteTargets();
+paintGuildWebhooks();
 paintProfileHint();
 paintProfileNote();
 paintFoldFilter();
@@ -29799,6 +31501,13 @@ if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thre
 if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
 if (refs.membersNote) refs.membersNote.textContent = 'Search the server members with a saved token.';
 if (refs.webhooksNote) refs.webhooksNote.textContent = 'Load the channel webhooks with a saved token.';
+if (refs.pollsNote) refs.pollsNote.textContent = 'Load the voters of one poll answer, or end the poll.';
+if (refs.soundSendNote) refs.soundSendNote.textContent = 'Send a sound to a voice channel where you are connected.';
+if (refs.soundEditNote) refs.soundEditNote.textContent = 'Load a sound first, then save. Empty fields stay the same.';
+if (refs.voiceStateNote) refs.voiceStateNote.textContent = 'Load a voice state, then change it. Empty user ID means you.';
+if (refs.guildInviteNote) refs.guildInviteNote.textContent = 'List every invite in the server with a saved token.';
+if (refs.inviteTargetNote) refs.inviteTargetNote.textContent = 'Load the target users of an invite. Add or remove one user, or many at once.';
+if (refs.guildWebhookNote) refs.guildWebhookNote.textContent = 'List every webhook in the server with a saved token.';
 paintWebhookTags();
 if (refs.channelPickRow) refs.channelPickRow.hidden = true;
 if (refs.guildChannelPick) refs.guildChannelPick.innerHTML = '';
@@ -33237,6 +34946,13 @@ return node === field('apiChannel') || node === field('apiExtra')
 || node === field('channelEditThreadSlow') || node === field('channelEditSort')
 || node === field('channelEditLayout') || node === field('channelEditReaction')
 || node === field('channelEditTags') || node === field('channelEditReason')
+|| node === field('pollMessageId') || node === field('pollVoterAfter')
+|| node === field('soundSendChannel') || node === field('soundSendId')
+|| node === field('soundSendGuild') || node === field('soundEditId')
+|| node === field('soundEditName') || node === field('soundEditEmoji')
+|| node === field('soundEditReason') || node === field('voiceStateUser')
+|| node === field('voiceStateChannel') || node === field('inviteTargetCode')
+|| node === field('inviteTargetUser') || node === field('inviteTargetBulk')
 || node === field('messages')
 || node === field('variables') || node === field('channelPickFilter')
 ? node
@@ -34076,6 +35792,40 @@ clearFoldFilter();
 const clearFoldFilterButton = shell.querySelector('[data-act="clearFoldFilter"]');
 if (clearFoldFilterButton) clearFoldFilterButton.addEventListener('click', clearFoldFilter);
 paintFoldFilter();
+const loadPollVotersButton = shell.querySelector('[data-act="loadPollVoters"]');
+if (loadPollVotersButton) loadPollVotersButton.addEventListener('click', loadPollVoters);
+const endPollButton = shell.querySelector('[data-act="endPoll"]');
+if (endPollButton) endPollButton.addEventListener('click', endPoll);
+const sendSoundButton = shell.querySelector('[data-act="sendSound"]');
+if (sendSoundButton) sendSoundButton.addEventListener('click', sendSound);
+const loadSoundButton = shell.querySelector('[data-act="loadSound"]');
+if (loadSoundButton) loadSoundButton.addEventListener('click', loadSound);
+const saveSoundButton = shell.querySelector('[data-act="saveSound"]');
+if (saveSoundButton) saveSoundButton.addEventListener('click', saveSound);
+const loadAllRegionsButton = shell.querySelector('[data-act="loadAllRegions"]');
+if (loadAllRegionsButton) loadAllRegionsButton.addEventListener('click', loadAllRegions);
+const loadVoiceStateButton = shell.querySelector('[data-act="loadVoiceState"]');
+if (loadVoiceStateButton) loadVoiceStateButton.addEventListener('click', loadVoiceState);
+for (const pair of [['suppressVoice', 'suppress'], ['unsuppressVoice', 'unsuppress'], ['requestToSpeak', 'requestToSpeak'], ['clearSpeakRequest', 'clearSpeakRequest']]) {
+const voiceButton = shell.querySelector('[data-act="' + pair[0] + '"]');
+if (voiceButton) voiceButton.addEventListener('click', () => changeVoiceState(pair[1]));
+}
+const loadGuildInvitesButton = shell.querySelector('[data-act="loadGuildInvites"]');
+if (loadGuildInvitesButton) loadGuildInvitesButton.addEventListener('click', loadGuildInvites);
+const loadInviteTargetsButton = shell.querySelector('[data-act="loadInviteTargets"]');
+if (loadInviteTargetsButton) loadInviteTargetsButton.addEventListener('click', loadInviteTargets);
+const addInviteTargetButton = shell.querySelector('[data-act="addInviteTarget"]');
+if (addInviteTargetButton) addInviteTargetButton.addEventListener('click', addInviteTarget);
+const removeInviteTargetButton = shell.querySelector('[data-act="removeInviteTarget"]');
+if (removeInviteTargetButton) removeInviteTargetButton.addEventListener('click', removeInviteTarget);
+const bulkAddInviteTargetsButton = shell.querySelector('[data-act="bulkAddInviteTargets"]');
+if (bulkAddInviteTargetsButton) bulkAddInviteTargetsButton.addEventListener('click', () => bulkInviteTargets('add'));
+const bulkRemoveInviteTargetsButton = shell.querySelector('[data-act="bulkRemoveInviteTargets"]');
+if (bulkRemoveInviteTargetsButton) bulkRemoveInviteTargetsButton.addEventListener('click', () => bulkInviteTargets('delete'));
+const inviteTargetJobButton = shell.querySelector('[data-act="inviteTargetJob"]');
+if (inviteTargetJobButton) inviteTargetJobButton.addEventListener('click', loadInviteTargetJob);
+const loadGuildWebhooksButton = shell.querySelector('[data-act="loadGuildWebhooks"]');
+if (loadGuildWebhooksButton) loadGuildWebhooksButton.addEventListener('click', loadGuildWebhooks);
 const loadEmojiManagerButton = shell.querySelector('[data-act="loadEmojiManager"]');
 if (loadEmojiManagerButton) loadEmojiManagerButton.addEventListener('click', loadEmojiManager);
 const createEmojiButton = shell.querySelector('[data-act="createEmoji"]');
@@ -34221,13 +35971,16 @@ if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'channelEditBitrate', 'channelEditUserLimit', 'channelEditRegion', 'channelEditThreadSlow', 'channelEditReaction', 'channelEditTags', 'channelEditReason', 'profileUsername', 'permsId', 'memberLookupId']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
+for (const id of ['pollMessageId', 'pollVoterAfter', 'soundSendChannel', 'soundSendId', 'soundSendGuild', 'soundEditId', 'soundEditName', 'soundEditEmoji', 'soundEditReason', 'voiceStateUser', 'voiceStateChannel', 'inviteTargetCode', 'inviteTargetUser', 'inviteTargetBulk']) {
+if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+}
 for (const id of ['roleNewName', 'roleNewColor', 'roleMemberUser', 'roleMemberRole', 'modUserId', 'modReason', 'inviteRoleIds', 'inviteTargetUsers', 'inviteCheckCode', 'searchHost', 'searchFile', 'auditUserId', 'bulkBanIds', 'bulkBanSeconds', 'pruneDays', 'pruneRoles', 'eventName', 'eventDesc', 'eventStart', 'eventEnd', 'eventChannel', 'eventLocation', 'autoModName', 'autoModKeywords', 'autoModRegex', 'autoModAllow', 'autoModMention', 'autoModAlertChannel', 'autoModMinutes', 'autoModMessage', 'autoModExemptRoles', 'autoModExemptChannels', 'channelNewName', 'channelNewTopic', 'channelNewParent', 'channelNewSlow', 'channelNewUserLimit', 'channelDeleteId', 'channelDeleteReason', 'soundName', 'soundVolume', 'soundEmoji', 'welcomeDesc', 'welcomeChannels']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason' || input.id === 'pollMessageId' || input.id === 'pollAnswerId' || input.id === 'pollVoterLimit' || input.id === 'pollVoterAfter' || input.id === 'soundSendChannel' || input.id === 'soundSendId' || input.id === 'soundSendGuild' || input.id === 'soundEditId' || input.id === 'soundEditName' || input.id === 'soundEditVolume' || input.id === 'soundEditEmoji' || input.id === 'soundEditReason' || input.id === 'voiceStateUser' || input.id === 'voiceStateChannel' || input.id === 'inviteTargetCode' || input.id === 'inviteTargetUser' || input.id === 'inviteTargetBulk') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -34587,6 +36340,22 @@ channelEditLayout: $('#channelEditLayout'),
 channelEditReaction: $('#channelEditReaction'),
 channelEditTags: $('#channelEditTags'),
 channelEditReason: $('#channelEditReason'),
+pollsBox: $('#pollsBox'),
+pollsHint: $('#pollsHint'),
+pollsNote: $('#pollsNote'),
+pollsHelp: $('#pollsHelp'),
+pollVoterList: $('#pollVoterList'),
+pollResultList: $('#pollResultList'),
+soundSendNote: $('#soundSendNote'),
+soundEditNote: $('#soundEditNote'),
+voiceStateNote: $('#voiceStateNote'),
+voiceStateList: $('#voiceStateList'),
+guildInviteNote: $('#guildInviteNote'),
+guildInviteList: $('#guildInviteList'),
+inviteTargetNote: $('#inviteTargetNote'),
+inviteTargetList: $('#inviteTargetList'),
+guildWebhookNote: $('#guildWebhookNote'),
+guildWebhookList: $('#guildWebhookList'),
 emojiManageBox: $('#emojiManageBox'),
 emHint: $('#emHint'),
 emNote: $('#emNote'),
