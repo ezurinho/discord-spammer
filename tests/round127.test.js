@@ -306,13 +306,13 @@ test('the panel wires reactions, load older and pick all', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.78.0', () => {
-  assert.equal(pkg.version, '1.78.0');
-  assert.match(built, /\/\/ @version\s+1.78.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.78.0';"));
-  assert.match(meta, /\/\/ @version\s+1.78.0\b/);
-  assert.match(changelog, /^## 1\.78\.0 /m);
-  assert.match(readme, /1\.78\.0/);
+test('docs, package and built bundle agree on 1.79.0', () => {
+  assert.equal(pkg.version, '1.79.0');
+  assert.match(built, /\/\/ @version\s+1.79.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.79.0';"));
+  assert.match(meta, /\/\/ @version\s+1.79.0\b/);
+  assert.match(changelog, /^## 1\.79\.0 /m);
+  assert.match(readme, /1\.79\.0/);
   assert.ok(verify.includes('## 81. Reaction tools, older messages and pick all (1.69.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND127.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.69.0.md')));

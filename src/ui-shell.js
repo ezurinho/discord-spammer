@@ -575,6 +575,16 @@ const DS_UI_SHELL = (function () {
         .poll-body { padding: 0 8px 8px; display: grid; gap: 7px; }
         .poll-body .field { margin-bottom: 0; }
         .poll-body textarea { min-height: 58px; max-height: 120px; }
+        .fold-filter { display: flex; align-items: center; gap: 5px; margin: 0 0 8px; }
+        .fold-filter[hidden] { display: none; }
+        .fold-filter input { flex: 1; min-width: 0; margin-top: 0; }
+        .fold-filter button {
+          border: 1px solid var(--line); background: var(--card); color: var(--ink);
+          border-radius: 5px; font: 600 10px "Segoe UI", system-ui, sans-serif; padding: 5px 7px; min-height: 26px; cursor: pointer;
+        }
+        .fold-filter button:hover { background: var(--soft); }
+        .fold-filter-note { font-size: 10px; color: var(--muted); white-space: nowrap; }
+        .embed-box.fold-off { display: none; }
         .embed-box { border: 1px solid var(--line); border-radius: 6px; background: var(--card); margin: 0 0 9px; }
         .embed-box summary { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 7px 8px; cursor: pointer; list-style: none; font-size: 10px; color: var(--muted); }
         .embed-box summary::-webkit-details-marker { display: none; }
@@ -1885,6 +1895,11 @@ const DS_UI_SHELL = (function () {
                   </select></label>
                   <button data-act="createThread" type="button">create thread</button>
                 </div>
+                <div class="fold-filter" id="foldFilterRow" data-token-only>
+                  <input id="foldFilter" type="text" autocomplete="off" spellcheck="false" placeholder="filter tools" aria-label="Filter API tools">
+                  <button data-act="clearFoldFilter" type="button">clear</button>
+                  <span class="fold-filter-note" id="foldFilterNote">filter tools</span>
+                </div>
                 <details class="embed-box forward-box" id="forwardBox" data-token-only>
                   <summary><span>FORWARD A MESSAGE</span><small id="forwardHint">optional · send one forward to the target channel</small></summary>
                   <div class="embed-body">
@@ -2099,6 +2114,39 @@ const DS_UI_SHELL = (function () {
                       <label class="field" for="channelEditSlow">SLOWMODE (S) <span>0–21600</span><input id="channelEditSlow" type="number" min="0" max="21600" step="1" value="0"></label>
                       <label class="switch"><input id="channelEditNsfw" type="checkbox"><i></i><span><b>age-restricted</b><small>Marks the channel as NSFW.</small></span></label>
                     </div>
+                    <div class="group-head"><span>voice and stage</span></div>
+                    <div class="two">
+                      <label class="field" for="channelEditBitrate">BITRATE <span>optional · 8000–384000</span><input id="channelEditBitrate" type="number" min="8000" max="384000" step="1000" placeholder="64000"></label>
+                      <label class="field" for="channelEditUserLimit">USER LIMIT <span>optional · 0–99 voice · 0–10000 stage</span><input id="channelEditUserLimit" type="number" min="0" max="10000" step="1" placeholder="0"></label>
+                    </div>
+                    <label class="field" for="channelEditRegion">VOICE REGION <span>optional · empty = automatic</span><input id="channelEditRegion" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="rotterdam"></label>
+                    <div class="group-head"><span>threads and forum</span></div>
+                    <div class="two">
+                      <label class="field" for="channelEditArchive">AUTO ARCHIVE<select id="channelEditArchive" aria-label="Default auto archive duration">
+                        <option value="">keep current</option>
+                        <option value="60">1 hour</option>
+                        <option value="1440">1 day</option>
+                        <option value="4320">3 days</option>
+                        <option value="10080">7 days</option>
+                      </select></label>
+                      <label class="field" for="channelEditThreadSlow">THREAD SLOWMODE (S) <span>optional · 0–21600</span><input id="channelEditThreadSlow" type="number" min="0" max="21600" step="1" placeholder="0"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="channelEditSort">FORUM SORT<select id="channelEditSort" aria-label="Forum sort order">
+                        <option value="">keep current</option>
+                        <option value="0">latest activity</option>
+                        <option value="1">creation date</option>
+                      </select></label>
+                      <label class="field" for="channelEditLayout">FORUM LAYOUT<select id="channelEditLayout" aria-label="Forum layout">
+                        <option value="">keep current</option>
+                        <option value="0">not set</option>
+                        <option value="1">list view</option>
+                        <option value="2">gallery view</option>
+                      </select></label>
+                    </div>
+                    <label class="field" for="channelEditReaction">DEFAULT REACTION <span>optional · emoji or name:id</span><input id="channelEditReaction" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="👍 or wave:123456789012345678"></label>
+                    <label class="field" for="channelEditTags">FORUM TAGS <span>optional · one per line · name | emoji · max 20</span><textarea id="channelEditTags" rows="2" spellcheck="false" placeholder="bug | 🐛&#10;news"></textarea></label>
+                    <label class="field" for="channelEditReason">REASON <span>optional · max 512 chars</span><input id="channelEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>
                     <div class="embed-actions">
                       <button data-act="loadChannelEdit" type="button">load channel</button>
                       <button data-act="saveChannelEdit" type="button">save channel</button>
@@ -2119,7 +2167,7 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="channelMoveNote">Move the target channel or follow an announcement channel.</span>
                     </div>
-                    <p class="api-note" id="channelEditHelp">Edits the target channel name, topic, slowmode or age-restricted flag. Load first, then save. move channel changes the position or category; follow channel sends an announcement channel to a target channel. Needs Manage Channels. Token mode only.</p>
+                    <p class="api-note" id="channelEditHelp">Edits the target channel name, topic, slowmode, age-restricted flag, voice bitrate, user limit, region, auto archive, thread slowmode, forum sort, layout, default reaction and tags. Load first, then save. move channel changes the position or category; follow channel sends an announcement channel to a target channel. Needs Manage Channels. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="channelsBox" data-token-only>
@@ -2806,6 +2854,23 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="myMemberNote">Load your member profile first, then save.</span>
                     </div>
                     <p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. send typing posts a typing indicator. get user reads a public user profile. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
+                  </div>
+                </details>
+                <details class="embed-box forward-box" id="profileBox" data-token-only>
+                  <summary><span>PROFILE</span><small id="profileHint">optional · my account name, avatar and banner</small></summary>
+                  <div class="embed-body">
+                    <div class="embed-actions"><button data-act="loadProfile" type="button">load profile</button></div>
+                    <div class="pin-list profile-list" id="profileList" role="group" aria-label="My profile" hidden></div>
+                    <div class="two">
+                      <label class="field" for="profileUsername">USERNAME <span>2–32 chars · change needs a second press</span><input id="profileUsername" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="my name"></label>
+                      <label class="field" for="profileAvatar">AVATAR <span>optional · png, jpg or gif · max 10 MB</span><input id="profileAvatar" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+                    </div>
+                    <label class="field" for="profileBanner">BANNER <span>optional · png, jpg or gif · max 10 MB</span><input id="profileBanner" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
+                    <div class="embed-actions"><button data-act="saveProfile" type="button">save profile</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="profileNote">Load your profile first, then save.</span>
+                    </div>
+                    <p class="api-note" id="profileHelp">load profile reads the account behind the token: name, ID, created date, avatar and banner. save profile changes the username, avatar or banner. A username change asks for a second press. Needs a user token. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="inviteBox" data-token-only>

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.78.0';
+  const VERSION = '1.79.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -167,6 +167,12 @@ const DS_UI = (function () {
   let overwritesChannel = '';
   let overwriteArmed = '';
   let overwriteTimer = null;
+  let profileInfo = null;
+  let profileLoaded = false;
+  let profileAvatarData = null;
+  let profileBannerData = null;
+  let profileArmed = '';
+  let profileTimer = null;
   let emojiManagerList = [];
   let emojiManagerLoaded = false;
   let emojiManagerGuild = '';
@@ -5413,6 +5419,37 @@ const DS_UI = (function () {
       if (topic !== channelEditLoaded.topic) changes.push(topic ? 'changes the topic' : 'clears the topic');
       if (Number.isInteger(slow) && slow >= 0 && slow <= 21600 && slow !== channelEditLoaded.slowmode) changes.push('slowmode ' + slow + ' s');
       if (nsfw !== channelEditLoaded.nsfw) changes.push(nsfw ? 'marks NSFW' : 'removes NSFW');
+      const bitrateRaw = field('channelEditBitrate') ? field('channelEditBitrate').value.trim() : '';
+      if (bitrateRaw !== '' && Number(bitrateRaw) !== channelEditLoaded.bitrate) changes.push('bitrate ' + bitrateRaw);
+      const limitRaw = field('channelEditUserLimit') ? field('channelEditUserLimit').value.trim() : '';
+      if (limitRaw !== '' && Number(limitRaw) !== channelEditLoaded.userLimit) changes.push('user limit ' + limitRaw);
+      const region = field('channelEditRegion') ? field('channelEditRegion').value.trim() : '';
+      if (region !== channelEditLoaded.rtcRegion) changes.push(region ? 'region ' + region : 'auto region');
+      const archiveRaw = field('channelEditArchive') ? field('channelEditArchive').value : '';
+      if (archiveRaw !== '' && Number(archiveRaw) !== channelEditLoaded.defaultAutoArchiveDuration) {
+        changes.push('archive ' + (archiveRaw === '60' ? '1 hour' : archiveRaw === '1440' ? '1 day' : archiveRaw === '4320' ? '3 days' : '7 days'));
+      }
+      const threadSlowRaw = field('channelEditThreadSlow') ? field('channelEditThreadSlow').value.trim() : '';
+      if (threadSlowRaw !== '' && Number(threadSlowRaw) !== channelEditLoaded.defaultThreadRateLimitPerUser) {
+        changes.push('thread slowmode ' + threadSlowRaw + ' s');
+      }
+      const sortRaw = field('channelEditSort') ? field('channelEditSort').value : '';
+      if (sortRaw !== '' && Number(sortRaw) !== channelEditLoaded.defaultSortOrder) {
+        changes.push('sort ' + (sortRaw === '0' ? 'latest activity' : 'creation date'));
+      }
+      const layoutRaw = field('channelEditLayout') ? field('channelEditLayout').value : '';
+      if (layoutRaw !== '' && Number(layoutRaw) !== channelEditLoaded.defaultForumLayout) {
+        changes.push('layout ' + (layoutRaw === '0' ? 'not set' : layoutRaw === '1' ? 'list' : 'gallery'));
+      }
+      const reaction = field('channelEditReaction') ? field('channelEditReaction').value.trim() : '';
+      if (reaction !== channelEditReactionText(channelEditLoaded)) {
+        changes.push(reaction ? 'default reaction ' + reaction : 'clears default reaction');
+      }
+      const tagsText = field('channelEditTags') ? field('channelEditTags').value.trim() : '';
+      if (tagsText !== channelEditTagsText(channelEditLoaded)) {
+        const count = tagsText ? tagsText.split(/\r?\n/).filter((line) => line.trim()).length : 0;
+        changes.push(count ? 'forum tags ' + count : 'clears forum tags');
+      }
       hint = changes.length ? changes.join(' · ') : 'no changes yet';
     }
     refs.channelEditHint.textContent = hint;
@@ -5460,11 +5497,17 @@ const DS_UI = (function () {
         topic: result.topic || '',
         nsfw: Boolean(result.nsfw),
         slowmode: result.slowmode || 0,
+        bitrate: result.bitrate || 0,
+        userLimit: result.userLimit || 0,
+        rtcRegion: result.rtcRegion || '',
+        defaultAutoArchiveDuration: result.defaultAutoArchiveDuration || 0,
+        defaultThreadRateLimitPerUser: result.defaultThreadRateLimitPerUser || 0,
+        defaultSortOrder: result.defaultSortOrder === undefined ? null : result.defaultSortOrder,
+        defaultForumLayout: result.defaultForumLayout || 0,
+        defaultReactionEmoji: result.defaultReactionEmoji || null,
+        availableTags: Array.isArray(result.availableTags) ? result.availableTags : [],
       };
-      if (field('channelEditName')) field('channelEditName').value = channelEditLoaded.name;
-      if (field('channelEditTopic')) field('channelEditTopic').value = channelEditLoaded.topic;
-      if (field('channelEditSlow')) field('channelEditSlow').value = String(channelEditLoaded.slowmode);
-      if (field('channelEditNsfw')) field('channelEditNsfw').checked = channelEditLoaded.nsfw;
+      paintChannelEditFields();
       if (refs.channelEditNote) refs.channelEditNote.textContent = 'Editing #' + (channelEditLoaded.name || channelEditLoaded.id) + '.';
       paintChannelEditHint();
       setNotice('Channel loaded.');
@@ -5525,6 +5568,91 @@ const DS_UI = (function () {
     if (topic !== channelEditLoaded.topic) patch.topic = topic;
     if (slow !== channelEditLoaded.slowmode) patch.slowmode = slow;
     if (nsfw !== channelEditLoaded.nsfw) patch.nsfw = nsfw;
+    const bitrateRaw = field('channelEditBitrate') ? field('channelEditBitrate').value.trim() : '';
+    if (bitrateRaw !== '') {
+      const bitrate = Number(bitrateRaw);
+      if (!Number.isInteger(bitrate) || bitrate < 8000 || bitrate > 384000) {
+        setNotice('Bitrate must be 8000 to 384000.', 'bad');
+        return;
+      }
+      if (bitrate !== channelEditLoaded.bitrate) patch.bitrate = bitrate;
+    }
+    const limitRaw = field('channelEditUserLimit') ? field('channelEditUserLimit').value.trim() : '';
+    if (limitRaw !== '') {
+      const limit = Number(limitRaw);
+      if (!Number.isInteger(limit) || limit < 0 || limit > 10000) {
+        setNotice('User limit must be 0 to 10000.', 'bad');
+        return;
+      }
+      if (limit !== channelEditLoaded.userLimit) patch.userLimit = limit;
+    }
+    const region = field('channelEditRegion') ? field('channelEditRegion').value.trim() : '';
+    if (region.length > 64) {
+      setNotice('Voice region must be 64 characters or less.', 'bad');
+      return;
+    }
+    if (region !== channelEditLoaded.rtcRegion) patch.rtcRegion = region;
+    const archiveRaw = field('channelEditArchive') ? field('channelEditArchive').value : '';
+    if (archiveRaw !== '') {
+      const archive = Number(archiveRaw);
+      if (![60, 1440, 4320, 10080].includes(archive)) {
+        setNotice('Auto archive must be 60, 1440, 4320 or 10080 minutes.', 'bad');
+        return;
+      }
+      if (archive !== channelEditLoaded.defaultAutoArchiveDuration) patch.defaultAutoArchiveDuration = archive;
+    }
+    const threadSlowRaw = field('channelEditThreadSlow') ? field('channelEditThreadSlow').value.trim() : '';
+    if (threadSlowRaw !== '') {
+      const threadSlow = Number(threadSlowRaw);
+      if (!Number.isInteger(threadSlow) || threadSlow < 0 || threadSlow > 21600) {
+        setNotice('Thread slowmode must be 0 to 21600 seconds.', 'bad');
+        return;
+      }
+      if (threadSlow !== channelEditLoaded.defaultThreadRateLimitPerUser) patch.defaultThreadRateLimitPerUser = threadSlow;
+    }
+    const sortRaw = field('channelEditSort') ? field('channelEditSort').value : '';
+    if (sortRaw !== '') {
+      const sort = Number(sortRaw);
+      if (sort !== 0 && sort !== 1) {
+        setNotice('Forum sort must be 0 or 1.', 'bad');
+        return;
+      }
+      if (sort !== channelEditLoaded.defaultSortOrder) patch.defaultSortOrder = sort;
+    }
+    const layoutRaw = field('channelEditLayout') ? field('channelEditLayout').value : '';
+    if (layoutRaw !== '') {
+      const layout = Number(layoutRaw);
+      if (layout !== 0 && layout !== 1 && layout !== 2) {
+        setNotice('Forum layout must be 0, 1 or 2.', 'bad');
+        return;
+      }
+      if (layout !== channelEditLoaded.defaultForumLayout) patch.defaultForumLayout = layout;
+    }
+    const reaction = field('channelEditReaction') ? field('channelEditReaction').value.trim() : '';
+    if (reaction !== channelEditReactionText(channelEditLoaded)) {
+      const parsed = API.reactionEmoji(reaction);
+      if (!parsed.ok) {
+        setNotice(parsed.error, 'bad');
+        return;
+      }
+      patch.defaultReactionEmoji = reaction;
+    }
+    const tagsText = field('channelEditTags') ? field('channelEditTags').value.trim() : '';
+    if (tagsText !== channelEditTagsText(channelEditLoaded)) {
+      const tagList = channelEditTagList(tagsText, channelEditLoaded);
+      const parsed = API.forumTags(tagList);
+      if (!parsed.ok) {
+        setNotice(parsed.error, 'bad');
+        return;
+      }
+      patch.availableTags = tagList;
+    }
+    const reason = field('channelEditReason') ? field('channelEditReason').value.trim() : '';
+    if (reason.length > 512) {
+      setNotice('Reason must be 512 characters or less.', 'bad');
+      return;
+    }
+    if (reason) patch.reason = reason;
     if (!Object.keys(patch).length) {
       setNotice('Nothing changed.');
       return;
@@ -5550,11 +5678,17 @@ const DS_UI = (function () {
         topic: patch.topic !== undefined ? result.topic : channelEditLoaded.topic,
         nsfw: patch.nsfw !== undefined ? Boolean(result.nsfw) : channelEditLoaded.nsfw,
         slowmode: patch.slowmode !== undefined ? result.slowmode : channelEditLoaded.slowmode,
+        bitrate: patch.bitrate !== undefined ? result.bitrate : channelEditLoaded.bitrate,
+        userLimit: patch.userLimit !== undefined ? result.userLimit : channelEditLoaded.userLimit,
+        rtcRegion: patch.rtcRegion !== undefined ? result.rtcRegion : channelEditLoaded.rtcRegion,
+        defaultAutoArchiveDuration: patch.defaultAutoArchiveDuration !== undefined ? result.defaultAutoArchiveDuration : channelEditLoaded.defaultAutoArchiveDuration,
+        defaultThreadRateLimitPerUser: patch.defaultThreadRateLimitPerUser !== undefined ? result.defaultThreadRateLimitPerUser : channelEditLoaded.defaultThreadRateLimitPerUser,
+        defaultSortOrder: patch.defaultSortOrder !== undefined ? result.defaultSortOrder : channelEditLoaded.defaultSortOrder,
+        defaultForumLayout: patch.defaultForumLayout !== undefined ? result.defaultForumLayout : channelEditLoaded.defaultForumLayout,
+        defaultReactionEmoji: patch.defaultReactionEmoji !== undefined ? result.defaultReactionEmoji : channelEditLoaded.defaultReactionEmoji,
+        availableTags: patch.availableTags !== undefined ? result.availableTags : channelEditLoaded.availableTags,
       };
-      if (field('channelEditName')) field('channelEditName').value = channelEditLoaded.name;
-      if (field('channelEditTopic')) field('channelEditTopic').value = channelEditLoaded.topic;
-      if (field('channelEditSlow')) field('channelEditSlow').value = String(channelEditLoaded.slowmode);
-      if (field('channelEditNsfw')) field('channelEditNsfw').checked = channelEditLoaded.nsfw;
+      paintChannelEditFields();
       if (apiChannel && apiChannel.id === targetId) {
         apiChannel.name = nextName;
         apiChannel.topic = channelEditLoaded.topic.slice(0, 200);
@@ -12167,6 +12301,373 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 137: fold filter, profile editor and channel settings helpers.
+  function foldFilterFolds() {
+    const box = refs.apiBox || shell.querySelector('#apiBox');
+    if (!box) return [];
+    return Array.from(box.querySelectorAll('details.embed-box'));
+  }
+
+  function foldFilterMatch(fold, words) {
+    const summary = fold.querySelector('summary');
+    const text = ((summary ? summary.textContent : '') + ' ' + (fold.id || '')).toLowerCase();
+    return words.every((word) => text.includes(word));
+  }
+
+  function paintFoldFilter() {
+    const folds = foldFilterFolds();
+    const raw = field('foldFilter') ? field('foldFilter').value : '';
+    const words = raw.toLowerCase().split(/\s+/).filter(Boolean);
+    let shown = 0;
+    for (const fold of folds) {
+      const on = !words.length || foldFilterMatch(fold, words);
+      fold.classList.toggle('fold-off', !on);
+      if (on) shown += 1;
+    }
+    if (words.length && shown === 1) {
+      for (const fold of folds) {
+        if (!fold.classList.contains('fold-off')) fold.open = true;
+      }
+    }
+    if (refs.foldFilterNote) {
+      if (!folds.length) refs.foldFilterNote.textContent = 'no tools';
+      else if (!words.length) refs.foldFilterNote.textContent = folds.length + (folds.length === 1 ? ' tool' : ' tools');
+      else if (!shown) refs.foldFilterNote.textContent = 'no tools match';
+      else refs.foldFilterNote.textContent = shown + ' of ' + folds.length + (folds.length === 1 ? ' tool' : ' tools');
+    }
+    if (refs.foldFilterRow) refs.foldFilterRow.dataset.filtered = words.length ? '1' : '';
+  }
+
+  function clearFoldFilter() {
+    if (field('foldFilter')) field('foldFilter').value = '';
+    paintFoldFilter();
+    if (field('foldFilter')) field('foldFilter').focus();
+  }
+
+  function profileName(user) {
+    if (!user) return 'me';
+    return user.globalName ? user.globalName + ' (@' + user.username + ')' : '@' + user.username;
+  }
+
+  function disarmProfile() {
+    profileArmed = '';
+    if (profileTimer) {
+      clearTimeout(profileTimer);
+      profileTimer = null;
+    }
+  }
+
+  function paintProfileHint() {
+    if (!refs.profileHint) return;
+    const usernameInput = field('profileUsername');
+    const username = usernameInput ? API.usernameValue(usernameInput.value) : '';
+    const loadedName = profileLoaded && profileInfo ? profileInfo.username : '';
+    const changes = [];
+    if (username && username !== loadedName) {
+      const short = username.length > 24 ? username.slice(0, 24) + '...' : username;
+      changes.push('renames to "' + short + '"');
+    }
+    if (profileAvatarData) changes.push('new avatar');
+    if (profileBannerData) changes.push('new banner');
+    if (changes.length) {
+      refs.profileHint.textContent = changes.join(' · ');
+      return;
+    }
+    if (profileLoaded && profileInfo) {
+      refs.profileHint.textContent = 'my profile: @' + profileInfo.username;
+      return;
+    }
+    refs.profileHint.textContent = 'optional · my account name, avatar and banner';
+  }
+
+  function paintProfileNote() {
+    if (!refs.profileNote) return;
+    if (profileArmed) {
+      refs.profileNote.textContent = 'Press save profile again to change the username to ' + profileArmed + '.';
+      return;
+    }
+    if (!profileLoaded || !profileInfo) {
+      refs.profileNote.textContent = 'Load your profile first, then save.';
+      return;
+    }
+    const bits = ['my profile: ' + profileName(profileInfo)];
+    if (profileAvatarData) bits.push('new avatar');
+    if (profileBannerData) bits.push('new banner');
+    refs.profileNote.textContent = bits.join(' · ') + '.';
+  }
+
+  function paintProfile() {
+    const box = refs.profileList;
+    if (!box) return;
+    box.textContent = '';
+    const user = profileInfo;
+    if (!user || !user.id) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const item = document.createElement('div');
+    item.className = 'pin-row profile-row';
+    const main = document.createElement('div');
+    main.className = 'pin-main profile-main';
+    const name = document.createElement('b');
+    name.textContent = profileName(user);
+    const meta = document.createElement('span');
+    const bits = ['ID ' + user.id];
+    if (user.createdAt) bits.push('created ' + user.createdAt.slice(0, 10));
+    meta.textContent = bits.join(' · ');
+    const small = document.createElement('small');
+    const extra = [];
+    extra.push(user.avatar ? 'avatar ' + user.avatar : 'no avatar');
+    extra.push(user.banner ? 'banner ' + user.banner : 'no banner');
+    if (user.flags) extra.push('flags ' + user.flags);
+    small.textContent = extra.join(' · ');
+    main.appendChild(name);
+    main.appendChild(meta);
+    main.appendChild(small);
+    item.appendChild(main);
+    const actions = document.createElement('div');
+    actions.className = 'recent-actions';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.dataset.act = 'copyProfileId';
+    copy.textContent = 'copy';
+    copy.addEventListener('click', () => copyProfileId(user.id));
+    actions.appendChild(copy);
+    item.appendChild(actions);
+    box.appendChild(item);
+  }
+
+  async function copyProfileId(id) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setNotice('Profile ID copied.');
+    } catch (_) {
+      setNotice('Copy failed. The ID stays in the panel.', 'bad');
+    }
+  }
+
+  function readProfileFile(kind, file) {
+    const label = kind === 'banner' ? 'Banner' : 'Avatar';
+    const setData = (value) => {
+      if (kind === 'banner') profileBannerData = value;
+      else profileAvatarData = value;
+      paintProfileHint();
+      paintProfileNote();
+    };
+    if (!file) {
+      setData(null);
+      return;
+    }
+    const name = String(file.name || 'image');
+    const lower = name.toLowerCase();
+    const type = String(file.type || '').toLowerCase();
+    const okType = type === 'image/png' || type === 'image/jpeg' || type === 'image/jpg' || type === 'image/gif' || /\.(png|jpg|jpeg|gif)$/.test(lower);
+    if (!okType) {
+      setData(null);
+      if (refs.profileNote) refs.profileNote.textContent = 'Pick a PNG, JPG or GIF file.';
+      setNotice('Pick a PNG, JPG or GIF file.', 'bad');
+      return;
+    }
+    if (file.size > API.IMAGE_DATA_MAX_BYTES) {
+      setData(null);
+      if (refs.profileNote) refs.profileNote.textContent = label + ' must be 10 MB or less.';
+      setNotice(label + ' must be 10 MB or less.', 'bad');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      let dataUri = String(reader.result || '');
+      if (!/^data:image\/(png|jpeg|jpg|gif);base64,/.test(dataUri)) {
+        const comma = dataUri.indexOf(',');
+        if (comma === -1) {
+          setData(null);
+          if (refs.profileNote) refs.profileNote.textContent = 'Could not read that file.';
+          setNotice('Could not read that file.', 'bad');
+          return;
+        }
+        let mime = 'image/png';
+        if (/\.jpe?g$/.test(lower)) mime = 'image/jpeg';
+        else if (/\.gif$/.test(lower)) mime = 'image/gif';
+        dataUri = 'data:' + mime + ';base64,' + dataUri.slice(comma + 1);
+      }
+      setData({ name, bytes: file.size, dataUri });
+      setNotice(label + ' ready.');
+    };
+    reader.onerror = () => {
+      setData(null);
+      if (refs.profileNote) refs.profileNote.textContent = 'Could not read that file.';
+      setNotice('Could not read that file.', 'bad');
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function loadProfile() {
+    if (!userToken(refs.profileNote, 'load your profile')) return;
+    const button = shell.querySelector('[data-act="loadProfile"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Loading...';
+    }
+    try {
+      const result = await API.getCurrentUser({ token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.profileNote) refs.profileNote.textContent = result.error || 'Load profile failed.';
+        setNotice(result.error || 'Load profile failed.', 'bad');
+        logEntry('err', 'Load profile failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      profileInfo = result.user;
+      profileLoaded = true;
+      disarmProfile();
+      if (field('profileUsername')) field('profileUsername').value = profileInfo.username;
+      paintProfile();
+      paintProfileHint();
+      paintProfileNote();
+      const text = 'Loaded profile @' + profileInfo.username + '.';
+      if (refs.profileNote) refs.profileNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', 'profile · loaded @' + profileInfo.username);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'load profile';
+      }
+    }
+  }
+
+  async function saveProfile() {
+    if (!userToken(refs.profileNote, 'save your profile')) return;
+    const usernameInput = field('profileUsername');
+    const username = usernameInput ? API.usernameValue(usernameInput.value) : '';
+    const loadedName = profileLoaded && profileInfo ? profileInfo.username : '';
+    const options = { token: apiState.token, origin: apiOrigin() };
+    const wantsUsername = username !== '' && username !== loadedName;
+    if (wantsUsername) {
+      const usernameError = API.usernameCheck(username);
+      if (usernameError) {
+        if (refs.profileNote) refs.profileNote.textContent = usernameError;
+        setNotice(usernameError, 'bad');
+        return;
+      }
+      if (profileArmed !== username) {
+        disarmProfile();
+        profileArmed = username;
+        paintProfileHint();
+        paintProfileNote();
+        const text = 'Press save profile again to change the username to ' + username + '.';
+        if (refs.profileNote) refs.profileNote.textContent = text;
+        setNotice(text);
+        profileTimer = setTimeout(() => {
+          if (profileArmed === username) {
+            disarmProfile();
+            paintProfileHint();
+            paintProfileNote();
+          }
+        }, 5000);
+        return;
+      }
+    }
+    if (wantsUsername) options.username = username;
+    if (profileAvatarData) options.avatar = profileAvatarData.dataUri;
+    if (profileBannerData) options.banner = profileBannerData.dataUri;
+    if (options.username === undefined && options.avatar === undefined && options.banner === undefined) {
+      const text = profileLoaded ? 'Nothing changed.' : 'Add a username, avatar or banner first.';
+      if (refs.profileNote) refs.profileNote.textContent = text;
+      if (profileLoaded) setNotice('Nothing changed.');
+      else setNotice('Add a username, avatar or banner first.', 'bad');
+      return;
+    }
+    const button = shell.querySelector('[data-act="saveProfile"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Saving...';
+    }
+    try {
+      const result = await API.modifyCurrentUser(options);
+      if (!result.ok) {
+        disarmProfile();
+        if (refs.profileNote) refs.profileNote.textContent = result.error || 'Save profile failed.';
+        setNotice(result.error || 'Save profile failed.', 'bad');
+        logEntry('err', 'Save profile failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      profileInfo = result.user;
+      profileLoaded = true;
+      profileAvatarData = null;
+      profileBannerData = null;
+      disarmProfile();
+      if (field('profileUsername')) field('profileUsername').value = profileInfo.username;
+      if (field('profileAvatar')) field('profileAvatar').value = '';
+      if (field('profileBanner')) field('profileBanner').value = '';
+      paintProfile();
+      paintProfileHint();
+      paintProfileNote();
+      const text = 'Saved profile @' + profileInfo.username + '.';
+      if (refs.profileNote) refs.profileNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', 'profile · saved @' + profileInfo.username);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'save profile';
+      }
+    }
+  }
+
+  function channelEditReactionText(loaded) {
+    if (!loaded || !loaded.defaultReactionEmoji) return '';
+    const emoji = loaded.defaultReactionEmoji;
+    if (emoji.emojiId) return emoji.emojiId;
+    return emoji.emojiName || '';
+  }
+
+  function channelEditTagsText(loaded) {
+    if (!loaded || !Array.isArray(loaded.availableTags)) return '';
+    return loaded.availableTags.map((tag) => {
+      if (tag.emojiId) return tag.name + ' | ' + tag.emojiId;
+      if (tag.emojiName) return tag.name + ' | ' + tag.emojiName;
+      return tag.name;
+    }).join('\n');
+  }
+
+  function channelEditTagList(text, loaded) {
+    const lines = String(text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const old = loaded && Array.isArray(loaded.availableTags) ? loaded.availableTags : [];
+    return lines.map((line) => {
+      const parts = line.split('|');
+      const name = parts[0].trim();
+      const emoji = parts.slice(1).join('|').trim();
+      const match = old.find((tag) => tag.name === name);
+      const item = { name, emoji };
+      if (match && match.id) item.id = match.id;
+      if (match && match.moderated) item.moderated = true;
+      return item;
+    });
+  }
+
+  function paintChannelEditFields() {
+    const loaded = channelEditLoaded;
+    if (!loaded) return;
+    if (field('channelEditName')) field('channelEditName').value = loaded.name;
+    if (field('channelEditTopic')) field('channelEditTopic').value = loaded.topic;
+    if (field('channelEditSlow')) field('channelEditSlow').value = String(loaded.slowmode);
+    if (field('channelEditNsfw')) field('channelEditNsfw').checked = loaded.nsfw;
+    if (field('channelEditBitrate')) field('channelEditBitrate').value = loaded.bitrate ? String(loaded.bitrate) : '';
+    if (field('channelEditUserLimit')) field('channelEditUserLimit').value = String(loaded.userLimit || 0);
+    if (field('channelEditRegion')) field('channelEditRegion').value = loaded.rtcRegion || '';
+    if (field('channelEditArchive')) field('channelEditArchive').value = loaded.defaultAutoArchiveDuration ? String(loaded.defaultAutoArchiveDuration) : '';
+    if (field('channelEditThreadSlow')) field('channelEditThreadSlow').value = String(loaded.defaultThreadRateLimitPerUser || 0);
+    if (field('channelEditSort')) field('channelEditSort').value = loaded.defaultSortOrder === null || loaded.defaultSortOrder === undefined ? '' : String(loaded.defaultSortOrder);
+    if (field('channelEditLayout')) field('channelEditLayout').value = String(loaded.defaultForumLayout || 0);
+    if (field('channelEditReaction')) field('channelEditReaction').value = channelEditReactionText(loaded);
+    if (field('channelEditTags')) field('channelEditTags').value = channelEditTagsText(loaded);
+    if (field('channelEditReason')) field('channelEditReason').value = '';
+  }
+
   // Round 128: channel webhook manager. The webhook token is a secret; the
   // panel only uses it to fill the webhook URL field and never logs it.
   function paintWebhooksHint() {
@@ -13306,6 +13807,11 @@ const DS_UI = (function () {
     myMemberLoaded = false;
     myMemberAvatarData = null;
     myMemberBannerData = null;
+    profileInfo = null;
+    profileLoaded = false;
+    profileAvatarData = null;
+    profileBannerData = null;
+    disarmProfile();
     threadEditLoaded = null;
     threadMembers = [];
     threadMembersLoaded = false;
@@ -13470,6 +13976,20 @@ const DS_UI = (function () {
     if (field('myMemberAvatar')) field('myMemberAvatar').value = '';
     if (field('myMemberBanner')) field('myMemberBanner').value = '';
     if (field('myMemberReason')) field('myMemberReason').value = '';
+    if (field('profileUsername')) field('profileUsername').value = '';
+    if (field('profileAvatar')) field('profileAvatar').value = '';
+    if (field('profileBanner')) field('profileBanner').value = '';
+    if (field('foldFilter')) field('foldFilter').value = '';
+    if (field('channelEditBitrate')) field('channelEditBitrate').value = '';
+    if (field('channelEditUserLimit')) field('channelEditUserLimit').value = '';
+    if (field('channelEditRegion')) field('channelEditRegion').value = '';
+    if (field('channelEditArchive')) field('channelEditArchive').value = '';
+    if (field('channelEditThreadSlow')) field('channelEditThreadSlow').value = '';
+    if (field('channelEditSort')) field('channelEditSort').value = '';
+    if (field('channelEditLayout')) field('channelEditLayout').value = '';
+    if (field('channelEditReaction')) field('channelEditReaction').value = '';
+    if (field('channelEditTags')) field('channelEditTags').value = '';
+    if (field('channelEditReason')) field('channelEditReason').value = '';
     if (field('searchEveryone')) field('searchEveryone').value = '';
     if (field('searchNsfw')) field('searchNsfw').checked = false;
     if (field('searchHost')) field('searchHost').value = '';
@@ -13535,6 +14055,10 @@ const DS_UI = (function () {
     paintDm();
     paintUserLookup();
     paintMyMemberNote();
+    paintProfile();
+    paintProfileHint();
+    paintProfileNote();
+    paintFoldFilter();
     paintThreadEditHint();
     paintThreadMembersHint();
     paintThreadMembers();
@@ -17133,6 +17657,12 @@ const DS_UI = (function () {
       || node === field('tplEditName') || node === field('tplEditDesc')
       || node === field('dmUserId') || node === field('typingChannel') || node === field('userLookupId')
       || node === field('myMemberNick') || node === field('myMemberBio') || node === field('myMemberReason')
+      || node === field('profileUsername') || node === field('foldFilter')
+      || node === field('channelEditBitrate') || node === field('channelEditUserLimit')
+      || node === field('channelEditRegion') || node === field('channelEditArchive')
+      || node === field('channelEditThreadSlow') || node === field('channelEditSort')
+      || node === field('channelEditLayout') || node === field('channelEditReaction')
+      || node === field('channelEditTags') || node === field('channelEditReason')
       || node === field('messages')
       || node === field('variables') || node === field('channelPickFilter')
       ? node
@@ -17172,7 +17702,15 @@ const DS_UI = (function () {
       paintThreadToolHint();
       return;
     }
-    if (input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw') {
+    if (input.id === 'foldFilter') {
+      paintFoldFilter();
+      return;
+    }
+    if (input.id === 'profileUsername') {
+      paintProfileHint();
+      return;
+    }
+    if (input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditArchive' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditSort' || input.id === 'channelEditLayout' || input.id === 'channelEditReaction' || input.id === 'channelEditTags') {
       paintChannelEditHint();
       return;
     }
@@ -17350,6 +17888,10 @@ const DS_UI = (function () {
               event.preventDefault();
               applyFormat(key === 'b' ? 'bold' : 'italic');
             }
+          }
+          if (type === 'keydown' && input.id === 'foldFilter' && event.key === 'Escape') {
+            event.preventDefault();
+            clearFoldFilter();
           }
           event.stopPropagation();
         }, true);
@@ -17763,7 +18305,7 @@ const DS_UI = (function () {
     if (loadChannelEditButton) loadChannelEditButton.addEventListener('click', loadChannelEdit);
     const saveChannelEditButton = shell.querySelector('[data-act="saveChannelEdit"]');
     if (saveChannelEditButton) saveChannelEditButton.addEventListener('click', saveChannelEdit);
-    for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'channelEditNsfw']) {
+    for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'channelEditNsfw', 'channelEditBitrate', 'channelEditUserLimit', 'channelEditRegion', 'channelEditArchive', 'channelEditThreadSlow', 'channelEditSort', 'channelEditLayout', 'channelEditReaction', 'channelEditTags']) {
       if (field(id)) {
         field(id).addEventListener('input', paintChannelEditHint);
         field(id).addEventListener('change', paintChannelEditHint);
@@ -17945,6 +18487,31 @@ const DS_UI = (function () {
     if (moveChannelButton) moveChannelButton.addEventListener('click', moveChannel);
     const followChannelButton = shell.querySelector('[data-act="followChannel"]');
     if (followChannelButton) followChannelButton.addEventListener('click', followChannel);
+    const loadProfileButton = shell.querySelector('[data-act="loadProfile"]');
+    if (loadProfileButton) loadProfileButton.addEventListener('click', loadProfile);
+    const saveProfileButton = shell.querySelector('[data-act="saveProfile"]');
+    if (saveProfileButton) saveProfileButton.addEventListener('click', saveProfile);
+    if (field('profileAvatar')) field('profileAvatar').addEventListener('change', () => {
+      const file = field('profileAvatar').files && field('profileAvatar').files[0] ? field('profileAvatar').files[0] : null;
+      readProfileFile('avatar', file);
+    });
+    if (field('profileBanner')) field('profileBanner').addEventListener('change', () => {
+      const file = field('profileBanner').files && field('profileBanner').files[0] ? field('profileBanner').files[0] : null;
+      readProfileFile('banner', file);
+    });
+    if (field('profileUsername')) field('profileUsername').addEventListener('input', paintProfileHint);
+    if (field('foldFilter')) {
+      field('foldFilter').addEventListener('input', paintFoldFilter);
+      field('foldFilter').addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          clearFoldFilter();
+        }
+      });
+    }
+    const clearFoldFilterButton = shell.querySelector('[data-act="clearFoldFilter"]');
+    if (clearFoldFilterButton) clearFoldFilterButton.addEventListener('click', clearFoldFilter);
+    paintFoldFilter();
     const loadEmojiManagerButton = shell.querySelector('[data-act="loadEmojiManager"]');
     if (loadEmojiManagerButton) loadEmojiManagerButton.addEventListener('click', loadEmojiManager);
     const createEmojiButton = shell.querySelector('[data-act="createEmoji"]');
@@ -18087,7 +18654,7 @@ const DS_UI = (function () {
     for (const id of ['threadFromMessage', 'threadFromName', 'threadEditName', 'threadEditSlow', 'threadMemberUser']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
-    for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'permsId', 'memberLookupId']) {
+    for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'channelEditBitrate', 'channelEditUserLimit', 'channelEditRegion', 'channelEditThreadSlow', 'channelEditReaction', 'channelEditTags', 'channelEditReason', 'profileUsername', 'permsId', 'memberLookupId']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     for (const id of ['roleNewName', 'roleNewColor', 'roleMemberUser', 'roleMemberRole', 'modUserId', 'modReason', 'inviteRoleIds', 'inviteTargetUsers', 'inviteCheckCode', 'searchHost', 'searchFile', 'auditUserId', 'bulkBanIds', 'bulkBanSeconds', 'pruneDays', 'pruneRoles', 'eventName', 'eventDesc', 'eventStart', 'eventEnd', 'eventChannel', 'eventLocation', 'autoModName', 'autoModKeywords', 'autoModRegex', 'autoModAllow', 'autoModMention', 'autoModAlertChannel', 'autoModMinutes', 'autoModMessage', 'autoModExemptRoles', 'autoModExemptChannels', 'channelNewName', 'channelNewTopic', 'channelNewParent', 'channelNewSlow', 'channelNewUserLimit', 'channelDeleteId', 'channelDeleteReason', 'soundName', 'soundVolume', 'soundEmoji', 'welcomeDesc', 'welcomeChannels']) {
@@ -18096,7 +18663,7 @@ const DS_UI = (function () {
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -18445,6 +19012,27 @@ const DS_UI = (function () {
       overwriteNote: $('#overwriteNote'),
       overwriteList: $('#overwriteList'),
       channelMoveNote: $('#channelMoveNote'),
+      profileBox: $('#profileBox'),
+      profileHint: $('#profileHint'),
+      profileList: $('#profileList'),
+      profileUsername: $('#profileUsername'),
+      profileAvatar: $('#profileAvatar'),
+      profileBanner: $('#profileBanner'),
+      profileNote: $('#profileNote'),
+      profileHelp: $('#profileHelp'),
+      foldFilterRow: $('#foldFilterRow'),
+      foldFilter: $('#foldFilter'),
+      foldFilterNote: $('#foldFilterNote'),
+      channelEditBitrate: $('#channelEditBitrate'),
+      channelEditUserLimit: $('#channelEditUserLimit'),
+      channelEditRegion: $('#channelEditRegion'),
+      channelEditArchive: $('#channelEditArchive'),
+      channelEditThreadSlow: $('#channelEditThreadSlow'),
+      channelEditSort: $('#channelEditSort'),
+      channelEditLayout: $('#channelEditLayout'),
+      channelEditReaction: $('#channelEditReaction'),
+      channelEditTags: $('#channelEditTags'),
+      channelEditReason: $('#channelEditReason'),
       emojiManageBox: $('#emojiManageBox'),
       emHint: $('#emHint'),
       emNote: $('#emNote'),

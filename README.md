@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.79.0 adds a **profile editor**, more **channel settings** and a **fold filter**. The `PROFILE` fold loads the account behind the token and saves a new username (after a second press), avatar or banner. The `CHANNEL EDIT` fold now also edits the voice bitrate, user limit, region, auto archive, thread slowmode, forum sort, layout, default reaction and tags, with a reason. The filter row above the folds hides the tools that do not match the typed words and counts the matches.
+
 Release 1.78.0 adds an **emoji manager**, a **sticker manager**, **guild templates** and **user tools**. The `EMOJIS` fold lists server emojis with copy markup, edit and a two-step delete, and creates one from a small image file. The `STICKERS` fold lists server stickers, creates one from a PNG, APNG, GIF or Lottie JSON file, edits and deletes one, and lists sticker packs. The `TEMPLATES` fold lists, creates, edits, syncs and deletes server templates and reads one by code. The `USER` fold lists your servers with a two-step leave, opens a DM channel and uses it as the target, sends a typing indicator, looks up a user profile and edits your own nick, bio, avatar and banner in the server.
 
 Release 1.77.0 adds **server settings**, a **widget** tool, **onboarding**, **integrations**, **stage**, **voice**, **role edit**, **member edit**, **channel overwrites** and **channel move**. The `SERVER` fold loads the server info, edits the name, description, verification level, notifications, content filter, AFK and system channels, boost bar and incident locks, and shows the preview and vanity URL. The `WIDGET` fold turns the widget on or off, picks the invite channel, shows the public widget info and copies or shows the widget image. The `ONBOARDING` fold loads the prompts and saves the switch, mode and default channels. The `INTEGRATIONS` fold lists integrations and deletes one after a second press. The `STAGE` fold gets, starts, updates and ends a stage instance. The `VOICE` fold lists voice regions and sets or clears a voice channel status. The `ROLES` fold edits a role name, color, hoist, mentionable and permissions. The `MODERATION` fold loads a member and saves a new nick, mute, deaf or voice channel. The `PERMS` fold lists, saves and deletes channel overwrites with permission names. The `CHANNEL EDIT` fold moves a channel and follows an announcement channel.
@@ -287,13 +289,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, channel edit, role member counts, permission checks and member lookup by ID. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 949 tests, no dependencies
+npm test        # 965 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -336,6 +338,7 @@ npm run test:round133 # audit log, bulk ban, prune and scheduled events in Chrom
 npm run test:round134 # auto mod, channels, soundboard and welcome screen in Chromium
 npm run test:round135 # server, widget, onboarding, integrations, stage, voice, role edit, member edit, overwrites and channel move in Chromium
 npm run test:round136 # emoji manager, sticker manager, guild templates and user tools in Chromium
+npm run test:round137 # profile editor, channel settings and fold filter in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -458,6 +461,7 @@ Files:
 - `docs/research/round-1.76.0.md`: sources and notes behind 1.76.0.
 - `docs/research/round-1.77.0.md`: sources and notes behind 1.77.0.
 - `docs/research/round-1.78.0.md`: sources and notes behind 1.78.0.
+- `docs/research/round-1.79.0.md`: sources and notes behind 1.79.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

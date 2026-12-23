@@ -599,13 +599,13 @@ test('the panel wires search, archived threads and webhooks', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.78.0', () => {
-  assert.equal(pkg.version, '1.78.0');
-  assert.match(built, /\/\/ @version\s+1.78.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.78.0';"));
-  assert.match(meta, /\/\/ @version\s+1.78.0\b/);
-  assert.match(changelog, /^## 1\.78\.0 /m);
-  assert.match(readme, /1\.78\.0/);
+test('docs, package and built bundle agree on 1.79.0', () => {
+  assert.equal(pkg.version, '1.79.0');
+  assert.match(built, /\/\/ @version\s+1.79.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.79.0';"));
+  assert.match(meta, /\/\/ @version\s+1.79.0\b/);
+  assert.match(changelog, /^## 1\.79\.0 /m);
+  assert.match(readme, /1\.79\.0/);
   assert.ok(verify.includes('## 82. Message search, archived threads and channel webhooks (1.70.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND128.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.70.0.md')));

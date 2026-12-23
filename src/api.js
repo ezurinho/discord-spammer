@@ -1812,6 +1812,7 @@
       nsfw: Boolean(json && json.nsfw === true),
       slowmode: slowmode(json && json.rate_limit_per_user),
       flags: Number(json && json.flags) || 0,
+      ...channelExtrasFromJson(json),
     };
   }
 
@@ -5225,16 +5226,74 @@
       }
       body.rate_limit_per_user = slow;
     }
+    if (opts.bitrate !== undefined && opts.bitrate !== '' && opts.bitrate !== null) {
+      const bitrate = Number(opts.bitrate);
+      if (!Number.isInteger(bitrate) || bitrate < CHANNEL_BITRATE_MIN || bitrate > CHANNEL_BITRATE_MAX) {
+        return { ok: false, error: 'Bitrate must be 8000 to 384000.' };
+      }
+      body.bitrate = bitrate;
+    }
+    if (opts.userLimit !== undefined && opts.userLimit !== '' && opts.userLimit !== null) {
+      const limit = Number(opts.userLimit);
+      if (!Number.isInteger(limit) || limit < 0 || limit > CHANNEL_USER_LIMIT_MAX) {
+        return { ok: false, error: 'User limit must be 0 to 10000.' };
+      }
+      body.user_limit = limit;
+    }
+    if (opts.rtcRegion !== undefined) {
+      const region = clean(opts.rtcRegion);
+      if (region.length > 64) return { ok: false, error: 'Voice region must be 64 characters or less.' };
+      body.rtc_region = region || null;
+    }
+    if (opts.defaultAutoArchiveDuration !== undefined && opts.defaultAutoArchiveDuration !== '' && opts.defaultAutoArchiveDuration !== null) {
+      const archive = Number(opts.defaultAutoArchiveDuration);
+      if (!CHANNEL_ARCHIVE_VALUES.includes(archive)) {
+        return { ok: false, error: 'Auto archive must be 60, 1440, 4320 or 10080 minutes.' };
+      }
+      body.default_auto_archive_duration = archive;
+    }
+    if (opts.defaultThreadRateLimitPerUser !== undefined && opts.defaultThreadRateLimitPerUser !== '' && opts.defaultThreadRateLimitPerUser !== null) {
+      const threadSlow = Number(opts.defaultThreadRateLimitPerUser);
+      if (!Number.isInteger(threadSlow) || threadSlow < 0 || threadSlow > 21600) {
+        return { ok: false, error: 'Thread slowmode must be 0 to 21600 seconds.' };
+      }
+      body.default_thread_rate_limit_per_user = threadSlow;
+    }
+    if (opts.defaultSortOrder !== undefined && opts.defaultSortOrder !== '' && opts.defaultSortOrder !== null) {
+      const sort = Number(opts.defaultSortOrder);
+      if (sort !== 0 && sort !== 1) return { ok: false, error: 'Forum sort must be 0 or 1.' };
+      body.default_sort_order = sort;
+    }
+    if (opts.defaultForumLayout !== undefined && opts.defaultForumLayout !== '' && opts.defaultForumLayout !== null) {
+      const layout = Number(opts.defaultForumLayout);
+      if (layout !== 0 && layout !== 1 && layout !== 2) return { ok: false, error: 'Forum layout must be 0, 1 or 2.' };
+      body.default_forum_layout = layout;
+    }
+    if (opts.defaultReactionEmoji !== undefined) {
+      const parsed = reactionEmoji(opts.defaultReactionEmoji);
+      if (!parsed.ok) return { ok: false, error: parsed.error };
+      body.default_reaction_emoji = parsed.value;
+    }
+    if (opts.availableTags !== undefined) {
+      const parsed = forumTags(opts.availableTags);
+      if (!parsed.ok) return { ok: false, error: parsed.error };
+      body.available_tags = parsed.value;
+    }
     if (!Object.keys(body).length) return { ok: false, error: 'Add a channel change first.' };
+    const reason = clean(opts.reason);
+    if (reason.length > CHANNEL_REASON_MAX) return { ok: false, error: 'Reason must be 512 characters or less.' };
     const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
     if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
     const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
     const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
     let timer = null;
     let timedOut = false;
+    const headers = { Authorization: secret, 'Content-Type': 'application/json' };
+    const encodedReason = auditReason(reason);
+    if (encodedReason) headers['X-Audit-Log-Reason'] = encodedReason;
     const requestOptions = {
       method: 'PATCH',
-      headers: { Authorization: secret, 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
       cache: 'no-store',
     };
@@ -5294,6 +5353,7 @@
       };
     }
     const topicValue = json && json.topic !== undefined ? json.topic : (body.topic !== undefined ? body.topic : '');
+    const extras = channelExtrasFallback(channelExtrasFromJson(json), json, body);
     return {
       ok: true,
       id: messageId(json && json.id) || channelId(opts.channelId),
@@ -5301,6 +5361,7 @@
       topic: clean(topicValue).slice(0, 1024),
       nsfw: typeof (json && json.nsfw) === 'boolean' ? json.nsfw : Boolean(body.nsfw),
       slowmode: slowmode(json && json.rate_limit_per_user !== undefined ? json.rate_limit_per_user : body.rate_limit_per_user),
+      ...extras,
     };
   }
 
@@ -9408,6 +9469,203 @@
     return { ok: true, member: myMemberFromJson(result.json) };
   }
 
+  // Round 137: profile editor and channel settings. The profile tools read and
+  // edit the account behind the token. The channel settings extend the channel
+  // edit with voice, stage, thread and forum fields.
+  const USERNAME_MIN = 2;
+  const USERNAME_MAX = 32;
+  const CHANNEL_BITRATE_MIN = 8000;
+  const CHANNEL_BITRATE_MAX = 384000;
+  const CHANNEL_USER_LIMIT_MAX = 10000;
+  const CHANNEL_ARCHIVE_VALUES = [60, 1440, 4320, 10080];
+  const CHANNEL_REASON_MAX = 512;
+  const FORUM_TAG_MAX = 20;
+  const FORUM_TAG_NAME_MAX = 20;
+
+  function usernameValue(value) {
+    return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+  }
+
+  function usernameCheck(value) {
+    const raw = usernameValue(value);
+    if (!raw) return 'Add a username first.';
+    if (raw.length < USERNAME_MIN || raw.length > USERNAME_MAX) return 'Username must be 2 to 32 characters.';
+    if (raw.includes('@') || raw.includes('#') || raw.includes(':') || raw.includes('```') || /discord/i.test(raw)) {
+      return 'Username cannot contain @, #, :, ``` or discord.';
+    }
+    if (raw.toLowerCase() === 'everyone' || raw.toLowerCase() === 'here') return 'Username cannot be everyone or here.';
+    return '';
+  }
+
+  function reactionEmoji(value) {
+    if (value === null || value === undefined) return { ok: true, value: null };
+    if (typeof value === 'object') {
+      const emojiId = messageId(value.emojiId !== undefined ? value.emojiId : value.emoji_id);
+      const emojiName = clean(value.emojiName !== undefined ? value.emojiName : value.emoji_name);
+      if (emojiId && emojiName) return { ok: false, error: 'Default reaction must be an emoji or name:id.' };
+      if (!emojiId && !emojiName) return { ok: true, value: null };
+      return { ok: true, value: emojiId ? { emoji_id: emojiId, emoji_name: null } : { emoji_id: null, emoji_name: emojiName } };
+    }
+    const raw = clean(value);
+    if (!raw) return { ok: true, value: null };
+    if (raw.length > 100) return { ok: false, error: 'Default reaction must be 100 characters or less.' };
+    const custom = /^([^:\s]+):(\d{15,22})$/.exec(raw);
+    if (custom) return { ok: true, value: { emoji_id: custom[2], emoji_name: null } };
+    if (/^\d{15,22}$/.test(raw)) return { ok: true, value: { emoji_id: raw, emoji_name: null } };
+    if (/:\d+$/.test(raw)) return { ok: false, error: 'Default reaction must be an emoji or name:id.' };
+    return { ok: true, value: { emoji_id: null, emoji_name: raw } };
+  }
+
+  function forumTags(value) {
+    let list;
+    if (typeof value === 'string') {
+      list = value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    } else if (Array.isArray(value)) {
+      list = value;
+    } else {
+      return { ok: false, error: 'Forum tags must be a list.' };
+    }
+    if (list.length > FORUM_TAG_MAX) return { ok: false, error: 'Forum tags are limited to 20.' };
+    const tags = [];
+    for (const item of list) {
+      let name = '';
+      let emoji = '';
+      let id = '';
+      let moderated = false;
+      if (typeof item === 'string') {
+        const parts = item.split('|');
+        name = clean(parts[0]);
+        emoji = clean(parts.slice(1).join('|'));
+      } else if (item && typeof item === 'object') {
+        name = clean(item.name);
+        emoji = clean(item.emoji !== undefined ? item.emoji : (item.emojiName !== undefined ? item.emojiName : item.emoji_name));
+        id = messageId(item.id);
+        moderated = item.moderated === true;
+      } else {
+        return { ok: false, error: 'Forum tags must be a list.' };
+      }
+      if (!name) return { ok: false, error: 'Add a name for each forum tag.' };
+      if (name.length > FORUM_TAG_NAME_MAX) return { ok: false, error: 'Tag name must be 1 to 20 characters.' };
+      const tag = { name };
+      if (id) tag.id = id;
+      if (moderated) tag.moderated = true;
+      if (emoji) {
+        const parsed = reactionEmoji(emoji);
+        if (!parsed.ok || !parsed.value) return { ok: false, error: 'Tag emoji must be an emoji or name:id.' };
+        if (parsed.value.emoji_id) tag.emoji_id = parsed.value.emoji_id;
+        else tag.emoji_name = parsed.value.emoji_name;
+      }
+      tags.push(tag);
+    }
+    return { ok: true, value: tags };
+  }
+
+  function channelTagFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    return {
+      id: messageId(row.id),
+      name: clean(row.name).slice(0, FORUM_TAG_NAME_MAX),
+      moderated: row.moderated === true,
+      emojiId: clean(row.emoji_id),
+      emojiName: clean(row.emoji_name),
+    };
+  }
+
+  function channelReactionFromJson(json) {
+    if (!json || typeof json !== 'object') return null;
+    const emojiId = clean(json.emoji_id);
+    const emojiName = clean(json.emoji_name);
+    if (!emojiId && !emojiName) return null;
+    return { emojiId, emojiName };
+  }
+
+  function channelExtrasFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const sortRaw = row.default_sort_order;
+    const sort = sortRaw === null || sortRaw === undefined || sortRaw === '' ? null : Number(sortRaw);
+    return {
+      bitrate: Math.max(0, Math.round(Number(row.bitrate) || 0)),
+      userLimit: Math.max(0, Math.round(Number(row.user_limit) || 0)),
+      rtcRegion: clean(row.rtc_region),
+      defaultAutoArchiveDuration: Math.max(0, Math.round(Number(row.default_auto_archive_duration) || 0)),
+      defaultThreadRateLimitPerUser: Math.max(0, Math.round(Number(row.default_thread_rate_limit_per_user) || 0)),
+      defaultSortOrder: sort === 0 || sort === 1 ? sort : null,
+      defaultForumLayout: Math.max(0, Math.round(Number(row.default_forum_layout) || 0)),
+      defaultReactionEmoji: channelReactionFromJson(row.default_reaction_emoji),
+      availableTags: Array.isArray(row.available_tags) ? row.available_tags.map(channelTagFromJson).filter((tag) => tag.name) : [],
+    };
+  }
+
+  function channelExtrasFallback(extras, json, body) {
+    const row = json && typeof json === 'object' ? json : {};
+    if (row.bitrate === undefined && body.bitrate !== undefined) extras.bitrate = body.bitrate;
+    if (row.user_limit === undefined && body.user_limit !== undefined) extras.userLimit = body.user_limit;
+    if (row.rtc_region === undefined && body.rtc_region !== undefined) extras.rtcRegion = clean(body.rtc_region);
+    if (row.default_auto_archive_duration === undefined && body.default_auto_archive_duration !== undefined) {
+      extras.defaultAutoArchiveDuration = body.default_auto_archive_duration;
+    }
+    if (row.default_thread_rate_limit_per_user === undefined && body.default_thread_rate_limit_per_user !== undefined) {
+      extras.defaultThreadRateLimitPerUser = body.default_thread_rate_limit_per_user;
+    }
+    if (row.default_sort_order === undefined && body.default_sort_order !== undefined) extras.defaultSortOrder = body.default_sort_order;
+    if (row.default_forum_layout === undefined && body.default_forum_layout !== undefined) extras.defaultForumLayout = body.default_forum_layout;
+    if (row.default_reaction_emoji === undefined && body.default_reaction_emoji !== undefined) {
+      extras.defaultReactionEmoji = body.default_reaction_emoji
+        ? { emojiId: clean(body.default_reaction_emoji.emoji_id), emojiName: clean(body.default_reaction_emoji.emoji_name) }
+        : null;
+    }
+    if (row.available_tags === undefined && body.available_tags !== undefined) {
+      extras.availableTags = body.available_tags.map((tag) => ({
+        id: clean(tag.id),
+        name: clean(tag.name),
+        moderated: tag.moderated === true,
+        emojiId: clean(tag.emoji_id),
+        emojiName: clean(tag.emoji_name),
+      }));
+    }
+    return extras;
+  }
+
+  async function getCurrentUser(options) {
+    const opts = options || {};
+    const result = await jsonRequest(opts, 'GET', userUrl(opts.origin), undefined, null, {
+      403: 'No permission to read your profile.',
+      404: 'User not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, user: userFromJson(result.json) };
+  }
+
+  async function modifyCurrentUser(options) {
+    const opts = options || {};
+    const body = {};
+    if (opts.username !== undefined) {
+      const username = usernameValue(opts.username);
+      const usernameError = usernameCheck(username);
+      if (usernameError) return { ok: false, error: usernameError };
+      body.username = username;
+    }
+    if (opts.avatar !== undefined) {
+      const avatar = clean(opts.avatar);
+      const avatarError = imageDataCheck(avatar, 'Avatar');
+      if (avatarError) return { ok: false, error: avatarError };
+      body.avatar = avatar || null;
+    }
+    if (opts.banner !== undefined) {
+      const banner = clean(opts.banner);
+      const bannerError = imageDataCheck(banner, 'Banner');
+      if (bannerError) return { ok: false, error: bannerError };
+      body.banner = banner || null;
+    }
+    if (!Object.keys(body).length) return { ok: false, error: 'Add a username, avatar or banner first.' };
+    const result = await jsonRequest(opts, 'PATCH', userUrl(opts.origin), body, null, {
+      403: 'No permission to edit your profile.',
+      404: 'User not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, user: userFromJson(result.json) };
+  }
+
   return {
     BASE,
     baseFor,
@@ -9785,6 +10043,25 @@
     getUser,
     getMyMember,
     modifyMyMember,
+    USERNAME_MIN,
+    USERNAME_MAX,
+    CHANNEL_BITRATE_MIN,
+    CHANNEL_BITRATE_MAX,
+    CHANNEL_USER_LIMIT_MAX,
+    CHANNEL_ARCHIVE_VALUES,
+    CHANNEL_REASON_MAX,
+    FORUM_TAG_MAX,
+    FORUM_TAG_NAME_MAX,
+    usernameValue,
+    usernameCheck,
+    reactionEmoji,
+    forumTags,
+    channelTagFromJson,
+    channelReactionFromJson,
+    channelExtrasFromJson,
+    channelExtrasFallback,
+    getCurrentUser,
+    modifyCurrentUser,
     createInvite,
     listInvites,
     deleteInvite,
