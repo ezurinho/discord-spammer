@@ -619,6 +619,7 @@ const DS_UI_SHELL = (function () {
         .embed-actions button:hover { color: var(--ink); border-color: var(--muted); }
         .embed-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
         .embed-fields { display: grid; gap: 5px; }
+        .embed-fields[hidden] { display: none; }
         .embed-fields-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 10px; color: var(--muted); }
         .embed-fields-head span { color: var(--ink); font-weight: 700; letter-spacing: .04em; text-transform: lowercase; }
         .embed-fields-list { display: grid; gap: 5px; }
@@ -641,6 +642,19 @@ const DS_UI_SHELL = (function () {
         .theme-preview[hidden] { display: none; }
         .theme-preview span { font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
         .theme-preview[data-base="2"] span { color: #111; text-shadow: none; }
+        .card-preview { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); overflow: hidden; }
+        .card-preview[hidden] { display: none; }
+        .card-preview-bar { flex: 0 0 4px; background: var(--accent); }
+        .card-preview-body { flex: 1; min-width: 0; padding: 8px 10px; }
+        .card-preview-body b { display: block; font-size: 9px; font-weight: 700; letter-spacing: .06em; text-transform: lowercase; color: var(--muted); margin-bottom: 3px; }
+        .card-preview-body p { margin: 0; font-size: 11px; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+        .card-preview-body img { display: block; margin-top: 6px; max-width: 100%; max-height: 120px; border-radius: 4px; object-fit: cover; }
+        .card-preview-body img[hidden] { display: none; }
+        .card-preview-body small { display: block; margin-top: 6px; font-size: 9px; color: var(--muted); }
+        .card-preview[data-spoiler="true"] .card-preview-body p,
+        .card-preview[data-spoiler="true"] .card-preview-body img { filter: blur(4px); }
+        .edit-file-row b { align-self: center; font-size: 10px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .edit-file-row [data-edit-file="description"] { grid-column: 1 / -1; }
         .tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
         .tag-row[hidden] { display: none; }
         .tag-row button { font: inherit; font-size: 10px; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; cursor: pointer; }
@@ -1733,6 +1747,25 @@ const DS_UI_SHELL = (function () {
                   <div class="embed-actions"><button data-act="clearTheme" type="button">clear theme</button></div>
                 </div>
               </details>
+              <details class="embed-box" id="cardBox">
+                <summary><span>CARD</span><small id="cardHint">optional · send as a components v2 card</small></summary>
+                <div class="embed-body">
+                  <label class="switch"><input id="cardOn" type="checkbox"><i></i><span><b>send as a card</b><small>Uses components v2. The message text becomes a card. No embeds, polls, stickers or themes.</small></span></label>
+                  <label class="field" for="cardAccent">ACCENT <span>hex like #63d69b · optional</span><input id="cardAccent" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#63d69b"></label>
+                  <label class="field" for="cardImage">IMAGE <span>http or attachment://name · optional</span><input id="cardImage" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
+                  <label class="switch"><input id="cardSpoiler" type="checkbox"><i></i><span><b>spoiler card</b><small>Blur the whole card until clicked.</small></span></label>
+                  <div class="card-preview" id="cardPreview" hidden aria-label="Card preview">
+                    <div class="card-preview-bar" id="cardPreviewBar"></div>
+                    <div class="card-preview-body">
+                      <b>card preview</b>
+                      <p id="cardPreviewText">Your message text shows here.</p>
+                      <img id="cardPreviewImage" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" hidden>
+                      <small id="cardPreviewMeta"></small>
+                    </div>
+                  </div>
+                  <div class="embed-actions"><button data-act="clearCard" type="button">clear card</button></div>
+                </div>
+              </details>
               <div class="tpl-row">
                 <label class="field" for="templatePick">TEMPLATE <span>optional \u00b7 fills the queue with saved lines</span></label>
                 <div class="tpl-tools">
@@ -1915,6 +1948,10 @@ const DS_UI_SHELL = (function () {
                     <label class="field" for="editMessageId">MESSAGE ID <span>15 to 22 digits</span><input id="editMessageId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     <label class="field" for="editThreadId" data-webhook-only hidden>THREAD ID <span>optional · webhook message in a thread</span><input id="editThreadId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     <label class="field" for="editText">NEW TEXT <span>max 2000 chars</span><textarea id="editText" rows="2" spellcheck="false" placeholder="new message text"></textarea></label>
+                    <div class="embed-fields edit-files" id="editFiles" hidden>
+                      <div class="embed-fields-head"><span>FILES</span><small id="editFilesHint">0 files</small></div>
+                      <div class="embed-fields-list" id="editFilesList"></div>
+                    </div>
                     <div class="embed-actions">
                       <button data-act="loadEditMessage" data-token-only type="button">load message</button>
                       <button data-act="loadWebhookMessage" data-webhook-only type="button">load webhook message</button>
@@ -1924,7 +1961,7 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="editLoadNote">Load a message to fill the text.</span>
                     </div>
-                    <p class="api-note" id="editNote">Changes the text of one message in the target channel. Works in token mode and webhook mode. load message fills the text in token mode; load webhook message fills it in webhook mode.</p>
+                    <p class="api-note" id="editNote">Changes the text of one message in the target channel. Works in token mode and webhook mode. load message fills the text in token mode; load webhook message fills it in webhook mode. A loaded message with files shows them under FILES: change the alt text or the spoiler switch and press edit message.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="reactionBox" data-token-only>

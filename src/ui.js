@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.83.0';
+  const VERSION = '1.84.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -256,6 +256,8 @@ const DS_UI = (function () {
   let attachmentFiles = [];
   let attachmentAlts = [];
   let attachmentSpoilers = [];
+  let editAttachments = [];
+  let editLoadedId = '';
   let attachUrls = [];
   let targetInfo = {};
   let runTargets = [];
@@ -1723,6 +1725,56 @@ const DS_UI = (function () {
     preview.dataset.base = String(theme.base_theme);
   }
 
+  // Round 142: components v2 card summary, state and preview. The preview
+  // uses textContent only, never HTML.
+  function paintCard() {
+    if (!refs.cardHint) return;
+    const raw = {
+      card: field('cardOn') ? field('cardOn').checked : config.card === true,
+      cardAccent: field('cardAccent') ? field('cardAccent').value : config.cardAccent,
+      cardSpoiler: field('cardSpoiler') ? field('cardSpoiler').checked : config.cardSpoiler === true,
+      cardImage: field('cardImage') ? field('cardImage').value : config.cardImage,
+    };
+    const files = attachmentFiles.map((file) => (file && file.name ? file.name : ''));
+    const check = C.cardFromConfig ? C.cardFromConfig(raw, { files }) : { active: false, valid: true, card: null, error: '', accent: '', spoiler: false, image: '' };
+    if (!check.active) {
+      refs.cardHint.textContent = 'optional · send as a components v2 card';
+    } else if (!check.valid) {
+      refs.cardHint.textContent = check.error;
+    } else {
+      const bits = ['card on'];
+      if (check.accent) bits.push('accent ' + check.accent);
+      if (check.spoiler) bits.push('spoiler');
+      if (check.image) bits.push('image');
+      refs.cardHint.textContent = bits.join(' · ');
+    }
+    if (refs.cardBox) refs.cardBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
+    const preview = refs.cardPreview;
+    if (!preview) return;
+    preview.hidden = !check.active || !check.valid;
+    if (!check.active || !check.valid) return;
+    preview.dataset.spoiler = String(check.spoiler === true);
+    if (refs.cardPreviewBar) refs.cardPreviewBar.style.background = check.accent || 'var(--accent)';
+    if (refs.cardPreviewText) {
+      const text = field('messages') ? field('messages').value.trim() : '';
+      refs.cardPreviewText.textContent = text ? text.slice(0, 160) : 'Your message text shows here.';
+    }
+    if (refs.cardPreviewImage) {
+      const image = check.image || '';
+      const show = /^https?:\/\//i.test(image);
+      refs.cardPreviewImage.hidden = !show;
+      if (show) refs.cardPreviewImage.src = image;
+      else refs.cardPreviewImage.removeAttribute('src');
+    }
+    if (refs.cardPreviewMeta) {
+      const bits = [];
+      if (check.accent) bits.push('accent ' + check.accent);
+      if (check.spoiler) bits.push('spoiler');
+      if (check.image) bits.push(check.image.startsWith('attachment://') ? 'file image' : 'image');
+      refs.cardPreviewMeta.textContent = bits.join(' · ') || 'plain card';
+    }
+  }
+
   // Round 120: one-shot forward hint. The forward sends only a message
   // reference to the target channel, so it is not part of the queue run.
   function paintForwardHint() {
@@ -2109,24 +2161,85 @@ const DS_UI = (function () {
 
   // Round 121: edit one message hint. Round 122 adds webhook mode and an
   // optional thread ID for a webhook message in a thread.
+  // Round 142: files of the loaded message. Each row edits the alt text and
+  // the spoiler flag of one attachment.
+  function paintEditFiles() {
+    const box = refs.editFiles;
+    const list = refs.editFilesList;
+    if (!box || !list) return;
+    const rows = Array.isArray(editAttachments) ? editAttachments : [];
+    box.hidden = !rows.length;
+    list.textContent = '';
+    if (!rows.length) return;
+    rows.forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'embed-field-row edit-file-row';
+      row.dataset.editFileId = item.id;
+      const name = document.createElement('b');
+      name.textContent = item.filename || ('file ' + (index + 1));
+      name.title = item.filename || '';
+      const spoilerLabel = document.createElement('label');
+      spoilerLabel.className = 'embed-inline';
+      const spoiler = document.createElement('input');
+      spoiler.type = 'checkbox';
+      spoiler.dataset.editFile = 'spoiler';
+      spoiler.checked = item.spoiler === true;
+      spoilerLabel.appendChild(spoiler);
+      spoilerLabel.appendChild(document.createTextNode(' spoiler'));
+      const description = document.createElement('input');
+      description.type = 'text';
+      description.maxLength = 1024;
+      description.placeholder = 'alt text';
+      description.autocomplete = 'off';
+      description.spellcheck = false;
+      description.dataset.editFile = 'description';
+      description.value = item.description || '';
+      description.setAttribute('aria-label', 'Alt text for ' + (item.filename || 'file ' + (index + 1)));
+      row.appendChild(name);
+      row.appendChild(spoilerLabel);
+      row.appendChild(description);
+      list.appendChild(row);
+      for (const input of [spoiler, description]) {
+        input.addEventListener('input', paintEditHint);
+        input.addEventListener('change', paintEditHint);
+      }
+    });
+    if (refs.editFilesHint) refs.editFilesHint.textContent = rows.length + (rows.length === 1 ? ' file' : ' files');
+  }
+
+  function readEditFiles() {
+    if (!refs.editFilesList) return [];
+    return Array.from(refs.editFilesList.querySelectorAll('.edit-file-row')).map((row) => {
+      const id = row.dataset.editFileId || '';
+      const description = row.querySelector('[data-edit-file="description"]');
+      const spoiler = row.querySelector('[data-edit-file="spoiler"]');
+      return {
+        id,
+        description: description ? description.value : '',
+        is_spoiler: Boolean(spoiler && spoiler.checked),
+      };
+    }).filter((item) => item.id);
+  }
+
   function paintEditHint() {
     if (!refs.editHint) return;
     const hookMode = webhookMode();
     const idRaw = field('editMessageId') ? field('editMessageId').value.trim() : '';
     const threadRaw = hookMode && field('editThreadId') ? field('editThreadId').value.trim() : '';
     const text = field('editText') ? field('editText').value : '';
+    const fileCount = editAttachments.length;
     const idOk = !idRaw || Boolean(C.messageId(idRaw));
     const threadOk = !threadRaw || Boolean(API.channelId(threadRaw));
     let hint = 'optional · change one sent message';
     let state = 'off';
-    if (idRaw || text || threadRaw) {
+    if (idRaw || text || threadRaw || fileCount) {
       if (!idOk) {
         hint = 'message ID must be 15 to 22 digits';
         state = 'bad';
       } else if (!idRaw) {
         hint = 'add a message ID to edit';
         state = 'bad';
-      } else if (!text.trim()) {
+      } else if (!text.trim() && !fileCount) {
         hint = 'add the new message text';
         state = 'bad';
       } else if (text.length > C.LIMITS.maxLength) {
@@ -2136,7 +2249,8 @@ const DS_UI = (function () {
         hint = 'thread ID must be 15 to 22 digits';
         state = 'bad';
       } else {
-        hint = (hookMode ? 'edits webhook message ' : 'edits message ') + idRaw + ' · ' + text.length + ' chars';
+        const filesText = fileCount ? ' · ' + fileCount + (fileCount === 1 ? ' file' : ' files') : '';
+        hint = (hookMode ? 'edits webhook message ' : 'edits message ') + idRaw + (text.trim() ? ' · ' + text.length + ' chars' : '') + filesText;
         state = 'on';
       }
     }
@@ -2162,6 +2276,11 @@ const DS_UI = (function () {
     }
     const input = field('editMessageId');
     if (input) input.value = id;
+    if (editLoadedId && id !== editLoadedId) {
+      editAttachments = [];
+      editLoadedId = '';
+      paintEditFiles();
+    }
     paintEditHint();
     setNotice('Last sent message ID filled.');
   }
@@ -2187,11 +2306,12 @@ const DS_UI = (function () {
     const idRaw = field('editMessageId') ? field('editMessageId').value.trim() : '';
     const threadRaw = hookMode && field('editThreadId') ? field('editThreadId').value.trim() : '';
     const text = field('editText') ? field('editText').value : '';
+    const files = editAttachments.length && editLoadedId === idRaw ? readEditFiles() : [];
     if (!C.messageId(idRaw)) {
       setNotice('Edit message ID must be 15 to 22 digits.', 'bad');
       return;
     }
-    if (!text.trim()) {
+    if (!text.trim() && !files.length) {
       setNotice('Add the new message text.', 'bad');
       return;
     }
@@ -2219,6 +2339,7 @@ const DS_UI = (function () {
           webhookUrl: apiState.webhookUrl,
           messageId: idRaw,
           content: text,
+          attachments: files.length ? files : undefined,
           noPings: config.noPings === true,
           threadId: threadRaw,
           origin: apiOrigin(),
@@ -2228,6 +2349,7 @@ const DS_UI = (function () {
           token: apiState.token,
           messageId: idRaw,
           content: text,
+          attachments: files.length ? files : undefined,
           noPings: config.noPings === true,
           origin: apiOrigin(),
         });
@@ -2237,7 +2359,8 @@ const DS_UI = (function () {
         return;
       }
       const label = hookMode ? webhookLabel() : (apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId));
-      logEntry('ok', label + ' · edited message ' + idRaw + ' · ' + text);
+      const editedText = text.trim() ? text : files.length + (files.length === 1 ? ' file' : ' files');
+      logEntry('ok', label + ' · edited message ' + idRaw + ' · ' + editedText);
       setNotice('Edited message ' + idRaw + '.');
     } finally {
       if (button) {
@@ -2283,11 +2406,15 @@ const DS_UI = (function () {
         logEntry('err', 'Load message failed: ' + (result.error || 'unknown error'));
         return;
       }
-      if (!String(result.content || '').trim()) {
+      const loadedFiles = Array.isArray(result.files) ? result.files : [];
+      if (!String(result.content || '').trim() && !loadedFiles.length) {
         setNotice('This message has no text.', 'bad');
         return;
       }
-      if (field('editText')) field('editText').value = result.content;
+      if (field('editText')) field('editText').value = result.content || '';
+      editAttachments = loadedFiles.map((file) => ({ id: file.id, filename: file.filename, description: file.description, spoiler: file.spoiler === true }));
+      editLoadedId = idRaw;
+      paintEditFiles();
       paintEditHint();
       const who = result.author ? '@' + result.author : 'unknown user';
       const extrasText = result.extrasText ? ' · ' + result.extrasText : '';
@@ -2355,13 +2482,17 @@ const DS_UI = (function () {
         if (message.embeds) extra.push(message.embeds + (message.embeds === 1 ? ' embed' : ' embeds'));
         if (message.attachments) extra.push(message.attachments + (message.attachments === 1 ? ' file' : ' files'));
       }
-      if (!String(message.content || '').trim()) {
+      const loadedFiles = Array.isArray(message.files) ? message.files : [];
+      if (!String(message.content || '').trim() && !loadedFiles.length) {
         const text = 'Webhook message ' + idRaw + ' has no text' + (extra.length ? ' · ' + extra.join(' · ') : '') + '.';
         if (refs.editLoadNote) refs.editLoadNote.textContent = text;
         setNotice(text, 'bad');
         return;
       }
-      if (field('editText')) field('editText').value = message.content;
+      if (field('editText')) field('editText').value = message.content || '';
+      editAttachments = loadedFiles.map((file) => ({ id: file.id, filename: file.filename, description: file.description, spoiler: file.spoiler === true }));
+      editLoadedId = idRaw;
+      paintEditFiles();
       paintEditHint();
       const text = 'Loaded webhook message ' + idRaw + ' from ' + who + (extra.length ? ' · ' + extra.join(' · ') : '') + '.';
       if (refs.editLoadNote) refs.editLoadNote.textContent = text;
@@ -4944,7 +5075,8 @@ const DS_UI = (function () {
       if (row.premiumSince && row.premiumSince.length >= 10) meta.textContent += ' · boosting since ' + row.premiumSince.slice(0, 10);
       if (row.pending) meta.textContent += ' · pending';
       const small = document.createElement('small');
-      small.textContent = row.joinedAt && row.joinedAt.length >= 10 ? 'joined ' + row.joinedAt.slice(0, 10) : 'server member';
+      const joinedText = row.joinedAt && row.joinedAt.length >= 10 ? 'joined ' + row.joinedAt.slice(0, 10) : 'server member';
+      small.textContent = joinedText + (row.flagNames && row.flagNames.length ? ' · ' + row.flagNames.join(' · ') : '');
       main.appendChild(who);
       main.appendChild(meta);
       main.appendChild(small);
@@ -9111,6 +9243,16 @@ const DS_UI = (function () {
     };
     addRow(info.name || 'server', 'ID ' + info.id + ' · owner ' + (info.ownerId || 'unknown'));
     addRow(info.memberCount + ' members · ' + info.presenceCount + ' online', 'verification ' + info.verificationName + ' · boost tier ' + info.premiumTier + ' · ' + info.boostCount + (info.boostCount === 1 ? ' boost' : ' boosts'));
+    const extra = [];
+    if (info.preferredLocale) extra.push('locale ' + info.preferredLocale);
+    if (info.mfaLevel) extra.push('mfa ' + (info.mfaLevel === 1 ? 'elevated' : 'level ' + info.mfaLevel));
+    const nsfwNames = { 1: 'explicit', 2: 'safe', 3: 'age restricted' };
+    if (info.nsfwLevel && nsfwNames[info.nsfwLevel]) extra.push('nsfw ' + nsfwNames[info.nsfwLevel]);
+    if (info.maxMembers) extra.push('max ' + info.maxMembers + ' members');
+    if (info.maxVideoChannelUsers) extra.push('video ' + info.maxVideoChannelUsers);
+    if (info.maxStageVideoChannelUsers) extra.push('stage video ' + info.maxStageVideoChannelUsers);
+    if (info.systemChannelFlags) extra.push('system flags ' + info.systemChannelFlags);
+    if (extra.length) addRow('', '', extra.join(' · '));
     if (info.features.length) addRow('', '', 'features: ' + info.features.join(', '));
     if (info.description) addRow('', '', info.description);
     const incidents = info.incidents || {};
@@ -15472,6 +15614,16 @@ const DS_UI = (function () {
     setNotice('Theme cleared.');
   }
 
+  function clearCard() {
+    if (field('cardOn')) field('cardOn').checked = false;
+    if (field('cardAccent')) field('cardAccent').value = '';
+    if (field('cardSpoiler')) field('cardSpoiler').checked = false;
+    if (field('cardImage')) field('cardImage').value = '';
+    commitForm();
+    paintCard();
+    setNotice('Card cleared.');
+  }
+
   // Round 115: the embed summary line, state and small preview card. Round
   // 116 adds field rows and an optional send time. The preview uses
   // textContent only, never HTML.
@@ -15989,6 +16141,11 @@ const DS_UI = (function () {
       setNotice(themeCheck.valid ? 'Themes are not supported in forum starters.' : themeCheck.error, 'bad');
       return;
     }
+    const cardCheck = C.cardFromConfig ? C.cardFromConfig(candidate, { files: attachmentFiles.map((file) => (file && file.name ? file.name : '')) }) : { active: false, valid: true, card: null, error: '' };
+    if (cardCheck.active && !cardCheck.valid) {
+      setNotice(cardCheck.error, 'bad');
+      return;
+    }
     const embedCheck = C.embedFromConfig ? C.embedFromConfig(candidate, { files: attachmentFiles.map((file) => (file && file.name ? file.name : '')) }) : { active: false, valid: true, embed: null, error: '' };
     if (embedCheck.active && !embedCheck.valid) {
       setNotice(embedCheck.error, 'bad');
@@ -16056,6 +16213,7 @@ const DS_UI = (function () {
         embed: embedCheck.embed,
         components: buttonsCheck.buttons,
         stickerIds: stickerCheck.ids,
+        card: cardCheck.card,
         appliedTags: tagId ? [tagId] : [],
         autoArchiveDuration,
         files: attachmentFiles.slice(),
@@ -16151,6 +16309,9 @@ const DS_UI = (function () {
     if (field('editMessageId')) field('editMessageId').value = '';
     if (field('editText')) field('editText').value = '';
     if (field('editThreadId')) field('editThreadId').value = '';
+    editAttachments = [];
+    editLoadedId = '';
+    paintEditFiles();
     if (field('pinMessageId')) field('pinMessageId').value = '';
     if (field('threadFromMessage')) field('threadFromMessage').value = '';
     if (field('threadFromName')) field('threadFromName').value = '';
@@ -17064,6 +17225,10 @@ const DS_UI = (function () {
       themeAngle: field('themeAngle') ? field('themeAngle').value : config.themeAngle,
       themeMix: field('themeMix') ? field('themeMix').value : config.themeMix,
       themeBase: field('themeBase') ? field('themeBase').value : config.themeBase,
+      card: field('cardOn') ? field('cardOn').checked : config.card === true,
+      cardAccent: field('cardAccent') ? field('cardAccent').value : config.cardAccent,
+      cardSpoiler: field('cardSpoiler') ? field('cardSpoiler').checked : config.cardSpoiler === true,
+      cardImage: field('cardImage') ? field('cardImage').value : config.cardImage,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -17147,6 +17312,7 @@ const DS_UI = (function () {
     paintPoll();
     paintEmbed();
     paintLinkButtonsHint();
+    paintCard();
     paintPreflight();
   }
 
@@ -17583,6 +17749,8 @@ const DS_UI = (function () {
     const stickerKey = stickerCheck.active ? (stickerCheck.valid ? 'stickers:' + stickerCheck.count : 'stickersbad:' + stickerCheck.error) : '';
     const themeCheck = C.sharedThemeFromConfig ? C.sharedThemeFromConfig(config) : { active: false, valid: true, theme: null, error: '', colors: [], count: 0 };
     const themeKey = themeCheck.active ? (themeCheck.valid ? 'theme:' + themeCheck.count + ':' + themeCheck.theme.gradient_angle + ':' + themeCheck.theme.base_mix + ':' + themeCheck.theme.base_theme : 'themebad:' + themeCheck.error) : '';
+    const cardCheck = C.cardFromConfig ? C.cardFromConfig(config, { files }) : { active: false, valid: true, card: null, error: '', accent: '', spoiler: false, image: '' };
+    const cardKey = cardCheck.active ? (cardCheck.valid ? 'card:' + (cardCheck.accent || '') + ':' + (cardCheck.spoiler ? '1' : '0') + ':' + (cardCheck.image || '') : 'cardbad:' + cardCheck.error) : '';
     const alts = attachmentAlts.filter((text) => String(text == null ? '' : text).trim()).length;
     const spoilers = attachmentSpoilers.filter(Boolean).length;
     const webhookThreadName = webhook ? apiState.webhookThreadName || '' : '';
@@ -17616,6 +17784,7 @@ const DS_UI = (function () {
       buttonsKey,
       stickerKey,
       themeKey,
+      cardKey,
       webhookThreadName,
       webhookTags,
       webhook ? 'webhook' : 'token',
@@ -17640,6 +17809,8 @@ const DS_UI = (function () {
       stickersError: stickerCheck.active && !stickerCheck.valid ? stickerCheck.error : '',
       theme: themeCheck.theme,
       themeError: themeCheck.active && !themeCheck.valid ? themeCheck.error : '',
+      card: cardCheck.card,
+      cardError: cardCheck.active && !cardCheck.valid ? cardCheck.error : '',
       webhook,
       webhookThreadName,
       webhookTags,
@@ -17984,6 +18155,11 @@ const DS_UI = (function () {
     if (field('themeMix')) field('themeMix').value = String(config.themeMix == null ? 58 : config.themeMix);
     if (field('themeBase')) field('themeBase').value = String(config.themeBase == null ? 1 : config.themeBase);
     if (refs.themeBox) refs.themeBox.open = Boolean(config.themeColors);
+    if (field('cardOn')) field('cardOn').checked = config.card === true;
+    if (field('cardAccent')) field('cardAccent').value = config.cardAccent || '';
+    if (field('cardSpoiler')) field('cardSpoiler').checked = config.cardSpoiler === true;
+    if (field('cardImage')) field('cardImage').value = config.cardImage || '';
+    if (refs.cardBox) refs.cardBox.open = Boolean(config.card || config.cardAccent || config.cardImage || config.cardSpoiler);
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -17994,6 +18170,7 @@ const DS_UI = (function () {
     paintEmbed();
     paintLinkButtonsHint();
     paintTheme();
+    paintCard();
     paintForwardHint();
     paintEditHint();
     paintReactionHint();
@@ -18081,6 +18258,7 @@ const DS_UI = (function () {
       + (receipt.pollAnswers ? ' · poll ' + receipt.pollAnswers + (receipt.pollAnswers === 1 ? ' answer' : ' answers') : '')
       + (receipt.embed ? ' · embed' : '')
       + (receipt.theme ? ' · theme' : '')
+      + (receipt.card ? ' · card' : '')
       + (receipt.pinned ? ' · pinned ' + receipt.pinned : '')
       + ' · the receipt never includes the token.';
   }
@@ -18421,6 +18599,8 @@ const DS_UI = (function () {
       stickers: meta.stickers ? meta.stickers.length : 0,
       theme: Boolean(meta.theme),
       themeColors: meta.themeColors || 0,
+      card: Boolean(meta.card),
+      cardSpoiler: Boolean(meta.card && meta.card.spoiler),
       pinned: runPinned,
       channel: channelText,
       channels: sentByChannel,
@@ -18680,6 +18860,11 @@ const DS_UI = (function () {
       setNotice('Themes need token mode.', 'bad');
       return;
     }
+    const cardCheck = C.cardFromConfig ? C.cardFromConfig(frozen, { files: attachmentFiles.map((file) => (file && file.name ? file.name : '')) }) : { active: false, valid: true, card: null, error: '', accent: '', spoiler: false, image: '' };
+    if (cardCheck.active && !cardCheck.valid) {
+      setNotice(cardCheck.error, 'bad');
+      return;
+    }
     const runToken = apiState.token;
     const runChannelId = apiState.channelId;
     const runWebhookUrl = apiState.webhookUrl;
@@ -18823,6 +19008,9 @@ const DS_UI = (function () {
       stickers: stickerCheck.ids,
       theme: themeCheck.theme,
       themeColors: themeCheck.count,
+      card: cardCheck.card,
+      cardAccent: cardCheck.accent,
+      cardSpoiler: cardCheck.spoiler,
       embedTitle: embedCheck.title,
       embedColor: embedCheck.color,
       repeat: frozen.repeat,
@@ -18945,6 +19133,7 @@ const DS_UI = (function () {
     const runButtons = runMeta && Array.isArray(runMeta.buttons) ? runMeta.buttons : [];
     const runStickers = runMeta && Array.isArray(runMeta.stickers) ? runMeta.stickers : [];
     const runTheme = runMeta && runMeta.theme ? runMeta.theme : null;
+    const runCard = runMeta && runMeta.card ? runMeta.card : null;
     const runFileAlts = runMeta && Array.isArray(runMeta.fileAlts) ? runMeta.fileAlts : [];
     const runFileSpoilers = runMeta && Array.isArray(runMeta.fileSpoilers) ? runMeta.fileSpoilers : [];
     let turn = 0;
@@ -19139,6 +19328,7 @@ const DS_UI = (function () {
               components: runButtons.slice(),
               stickerIds: runStickers.slice(),
               theme: runTheme,
+              card: runCard,
               files: runFiles.slice(),
               fileAlts: runFileAlts.slice(),
               fileSpoilers: runFileSpoilers.slice(),
@@ -20315,7 +20505,16 @@ const DS_UI = (function () {
       paintForwardHint();
       return;
     }
-    if (input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId') {
+    if (input.id === 'editMessageId') {
+      if (editLoadedId && input.value.trim() !== editLoadedId) {
+        editAttachments = [];
+        editLoadedId = '';
+        paintEditFiles();
+      }
+      paintEditHint();
+      return;
+    }
+    if (input.id === 'editText' || input.id === 'editThreadId') {
       paintEditHint();
       return;
     }
@@ -21341,6 +21540,8 @@ const DS_UI = (function () {
     if (field('themeBase')) field('themeBase').addEventListener('change', commitForm);
     const clearThemeButton = shell.querySelector('[data-act="clearTheme"]');
     if (clearThemeButton) clearThemeButton.addEventListener('click', clearTheme);
+    const clearCardButton = shell.querySelector('[data-act="clearCard"]');
+    if (clearCardButton) clearCardButton.addEventListener('click', clearCard);
     shell.querySelector('[data-act="checkChannel"]').addEventListener('click', checkChannel);
     const listChannelsButton = shell.querySelector('[data-act="listChannels"]');
     if (listChannelsButton) listChannelsButton.addEventListener('click', listChannels);
@@ -21377,7 +21578,7 @@ const DS_UI = (function () {
     for (const id of ['threadFromMessage', 'threadFromName', 'threadEditName', 'threadEditSlow', 'threadMemberUser']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
-    for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'channelEditBitrate', 'channelEditUserLimit', 'channelEditRegion', 'channelEditThreadSlow', 'channelEditReaction', 'channelEditTags', 'channelEditReason', 'profileUsername', 'permsId', 'memberLookupId']) {
+    for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'channelEditBitrate', 'channelEditUserLimit', 'channelEditRegion', 'channelEditThreadSlow', 'channelEditReaction', 'channelEditTags', 'channelEditReason', 'profileUsername', 'permsId', 'memberLookupId', 'cardAccent', 'cardImage']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     for (const id of ['pollMessageId', 'pollVoterAfter', 'soundSendChannel', 'soundSendId', 'soundSendGuild', 'soundEditId', 'soundEditName', 'soundEditEmoji', 'soundEditReason', 'voiceStateUser', 'voiceStateChannel', 'inviteTargetCode', 'inviteTargetUser', 'inviteTargetBulk', 'memberListAfter']) {
@@ -21635,11 +21836,21 @@ const DS_UI = (function () {
       themeBox: $('#themeBox'),
       themeHint: $('#themeHint'),
       themePreview: $('#themePreview'),
+      cardBox: $('#cardBox'),
+      cardHint: $('#cardHint'),
+      cardPreview: $('#cardPreview'),
+      cardPreviewBar: $('#cardPreviewBar'),
+      cardPreviewText: $('#cardPreviewText'),
+      cardPreviewImage: $('#cardPreviewImage'),
+      cardPreviewMeta: $('#cardPreviewMeta'),
       forwardBox: $('#forwardBox'),
       forwardHint: $('#forwardHint'),
       editBox: $('#editBox'),
       editHint: $('#editHint'),
       editLoadNote: $('#editLoadNote'),
+      editFiles: $('#editFiles'),
+      editFilesList: $('#editFilesList'),
+      editFilesHint: $('#editFilesHint'),
       reactionBox: $('#reactionBox'),
       reactionHint: $('#reactionHint'),
       reactionUsers: $('#reactionUsers'),

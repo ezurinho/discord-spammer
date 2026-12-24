@@ -50,7 +50,7 @@ test('the panel ships the stats line and the paint wiring', () => {
   assert.ok(ui.includes('queueStats: $('));
   assert.ok(ui.includes('C.queueStats'));
   assert.ok(ui.includes('C.statsLine'));
-  assert.match(built, /@version\s+1.83.0/);
+  assert.match(built, /@version\s+1.84.0/);
   assert.ok(built.includes('id="queueStats"'));
 });
 

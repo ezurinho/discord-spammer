@@ -280,7 +280,7 @@ test('the panel wires pin tools, webhook edit and use last sent', () => {
     "setNotice('Send a message first.', 'bad');",
     "setNotice('Last sent message ID filled.');",
     "hint = 'thread ID must be 15 to 22 digits';",
-    "(hookMode ? 'edits webhook message ' : 'edits message ') + idRaw + ' · ' + text.length + ' chars'",
+    "(hookMode ? 'edits webhook message ' : 'edits message ') + idRaw + (text.trim() ? ' · ' + text.length + ' chars' : '') + filesText",
     "setNotice('Add a webhook URL first.', 'bad');",
     "setNotice('Webhook URL is not valid.', 'bad');",
     "setNotice('Thread ID must be 15 to 22 digits.', 'bad');",
@@ -301,7 +301,8 @@ test('the panel wires pin tools, webhook edit and use last sent', () => {
     `const unpinButton = shell.querySelector('[data-act="unpinMessage"]');`,
     `const loadPinsButton = shell.querySelector('[data-act="loadPins"]');`,
     "for (const id of ['editMessageId', 'editText', 'editThreadId']) {",
-    "if (input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId') {",
+    "if (input.id === 'editMessageId') {",
+    "if (input.id === 'editText' || input.id === 'editThreadId') {",
     "if (input.id === 'pinMessageId') {",
     "input.id === 'editThreadId' || input.id === 'pinMessageId'",
   ]) {
@@ -311,13 +312,13 @@ test('the panel wires pin tools, webhook edit and use last sent', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.83.0', () => {
-  assert.equal(pkg.version, '1.83.0');
-  assert.match(built, /\/\/ @version\s+1.83.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.83.0';"));
-  assert.match(meta, /\/\/ @version\s+1.83.0\b/);
-  assert.match(changelog, /^## 1\.83\.0 /m);
-  assert.match(readme, /1\.83\.0/);
+test('docs, package and built bundle agree on 1.84.0', () => {
+  assert.equal(pkg.version, '1.84.0');
+  assert.match(built, /\/\/ @version\s+1.84.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.84.0';"));
+  assert.match(meta, /\/\/ @version\s+1.84.0\b/);
+  assert.match(changelog, /^## 1\.84\.0 /m);
+  assert.match(readme, /1\.84\.0/);
   assert.ok(verify.includes('## 76. Pins manager, webhook edit and use last sent (1.64.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND122.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.64.0.md')));

@@ -112,6 +112,8 @@ test('listGuildMembers sends limit and after and reads roles count', async () =>
     roles: 1,
     premiumSince: '',
     pending: false,
+    flags: 0,
+    flagNames: [],
   });
   assert.equal(result.members[1].name, 'ana');
   assert.equal(result.members[1].bot, true);
@@ -209,8 +211,9 @@ test('getWebhookMessage reads one webhook message and adds thread_id', async () 
     timestamp: '2026-12-23T10:00:00.000Z',
     embeds: 1,
     attachments: 2,
-    extras: { reply: false, replyAuthor: '', replyText: '', forwarded: false, snapshotText: '', stickers: [], embeds: 1, attachments: 2, poll: false, thread: null, pinned: false, edited: false, webhook: false, interaction: null },
+    extras: { reply: false, replyAuthor: '', replyText: '', forwarded: false, snapshotText: '', stickers: [], embeds: 1, attachments: 2, poll: false, thread: null, pinned: false, edited: false, webhook: false, interaction: null, voice: false, card: false, silent: false, components: 0, spoilerFiles: 0, animatedFiles: 0, scan: [] },
     extrasText: '1 embed · 2 files',
+    files: [],
   });
 });
 
@@ -340,13 +343,13 @@ test('clear saved resets the ban lookup and the list member fields', () => {
 
 // --- Version, docs and built bundle ----------------------------------------
 
-test('the version, changelog, readme and verify docs match 1.83.0', () => {
-  assert.equal(pkg.version, '1.83.0');
-  assert.match(built, /@version\s+1\.83\.0/);
-  assert.ok(ui.includes("const VERSION = '1.83.0';"));
-  assert.match(meta, /@version\s+1\.83\.0/);
-  assert.ok(changelog.includes('## 1.83.0'));
-  assert.ok(readme.includes('1.83.0'));
+test('the version, changelog, readme and verify docs match 1.84.0', () => {
+  assert.equal(pkg.version, '1.84.0');
+  assert.match(built, /@version\s+1\.84\.0/);
+  assert.ok(ui.includes("const VERSION = '1.84.0';"));
+  assert.match(meta, /@version\s+1\.84\.0/);
+  assert.ok(changelog.includes('## 1.84.0'));
+  assert.ok(readme.includes('1.84.0'));
   assert.ok(verify.includes('## 94.'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND140.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.82.0.md')));

@@ -329,7 +329,7 @@ test('preflight adds a webhook note only in webhook mode', () => {
 
 test('doctor names webhook mode, the webhook name and the token as not used', () => {
   const report = doctor.buildReport({
-    version: '1.83.0',
+    version: '1.84.0',
     config: { messages: ['hi'], dryRun: false },
     api: { mode: 'webhook', webhook: true, webhookOk: true, webhookName: 'News bot', webhookChannelId: '111111111111111111' },
   });
@@ -345,7 +345,7 @@ test('doctor names webhook mode, the webhook name and the token as not used', ()
   assert.equal(channel.state, 'ok');
   assert.match(channel.detail, /111111111111111111/);
   const bad = doctor.buildReport({
-    version: '1.83.0',
+    version: '1.84.0',
     config: { messages: ['hi'], dryRun: false },
     api: { mode: 'webhook', webhook: true, webhookOk: false },
   });
@@ -353,7 +353,7 @@ test('doctor names webhook mode, the webhook name and the token as not used', ()
   assert.equal(bad.rows.find((row) => row.key === 'account').state, 'bad');
   assert.equal(bad.rows.find((row) => row.key === 'channel').value, 'no webhook');
   const none = doctor.buildReport({
-    version: '1.83.0',
+    version: '1.84.0',
     config: { messages: ['hi'], dryRun: false },
     api: { mode: 'webhook', webhook: false, webhookOk: false },
   });
@@ -478,13 +478,13 @@ test('the doctor input carries webhook facts without the URL', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.83.0', () => {
-  assert.equal(pkg.version, '1.83.0');
-  assert.match(built, /\/\/ @version\s+1.83.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.83.0';"));
-  assert.match(meta, /\/\/ @version\s+1.83.0\b/);
-  assert.match(changelog, /^## 1\.83\.0 /m);
-  assert.match(readme, /1\.83\.0/);
+test('docs, package and built bundle agree on 1.84.0', () => {
+  assert.equal(pkg.version, '1.84.0');
+  assert.match(built, /\/\/ @version\s+1.84.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.84.0';"));
+  assert.match(meta, /\/\/ @version\s+1.84.0\b/);
+  assert.match(changelog, /^## 1\.84\.0 /m);
+  assert.match(readme, /1\.84\.0/);
   assert.ok(verify.includes('## 68. Webhook mode (1.56.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND114.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.56.0.md')));

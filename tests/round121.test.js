@@ -42,13 +42,13 @@ test('preflight names pin after send', () => {
 });
 
 test('runReceipt names pinned messages', () => {
-  const one = core.runReceipt({ sent: 1, pinned: 1, version: '1.83.0' });
+  const one = core.runReceipt({ sent: 1, pinned: 1, version: '1.84.0' });
   assert.equal(one.pinned, 1);
   assert.match(one.text, /Pinned: 1 message/);
-  const two = core.runReceipt({ sent: 2, pinned: 2, version: '1.83.0' });
+  const two = core.runReceipt({ sent: 2, pinned: 2, version: '1.84.0' });
   assert.equal(two.pinned, 2);
   assert.match(two.text, /Pinned: 2 messages/);
-  const none = core.runReceipt({ sent: 1, version: '1.83.0' });
+  const none = core.runReceipt({ sent: 1, version: '1.84.0' });
   assert.equal(none.pinned, 0);
   assert.equal(/Pinned:/.test(none.text), false);
 });
@@ -282,14 +282,16 @@ test('the panel wires the edit tool and the pin switch', () => {
     "hint = 'add a message ID to edit';",
     "hint = 'add the new message text';",
     "hint = 'new text is over 2000 characters';",
-    "hint = (hookMode ? 'edits webhook message ' : 'edits message ') + idRaw + ' · ' + text.length + ' chars';",
+    "const filesText = fileCount ? ' · ' + fileCount + (fileCount === 1 ? ' file' : ' files') : '';",
+    "hint = (hookMode ? 'edits webhook message ' : 'edits message ') + idRaw + (text.trim() ? ' · ' + text.length + ' chars' : '') + filesText;",
     'async function editMessage()',
     "setNotice('Edit message ID must be 15 to 22 digits.', 'bad');",
     "setNotice('Add the new message text.', 'bad');",
     "setNotice('New message text is over 2000 characters.', 'bad');",
     "setNotice('Add a channel ID first.', 'bad');",
     "setNotice('Edited message ' + idRaw + '.');",
-    "logEntry('ok', label + ' · edited message ' + idRaw + ' · ' + text);",
+    "const editedText = text.trim() ? text : files.length + (files.length === 1 ? ' file' : ' files');",
+    "logEntry('ok', label + ' · edited message ' + idRaw + ' · ' + editedText);",
     "pinMessage: field('pinMessage') ? field('pinMessage').checked : config.pinMessage === true,",
     'config.pinMessage,',
     "if (field('pinMessage')) field('pinMessage').checked = config.pinMessage === true;",
@@ -308,7 +310,8 @@ test('the panel wires the edit tool and the pin switch', () => {
     "if (field('editText')) field('editText').value = '';",
     "paintEditHint();",
     "for (const id of ['editMessageId', 'editText', 'editThreadId']) {",
-    "if (input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId') {",
+    "if (input.id === 'editMessageId') {",
+    "if (input.id === 'editText' || input.id === 'editThreadId') {",
     "editBox: $('#editBox'),",
     "editHint: $('#editHint'),",
   ]) {
@@ -318,13 +321,13 @@ test('the panel wires the edit tool and the pin switch', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.83.0', () => {
-  assert.equal(pkg.version, '1.83.0');
-  assert.match(built, /\/\/ @version\s+1.83.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.83.0';"));
-  assert.match(meta, /\/\/ @version\s+1.83.0\b/);
-  assert.match(changelog, /^## 1\.83\.0 /m);
-  assert.match(readme, /1\.83\.0/);
+test('docs, package and built bundle agree on 1.84.0', () => {
+  assert.equal(pkg.version, '1.84.0');
+  assert.match(built, /\/\/ @version\s+1.84.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.84.0';"));
+  assert.match(meta, /\/\/ @version\s+1.84.0\b/);
+  assert.match(changelog, /^## 1\.84\.0 /m);
+  assert.match(readme, /1\.84\.0/);
   assert.ok(verify.includes('## 75. Pin after send, edit message and is_spoiler metadata (1.63.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND121.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.63.0.md')));

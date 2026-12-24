@@ -49,6 +49,7 @@
     themeAngleMax: 360,
     themeMixMax: 100,
     themeBaseMax: 4,
+    cardImageMax: 2048,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -144,6 +145,11 @@
     themeAngle: '0',
     themeMix: '58',
     themeBase: '1',
+    // Components v2 card. Off by default.
+    card: false,
+    cardAccent: '',
+    cardSpoiler: false,
+    cardImage: '',
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -929,6 +935,10 @@
       themeAngle: normalizeText(value.themeAngle).slice(0, 8) || DEFAULTS.themeAngle,
       themeMix: normalizeText(value.themeMix).slice(0, 8) || DEFAULTS.themeMix,
       themeBase: normalizeText(value.themeBase).slice(0, 4) || DEFAULTS.themeBase,
+      card: value.card === true,
+      cardAccent: normalizeText(value.cardAccent).slice(0, 16),
+      cardSpoiler: value.cardSpoiler === true,
+      cardImage: normalizeText(value.cardImage).slice(0, LIMITS.cardImageMax),
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
@@ -1260,6 +1270,32 @@
       base_theme: base,
     };
     return { active: true, valid: true, theme, error: '', colors: parsed.colors, count: parsed.colors.length };
+  }
+
+  // Round 142: components v2 card. The message text becomes a text display
+  // inside a container with an optional accent color, spoiler blur, image
+  // gallery, file components and link buttons. A card cannot share a message
+  // with an embed, a poll, stickers or a theme.
+  function cardFromConfig(raw, options) {
+    const cfg = raw && typeof raw === 'object' ? raw : {};
+    const opts = options && typeof options === 'object' ? options : {};
+    const files = Array.isArray(opts.files) ? opts.files : null;
+    const accentRaw = normalizeText(cfg.cardAccent);
+    const image = normalizeText(cfg.cardImage);
+    const spoiler = cfg.cardSpoiler === true;
+    const active = cfg.card === true || Boolean(accentRaw || image || spoiler);
+    const fail = (error) => ({ active: true, valid: false, card: null, error, accent: '', spoiler, image });
+    if (!active) return { active: false, valid: true, card: null, error: '', accent: '', spoiler: false, image: '' };
+    const colorCheck = parseEmbedColor(accentRaw);
+    if (!colorCheck.ok) return fail('Card accent must be a hex color like #63d69b.');
+    const imageCheck = embedMediaCheck(image, 'Card image', files);
+    if (!imageCheck.ok) return fail(imageCheck.error);
+    if (embedFromConfig(cfg, { files }).active) return fail('Cards cannot use an embed.');
+    if (pollFromConfig(cfg).active) return fail('Cards cannot use a poll.');
+    if (stickerIdsFromConfig(cfg).active) return fail('Cards cannot use stickers.');
+    if (sharedThemeFromConfig(cfg).active) return fail('Cards cannot use a theme.');
+    const card = { accent: colorCheck.color, spoiler, image: imageCheck.url };
+    return { active: true, valid: true, card, error: '', accent: colorCheck.hex, spoiler, image: imageCheck.url };
   }
 
   // Custom template variables: one `name=value` per line. Names are simple
@@ -2615,6 +2651,8 @@
     const stickers = Math.max(0, Math.round(Number(data.stickers) || 0));
     const themeColors = Math.max(0, Math.round(Number(data.themeColors) || 0));
     const theme = themeColors > 0 || Boolean(data.theme);
+    const card = Boolean(data.card);
+    const cardSpoiler = Boolean(data.cardSpoiler);
     const pinned = Math.max(0, Math.round(Number(data.pinned) || 0));
     const channel = normalizeText(data.channel) || 'No channel';
     const reason = normalizeText(data.reason)
@@ -2644,6 +2682,7 @@
       ...(buttons ? ['Buttons: ' + buttons + (buttons === 1 ? ' link button' : ' link buttons')] : []),
       ...(stickers ? ['Stickers: ' + stickers + (stickers === 1 ? ' sticker' : ' stickers')] : []),
       ...(theme ? ['Theme: ' + themeColors + (themeColors === 1 ? ' color' : ' colors')] : []),
+      ...(card ? ['Card: ' + (cardSpoiler ? 'spoiler' : 'yes')] : []),
       ...(pinned ? ['Pinned: ' + pinned + (pinned === 1 ? ' message' : ' messages')] : []),
       'Sent: ' + sent,
       'Failed: ' + failed,
@@ -2678,6 +2717,8 @@
       stickers,
       theme,
       themeColors,
+      card,
+      cardSpoiler,
       pinned,
       reason,
       channels: channelTally(data.channels),
@@ -3398,6 +3439,10 @@
       const themeColors = Array.isArray(theme.colors) ? theme.colors.length : 0;
       notes.push('shares a theme with ' + themeColors + (themeColors === 1 ? ' color' : ' colors'));
     }
+    const card = data.card && typeof data.card === 'object' ? data.card : null;
+    const cardError = normalizeText(data.cardError);
+    if (cardError) notes.push('card: ' + cardError);
+    else if (card) notes.push(card.spoiler ? 'sends a spoiler card' : 'sends a card');
     const ready = board.count > 0 && !invalid;
     const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
     const mode = cfg.dryRun ? 'Dry run' : 'Live send';
@@ -3444,6 +3489,9 @@
       theme: Boolean(theme),
       themeColors: theme && Array.isArray(theme.colors) ? theme.colors.length : 0,
       themeError,
+      card: Boolean(card),
+      cardSpoiler: Boolean(card && card.spoiler),
+      cardError,
       seconds: plan.totalSeconds,
       inWindow,
       nextOpen,
@@ -3530,6 +3578,7 @@
     linkButtonsFromConfig,
     parseThemeColors,
     sharedThemeFromConfig,
+    cardFromConfig,
     cleanVariableName,
     parseVariables,
     normalizeVariables,

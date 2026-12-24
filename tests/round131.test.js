@@ -65,6 +65,8 @@ test('guildMember sends a GET and parses one member', async () => {
     joinedAt: '2026-12-20T10:00:00.000Z',
     premiumSince: '',
     pending: false,
+    flags: 0,
+    flagNames: [],
   });
 });
 
@@ -506,13 +508,13 @@ test('the panel wires channel edit, perms, role counts and member lookup', () =>
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.83.0', () => {
-  assert.equal(pkg.version, '1.83.0');
-  assert.match(built, /\/\/ @version\s+1.83.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.83.0';"));
-  assert.match(meta, /\/\/ @version\s+1.83.0\b/);
-  assert.match(changelog, /^## 1\.83\.0 /m);
-  assert.match(readme, /1\.83\.0/);
+test('docs, package and built bundle agree on 1.84.0', () => {
+  assert.equal(pkg.version, '1.84.0');
+  assert.match(built, /\/\/ @version\s+1.84.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.84.0';"));
+  assert.match(meta, /\/\/ @version\s+1.84.0\b/);
+  assert.match(changelog, /^## 1\.84\.0 /m);
+  assert.match(readme, /1\.84\.0/);
   assert.ok(verify.includes('## 85. Channel edit, role counts, permission checks and member lookup (1.73.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND131.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.73.0.md')));

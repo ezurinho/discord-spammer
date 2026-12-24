@@ -406,6 +406,23 @@
   const THEME_ANGLE_MAX = 360;
   const THEME_MIX_MAX = 100;
   const THEME_BASE_MAX = 4;
+  // Round 142: components v2 card messages and message flags.
+  const CARD_FLAG = 32768;
+  const CARD_ACCENT_MAX = 0xFFFFFF;
+  const CARD_IMAGE_MAX = 2048;
+  const CARD_TEXT_MAX = 4000;
+  const MESSAGE_FLAG_SILENT = 4096;
+  const MESSAGE_FLAG_VOICE = 8192;
+  const MESSAGE_FLAG_SNAPSHOT = 16384;
+  const MESSAGE_FLAG_CARD = 32768;
+  const ATTACHMENT_FLAG_SPOILER = 8;
+  const ATTACHMENT_FLAG_EXPLICIT = 16;
+  const ATTACHMENT_FLAG_ANIMATED = 32;
+  const ATTACHMENT_FLAG_GORE = 64;
+  const ATTACHMENT_FLAG_SELF_HARM = 128;
+  const EMBED_FLAG_EXPLICIT = 16;
+  const EMBED_FLAG_GORE = 64;
+  const EMBED_FLAG_SELF_HARM = 128;
 
   // Round 119: a spoiler file keeps the legacy SPOILER_ name prefix, which
   // works in API v9. The prefix is added once, never twice.
@@ -489,6 +506,55 @@
       return { type: 2, style: 5, label: item.label, url: item.url };
     });
     return [{ type: 1, components: buttons }];
+  }
+
+  // Round 142: components v2 card messages. A card is one container with a
+  // text display, an optional image gallery, file components and link
+  // buttons. The message flag IS_COMPONENTS_V2 turns it on. content, embeds,
+  // stickers, polls and themes are not allowed with this flag.
+  function cleanCard(value) {
+    if (value == null) return null;
+    if (typeof value !== 'object' || Array.isArray(value)) throw new Error('Card is not valid.');
+    let accent = null;
+    if (value.accent != null && value.accent !== '') {
+      const n = Number(value.accent);
+      if (!Number.isInteger(n) || n < 0 || n > CARD_ACCENT_MAX) throw new Error('Card accent must be a color from 0 to 16777215.');
+      accent = n;
+    }
+    const spoiler = value.spoiler === true;
+    const image = clean(value.image);
+    if (image) {
+      if (image.length > CARD_IMAGE_MAX) throw new Error('Card image URL is over 2048 characters.');
+      if (!/^https?:\/\//i.test(image) && !/^attachment:\/\//i.test(image)) {
+        throw new Error('Card image must start with http://, https:// or attachment://.');
+      }
+    }
+    return { accent, spoiler, image };
+  }
+
+  function cardComponents(content, card, files, buttons) {
+    const info = card && typeof card === 'object' ? card : {};
+    const text = String(content == null ? '' : content);
+    if (!text.trim()) throw new Error('Add a message for the card.');
+    if (text.length > CARD_TEXT_MAX) throw new Error('Card text is over 4000 characters.');
+    const children = [{ type: 10, content: text }];
+    const image = clean(info.image);
+    if (image) {
+      children.push({ type: 14, divider: true, spacing: 1 });
+      children.push({ type: 12, items: [{ media: { url: image } }] });
+    }
+    const list = (Array.isArray(files) ? files : []).filter(Boolean);
+    for (const file of list) {
+      const name = clean(file && file.name);
+      if (!name) continue;
+      children.push({ type: 13, file: { url: 'attachment://' + name } });
+    }
+    const rows = cleanComponents(buttons);
+    if (rows) children.push(...rows);
+    const container = { type: 17, components: children };
+    if (info.accent != null) container.accent_color = info.accent;
+    if (info.spoiler === true) container.spoiler = true;
+    return [container];
   }
 
   // Round 120: shared client theme. Colors are 1 to 5 hex values, with or
@@ -677,6 +743,40 @@
   // The JSON body shared by a plain send and a multipart upload.
   function buildBody(content, options, cid) {
     const opts = options && typeof options === 'object' ? options : {};
+    const card = cleanCard(opts.card);
+    if (card) {
+      if (cleanEmbed(opts.embed)) throw new Error('Cards cannot use an embed.');
+      if (cleanPoll(opts.poll)) throw new Error('Cards cannot use a poll.');
+      if (cleanStickerIds(opts.stickerIds)) throw new Error('Cards cannot use stickers.');
+      if (cleanSharedTheme(opts.theme)) throw new Error('Cards cannot use a theme.');
+      const cardBody = {};
+      const nonce = cleanNonce(opts.nonce);
+      if (nonce) {
+        cardBody.nonce = nonce;
+        cardBody.enforce_nonce = true;
+      }
+      const reply = messageId(opts.replyTo);
+      if (reply) {
+        cardBody.message_reference = {
+          message_id: reply,
+          channel_id: cid,
+          fail_if_not_exists: false,
+        };
+      }
+      if (opts.tts === true) cardBody.tts = true;
+      if (opts.noPings === true) {
+        cardBody.allowed_mentions = { parse: [] };
+        if (reply) cardBody.allowed_mentions.replied_user = false;
+      }
+      let cardFlags = CARD_FLAG;
+      if (opts.silent === true) cardFlags |= SILENT_FLAG;
+      cardBody.flags = cardFlags;
+      const files = Array.isArray(opts.files) ? opts.files : [];
+      const spoilers = Array.isArray(opts.fileSpoilers) ? opts.fileSpoilers : [];
+      const named = files.map((file, index) => ({ name: uploadName(file, spoilers[index] === true) }));
+      cardBody.components = cardComponents(content, card, named, opts.components);
+      return cardBody;
+    }
     const body = { content: String(content == null ? '' : content) };
     const nonce = cleanNonce(opts.nonce);
     if (nonce) {
@@ -752,8 +852,8 @@
     const list = (Array.isArray(files) ? files : []).filter(Boolean);
     const check = checkFiles(list);
     if (!check.ok) throw new Error(check.error);
-    const body = buildBody(content, opts, cid);
     const spoilers = Array.isArray(opts.fileSpoilers) ? opts.fileSpoilers : [];
+    const body = buildBody(content, { ...opts, files: list, fileSpoilers: spoilers }, cid);
     const meta = attachmentMeta(list, opts.fileAlts, spoilers);
     if (meta) body.attachments = meta;
     const form = new FormData();
@@ -1024,6 +1124,7 @@
         components: opts.components,
         stickerIds: opts.stickerIds,
         theme: opts.theme,
+        card: opts.card,
         fileAlts: opts.fileAlts,
         fileSpoilers: opts.fileSpoilers,
         origin: opts.origin,
@@ -1447,7 +1548,7 @@
       url = webhookExecuteUrl(opts.webhookUrl, {
         origin: opts.origin,
         threadId: opts.threadId,
-        withComponents: Array.isArray(opts.components) && opts.components.length > 0,
+        withComponents: Boolean(opts.card) || (Array.isArray(opts.components) && opts.components.length > 0),
       });
     } catch (error) {
       return { ok: false, kind: 'other', error: error.message };
@@ -1463,29 +1564,53 @@
     const spoilers = Array.isArray(opts.fileSpoilers) ? opts.fileSpoilers : [];
     let body;
     try {
-      body = { content: String(opts.content == null ? '' : opts.content) };
-      const username = clean(opts.username).slice(0, 80);
-      if (username) body.username = username;
-      const avatar = clean(opts.avatarUrl).slice(0, 2048);
-      if (avatar) body.avatar_url = avatar;
-      if (threadName) body.thread_name = threadName;
-      if (tags.length) body.applied_tags = tags;
-      if (opts.tts === true) body.tts = true;
-      if (opts.noPings === true) body.allowed_mentions = { parse: [] };
-      let flags = 0;
-      if (opts.silent === true) flags |= SILENT_FLAG;
-      if (opts.noEmbeds === true) flags |= NO_EMBEDS_FLAG;
-      if (flags) body.flags = flags;
-      const poll = cleanPoll(opts.poll);
-      if (poll) body.poll = poll;
-      const embed = cleanEmbed(opts.embed);
-      if (embed) body.embeds = [embed];
-      const components = cleanComponents(opts.components);
-      if (components) body.components = components;
-      const stickers = cleanStickerIds(opts.stickerIds);
-      if (stickers) return { ok: false, kind: 'other', error: 'Stickers need token mode.' };
-      const meta = attachmentMeta(files, opts.fileAlts, spoilers);
-      if (meta) body.attachments = meta;
+      const card = cleanCard(opts.card);
+      if (card) {
+        if (cleanEmbed(opts.embed)) return { ok: false, kind: 'other', error: 'Cards cannot use an embed.' };
+        if (cleanPoll(opts.poll)) return { ok: false, kind: 'other', error: 'Cards cannot use a poll.' };
+        if (cleanStickerIds(opts.stickerIds)) return { ok: false, kind: 'other', error: 'Stickers need token mode.' };
+        if (cleanSharedTheme(opts.theme)) return { ok: false, kind: 'other', error: 'Themes need token mode.' };
+        body = {};
+        const username = clean(opts.username).slice(0, 80);
+        if (username) body.username = username;
+        const avatar = clean(opts.avatarUrl).slice(0, 2048);
+        if (avatar) body.avatar_url = avatar;
+        if (threadName) body.thread_name = threadName;
+        if (tags.length) body.applied_tags = tags;
+        if (opts.tts === true) body.tts = true;
+        if (opts.noPings === true) body.allowed_mentions = { parse: [] };
+        let cardFlags = CARD_FLAG;
+        if (opts.silent === true) cardFlags |= SILENT_FLAG;
+        body.flags = cardFlags;
+        const named = files.map((file, index) => ({ name: uploadName(file, spoilers[index] === true) }));
+        body.components = cardComponents(opts.content, card, named, opts.components);
+        const meta = attachmentMeta(files, opts.fileAlts, spoilers);
+        if (meta) body.attachments = meta;
+      } else {
+        body = { content: String(opts.content == null ? '' : opts.content) };
+        const username = clean(opts.username).slice(0, 80);
+        if (username) body.username = username;
+        const avatar = clean(opts.avatarUrl).slice(0, 2048);
+        if (avatar) body.avatar_url = avatar;
+        if (threadName) body.thread_name = threadName;
+        if (tags.length) body.applied_tags = tags;
+        if (opts.tts === true) body.tts = true;
+        if (opts.noPings === true) body.allowed_mentions = { parse: [] };
+        let flags = 0;
+        if (opts.silent === true) flags |= SILENT_FLAG;
+        if (opts.noEmbeds === true) flags |= NO_EMBEDS_FLAG;
+        if (flags) body.flags = flags;
+        const poll = cleanPoll(opts.poll);
+        if (poll) body.poll = poll;
+        const embed = cleanEmbed(opts.embed);
+        if (embed) body.embeds = [embed];
+        const components = cleanComponents(opts.components);
+        if (components) body.components = components;
+        const stickers = cleanStickerIds(opts.stickerIds);
+        if (stickers) return { ok: false, kind: 'other', error: 'Stickers need token mode.' };
+        const meta = attachmentMeta(files, opts.fileAlts, spoilers);
+        if (meta) body.attachments = meta;
+      }
     } catch (error) {
       return { ok: false, kind: 'other', error: error.message };
     }
@@ -1917,19 +2042,32 @@
     let components = null;
     let stickers = null;
     let meta = null;
+    let card = null;
     const spoilers = Array.isArray(opts.fileSpoilers) ? opts.fileSpoilers : [];
     try {
+      card = cleanCard(opts.card);
       embed = cleanEmbed(opts.embed);
       components = cleanComponents(opts.components);
       stickers = cleanStickerIds(opts.stickerIds);
       meta = attachmentMeta(files, opts.fileAlts, spoilers);
+      if (card) {
+        if (embed) return { ok: false, error: 'Cards cannot use an embed.' };
+        if (stickers) return { ok: false, error: 'Cards cannot use stickers.' };
+      }
     } catch (error) {
       return { ok: false, error: error.message };
     }
-    const body = { name, message: { content } };
-    if (embed) body.message.embeds = [embed];
-    if (components) body.message.components = components;
-    if (stickers) body.message.sticker_ids = stickers;
+    const body = { name, message: {} };
+    if (card) {
+      const named = files.map((file, index) => ({ name: uploadName(file, spoilers[index] === true) }));
+      body.message.flags = CARD_FLAG | (opts.silent === true ? SILENT_FLAG : 0);
+      body.message.components = cardComponents(content, card, named, opts.components);
+    } else {
+      body.message.content = content;
+      if (embed) body.message.embeds = [embed];
+      if (components) body.message.components = components;
+      if (stickers) body.message.sticker_ids = stickers;
+    }
     if (meta) body.message.attachments = meta;
     const tags = (Array.isArray(opts.appliedTags) ? opts.appliedTags : [])
       .map((tag) => clean(tag))
@@ -2912,6 +3050,18 @@
     };
   }
 
+  // Round 142: member flags. 1 did rejoin, 2 completed onboarding, 4 bypasses
+  // verification, 8 started onboarding.
+  function memberFlagNames(flags) {
+    const n = Number(flags) || 0;
+    const out = [];
+    if (n & 1) out.push('rejoined');
+    if (n & 2) out.push('onboarding done');
+    if (n & 4) out.push('bypasses verification');
+    if (n & 8) out.push('onboarding started');
+    return out;
+  }
+
   function messageExtras(json) {
     const item = json && typeof json === 'object' ? json : {};
     const ref = item.message_reference && typeof item.message_reference === 'object' ? item.message_reference : null;
@@ -2930,6 +3080,28 @@
     const snapshot = snapshots.length && snapshots[0] && snapshots[0].message && typeof snapshots[0].message === 'object' ? snapshots[0].message : null;
     const snapshotText = snapshot ? clean(snapshot.content).replace(/\s+/g, ' ').slice(0, 60) : '';
     const stickerNames = stickers.map((sticker) => clean(sticker && sticker.name)).filter(Boolean);
+    const flags = Number(item.flags) || 0;
+    const attachmentList = Array.isArray(item.attachments) ? item.attachments : [];
+    const embedList = Array.isArray(item.embeds) ? item.embeds : [];
+    const componentList = Array.isArray(item.components) ? item.components : [];
+    const scan = [];
+    const addScan = (bits, explicit, gore, selfHarm) => {
+      if ((bits & explicit) === explicit && !scan.includes('explicit')) scan.push('explicit');
+      if ((bits & gore) === gore && !scan.includes('gore')) scan.push('gore');
+      if ((bits & selfHarm) === selfHarm && !scan.includes('self-harm')) scan.push('self-harm');
+    };
+    let spoilerFiles = 0;
+    let animatedFiles = 0;
+    for (const file of attachmentList) {
+      const bits = Number(file && file.flags) || 0;
+      if ((bits & ATTACHMENT_FLAG_SPOILER) === ATTACHMENT_FLAG_SPOILER) spoilerFiles += 1;
+      if ((bits & ATTACHMENT_FLAG_ANIMATED) === ATTACHMENT_FLAG_ANIMATED) animatedFiles += 1;
+      addScan(bits, ATTACHMENT_FLAG_EXPLICIT, ATTACHMENT_FLAG_GORE, ATTACHMENT_FLAG_SELF_HARM);
+    }
+    for (const embed of embedList) {
+      const bits = Number(embed && embed.flags) || 0;
+      addScan(bits, EMBED_FLAG_EXPLICIT, EMBED_FLAG_GORE, EMBED_FLAG_SELF_HARM);
+    }
     return {
       reply,
       replyAuthor,
@@ -2945,6 +3117,13 @@
       edited: Boolean(item.edited_timestamp),
       webhook: Boolean(item.webhook_id),
       interaction: interaction ? { type: Number(interaction.type) || 0, name: clean(interaction.name) } : null,
+      voice: (flags & MESSAGE_FLAG_VOICE) === MESSAGE_FLAG_VOICE,
+      card: (flags & MESSAGE_FLAG_CARD) === MESSAGE_FLAG_CARD,
+      silent: (flags & MESSAGE_FLAG_SILENT) === MESSAGE_FLAG_SILENT,
+      components: componentList.length,
+      spoilerFiles,
+      animatedFiles,
+      scan,
     };
   }
 
@@ -2962,7 +3141,55 @@
     if (info.edited) parts.push('edited');
     if (info.webhook) parts.push('webhook');
     if (info.interaction) parts.push(info.interaction.name ? 'command /' + info.interaction.name : 'interaction');
+    if (info.voice) parts.push('voice message');
+    if (info.card) parts.push('card');
+    if (info.silent) parts.push('silent');
+    if (info.spoilerFiles) parts.push(info.spoilerFiles + (info.spoilerFiles === 1 ? ' spoiler file' : ' spoiler files'));
+    if (info.scan && info.scan.length) parts.push('flagged ' + info.scan.join(', '));
     return parts.join(' · ');
+  }
+
+  // Round 142: attachment list for edit and load. The flags read the spoiler
+  // and content scan bits. A file with no id is dropped.
+  function attachmentList(json) {
+    const raw = Array.isArray(json && json.attachments) ? json.attachments : [];
+    const out = [];
+    for (const item of raw) {
+      const id = messageId(item && item.id);
+      if (!id) continue;
+      const flags = Number(item && item.flags) || 0;
+      out.push({
+        id,
+        filename: clean(item && item.filename),
+        description: clean(item && item.description),
+        spoiler: (flags & ATTACHMENT_FLAG_SPOILER) === ATTACHMENT_FLAG_SPOILER,
+        flags,
+      });
+    }
+    return out;
+  }
+
+  // Round 142: edit attachments. Each item keeps its id and can set a new
+  // description (max 1024 chars, empty clears it) and the spoiler flag.
+  function cleanEditAttachments(value) {
+    if (value == null) return null;
+    if (!Array.isArray(value)) throw new Error('Attachments are not valid.');
+    const list = [];
+    for (const item of value) {
+      if (!item || typeof item !== 'object') continue;
+      const id = messageId(item.id);
+      if (!id) throw new Error('Attachment ID is not valid.');
+      const out = { id };
+      if (item.description !== undefined && item.description !== null) {
+        const description = clean(item.description);
+        if (description.length > ATTACHMENT_ALT_MAX) throw new Error('Attachment description is over 1024 characters.');
+        out.description = description;
+      }
+      if (item.is_spoiler === true) out.is_spoiler = true;
+      else if (item.is_spoiler === false) out.is_spoiler = false;
+      list.push(out);
+    }
+    return list.length ? list : null;
   }
 
   async function listMessages(options) {
@@ -3365,6 +3592,8 @@
         joinedAt: clean(item && item.joined_at),
         premiumSince: clean(item && item.premium_since),
         pending: Boolean(item && item.pending === true),
+        flags: Number(item && item.flags) || 0,
+        flagNames: memberFlagNames(item && item.flags),
       });
     }
     return { ok: true, members, count: members.length };
@@ -3415,6 +3644,8 @@
         roles: Array.isArray(item && item.roles) ? item.roles.length : 0,
         premiumSince: clean(item && item.premium_since),
         pending: Boolean(item && item.pending === true),
+        flags: Number(item && item.flags) || 0,
+        flagNames: memberFlagNames(item && item.flags),
       });
     }
     return { ok: true, members, count: members.length };
@@ -3518,6 +3749,8 @@
         joinedAt: clean(json && json.joined_at),
         premiumSince: clean(json && json.premium_since),
         pending: Boolean(json && json.pending === true),
+        flags: Number(json && json.flags) || 0,
+        flagNames: memberFlagNames(json && json.flags),
       },
     };
   }
@@ -4319,6 +4552,7 @@
       timestamp: json && json.timestamp ? String(json.timestamp) : '',
       extras,
       extrasText: messageExtrasText(extras),
+      files: attachmentList(json),
     };
   }
 
@@ -6158,9 +6392,12 @@
   function editBody(content, options) {
     const opts = options && typeof options === 'object' ? options : {};
     const text = String(content == null ? '' : content);
-    if (!text.trim()) throw new Error('Add the new message text.');
+    const attachments = cleanEditAttachments(opts.attachments);
+    if (!text.trim() && !attachments) throw new Error('Add the new message text.');
     if (text.length > 2000) throw new Error('New message text is over 2000 characters.');
-    const body = { content: text };
+    const body = {};
+    if (text.trim()) body.content = text;
+    if (attachments) body.attachments = attachments;
     if (opts.noPings === true) body.allowed_mentions = { parse: [] };
     return body;
   }
@@ -6177,7 +6414,7 @@
     if (!secret) return { ok: false, error: 'Add a token.' };
     let body;
     try {
-      body = editBody(opts.content, { noPings: opts.noPings === true });
+      body = editBody(opts.content, { noPings: opts.noPings === true, attachments: opts.attachments });
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -6319,6 +6556,7 @@
         attachments: Array.isArray(json && json.attachments) ? json.attachments.length : 0,
         extras,
         extrasText: messageExtrasText(extras),
+        files: attachmentList(json),
       },
     };
   }
@@ -6335,7 +6573,7 @@
     }
     let body;
     try {
-      body = editBody(opts.content, { noPings: opts.noPings === true });
+      body = editBody(opts.content, { noPings: opts.noPings === true, attachments: opts.attachments });
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -7772,6 +8010,14 @@
       boostBar: row.premium_progress_bar_enabled === true,
       premiumTier: Math.max(0, Math.round(Number(row.premium_tier) || 0)),
       boostCount: Math.max(0, Math.round(Number(row.premium_subscription_count) || 0)),
+      preferredLocale: clean(row.preferred_locale),
+      mfaLevel: Math.max(0, Math.round(Number(row.mfa_level) || 0)),
+      nsfwLevel: Math.max(0, Math.round(Number(row.nsfw_level) || 0)),
+      systemChannelFlags: Math.max(0, Math.round(Number(row.system_channel_flags) || 0)),
+      maxMembers: Math.max(0, Math.round(Number(row.max_members) || 0)),
+      maxPresences: Math.max(0, Math.round(Number(row.max_presences) || 0)),
+      maxVideoChannelUsers: Math.max(0, Math.round(Number(row.max_video_channel_users) || 0)),
+      maxStageVideoChannelUsers: Math.max(0, Math.round(Number(row.max_stage_video_channel_users) || 0)),
       features: Array.isArray(row.features) ? row.features.map((item) => clean(item)).filter(Boolean) : [],
       memberCount: Math.max(0, Math.round(Number(row.approximate_member_count) || 0)),
       presenceCount: Math.max(0, Math.round(Number(row.approximate_presence_count) || 0)),
@@ -11513,6 +11759,12 @@
     getWebhookMessage,
     messageExtras,
     messageExtrasText,
+    cleanCard,
+    cardComponents,
+    cleanEditAttachments,
+    attachmentList,
+    memberFlagNames,
+    CARD_FLAG,
     editWebhookMessage,
     verifyChannel,
     runKeyFor,

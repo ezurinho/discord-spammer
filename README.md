@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.84.0 adds **card messages**, **message flags**, **attachment editing** and **server info extras**. COMPOSE has a `CARD` fold under `EMBED`: turn on `send as a card` to send the message text as a components v2 card with an optional accent color, spoiler blur, image and link buttons, with a live preview. Recent message rows and loaded messages show voice message, card, silent, spoiler file and content scan flags. `EDIT A MESSAGE` shows the files of a loaded message with an alt text input and a spoiler switch, and saves them with the edit. Member rows show member flags, and the server info card shows the locale, MFA level, NSFW level, max members, video limits and system channel flags.
+
 Release 1.83.0 adds **event recurrence**, **message extras** and **member extras**. The `EVENTS` fold has a `recurrence` group in the create and edit blocks: pick none, every day, every weekday, every week, every 2 weeks, every month or every year, with a weekday, a week of the month, a month and a day of the month. Event rows show the repeat text. Recent message rows, `load message` and `load webhook message` show reply, forward, sticker, embed, file, poll, thread, pin, edit, webhook and command info. Member rows show `boosting since <date>` and `pending`.
 
 Release 1.82.0 adds a **ban lookup**, **list members**, **thread member lookup**, **webhook message lookup**, **get emoji** and the **guild tag** on user cards. The `MODERATION` fold has `load ban` to read one ban with its reason. The `MEMBERS` fold has `list members` with a limit and an after ID, and rows show the roles count. The `THREADS` fold has `load member` to read one thread member with flags and roles. `EDIT A MESSAGE` has `load webhook message` in webhook mode to fill the edit text from a webhook message. The `EMOJIS` fold has `get emoji` to read one emoji by ID and fill the edit fields. User cards and the profile card show the guild tag when the user has one.
@@ -102,6 +104,11 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Card messages**: COMPOSE has a `CARD` fold under `EMBED`. `send as a card` turns the message text into a components v2 card: one container (type 17) with a text display (type 10), an optional divider and image gallery (types 14 and 12), one file component (type 13) per attached file and the link buttons from `BUTTONS`. `ACCENT` takes a hex color like `#63d69b`, `IMAGE` takes an `http(s)` URL or `attachment://name`, and `spoiler card` blurs the whole card. The fold shows a live preview with the accent bar, the text, the image and a meta line. The message carries the `IS_COMPONENTS_V2` flag (32768) and no `content`. A card cannot share a message with an embed, a poll, stickers or a theme, and Start blocks each with a clear notice. Cards work in token mode, webhook mode (with `with_components=true`) and forum thread starters. `api.cleanCard` and `api.cardComponents` check and build the request side; `core.cardFromConfig` checks the form side. The preflight adds `sends a card` or `card: <error>`, and the receipt adds `Card: yes` or `Card: spoiler`.
+- **Message flags and scan extras**: `api.messageExtras` now reads the voice message flag (8192), the card flag (32768), the silent flag (4096), the components count, spoiler files (flag 8), animated files (flag 32) and the content scan flags explicit (16), gore (64) and self-harm (128) from files and embeds. `api.messageExtrasText` adds `voice message`, `card`, `silent`, `N spoiler file(s)` and `flagged explicit, gore, self-harm`. Recent message rows, `load message` and `load webhook message` show the new text.
+- **Attachment editing**: `load message` and `load webhook message` now return the files of the message. `EDIT A MESSAGE` shows a `FILES` list with each file name, a `spoiler` switch and an `alt text` input (max 1024 chars). `edit message` and `edit webhook message` send `attachments: [{ id, description, is_spoiler }]` and allow an empty text when files are loaded. Changing the message ID or pressing `use last sent` clears the loaded files. `api.attachmentList` and `api.cleanEditAttachments` hold the read and check side.
+- **Member flags**: `api.memberFlagNames` reads the four member flags: `rejoined` (1), `onboarding done` (2), `bypasses verification` (4) and `onboarding started` (8). Member rows show them on the joined line after the join date.
+- **Server info extras**: `api.getGuild` now reads `preferred_locale`, `mfa_level`, `nsfw_level`, `system_channel_flags`, `max_members`, `max_presences`, `max_video_channel_users` and `max_stage_video_channel_users`. The server info card adds a row with `locale`, `mfa`, `nsfw`, `max N members`, `video`, `stage video` and `system flags` when they are set.
 - **Ban lookup**: the `MODERATION` fold has a `load ban` button. It reads `GET /guilds/{guild.id}/bans/{user.id}` with the `USER ID` field and shows a card with the name, the ID, the reason and a `copy` button. A user who is not banned says `This user is not banned.` and the card hides. `api.getGuildBan` holds the request side.
 - **List members**: the `MEMBERS` fold has a `list members` group with `LIMIT` (1 to 1000, default 25) and `AFTER USER ID` (optional, 15 to 22 digits). The button reads `GET /guilds/{guild.id}/members?limit=N&after=ID`; rows show the name, the ID, `bot`, the roles count and the join date, with `copy` and `mention`. Bots need the `GUILD_MEMBERS` intent; user tokens work without it. `api.guildMembersUrl` and `api.listGuildMembers` hold the request side.
 - **Thread member lookup**: the `THREADS` fold has a `load member` button. It reads `GET /channels/{channel.id}/thread-members/{user.id}?with_member=true` and shows one row with the name, the ID, the join date, the flags and the roles count. A user who is not in the thread says `That user is not in this thread.` `api.getThreadMember` holds the request side.
@@ -303,13 +310,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, role extras, event edit, auto mod edit, webhook edit, my DMs, polls, soundboard send and edit, voice states, server invites, invite target users, server webhooks, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID, event recurrence, message extras and member extras. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, role extras, event edit, auto mod edit, webhook edit, my DMs, polls, soundboard send and edit, voice states, server invites, invite target users, server webhooks, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID, event recurrence, message extras and member extras, card messages, message flags, attachment editing, member flags and server info extras. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 1050 tests, no dependencies
+npm test        # 1075 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -357,6 +364,7 @@ npm run test:round138 # polls, soundboard send and edit, voice states, invite ta
 npm run test:round139 # role extras, event edit, auto mod edit, webhook edit and my DMs in Chromium
 npm run test:round140 # ban lookup, list members, thread member lookup, webhook message lookup, get emoji and guild tag in Chromium
 npm run test:round141 # event recurrence, message extras and member extras in Chromium
+npm run test:round142 # card messages, message flags, attachment editing and server info in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -406,6 +414,7 @@ Files:
 - `tests/round132.test.js`: moderation, role management, invite upgrades and search filters: routes, guards, errors, panel wiring and the built bundle.
 - `tests/round133.test.js`: audit log, bulk ban, prune and scheduled events: routes, guards, errors, panel wiring and the built bundle.
 - `tests/round134.test.js`: auto mod, channels, soundboard and welcome screen: routes, guards, errors, panel wiring and the built bundle.
+- `tests/round142.test.js`: card messages, message flags and scan extras, attachment editing, member flags and server info extras: routes, guards, errors, panel wiring and the built bundle.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -448,6 +457,7 @@ Files:
 - `docs/ROUND132.md`: sources and decisions for moderation, role management, invite upgrades and search filters.
 - `docs/ROUND133.md`: sources and decisions for the audit log, bulk ban, prune and scheduled events.
 - `docs/ROUND134.md`: sources and decisions for auto mod, channels, soundboard and the welcome screen.
+- `docs/ROUND142.md`: sources and decisions for card messages, message flags, attachment editing, member flags and server info extras.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -484,6 +494,7 @@ Files:
 - `docs/research/round-1.81.0.md`: sources and notes behind 1.81.0.
 - `docs/research/round-1.82.0.md`: sources and notes behind 1.82.0.
 - `docs/research/round-1.83.0.md`: sources and notes behind 1.83.0.
+- `docs/research/round-1.84.0.md`: sources and notes behind 1.84.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License
