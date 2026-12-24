@@ -385,7 +385,7 @@ async function tokenSetup(t) {
 
     // A) Emoji manager.
     await openFold('emojiManageBox');
-    assert.match(await text('#emHint'), /optional · list, add, edit or delete server emojis/);
+    assert.match(await text('#emHint'), /optional · list, add, get, edit or delete server emojis/);
     await host.locator('[data-act="loadEmojiManager"]').click();
     await waitUntil(() => state.emojiReads.length === 1, 8000, 'emoji load');
     assert.equal(state.emojiReads[0].url, 'https://discord.com/api/v9/guilds/' + GUILD + '/emojis');

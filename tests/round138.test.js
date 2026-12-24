@@ -676,7 +676,7 @@ test('the panel wires the polls, soundboard, voice, invite and webhook tools', (
     'paintGuildWebhooks();',
     "|| node === field('pollMessageId') || node === field('pollVoterAfter')",
     "|| node === field('inviteTargetBulk')",
-    "for (const id of ['pollMessageId', 'pollVoterAfter', 'soundSendChannel', 'soundSendId', 'soundSendGuild', 'soundEditId', 'soundEditName', 'soundEditEmoji', 'soundEditReason', 'voiceStateUser', 'voiceStateChannel', 'inviteTargetCode', 'inviteTargetUser', 'inviteTargetBulk']) {",
+    "for (const id of ['pollMessageId', 'pollVoterAfter', 'soundSendChannel', 'soundSendId', 'soundSendGuild', 'soundEditId', 'soundEditName', 'soundEditEmoji', 'soundEditReason', 'voiceStateUser', 'voiceStateChannel', 'inviteTargetCode', 'inviteTargetUser', 'inviteTargetBulk', 'memberListAfter']) {",
     "|| input.id === 'pollMessageId' || input.id === 'pollAnswerId'",
     "|| input.id === 'inviteTargetBulk') continue;",
     "if (refs.pollsNote) refs.pollsNote.textContent = 'Load the voters of one poll answer, or end the poll.';",
@@ -686,13 +686,13 @@ test('the panel wires the polls, soundboard, voice, invite and webhook tools', (
   }
 });
 
-test('the version, changelog, readme and verify docs match 1.81.0', () => {
-  assert.equal(pkg.version, '1.81.0');
-  assert.match(built, /@version\s+1\.81\.0/);
-  assert.ok(ui.includes("const VERSION = '1.81.0';"));
-  assert.match(meta, /@version\s+1\.81\.0/);
-  assert.ok(changelog.includes('## 1.81.0'));
-  assert.ok(readme.includes('1.81.0'));
+test('the version, changelog, readme and verify docs match 1.82.0', () => {
+  assert.equal(pkg.version, '1.82.0');
+  assert.match(built, /@version\s+1\.82\.0/);
+  assert.ok(ui.includes("const VERSION = '1.82.0';"));
+  assert.match(meta, /@version\s+1\.82\.0/);
+  assert.ok(changelog.includes('## 1.82.0'));
+  assert.ok(readme.includes('1.82.0'));
   assert.ok(verify.includes('## 92.'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND138.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.80.0.md')));

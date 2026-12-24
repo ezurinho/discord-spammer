@@ -3195,6 +3195,13 @@
     return { ok: true, messages, count: messages.length, total, offset, limit, threads };
   }
 
+  // Round 140: list server members with a limit and an optional after ID.
+  function guildMembersUrl(guildIdValue, origin) {
+    const gid = snowflake(guildIdValue);
+    if (!gid) throw new Error('Guild ID is not valid.');
+    return baseFor(origin) + '/guilds/' + gid + '/members';
+  }
+
   // Round 129: search server members by name or nickname. The query matches
   // the start of a username or nickname. Token mode only.
   function guildMembersSearchUrl(guildIdValue, origin) {
@@ -3300,6 +3307,54 @@
         nick,
         bot: Boolean(user.bot),
         joinedAt: clean(item && item.joined_at),
+      });
+    }
+    return { ok: true, members, count: members.length };
+  }
+
+  // Round 140: list server members with a limit and an optional after ID.
+  async function listGuildMembers(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildMembersUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const rawLimit = opts.limit == null || opts.limit === '' ? 25 : Number(opts.limit);
+    if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 1000) {
+      return { ok: false, error: 'Member limit must be 1 to 1000.' };
+    }
+    const query = ['limit=' + rawLimit];
+    const afterRaw = clean(opts.after);
+    if (afterRaw) {
+      const after = snowflake(afterRaw);
+      if (!after) return { ok: false, error: 'After user ID must be 15 to 22 digits.' };
+      query.push('after=' + after);
+    }
+    url += '?' + query.join('&');
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to list members. Bots need the GUILD_MEMBERS intent.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const members = [];
+    for (const item of raw) {
+      const user = item && item.user ? item.user : {};
+      const id = messageId(user.id);
+      if (!id) continue;
+      const username = clean(user.username);
+      const globalName = clean(user.global_name);
+      const nick = clean(item && item.nick);
+      members.push({
+        id,
+        name: nick || globalName || username || ('user ' + id),
+        username,
+        nick,
+        bot: Boolean(user.bot),
+        joinedAt: clean(item && item.joined_at),
+        roles: Array.isArray(item && item.roles) ? item.roles.length : 0,
       });
     }
     return { ok: true, members, count: members.length };
@@ -3450,6 +3505,36 @@
       });
     }
     return { ok: true, bans, count: bans.length };
+  }
+
+  // Round 140: read one ban by user ID and show the reason.
+  async function getGuildBan(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildBanUrl(opts.guildId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read bans.',
+      404: 'This user is not banned.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    const user = json.user && typeof json.user === 'object' ? json.user : {};
+    const id = messageId(user.id) || snowflake(opts.userId);
+    const username = clean(user.username);
+    const globalName = clean(user.global_name);
+    return {
+      ok: true,
+      ban: {
+        id,
+        name: globalName || username || ('user ' + id),
+        username,
+        reason: clean(json.reason),
+      },
+    };
   }
 
   async function banMember(options) {
@@ -5474,6 +5559,42 @@
     return { ok: true, members, count: members.length };
   }
 
+  // Round 140: read one thread member by user ID with the member details.
+  async function getThreadMember(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = threadMemberUrl(opts.channelId, opts.userId, opts.origin) + '?with_member=true';
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read thread members.',
+      404: 'That user is not in this thread.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    const member = json.member && typeof json.member === 'object' ? json.member : {};
+    const user = member.user && typeof member.user === 'object' ? member.user : {};
+    const id = messageId(json.user_id) || messageId(user.id) || snowflake(opts.userId);
+    const username = clean(user.username);
+    const globalName = clean(user.global_name);
+    const nick = clean(member.nick);
+    return {
+      ok: true,
+      member: {
+        id,
+        name: nick || globalName || username || ('user ' + id),
+        username,
+        nick,
+        bot: Boolean(user.bot),
+        joinedAt: clean(json.join_timestamp),
+        flags: Math.round(Number(json.flags) || 0),
+        roles: Array.isArray(member.roles) ? member.roles.length : 0,
+      },
+    };
+  }
+
   async function addThreadMember(options) {
     const opts = options || {};
     let url;
@@ -6040,6 +6161,98 @@
       };
     }
     return classify(response.status, json, response.headers);
+  }
+
+  // Round 140: read one webhook message by ID with the webhook token.
+  async function getWebhookMessage(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = webhookMessageUrl(opts.webhookUrl, opts.messageId, { origin: opts.origin, threadId: opts.threadId });
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const fetchImpl = opts.fetchImpl || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) return { ok: false, error: 'fetch is not available.' };
+    const timeoutMs = opts.timeoutMs === 0 ? 0 : Math.max(50, Number(opts.timeoutMs) || 15000);
+    const controller = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    let timedOut = false;
+    const requestOptions = { method: 'GET', headers: {}, cache: 'no-store' };
+    if (controller) requestOptions.signal = controller.signal;
+    let response;
+    let json = null;
+    try {
+      if (controller) {
+        timer = setTimeout(() => { timedOut = true; try { controller.abort(); } catch (_) {} }, timeoutMs);
+      }
+      response = await fetchImpl(url, requestOptions);
+      json = await readJson(response);
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        return {
+          ok: false,
+          kind: 'network',
+          network: true,
+          retryable: true,
+          error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+        };
+      }
+      return { ok: false, kind: 'network', network: true, retryable: true, error: 'Network error. Check the connection.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (timedOut) {
+      return {
+        ok: false,
+        kind: 'network',
+        network: true,
+        retryable: true,
+        error: 'Network timeout after ' + Math.round(timeoutMs / 1000) + ' s. Check the connection.',
+      };
+    }
+    if (response.status === 401) return { ok: false, status: 401, error: 'Webhook token is invalid.' };
+    if (response.status === 403) {
+      const friendly = friendlyError(json);
+      return { ok: false, status: 403, error: friendly || 'Missing access to that webhook.' };
+    }
+    if (response.status === 404) {
+      const friendly = friendlyError(json);
+      return { ok: false, status: 404, error: friendly || 'Webhook message not found.' };
+    }
+    if (response.status === 429) {
+      const wait = retryAfter(json, response.headers);
+      return {
+        ok: false,
+        status: 429,
+        rateLimited: true,
+        retryAfter: wait,
+        error: 'Discord rate limit.',
+      };
+    }
+    if (response.status < 200 || response.status >= 300) {
+      const friendly = friendlyError(json);
+      if (friendly) return { ok: false, status: response.status, error: friendly };
+      const detail = errorDetail(json);
+      return {
+        ok: false,
+        status: response.status,
+        error: 'Discord answered ' + response.status + (detail ? ': ' + sentence(detail) : '.'),
+      };
+    }
+    const id = messageId(json && json.id) || messageId(opts.messageId);
+    const author = json && json.author ? clean(json.author.global_name || json.author.username) : '';
+    return {
+      ok: true,
+      message: {
+        id,
+        author,
+        content: json && typeof json.content === 'string' ? json.content : '',
+        timestamp: json && json.timestamp ? String(json.timestamp) : '',
+        embeds: Array.isArray(json && json.embeds) ? json.embeds.length : 0,
+        attachments: Array.isArray(json && json.attachments) ? json.attachments.length : 0,
+      },
+    };
   }
 
   // Round 122: edit a webhook message with the same body rules. The webhook
@@ -9252,6 +9465,8 @@
       }
     }
     const accent = row.accent_color === null || row.accent_color === undefined ? null : Number(row.accent_color);
+    const pg = row.primary_guild && typeof row.primary_guild === 'object' ? row.primary_guild : null;
+    const tag = pg ? clean(pg.tag) : '';
     return {
       id,
       username: clean(row.username),
@@ -9262,6 +9477,12 @@
       banner: clean(row.banner),
       accentColor: Number.isInteger(accent) ? accent : null,
       flags: Math.max(0, Math.round(Number(row.public_flags) || 0)),
+      primaryGuild: pg && tag ? {
+        id: messageId(pg.identity_guild_id),
+        tag,
+        badge: clean(pg.badge),
+        enabled: pg.identity_enabled === true,
+      } : null,
       createdAt,
     };
   }
@@ -10656,6 +10877,7 @@
     pinsUrl,
     messagesUrl,
     guildSearchUrl,
+    guildMembersUrl,
     guildMembersSearchUrl,
     guildMemberUrl,
     guildBansUrl,
@@ -10764,8 +10986,10 @@
     listMessages,
     searchGuildMessages,
     searchGuildMembers,
+    listGuildMembers,
     guildMember,
     listGuildBans,
+    getGuildBan,
     banMember,
     unbanMember,
     kickMember,
@@ -10792,6 +11016,7 @@
     editThread,
     editChannel,
     listThreadMembers,
+    getThreadMember,
     addThreadMember,
     removeThreadMember,
     joinThread,
@@ -11080,6 +11305,7 @@
     deleteInvite,
     editBody,
     editMessage,
+    getWebhookMessage,
     editWebhookMessage,
     verifyChannel,
     runKeyFor,

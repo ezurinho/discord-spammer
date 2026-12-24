@@ -1917,10 +1917,14 @@ const DS_UI_SHELL = (function () {
                     <label class="field" for="editText">NEW TEXT <span>max 2000 chars</span><textarea id="editText" rows="2" spellcheck="false" placeholder="new message text"></textarea></label>
                     <div class="embed-actions">
                       <button data-act="loadEditMessage" data-token-only type="button">load message</button>
+                      <button data-act="loadWebhookMessage" data-webhook-only type="button">load webhook message</button>
                       <button data-act="useLastSent" type="button">use last sent</button>
                       <button data-act="editMessage" type="button">edit message</button>
                     </div>
-                    <p class="api-note" id="editNote">Changes the text of one message in the target channel. Works in token mode and webhook mode. load message fills the text in token mode.</p>
+                    <div class="tag-row">
+                      <span class="tag-note" id="editLoadNote">Load a message to fill the text.</span>
+                    </div>
+                    <p class="api-note" id="editNote">Changes the text of one message in the target channel. Works in token mode and webhook mode. load message fills the text in token mode; load webhook message fills it in webhook mode.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="reactionBox" data-token-only>
@@ -2040,7 +2044,7 @@ const DS_UI_SHELL = (function () {
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="membersBox" data-token-only>
-                  <summary><span>MEMBERS</span><small id="membersHint">optional · find a user ID by name</small></summary>
+                  <summary><span>MEMBERS</span><small id="membersHint">optional · find or list server members</small></summary>
                   <div class="embed-body">
                     <label class="field" for="memberQuery">MEMBER NAME <span>username or nickname</span><input id="memberQuery" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="name starts with"></label>
                     <div class="embed-actions"><button data-act="searchMembers" type="button">search members</button></div>
@@ -2048,10 +2052,16 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="membersNote">Search the server members with a saved token.</span>
                     </div>
                     <div class="pin-list member-list" id="memberList" role="group" aria-label="Server members" hidden></div>
+                    <div class="group-head"><span>list members</span></div>
+                    <div class="two">
+                      <label class="field" for="memberListLimit">LIMIT <span>1–1000</span><input id="memberListLimit" type="number" min="1" max="1000" step="1" value="25"></label>
+                      <label class="field" for="memberListAfter">AFTER USER ID <span>optional · next page</span><input id="memberListAfter" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="listMembers" type="button">list members</button></div>
                     <div class="group-head"><span>find by id</span></div>
                     <label class="field" for="memberLookupId">USER ID <span>15 to 22 digits</span><input id="memberLookupId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     <div class="embed-actions"><button data-act="findMember" type="button">find by id</button></div>
-                    <p class="api-note" id="membersHelp">Finds server members by name or nickname, or by user ID. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
+                    <p class="api-note" id="membersHelp">Finds server members by name or nickname, or by user ID. list members reads a page of members with a limit and an optional after user ID. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="rolesBox" data-token-only>
@@ -2295,11 +2305,13 @@ const DS_UI_SHELL = (function () {
                     <div class="embed-actions">
                       <button data-act="runModAction" type="button">run action</button>
                       <button data-act="loadBans" type="button">load bans</button>
+                      <button data-act="loadBan" type="button">load ban</button>
                     </div>
                     <div class="tag-row">
                       <span class="tag-note" id="modNote">Pick an action and a user ID.</span>
                     </div>
                     <div class="pin-list ban-list" id="banList" role="group" aria-label="Server bans" hidden></div>
+                    <div class="pin-list ban-list" id="banLookupList" role="group" aria-label="Ban lookup" hidden></div>
                     <div class="group-head"><span>bulk ban</span></div>
                     <label class="field" for="bulkBanIds">USER IDS <span>comma separated · up to 200</span><input id="bulkBanIds" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678, 223456789012345678"></label>
                     <div class="two">
@@ -2335,7 +2347,7 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="memberEditNote">Load a member first, then save.</span>
                     </div>
-                    <p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button. bulk ban bans up to 200 user IDs after a second press; prune counts or removes inactive members. edit member loads one member and saves a new nick, mute, deaf or voice channel. Needs the right permissions. Token mode only.</p>
+                    <p class="api-note" id="modHelp">Runs one moderation action on a user ID. timeout uses the minutes field; ban can delete recent messages. kick, ban and unban need a second press. load bans lists banned users with an unban button; load ban reads one ban by user ID and shows the reason. bulk ban bans up to 200 user IDs after a second press; prune counts or removes inactive members. edit member loads one member and saves a new nick, mute, deaf or voice channel. Needs the right permissions. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="autoModBox" data-token-only>
@@ -2831,7 +2843,7 @@ const DS_UI_SHELL = (function () {
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="emojiManageBox" data-token-only>
-                  <summary><span>EMOJIS</span><small id="emHint">optional · list, add, edit or delete server emojis</small></summary>
+                  <summary><span>EMOJIS</span><small id="emHint">optional · list, add, get, edit or delete server emojis</small></summary>
                   <div class="embed-body">
                     <div class="embed-actions"><button data-act="loadEmojiManager" type="button">load emojis</button></div>
                     <div class="tag-row">
@@ -2855,12 +2867,13 @@ const DS_UI_SHELL = (function () {
                     <label class="field" for="emEditRoles">NEW ROLES <span>optional · empty clears roles</span><input id="emEditRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     <div class="embed-actions">
                       <button data-act="saveEmoji" type="button">save emoji</button>
+                      <button data-act="getEmoji" type="button">get emoji</button>
                       <button data-act="deleteEmoji" type="button">delete emoji</button>
                     </div>
                     <div class="tag-row">
                       <span class="tag-note" id="emEditNote">Press edit on a row or add an emoji ID.</span>
                     </div>
-                    <p class="api-note" id="emHelp">Lists server emojis with copy markup, edit and a two-step delete. create emoji uploads a small image as a data URI with optional role IDs. Needs Manage Expressions. Token mode only.</p>
+                    <p class="api-note" id="emHelp">Lists server emojis with copy markup, edit and a two-step delete. get emoji reads one emoji by ID and fills the edit fields. create emoji uploads a small image as a data URI with optional role IDs. Needs Manage Expressions. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="stickerBox" data-token-only>
@@ -3200,16 +3213,17 @@ const DS_UI_SHELL = (function () {
                     <label class="field" for="threadMemberUser">USER ID <span>15 to 22 digits</span><input id="threadMemberUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     <div class="embed-actions">
                       <button data-act="loadThreadMembers" type="button">load members</button>
+                      <button data-act="loadThreadMember" type="button">load member</button>
                       <button data-act="addThreadMember" type="button">add member</button>
                     </div>
                     <div class="tag-row">
-                      <span class="tag-note" id="threadMembersHint">optional · list, add or remove thread members</span>
+                      <span class="tag-note" id="threadMembersHint">optional · list, add, load or remove thread members</span>
                     </div>
                     <div class="tag-row">
                       <span class="tag-note" id="threadMembersNote">Load the thread members with a saved token.</span>
                     </div>
                     <div class="pin-list thread-list" id="threadMemberList" role="group" aria-label="Thread members" hidden></div>
-                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. load private archived lists your private closed threads. edit thread changes the name, lock, archive time or slowmode; load members lists who is in the thread, add member adds one user and remove removes one. Token mode only.</p>
+                    <p class="api-note" id="threadToolHelp">Starts a thread on a message, or lists the active server threads. start empty thread makes a public thread; use sets a thread as the target channel; join adds you to it; leave removes you. archive closes an active thread; load archived lists closed threads; unarchive opens one again. load private archived lists your private closed threads. edit thread changes the name, lock, archive time or slowmode; load members lists who is in the thread, load member reads one user, add member adds one user and remove removes one. Token mode only.</p>
                   </div>
                 </details>
                 <p class="api-note" id="apiNote">The token stays in this browser and is never logged. Tampermonkey keeps it in its own storage, away from the page. Dry run makes no API call.</p>

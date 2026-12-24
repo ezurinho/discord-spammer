@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.82.0 adds a **ban lookup**, **list members**, **thread member lookup**, **webhook message lookup**, **get emoji** and the **guild tag** on user cards. The `MODERATION` fold has `load ban` to read one ban with its reason. The `MEMBERS` fold has `list members` with a limit and an after ID, and rows show the roles count. The `THREADS` fold has `load member` to read one thread member with flags and roles. `EDIT A MESSAGE` has `load webhook message` in webhook mode to fill the edit text from a webhook message. The `EMOJIS` fold has `get emoji` to read one emoji by ID and fill the edit fields. User cards and the profile card show the guild tag when the user has one.
+
 Release 1.81.0 adds **role extras**, **event edit**, **auto mod edit**, **webhook edit** and **my DMs**. The `ROLES` fold now takes gradient colors, a role icon or emoji, and has `up` and `down` buttons to move roles. The `EVENTS` fold loads one event and saves a new name, description, times, type, channel, location, cover image and reason. The `AUTO MOD` fold loads one rule and saves its trigger details, action, exempt lists and on/off state. The `WEBHOOKS` fold loads one webhook and saves a new name, avatar, channel or reason. The `USER` fold lists your DM and group DM channels with copy and use.
 
 Release 1.80.0 adds **poll voters and ending**, **soundboard send and edit**, **voice states and all regions**, **server invites with invite target users** and **server webhooks**. The new `POLLS` fold lists the voters of one poll answer and ends a poll after a second press. The `SOUNDBOARD` fold sends a sound to a voice channel and loads and edits a sound name, volume and emoji. The `VOICE` fold lists every voice region and loads and changes a voice state. The `INVITE` fold lists every server invite, revokes one after a second press, and lists, adds, removes and bulk edits the target users of an invite. The `WEBHOOKS` fold lists every webhook in the server.
@@ -98,6 +100,12 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Ban lookup**: the `MODERATION` fold has a `load ban` button. It reads `GET /guilds/{guild.id}/bans/{user.id}` with the `USER ID` field and shows a card with the name, the ID, the reason and a `copy` button. A user who is not banned says `This user is not banned.` and the card hides. `api.getGuildBan` holds the request side.
+- **List members**: the `MEMBERS` fold has a `list members` group with `LIMIT` (1 to 1000, default 25) and `AFTER USER ID` (optional, 15 to 22 digits). The button reads `GET /guilds/{guild.id}/members?limit=N&after=ID`; rows show the name, the ID, `bot`, the roles count and the join date, with `copy` and `mention`. Bots need the `GUILD_MEMBERS` intent; user tokens work without it. `api.guildMembersUrl` and `api.listGuildMembers` hold the request side.
+- **Thread member lookup**: the `THREADS` fold has a `load member` button. It reads `GET /channels/{channel.id}/thread-members/{user.id}?with_member=true` and shows one row with the name, the ID, the join date, the flags and the roles count. A user who is not in the thread says `That user is not in this thread.` `api.getThreadMember` holds the request side.
+- **Webhook message lookup**: the `EDIT A MESSAGE` fold has a `load webhook message` button in webhook mode. It reads `GET /webhooks/{webhook.id}/{webhook.token}/messages/{message.id}` with an optional `thread_id`, fills `NEW TEXT` and names the author, the embeds and the files in the note. A message with no text says `Webhook message <id> has no text.` `api.getWebhookMessage` holds the request side.
+- **Get emoji**: the `EMOJIS` fold has a `get emoji` button. It reads `GET /guilds/{guild.id}/emojis/{emoji.id}`, fills the edit fields and adds the emoji to the list. `api.getGuildEmoji` was already in the API layer; the panel now uses it.
+- **Guild tag on user cards**: `api.userFromJson` reads `primary_guild` as `primaryGuild` with the guild ID, the tag, the badge and the enabled flag. The user card and the profile card show `tag <tag>` when the user has a guild tag.
 - **Shared client theme**: COMPOSE has a `THEME` fold under `BUTTONS`. `COLORS` takes 1 to 5 hex colors, comma or space separated, with or without a leading `#`. `ANGLE` is 0 to 360, `BASE MIX` is 0 to 100 and `BASE THEME` is dark, light, darker or midnight. The fold shows a gradient preview and a hint like `theme on · 2 colors · angle 0° · mix 58 · dark`. Empty colors mean no theme and `clear theme` empties every field. `core.parseThemeColors` and `core.sharedThemeFromConfig` check the form side; `api.cleanSharedTheme` checks the request side. Token sends carry `shared_client_theme`. Webhook mode blocks themes with `Themes need token mode.` Forum starters block themes with `Themes are not supported in forum starters.` The preflight adds `shares a theme with N colors` or `theme: <error>`. The receipt adds `Theme: N colors` and the note adds `· theme`.
 - **Message forward**: the API box has a `FORWARD A MESSAGE` fold in token mode. `MESSAGE ID` is 15 to 22 digits and `FROM CHANNEL ID` is optional; empty means the target channel. `forward message` sends one request with only `message_reference: { type: 1, message_id, channel_id }`. The fold hint names the message and source channel, or the first bad field. The log says `#general · forwarded message <id> · <new id>`. `api.forwardBody` and `api.forwardMessage` hold the request side.
 - **Webhook tag picker**: the webhook box has a `load tags` button under `TAG IDS`. It reads the webhook channel with the saved token and shows the forum tags as chips. Click a chip to add or remove its ID, up to 5. Without a saved token the note says `Add a token in token mode to load tags.` A webhook outside a forum or media channel says so.
@@ -299,7 +307,7 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 1015 tests, no dependencies
+npm test        # 1031 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -345,6 +353,7 @@ npm run test:round136 # emoji manager, sticker manager, guild templates and user
 npm run test:round137 # profile editor, channel settings and fold filter in Chromium
 npm run test:round138 # polls, soundboard send and edit, voice states, invite targets and server webhooks in Chromium
 npm run test:round139 # role extras, event edit, auto mod edit, webhook edit and my DMs in Chromium
+npm run test:round140 # ban lookup, list members, thread member lookup, webhook message lookup, get emoji and guild tag in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -470,6 +479,7 @@ Files:
 - `docs/research/round-1.79.0.md`: sources and notes behind 1.79.0.
 - `docs/research/round-1.80.0.md`: sources and notes behind 1.80.0.
 - `docs/research/round-1.81.0.md`: sources and notes behind 1.81.0.
+- `docs/research/round-1.82.0.md`: sources and notes behind 1.82.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

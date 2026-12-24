@@ -239,7 +239,7 @@ async function tokenSetup(t) {
     // A) Member search.
     await tokenSetup(t);
     await openFold('membersBox');
-    assert.match(await text('#membersHint'), /optional · find a user ID by name/);
+    assert.match(await text('#membersHint'), /optional · find or list server members/);
     assert.match(await host.locator('#membersNote').textContent(), /Search the server members with a saved token\./);
     await host.locator('[data-act="searchMembers"]').click();
     await waitNotice('Add a member name to search.');
@@ -348,7 +348,7 @@ async function tokenSetup(t) {
     await waitNotice('User ID must be 15 to 22 digits.');
     assert.equal(state.memberAdds.length, 0, 'bad user ID makes no request');
     await setValue('#threadMemberUser', USER3);
-    assert.equal(await text('#threadMembersHint'), 'adds user ' + USER3);
+    assert.equal(await text('#threadMembersHint'), 'adds or loads user ' + USER3);
     await host.locator('[data-act="addThreadMember"]').click();
     await waitUntil(() => state.memberAdds.length === 1, 8000, 'member add');
     assert.equal(state.memberAdds[0].url, 'https://discord.com/api/v9/channels/' + THREAD + '/thread-members/' + USER3);
@@ -405,7 +405,7 @@ async function tokenSetup(t) {
     await page.reload({ waitUntil: 'load' });
     await page.waitForSelector('#discord-spammer-host .shell');
     assert.equal(await host.locator('#memberQuery').inputValue(), '');
-    assert.match(await host.locator('#membersHint').textContent(), /optional · find a user ID by name/);
+    assert.match(await host.locator('#membersHint').textContent(), /optional · find or list server members/);
     assert.match(await host.locator('#membersNote').textContent(), /Search the server members with a saved token\./);
     assert.equal(await host.locator('#memberList .member-row').count(), 0);
     assert.equal(await host.locator('#threadEditName').inputValue(), '');
@@ -415,7 +415,7 @@ async function tokenSetup(t) {
     assert.match(await host.locator('#threadEditHint').textContent(), /optional · rename, lock or set slowmode/);
     assert.match(await host.locator('#threadEditNote').textContent(), /Load the target thread to edit it\./);
     assert.equal(await host.locator('#threadMemberUser').inputValue(), '');
-    assert.match(await host.locator('#threadMembersHint').textContent(), /optional · list, add or remove thread members/);
+    assert.match(await host.locator('#threadMembersHint').textContent(), /optional · list, add, load or remove thread members/);
     assert.match(await host.locator('#threadMembersNote').textContent(), /Load the thread members with a saved token\./);
     assert.equal(await host.locator('#threadMemberList .thread-member-row').count(), 0);
     await ensureAdvanced();
@@ -433,9 +433,9 @@ async function tokenSetup(t) {
     assert.equal(await host.locator('#threadEditArchive').inputValue(), '');
     assert.equal(await host.locator('#threadEditSlow').inputValue(), '0');
     assert.equal(await host.locator('#threadMemberUser').inputValue(), '');
-    assert.match(await host.locator('#membersHint').textContent(), /optional · find a user ID by name/);
+    assert.match(await host.locator('#membersHint').textContent(), /optional · find or list server members/);
     assert.match(await host.locator('#threadEditHint').textContent(), /optional · rename, lock or set slowmode/);
-    assert.match(await host.locator('#threadMembersHint').textContent(), /optional · list, add or remove thread members/);
+    assert.match(await host.locator('#threadMembersHint').textContent(), /optional · list, add, load or remove thread members/);
     assert.match(await host.locator('#membersNote').textContent(), /Search the server members with a saved token\./);
     assert.match(await host.locator('#threadEditNote').textContent(), /Load the target thread to edit it\./);
     assert.match(await host.locator('#threadMembersNote').textContent(), /Load the thread members with a saved token\./);

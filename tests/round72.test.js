@@ -63,8 +63,8 @@ test('drafts clean names, dedupe by case, keep line breaks and cap the list', ()
 });
 
 test('the panel ships the drafts box and the history summary', () => {
-  assert.equal(pkg.version, '1.81.0');
-  assert.match(ui, /const VERSION = '1.81.0'/);
+  assert.equal(pkg.version, '1.82.0');
+  assert.match(ui, /const VERSION = '1.82.0'/);
   assert.match(ui, /ds\.drafts\.v1/);
   assert.match(shell, /id="draftName"/);
   assert.match(shell, /data-act="saveDraft"/);
@@ -73,6 +73,6 @@ test('the panel ships the drafts box and the history summary', () => {
   assert.match(ui, /paintDrafts/);
   assert.match(ui, /C\.historyStats/);
   assert.match(shell, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.draft-save button/);
-  assert.match(built, /@version\s+1.81.0/);
+  assert.match(built, /@version\s+1.82.0/);
   assert.match(built, /Data and drafts|id="draftName"/);
 });

@@ -370,7 +370,7 @@ test('the shell ships the members fold and the thread edit and member controls',
   for (const pin of [
     'id="membersBox"',
     'id="membersHint"',
-    'optional · find a user ID by name',
+    'optional · find or list server members',
     'id="memberQuery"',
     'data-act="searchMembers"',
     'id="membersNote"',
@@ -391,11 +391,11 @@ test('the shell ships the members fold and the thread edit and member controls',
     'data-act="loadThreadMembers"',
     'data-act="addThreadMember"',
     'id="threadMembersHint"',
-    'optional · list, add or remove thread members',
+    'optional · list, add, load or remove thread members',
     'id="threadMembersNote"',
     'Load the thread members with a saved token.',
     'id="threadMemberList"',
-    'edit thread changes the name, lock, archive time or slowmode; load members lists who is in the thread, add member adds one user and remove removes one.',
+    'edit thread changes the name, lock, archive time or slowmode; load members lists who is in the thread, load member reads one user, add member adds one user and remove removes one.',
   ]) {
     assert.ok(shell.includes(pin), pin + ' is in the shell');
   }
@@ -426,7 +426,7 @@ test('the panel wires member search, thread edit and thread members', () => {
     'async function removeThreadMemberRow(row, button)',
     'async function loadThreadMembers()',
     'async function addThreadMember()',
-    "hint = 'optional · find a user ID by name';",
+    "hint = 'optional · find or list server members';",
     "hint = 'name is over 100 characters';",
     "hint = 'searches \"' + short + '\" in this server';",
     "setNotice('Add a member name to search.', 'bad');",
@@ -456,8 +456,8 @@ test('the panel wires member search, thread edit and thread members', () => {
     "setNotice('Nothing changed.');",
     "setNotice('Thread updated.');",
     "logEntry('ok', label + ' · updated thread #' + nextName + ' (' + targetId + ')');",
-    "hint = 'optional · list, add or remove thread members';",
-    "hint = C.messageId(raw) ? 'adds user ' + raw : 'user ID must be 15 to 22 digits';",
+    "hint = 'optional · list, add, load or remove thread members';",
+    "hint = C.messageId(raw) ? 'adds or loads user ' + raw : 'user ID must be 15 to 22 digits';",
     "setNotice('Press remove again to remove @' + (row.name || row.id) + ' from the thread.');",
     "setNotice('Removed @' + (row.name || row.id) + ' from the thread.');",
     "logEntry('ok', label + ' · removed thread member @' + (row.name || row.id) + ' (' + row.id + ')');",
@@ -504,13 +504,13 @@ test('the panel wires member search, thread edit and thread members', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.81.0', () => {
-  assert.equal(pkg.version, '1.81.0');
-  assert.match(built, /\/\/ @version\s+1.81.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.81.0';"));
-  assert.match(meta, /\/\/ @version\s+1.81.0\b/);
-  assert.match(changelog, /^## 1\.81\.0 /m);
-  assert.match(readme, /1\.81\.0/);
+test('docs, package and built bundle agree on 1.82.0', () => {
+  assert.equal(pkg.version, '1.82.0');
+  assert.match(built, /\/\/ @version\s+1.82.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.82.0';"));
+  assert.match(meta, /\/\/ @version\s+1.82.0\b/);
+  assert.match(changelog, /^## 1\.82\.0 /m);
+  assert.match(readme, /1\.82\.0/);
   assert.ok(verify.includes('## 83. Server member search, thread edit and thread members (1.71.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND129.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.71.0.md')));
