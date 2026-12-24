@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.83.0 adds **event recurrence**, **message extras** and **member extras**. The `EVENTS` fold has a `recurrence` group in the create and edit blocks: pick none, every day, every weekday, every week, every 2 weeks, every month or every year, with a weekday, a week of the month, a month and a day of the month. Event rows show the repeat text. Recent message rows, `load message` and `load webhook message` show reply, forward, sticker, embed, file, poll, thread, pin, edit, webhook and command info. Member rows show `boosting since <date>` and `pending`.
+
 Release 1.82.0 adds a **ban lookup**, **list members**, **thread member lookup**, **webhook message lookup**, **get emoji** and the **guild tag** on user cards. The `MODERATION` fold has `load ban` to read one ban with its reason. The `MEMBERS` fold has `list members` with a limit and an after ID, and rows show the roles count. The `THREADS` fold has `load member` to read one thread member with flags and roles. `EDIT A MESSAGE` has `load webhook message` in webhook mode to fill the edit text from a webhook message. The `EMOJIS` fold has `get emoji` to read one emoji by ID and fill the edit fields. User cards and the profile card show the guild tag when the user has one.
 
 Release 1.81.0 adds **role extras**, **event edit**, **auto mod edit**, **webhook edit** and **my DMs**. The `ROLES` fold now takes gradient colors, a role icon or emoji, and has `up` and `down` buttons to move roles. The `EVENTS` fold loads one event and saves a new name, description, times, type, channel, location, cover image and reason. The `AUTO MOD` fold loads one rule and saves its trigger details, action, exempt lists and on/off state. The `WEBHOOKS` fold loads one webhook and saves a new name, avatar, channel or reason. The `USER` fold lists your DM and group DM channels with copy and use.
@@ -301,13 +303,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, role extras, event edit, auto mod edit, webhook edit, my DMs, polls, soundboard send and edit, voice states, server invites, invite target users, server webhooks, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, role extras, event edit, auto mod edit, webhook edit, my DMs, polls, soundboard send and edit, voice states, server invites, invite target users, server webhooks, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID, event recurrence, message extras and member extras. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 1031 tests, no dependencies
+npm test        # 1050 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -354,6 +356,7 @@ npm run test:round137 # profile editor, channel settings and fold filter in Chro
 npm run test:round138 # polls, soundboard send and edit, voice states, invite targets and server webhooks in Chromium
 npm run test:round139 # role extras, event edit, auto mod edit, webhook edit and my DMs in Chromium
 npm run test:round140 # ban lookup, list members, thread member lookup, webhook message lookup, get emoji and guild tag in Chromium
+npm run test:round141 # event recurrence, message extras and member extras in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -480,6 +483,7 @@ Files:
 - `docs/research/round-1.80.0.md`: sources and notes behind 1.80.0.
 - `docs/research/round-1.81.0.md`: sources and notes behind 1.81.0.
 - `docs/research/round-1.82.0.md`: sources and notes behind 1.82.0.
+- `docs/research/round-1.83.0.md`: sources and notes behind 1.83.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

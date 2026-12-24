@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.82.0';
+  const VERSION = '1.83.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -2290,6 +2290,8 @@ const DS_UI = (function () {
       if (field('editText')) field('editText').value = result.content;
       paintEditHint();
       const who = result.author ? '@' + result.author : 'unknown user';
+      const extrasText = result.extrasText ? ' · ' + result.extrasText : '';
+      if (refs.editLoadNote) refs.editLoadNote.textContent = 'Loaded message ' + idRaw + ' from ' + who + extrasText + '.';
       logEntry('ok', 'loaded message ' + idRaw + ' from ' + who);
       setNotice('Loaded message ' + idRaw + ' from ' + who + '.');
     } finally {
@@ -2348,8 +2350,11 @@ const DS_UI = (function () {
       const message = result.message;
       const who = message.author ? '@' + message.author : 'the webhook';
       const extra = [];
-      if (message.embeds) extra.push(message.embeds + (message.embeds === 1 ? ' embed' : ' embeds'));
-      if (message.attachments) extra.push(message.attachments + (message.attachments === 1 ? ' file' : ' files'));
+      if (message.extrasText) extra.push(message.extrasText);
+      else {
+        if (message.embeds) extra.push(message.embeds + (message.embeds === 1 ? ' embed' : ' embeds'));
+        if (message.attachments) extra.push(message.attachments + (message.attachments === 1 ? ' file' : ' files'));
+      }
       if (!String(message.content || '').trim()) {
         const text = 'Webhook message ' + idRaw + ' has no text' + (extra.length ? ' · ' + extra.join(' · ') : '') + '.';
         if (refs.editLoadNote) refs.editLoadNote.textContent = text;
@@ -2958,7 +2963,7 @@ const DS_UI = (function () {
       text.textContent = row.content || '(no text)';
       const meta = document.createElement('small');
       const when = row.timestamp && row.timestamp.length >= 16 ? ' · ' + row.timestamp.slice(0, 16).replace('T', ' ') : '';
-      meta.textContent = 'ID ' + row.id + when;
+      meta.textContent = 'ID ' + row.id + when + (row.extrasText ? ' · ' + row.extrasText : '');
       main.appendChild(who);
       main.appendChild(text);
       main.appendChild(meta);
@@ -4936,6 +4941,8 @@ const DS_UI = (function () {
       const extra = row.username && row.username !== row.name ? ' · @' + row.username : '';
       meta.textContent = 'ID ' + row.id + extra + (row.bot ? ' · bot' : '');
       if (row.roles) meta.textContent += ' · ' + row.roles + (row.roles === 1 ? ' role' : ' roles');
+      if (row.premiumSince && row.premiumSince.length >= 10) meta.textContent += ' · boosting since ' + row.premiumSince.slice(0, 10);
+      if (row.pending) meta.textContent += ' · pending';
       const small = document.createElement('small');
       small.textContent = row.joinedAt && row.joinedAt.length >= 10 ? 'joined ' + row.joinedAt.slice(0, 10) : 'server member';
       main.appendChild(who);
@@ -7483,6 +7490,7 @@ const DS_UI = (function () {
         const end = row.end.slice(0, 16).replace('T', ' ');
         bits.push('ends ' + (start && end.slice(0, 10) === start.slice(0, 10) ? end.slice(11) : end));
       }
+      if (row.recurrenceText) bits.push(row.recurrenceText);
       if (row.userCount != null) bits.push(row.userCount + ' interested');
       if (row.location) bits.push('at ' + row.location);
       else if (row.channelId) bits.push('channel ' + row.channelId);
@@ -7670,6 +7678,7 @@ const DS_UI = (function () {
     const entityType = field('eventType') ? field('eventType').value : 'voice';
     const channelId = field('eventChannel') ? field('eventChannel').value.trim() : '';
     const location = field('eventLocation') ? field('eventLocation').value.trim() : '';
+    const recurrence = eventRecurrenceInput('event');
     const button = shell.querySelector('[data-act="createEvent"]');
     if (button && button.disabled) return;
     if (button) {
@@ -7692,6 +7701,7 @@ const DS_UI = (function () {
         entityType,
         channelId,
         location,
+        recurrence: recurrence.frequency === 'none' ? undefined : recurrence,
         token: apiState.token,
         origin: apiOrigin(),
       });
@@ -7710,9 +7720,11 @@ const DS_UI = (function () {
       if (field('eventEnd')) field('eventEnd').value = '';
       if (field('eventChannel')) field('eventChannel').value = '';
       if (field('eventLocation')) field('eventLocation').value = '';
+      fillEventRecurrence('event', null);
       paintEventsHint();
-      if (refs.eventsNote) refs.eventsNote.textContent = 'Created event "' + result.event.name + '".';
-      setNotice('Created event "' + result.event.name + '".');
+      const createdText = 'Created event "' + result.event.name + '"' + (result.event.recurrenceText ? ' · ' + result.event.recurrenceText : '') + '.';
+      if (refs.eventsNote) refs.eventsNote.textContent = createdText;
+      setNotice(createdText);
       const label = apiChannel && apiChannel.name ? '#' + apiChannel.name : 'channel ' + API.channelId(apiState.channelId);
       logEntry('ok', label + ' · created event "' + result.event.name + '" (' + result.event.id + ')');
     } finally {
@@ -14409,6 +14421,55 @@ const DS_UI = (function () {
     setNotice('Cover image will be removed on save.');
   }
 
+  function eventRecurrenceInput(prefix) {
+    const repeat = field(prefix + 'Recurrence') ? field(prefix + 'Recurrence').value : 'none';
+    return {
+      frequency: repeat || 'none',
+      weekday: field(prefix + 'Weekday') ? Number(field(prefix + 'Weekday').value) : 0,
+      nth: field(prefix + 'Nth') ? Number(field(prefix + 'Nth').value) : 1,
+      month: field(prefix + 'Month') ? Number(field(prefix + 'Month').value) : 1,
+      monthDay: field(prefix + 'MonthDay') ? Number(field(prefix + 'MonthDay').value) : 1,
+    };
+  }
+
+  function eventRecurrenceKey(input) {
+    const item = input || {};
+    const kind = item.frequency || 'none';
+    if (kind === 'none') return 'none';
+    if (kind === 'daily' || kind === 'weekdays') return kind;
+    if (kind === 'weekly' || kind === 'biweekly') return kind + ':' + (item.weekday == null ? 0 : item.weekday);
+    if (kind === 'monthly') return 'monthly:' + (item.nth == null ? 1 : item.nth) + ':' + (item.weekday == null ? 0 : item.weekday);
+    if (kind === 'yearly') return 'yearly:' + (item.month == null ? 1 : item.month) + ':' + (item.monthDay == null ? 1 : item.monthDay);
+    return kind;
+  }
+
+  function eventRecurrenceFromRule(rule) {
+    if (!rule) return { frequency: 'none', weekday: 0, nth: 1, month: 1, monthDay: 1 };
+    const weekday = rule.byWeekday && rule.byWeekday.length ? rule.byWeekday[0] : 0;
+    if (rule.frequency === 3) {
+      const days = rule.byWeekday || [];
+      return { frequency: days.join(',') === '0,1,2,3,4' ? 'weekdays' : 'daily', weekday: 0, nth: 1, month: 1, monthDay: 1 };
+    }
+    if (rule.frequency === 2) return { frequency: rule.interval === 2 ? 'biweekly' : 'weekly', weekday, nth: 1, month: 1, monthDay: 1 };
+    if (rule.frequency === 1) {
+      const item = (rule.byNWeekday || [])[0] || { n: 1, day: 0 };
+      return { frequency: 'monthly', weekday: item.day, nth: item.n, month: 1, monthDay: 1 };
+    }
+    if (rule.frequency === 0) {
+      return { frequency: 'yearly', weekday: 0, nth: 1, month: (rule.byMonth || [])[0] || 1, monthDay: (rule.byMonthDay || [])[0] || 1 };
+    }
+    return { frequency: 'none', weekday: 0, nth: 1, month: 1, monthDay: 1 };
+  }
+
+  function fillEventRecurrence(prefix, rule) {
+    const value = eventRecurrenceFromRule(rule);
+    if (field(prefix + 'Recurrence')) field(prefix + 'Recurrence').value = value.frequency;
+    if (field(prefix + 'Weekday')) field(prefix + 'Weekday').value = String(value.weekday);
+    if (field(prefix + 'Nth')) field(prefix + 'Nth').value = String(value.nth);
+    if (field(prefix + 'Month')) field(prefix + 'Month').value = String(value.month);
+    if (field(prefix + 'MonthDay')) field(prefix + 'MonthDay').value = String(value.monthDay);
+  }
+
   function eventEntityKey(event) {
     if (!event) return 'voice';
     if (event.entityType === 3 || event.entityName === 'external') return 'external';
@@ -14426,6 +14487,7 @@ const DS_UI = (function () {
     if (field('eventEditType')) field('eventEditType').value = eventEntityKey(event);
     if (field('eventEditChannel')) field('eventEditChannel').value = event.channelId || '';
     if (field('eventEditLocation')) field('eventEditLocation').value = event.location || '';
+    fillEventRecurrence('eventEdit', event.recurrence);
     if (field('eventEditReason')) field('eventEditReason').value = '';
     eventImageData = null;
     eventImageClear = false;
@@ -14492,6 +14554,8 @@ const DS_UI = (function () {
       return;
     }
     const loaded = eventEditLoaded;
+    const recurrence = eventRecurrenceInput('eventEdit');
+    const loadedRecurrence = eventRecurrenceFromRule(loaded.recurrence);
     const name = field('eventEditName') ? field('eventEditName').value.trim() : '';
     const description = field('eventEditDesc') ? field('eventEditDesc').value.trim() : '';
     const start = field('eventEditStart') ? field('eventEditStart').value.trim() : '';
@@ -14558,6 +14622,9 @@ const DS_UI = (function () {
     }
     if (eventImageData) options.image = eventImageData.dataUri;
     else if (eventImageClear) options.image = null;
+    if (eventRecurrenceKey(recurrence) !== eventRecurrenceKey(loadedRecurrence) || (options.start !== undefined && recurrence.frequency !== 'none')) {
+      options.recurrence = recurrence.frequency === 'none' ? null : Object.assign({}, recurrence, { start: options.start || loaded.start || '' });
+    }
     if (reason) options.reason = reason;
     const keys = Object.keys(options).filter((key) => key !== 'guildId' && key !== 'eventId' && key !== 'token' && key !== 'origin' && key !== 'reason');
     if (!keys.length) {
@@ -16335,6 +16402,7 @@ const DS_UI = (function () {
     if (field('eventType')) field('eventType').value = 'voice';
     if (field('eventChannel')) field('eventChannel').value = '';
     if (field('eventLocation')) field('eventLocation').value = '';
+    fillEventRecurrence('event', null);
     if (field('eventEditId')) field('eventEditId').value = '';
     if (field('eventEditName')) field('eventEditName').value = '';
     if (field('eventEditDesc')) field('eventEditDesc').value = '';
@@ -16345,6 +16413,7 @@ const DS_UI = (function () {
     if (field('eventEditLocation')) field('eventEditLocation').value = '';
     if (field('eventEditImage')) field('eventEditImage').value = '';
     if (field('eventEditReason')) field('eventEditReason').value = '';
+    fillEventRecurrence('eventEdit', null);
     if (field('autoModName')) field('autoModName').value = '';
     if (field('autoModTrigger')) field('autoModTrigger').value = 'keyword';
     if (field('autoModAction')) field('autoModAction').value = 'block';
@@ -21323,7 +21392,7 @@ const DS_UI = (function () {
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason' || input.id === 'pollMessageId' || input.id === 'pollAnswerId' || input.id === 'pollVoterLimit' || input.id === 'pollVoterAfter' || input.id === 'soundSendChannel' || input.id === 'soundSendId' || input.id === 'soundSendGuild' || input.id === 'soundEditId' || input.id === 'soundEditName' || input.id === 'soundEditVolume' || input.id === 'soundEditEmoji' || input.id === 'soundEditReason' || input.id === 'voiceStateUser' || input.id === 'voiceStateChannel' || input.id === 'inviteTargetCode' || input.id === 'inviteTargetUser' || input.id === 'roleNewEmoji' || input.id === 'roleNewIcon' || input.id === 'roleEditEmoji' || input.id === 'roleEditIcon' || input.id === 'eventEditId' || input.id === 'eventEditName' || input.id === 'eventEditDesc' || input.id === 'eventEditStart' || input.id === 'eventEditEnd' || input.id === 'eventEditType' || input.id === 'eventEditChannel' || input.id === 'eventEditLocation' || input.id === 'eventEditImage' || input.id === 'eventEditReason' || input.id === 'autoModEditId' || input.id === 'autoModEditName' || input.id === 'autoModEditAction' || input.id === 'autoModEditPreset' || input.id === 'autoModEditKeywords' || input.id === 'autoModEditRegex' || input.id === 'autoModEditAllow' || input.id === 'autoModEditMention' || input.id === 'autoModEditAlertChannel' || input.id === 'autoModEditMinutes' || input.id === 'autoModEditMessage' || input.id === 'autoModEditExemptRoles' || input.id === 'autoModEditExemptChannels' || input.id === 'autoModEditEnabled' || input.id === 'autoModEditReason' || input.id === 'webhookEditId' || input.id === 'webhookEditName' || input.id === 'webhookEditAvatar' || input.id === 'webhookEditChannel' || input.id === 'webhookEditReason' || input.id === 'memberListLimit' || input.id === 'memberListAfter' || input.id === 'inviteTargetBulk') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason' || input.id === 'pollMessageId' || input.id === 'pollAnswerId' || input.id === 'pollVoterLimit' || input.id === 'pollVoterAfter' || input.id === 'soundSendChannel' || input.id === 'soundSendId' || input.id === 'soundSendGuild' || input.id === 'soundEditId' || input.id === 'soundEditName' || input.id === 'soundEditVolume' || input.id === 'soundEditEmoji' || input.id === 'soundEditReason' || input.id === 'voiceStateUser' || input.id === 'voiceStateChannel' || input.id === 'inviteTargetCode' || input.id === 'inviteTargetUser' || input.id === 'roleNewEmoji' || input.id === 'roleNewIcon' || input.id === 'roleEditEmoji' || input.id === 'roleEditIcon' || input.id === 'eventEditId' || input.id === 'eventEditName' || input.id === 'eventEditDesc' || input.id === 'eventEditStart' || input.id === 'eventEditEnd' || input.id === 'eventEditType' || input.id === 'eventEditChannel' || input.id === 'eventEditLocation' || input.id === 'eventEditImage' || input.id === 'eventEditReason' || input.id === 'autoModEditId' || input.id === 'autoModEditName' || input.id === 'autoModEditAction' || input.id === 'autoModEditPreset' || input.id === 'autoModEditKeywords' || input.id === 'autoModEditRegex' || input.id === 'autoModEditAllow' || input.id === 'autoModEditMention' || input.id === 'autoModEditAlertChannel' || input.id === 'autoModEditMinutes' || input.id === 'autoModEditMessage' || input.id === 'autoModEditExemptRoles' || input.id === 'autoModEditExemptChannels' || input.id === 'autoModEditEnabled' || input.id === 'autoModEditReason' || input.id === 'webhookEditId' || input.id === 'webhookEditName' || input.id === 'webhookEditAvatar' || input.id === 'webhookEditChannel' || input.id === 'webhookEditReason' || input.id === 'memberListLimit' || input.id === 'memberListAfter' || input.id === 'eventRecurrence' || input.id === 'eventWeekday' || input.id === 'eventNth' || input.id === 'eventMonth' || input.id === 'eventMonthDay' || input.id === 'eventEditRecurrence' || input.id === 'eventEditWeekday' || input.id === 'eventEditNth' || input.id === 'eventEditMonth' || input.id === 'eventEditMonthDay' || input.id === 'inviteTargetBulk') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);

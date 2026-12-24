@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.83.0 - 2026-12-23
+
+- **Event recurrence**: the `EVENTS` fold has a `recurrence` group in the create and edit blocks with `REPEAT` (none, every day, every weekday, every week, every 2 weeks, every month, every year), `WEEKDAY`, `WEEK OF MONTH`, `MONTH` and `DAY OF MONTH`. Create sends `recurrence_rule` with `start` set to the event start time. Edit fills the fields from the loaded event, sends `recurrence_rule` only when the repeat changed or the start time changed with a repeat, and sends `recurrence_rule: null` to clear it. Event rows show the repeat text. `api.recurrenceRuleFromJson`, `api.recurrenceRuleBody` and `api.recurrenceText` hold the parse, build and summary side.
+- **Message extras**: `api.messageExtras` and `api.messageExtrasText` read replies, forwards, stickers, embeds, files, polls, threads, pins, edits, webhooks and commands. Recent message rows show the extras after the ID and time. `load message` and `load webhook message` show the same summary in the edit note. `api.listMessages`, `api.getMessage` and `api.getWebhookMessage` return `extras` and `extrasText`.
+- **Member extras**: `api.guildMember`, `api.searchGuildMembers` and `api.listGuildMembers` read `premium_since` as `premiumSince` and `pending`. Member rows show `boosting since <date>` and `pending`.
+- `src/api.js`: recurrence, message extras and member extras helpers; `src/ui.js`: the new fields, handlers, clear and listeners; `src/ui-shell.js`: the new markup.
+- `tests/round141.test.js` and `tools/round141-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.83.0.md`; renders `docs/renders/panel-round141-*`.
+- Version 1.83.0.
+
 ## 1.82.0 - 2026-12-23
 
 - **Ban lookup**: the `MODERATION` fold has a `load ban` button. It reads `GET /guilds/{guild.id}/bans/{user.id}` with the `USER ID` field and shows a card with the name, the ID, the reason and a `copy` button. A user who is not banned says `This user is not banned.` and the card hides. `api.getGuildBan` holds the request side.

@@ -2912,6 +2912,59 @@
     };
   }
 
+  function messageExtras(json) {
+    const item = json && typeof json === 'object' ? json : {};
+    const ref = item.message_reference && typeof item.message_reference === 'object' ? item.message_reference : null;
+    const snapshots = Array.isArray(item.message_snapshots) ? item.message_snapshots : [];
+    const stickers = Array.isArray(item.sticker_items) ? item.sticker_items : [];
+    const embeds = Array.isArray(item.embeds) ? item.embeds.length : 0;
+    const attachments = Array.isArray(item.attachments) ? item.attachments.length : 0;
+    const interaction = item.interaction_metadata && typeof item.interaction_metadata === 'object' ? item.interaction_metadata : null;
+    const thread = item.thread && typeof item.thread === 'object' ? item.thread : null;
+    const poll = item.poll && typeof item.poll === 'object' ? item.poll : null;
+    const forwarded = snapshots.length > 0 || Boolean(ref && Number(ref.type) === 1);
+    const reply = Boolean(ref && Number(ref.type || 0) === 0 && !forwarded);
+    const referenced = item.referenced_message && typeof item.referenced_message === 'object' ? item.referenced_message : null;
+    const replyAuthor = referenced && referenced.author ? clean(referenced.author.global_name || referenced.author.username) : '';
+    const replyText = referenced ? clean(referenced.content).replace(/\s+/g, ' ').slice(0, 60) : '';
+    const snapshot = snapshots.length && snapshots[0] && snapshots[0].message && typeof snapshots[0].message === 'object' ? snapshots[0].message : null;
+    const snapshotText = snapshot ? clean(snapshot.content).replace(/\s+/g, ' ').slice(0, 60) : '';
+    const stickerNames = stickers.map((sticker) => clean(sticker && sticker.name)).filter(Boolean);
+    return {
+      reply,
+      replyAuthor,
+      replyText,
+      forwarded,
+      snapshotText,
+      stickers: stickerNames,
+      embeds,
+      attachments,
+      poll: Boolean(poll),
+      thread: thread ? { id: clean(thread.id), name: clean(thread.name) } : null,
+      pinned: Boolean(item.pinned === true),
+      edited: Boolean(item.edited_timestamp),
+      webhook: Boolean(item.webhook_id),
+      interaction: interaction ? { type: Number(interaction.type) || 0, name: clean(interaction.name) } : null,
+    };
+  }
+
+  function messageExtrasText(extras) {
+    const info = extras && typeof extras === 'object' ? extras : {};
+    const parts = [];
+    if (info.reply) parts.push(info.replyAuthor ? 'reply to @' + info.replyAuthor : 'reply');
+    if (info.forwarded) parts.push('forwarded');
+    if (info.stickers && info.stickers.length) parts.push(info.stickers.length === 1 ? 'sticker ' + info.stickers[0] : info.stickers.length + ' stickers');
+    if (info.embeds) parts.push(info.embeds + (info.embeds === 1 ? ' embed' : ' embeds'));
+    if (info.attachments) parts.push(info.attachments + (info.attachments === 1 ? ' file' : ' files'));
+    if (info.poll) parts.push('poll');
+    if (info.thread) parts.push('thread' + (info.thread.name ? ' ' + info.thread.name : ''));
+    if (info.pinned) parts.push('pinned');
+    if (info.edited) parts.push('edited');
+    if (info.webhook) parts.push('webhook');
+    if (info.interaction) parts.push(info.interaction.name ? 'command /' + info.interaction.name : 'interaction');
+    return parts.join(' · ');
+  }
+
   async function listMessages(options) {
     const opts = options || {};
     let url;
@@ -2999,11 +3052,14 @@
       if (!id) continue;
       const author = item && item.author ? clean(item.author.global_name || item.author.username) : '';
       const content = clean(item && item.content).replace(/\s+/g, ' ').slice(0, 120);
+      const extras = messageExtras(item);
       messages.push({
         id,
         author,
         content,
         timestamp: item && item.timestamp ? String(item.timestamp) : '',
+        extras,
+        extrasText: messageExtrasText(extras),
       });
     }
     return { ok: true, messages, count: messages.length };
@@ -3307,6 +3363,8 @@
         nick,
         bot: Boolean(user.bot),
         joinedAt: clean(item && item.joined_at),
+        premiumSince: clean(item && item.premium_since),
+        pending: Boolean(item && item.pending === true),
       });
     }
     return { ok: true, members, count: members.length };
@@ -3355,6 +3413,8 @@
         bot: Boolean(user.bot),
         joinedAt: clean(item && item.joined_at),
         roles: Array.isArray(item && item.roles) ? item.roles.length : 0,
+        premiumSince: clean(item && item.premium_since),
+        pending: Boolean(item && item.pending === true),
       });
     }
     return { ok: true, members, count: members.length };
@@ -3456,6 +3516,8 @@
         nick,
         bot: Boolean(user.bot),
         joinedAt: clean(json && json.joined_at),
+        premiumSince: clean(json && json.premium_since),
+        pending: Boolean(json && json.pending === true),
       },
     };
   }
@@ -4247,6 +4309,7 @@
     }
     const id = messageId(json && json.id) || messageId(opts.messageId);
     const author = json && json.author ? clean(json.author.global_name || json.author.username) : '';
+    const extras = messageExtras(json);
     return {
       ok: true,
       id,
@@ -4254,6 +4317,8 @@
       author,
       content: json && typeof json.content === 'string' ? json.content : '',
       timestamp: json && json.timestamp ? String(json.timestamp) : '',
+      extras,
+      extrasText: messageExtrasText(extras),
     };
   }
 
@@ -6242,6 +6307,7 @@
     }
     const id = messageId(json && json.id) || messageId(opts.messageId);
     const author = json && json.author ? clean(json.author.global_name || json.author.username) : '';
+    const extras = messageExtras(json);
     return {
       ok: true,
       message: {
@@ -6251,6 +6317,8 @@
         timestamp: json && json.timestamp ? String(json.timestamp) : '',
         embeds: Array.isArray(json && json.embeds) ? json.embeds.length : 0,
         attachments: Array.isArray(json && json.attachments) ? json.attachments.length : 0,
+        extras,
+        extrasText: messageExtrasText(extras),
       },
     };
   }
@@ -6665,6 +6733,10 @@
   const EVENT_STATUS_NAMES = { 1: 'scheduled', 2: 'active', 3: 'completed', 4: 'canceled' };
   const EVENT_ENTITY_NAMES = { 1: 'stage', 2: 'voice', 3: 'external' };
   const EVENT_ENTITY_TYPES = { stage: 1, voice: 2, external: 3 };
+  const EVENT_RECURRENCE_NAMES = ['yearly', 'monthly', 'weekly', 'daily'];
+  const EVENT_WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const EVENT_NTH_NAMES = ['first', 'second', 'third', 'fourth', 'fifth'];
+  const EVENT_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   function guildScheduledEventsUrl(guildIdValue, origin) {
     const gid = snowflake(guildIdValue);
@@ -6692,6 +6764,119 @@
     return { ok: true, iso: new Date(ms).toISOString() };
   }
 
+  function recurrenceRuleFromJson(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const frequency = Number(raw.frequency);
+    if (!Number.isInteger(frequency) || frequency < 0 || frequency > 3) return null;
+    const interval = Math.max(1, Math.round(Number(raw.interval) || 1));
+    const byWeekday = Array.isArray(raw.by_weekday)
+      ? raw.by_weekday.map((day) => Number(day)).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+      : [];
+    const byNWeekday = Array.isArray(raw.by_n_weekday)
+      ? raw.by_n_weekday
+        .map((item) => ({ n: Number(item && item.n), day: Number(item && item.day) }))
+        .filter((item) => Number.isInteger(item.n) && item.n >= 1 && item.n <= 5 && Number.isInteger(item.day) && item.day >= 0 && item.day <= 6)
+      : [];
+    const byMonth = Array.isArray(raw.by_month)
+      ? raw.by_month.map((month) => Number(month)).filter((month) => Number.isInteger(month) && month >= 1 && month <= 12)
+      : [];
+    const byMonthDay = Array.isArray(raw.by_month_day)
+      ? raw.by_month_day.map((day) => Number(day)).filter((day) => Number.isInteger(day) && day >= 1 && day <= 31)
+      : [];
+    const count = Number.isInteger(Number(raw.count)) && Number(raw.count) > 0 ? Number(raw.count) : null;
+    return {
+      start: clean(raw.start),
+      end: clean(raw.end),
+      frequency,
+      frequencyName: EVENT_RECURRENCE_NAMES[frequency] || 'daily',
+      interval,
+      byWeekday,
+      byNWeekday,
+      byMonth,
+      byMonthDay,
+      count,
+    };
+  }
+
+  function recurrenceText(rule) {
+    if (!rule) return '';
+    const dayName = (day) => EVENT_WEEKDAY_NAMES[day] || '';
+    const nthName = (n) => EVENT_NTH_NAMES[n - 1] || '';
+    const monthName = (m) => EVENT_MONTH_NAMES[m - 1] || '';
+    if (rule.frequency === 3) {
+      const days = rule.byWeekday || [];
+      const key = days.join(',');
+      if (key === '0,1,2,3,4') return 'every weekday';
+      if (key === '1,2,3,4,5') return 'Tuesday to Saturday';
+      if (key === '6,0,1,2,3') return 'Sunday to Thursday';
+      if (key === '4,5') return 'Friday and Saturday';
+      if (key === '5,6') return 'Saturday and Sunday';
+      if (key === '6,0') return 'Sunday and Monday';
+      return 'every day';
+    }
+    if (rule.frequency === 2) {
+      const day = dayName((rule.byWeekday || [])[0]);
+      const every = rule.interval === 2 ? 'every 2 weeks' : 'every week';
+      return day ? every + ' on ' + day : every;
+    }
+    if (rule.frequency === 1) {
+      const item = (rule.byNWeekday || [])[0];
+      if (item) return 'every month on the ' + nthName(item.n) + ' ' + dayName(item.day);
+      return 'every month';
+    }
+    if (rule.frequency === 0) {
+      const month = (rule.byMonth || [])[0];
+      const day = (rule.byMonthDay || [])[0];
+      if (month && day) return 'every year on ' + monthName(month) + ' ' + day;
+      return 'every year';
+    }
+    return '';
+  }
+
+  function recurrenceRuleBody(input, startIso) {
+    const raw = input && typeof input === 'object' ? input : {};
+    const kind = clean(raw.frequency).toLowerCase() || 'none';
+    if (kind === 'none') return { ok: true, rule: null };
+    const start = clean(startIso);
+    if (!start) return { ok: false, error: 'Add a start time.' };
+    const startCheck = eventTime(start, 'Start time');
+    if (!startCheck.ok) return { ok: false, error: startCheck.error };
+    const weekday = raw.weekday == null || raw.weekday === '' ? 0 : Number(raw.weekday);
+    const nth = raw.nth == null || raw.nth === '' ? 1 : Number(raw.nth);
+    const month = raw.month == null || raw.month === '' ? 1 : Number(raw.month);
+    const monthDay = raw.monthDay == null || raw.monthDay === '' ? 1 : Number(raw.monthDay);
+    const rule = { start: startCheck.iso };
+    if (kind === 'daily') {
+      rule.frequency = 3;
+      rule.interval = 1;
+    } else if (kind === 'weekdays') {
+      rule.frequency = 3;
+      rule.interval = 1;
+      rule.by_weekday = [0, 1, 2, 3, 4];
+    } else if (kind === 'weekly' || kind === 'biweekly') {
+      if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) return { ok: false, error: 'Weekday must be Monday to Sunday.' };
+      rule.frequency = 2;
+      rule.interval = kind === 'biweekly' ? 2 : 1;
+      rule.by_weekday = [weekday];
+    } else if (kind === 'monthly') {
+      if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) return { ok: false, error: 'Weekday must be Monday to Sunday.' };
+      if (!Number.isInteger(nth) || nth < 1 || nth > 5) return { ok: false, error: 'Week of month must be 1 to 5.' };
+      rule.frequency = 1;
+      rule.interval = 1;
+      rule.by_n_weekday = [{ n: nth, day: weekday }];
+    } else if (kind === 'yearly') {
+      if (!Number.isInteger(month) || month < 1 || month > 12) return { ok: false, error: 'Month must be 1 to 12.' };
+      if (!Number.isInteger(monthDay) || monthDay < 1 || monthDay > 31) return { ok: false, error: 'Day of month must be 1 to 31.' };
+      rule.frequency = 0;
+      rule.interval = 1;
+      rule.by_month = [month];
+      rule.by_month_day = [monthDay];
+    } else {
+      return { ok: false, error: 'Repeat must be none, daily, weekdays, weekly, biweekly, monthly or yearly.' };
+    }
+    return { ok: true, rule };
+  }
+
   function scheduledEventFromJson(json) {
     const item = json && typeof json === 'object' ? json : {};
     const id = messageId(item.id);
@@ -6717,6 +6902,8 @@
       userCount: typeof item.user_count === 'number' ? item.user_count : null,
       creatorId: messageId(item.creator_id) || messageId(creator.id),
       creatorName,
+      recurrence: recurrenceRuleFromJson(item.recurrence_rule),
+      recurrenceText: recurrenceText(recurrenceRuleFromJson(item.recurrence_rule)),
     };
   }
 
@@ -6798,6 +6985,11 @@
       if (!channel) return { ok: false, error: 'Channel ID is not valid.' };
       body.channel_id = channel;
       if (endIso) body.scheduled_end_time = endIso;
+    }
+    if (opts.recurrence !== undefined && opts.recurrence !== null) {
+      const rule = recurrenceRuleBody(opts.recurrence, start.iso);
+      if (!rule.ok) return { ok: false, error: rule.error };
+      if (rule.rule) body.recurrence_rule = rule.rule;
     }
     const reason = clean(opts.reason);
     if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
@@ -10636,6 +10828,16 @@
         body.image = image;
       }
     }
+    if (opts.recurrence !== undefined) {
+      if (opts.recurrence === null) {
+        body.recurrence_rule = null;
+      } else {
+        const startIso = body.scheduled_start_time || clean(opts.recurrence.start);
+        const rule = recurrenceRuleBody(opts.recurrence, startIso);
+        if (!rule.ok) return { ok: false, error: rule.error };
+        body.recurrence_rule = rule.rule;
+      }
+    }
     if (!Object.keys(body).length) return { ok: false, error: 'Add an event change first.' };
     const reason = clean(opts.reason);
     if (reason.length > 512) return { ok: false, error: 'Reason must be 512 characters or less.' };
@@ -11039,6 +11241,9 @@
     guildScheduledEventUrl,
     guildScheduledEventUsersUrl,
     scheduledEventFromJson,
+    recurrenceRuleFromJson,
+    recurrenceRuleBody,
+    recurrenceText,
     listGuildScheduledEvents,
     createGuildScheduledEvent,
     modifyGuildScheduledEventStatus,
@@ -11306,6 +11511,8 @@
     editBody,
     editMessage,
     getWebhookMessage,
+    messageExtras,
+    messageExtrasText,
     editWebhookMessage,
     verifyChannel,
     runKeyFor,

@@ -664,7 +664,7 @@ test('the panel wires the role extras, event edit, auto mod edit, webhook edit a
     "|| node === field('webhookEditId') || node === field('webhookEditName') || node === field('webhookEditChannel')",
     "for (const id of ['roleNewEmoji', 'roleEditEmoji', 'eventEditId', 'eventEditName', 'eventEditDesc', 'eventEditStart', 'eventEditEnd', 'eventEditChannel', 'eventEditLocation', 'eventEditReason', 'autoModEditId', 'autoModEditName', 'autoModEditKeywords', 'autoModEditRegex', 'autoModEditAllow', 'autoModEditMention', 'autoModEditAlertChannel', 'autoModEditMinutes', 'autoModEditMessage', 'autoModEditExemptRoles', 'autoModEditExemptChannels', 'autoModEditReason', 'webhookEditId', 'webhookEditName', 'webhookEditChannel', 'webhookEditReason']) {",
     "|| input.id === 'roleNewEmoji' || input.id === 'roleNewIcon'",
-    "|| input.id === 'webhookEditReason' || input.id === 'memberListLimit' || input.id === 'memberListAfter' || input.id === 'inviteTargetBulk') continue;",
+    "|| input.id === 'webhookEditReason' || input.id === 'memberListLimit' || input.id === 'memberListAfter' || input.id === 'eventRecurrence' || input.id === 'eventWeekday' || input.id === 'eventNth' || input.id === 'eventMonth' || input.id === 'eventMonthDay' || input.id === 'eventEditRecurrence' || input.id === 'eventEditWeekday' || input.id === 'eventEditNth' || input.id === 'eventEditMonth' || input.id === 'eventEditMonthDay' || input.id === 'inviteTargetBulk') continue;",
     "if (refs.eventEditNote) refs.eventEditNote.textContent = 'Press edit on an event or load one by ID. Empty fields stay the same.';",
     "if (refs.autoModEditNote) refs.autoModEditNote.textContent = 'Load a rule first, then save. The trigger type stays the same.';",
     "if (refs.webhookEditNote) refs.webhookEditNote.textContent = 'Press edit on a webhook or load one by ID. Empty fields stay the same.';",
@@ -674,13 +674,13 @@ test('the panel wires the role extras, event edit, auto mod edit, webhook edit a
   }
 });
 
-test('the version, changelog, readme and verify docs match 1.82.0', () => {
-  assert.equal(pkg.version, '1.82.0');
-  assert.match(built, /@version\s+1\.82\.0/);
-  assert.ok(ui.includes("const VERSION = '1.82.0';"));
-  assert.match(meta, /@version\s+1\.82\.0/);
-  assert.ok(changelog.includes('## 1.82.0'));
-  assert.ok(readme.includes('1.82.0'));
+test('the version, changelog, readme and verify docs match 1.83.0', () => {
+  assert.equal(pkg.version, '1.83.0');
+  assert.match(built, /@version\s+1\.83\.0/);
+  assert.ok(ui.includes("const VERSION = '1.83.0';"));
+  assert.match(meta, /@version\s+1\.83\.0/);
+  assert.ok(changelog.includes('## 1.83.0'));
+  assert.ok(readme.includes('1.83.0'));
   assert.ok(verify.includes('## 93.'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND139.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.81.0.md')));

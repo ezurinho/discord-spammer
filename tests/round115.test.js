@@ -192,7 +192,7 @@ test('runReceipt adds the embed line and keeps the token out', () => {
     embed: true,
     embedTitle: 'News',
     channel: '#general',
-    version: '1.82.0',
+    version: '1.83.0',
   });
   assert.equal(receipt.embed, true);
   assert.equal(receipt.embedTitle, 'News');
@@ -423,13 +423,13 @@ test('boot.send passes the embed in token mode and webhook mode', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.82.0', () => {
-  assert.equal(pkg.version, '1.82.0');
-  assert.match(built, /\/\/ @version\s+1.82.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.82.0';"));
-  assert.match(meta, /\/\/ @version\s+1.82.0\b/);
-  assert.match(changelog, /^## 1\.82\.0 /m);
-  assert.match(readme, /1\.82\.0/);
+test('docs, package and built bundle agree on 1.83.0', () => {
+  assert.equal(pkg.version, '1.83.0');
+  assert.match(built, /\/\/ @version\s+1.83.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.83.0';"));
+  assert.match(meta, /\/\/ @version\s+1.83.0\b/);
+  assert.match(changelog, /^## 1\.83\.0 /m);
+  assert.match(readme, /1\.83\.0/);
   assert.ok(verify.includes('## 69. Rich embeds (1.57.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND115.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.57.0.md')));

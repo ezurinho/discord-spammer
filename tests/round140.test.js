@@ -110,6 +110,8 @@ test('listGuildMembers sends limit and after and reads roles count', async () =>
     bot: false,
     joinedAt: '2026-12-01T10:00:00.000Z',
     roles: 1,
+    premiumSince: '',
+    pending: false,
   });
   assert.equal(result.members[1].name, 'ana');
   assert.equal(result.members[1].bot, true);
@@ -207,6 +209,8 @@ test('getWebhookMessage reads one webhook message and adds thread_id', async () 
     timestamp: '2026-12-23T10:00:00.000Z',
     embeds: 1,
     attachments: 2,
+    extras: { reply: false, replyAuthor: '', replyText: '', forwarded: false, snapshotText: '', stickers: [], embeds: 1, attachments: 2, poll: false, thread: null, pinned: false, edited: false, webhook: false, interaction: null },
+    extrasText: '1 embed · 2 files',
   });
 });
 
@@ -320,7 +324,7 @@ test('the panel wires the ban lookup, list members, thread member, webhook messa
     "hint = 'optional · list, add, load or remove thread members';",
     "hint = C.messageId(raw) ? 'adds or loads user ' + raw : 'user ID must be 15 to 22 digits';",
     "copy.dataset.act = 'copyBanId';",
-    "|| input.id === 'memberListLimit' || input.id === 'memberListAfter' || input.id === 'inviteTargetBulk') continue;",
+    "|| input.id === 'memberListLimit' || input.id === 'memberListAfter' || input.id === 'eventRecurrence' || input.id === 'eventWeekday' || input.id === 'eventNth' || input.id === 'eventMonth' || input.id === 'eventMonthDay' || input.id === 'eventEditRecurrence' || input.id === 'eventEditWeekday' || input.id === 'eventEditNth' || input.id === 'eventEditMonth' || input.id === 'eventEditMonthDay' || input.id === 'inviteTargetBulk') continue;",
     "'inviteTargetBulk', 'memberListAfter']",
   ]) {
     assert.ok(ui.includes(pin), pin + ' is in ui.js');
@@ -336,13 +340,13 @@ test('clear saved resets the ban lookup and the list member fields', () => {
 
 // --- Version, docs and built bundle ----------------------------------------
 
-test('the version, changelog, readme and verify docs match 1.82.0', () => {
-  assert.equal(pkg.version, '1.82.0');
-  assert.match(built, /@version\s+1\.82\.0/);
-  assert.ok(ui.includes("const VERSION = '1.82.0';"));
-  assert.match(meta, /@version\s+1\.82\.0/);
-  assert.ok(changelog.includes('## 1.82.0'));
-  assert.ok(readme.includes('1.82.0'));
+test('the version, changelog, readme and verify docs match 1.83.0', () => {
+  assert.equal(pkg.version, '1.83.0');
+  assert.match(built, /@version\s+1\.83\.0/);
+  assert.ok(ui.includes("const VERSION = '1.83.0';"));
+  assert.match(meta, /@version\s+1\.83\.0/);
+  assert.ok(changelog.includes('## 1.83.0'));
+  assert.ok(readme.includes('1.83.0'));
   assert.ok(verify.includes('## 94.'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND140.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.82.0.md')));

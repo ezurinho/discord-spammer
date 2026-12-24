@@ -62,8 +62,8 @@ test('listMessages sends a GET, parses rows and keeps the query', async () => {
   assert.equal(seen.options.method, 'GET');
   assert.equal(seen.options.headers.Authorization, TOKEN);
   assert.deepEqual(result.messages, [
-    { id: MESSAGE, author: 'Ezur', content: 'hello recent world', timestamp: '2026-12-23T07:00:00.000Z' },
-    { id: MESSAGE2, author: 'bob', content: '', timestamp: '2026-12-22T06:00:00.000Z' },
+    { id: MESSAGE, author: 'Ezur', content: 'hello recent world', timestamp: '2026-12-23T07:00:00.000Z', extras: { reply: false, replyAuthor: '', replyText: '', forwarded: false, snapshotText: '', stickers: [], embeds: 0, attachments: 0, poll: false, thread: null, pinned: false, edited: false, webhook: false, interaction: null }, extrasText: '' },
+    { id: MESSAGE2, author: 'bob', content: '', timestamp: '2026-12-22T06:00:00.000Z', extras: { reply: false, replyAuthor: '', replyText: '', forwarded: false, snapshotText: '', stickers: [], embeds: 0, attachments: 0, poll: false, thread: null, pinned: false, edited: false, webhook: false, interaction: null }, extrasText: '' },
   ]);
 });
 
@@ -250,13 +250,13 @@ test('the panel wires the sticker picker and recent messages picker', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.82.0', () => {
-  assert.equal(pkg.version, '1.82.0');
-  assert.match(built, /\/\/ @version\s+1.82.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.82.0';"));
-  assert.match(meta, /\/\/ @version\s+1.82.0\b/);
-  assert.match(changelog, /^## 1\.82\.0 /m);
-  assert.match(readme, /1\.82\.0/);
+test('docs, package and built bundle agree on 1.83.0', () => {
+  assert.equal(pkg.version, '1.83.0');
+  assert.match(built, /\/\/ @version\s+1.83.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.83.0';"));
+  assert.match(meta, /\/\/ @version\s+1.83.0\b/);
+  assert.match(changelog, /^## 1\.83\.0 /m);
+  assert.match(readme, /1\.83\.0/);
   assert.ok(verify.includes('## 77. Server sticker picker, recent messages picker and delete message (1.65.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND123.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.65.0.md')));

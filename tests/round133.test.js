@@ -339,6 +339,8 @@ test('scheduledEventFromJson reads the event fields', () => {
     userCount: 12,
     creatorId: USER,
     creatorName: 'Bob',
+    recurrence: null,
+    recurrenceText: '',
   });
   const empty = api.scheduledEventFromJson({});
   assert.equal(empty.id, '');
@@ -659,7 +661,7 @@ test('the panel wires audit log, bulk ban, prune and scheduled events', () => {
     "setNotice('Events work in a server channel.', 'bad');",
     "setNotice('No events found.');",
     "setNotice('Loaded ' + eventList.length + (eventList.length === 1 ? ' event.' : ' events.'));",
-    "setNotice('Created event \"' + result.event.name + '\".');",
+    "const createdText = 'Created event \"' + result.event.name + '\"' + (result.event.recurrenceText ? ' · ' + result.event.recurrenceText : '') + '.';",
     "setNotice('Press ' + status + ' again to ' + status + ' event \"' + (row.name || row.id) + '\".');",
     "setNotice(verb + ' event \"' + label + '\".');",
     "setNotice('Press delete again to remove event \"' + (row.name || row.id) + '\".');",
@@ -719,13 +721,13 @@ test('the panel wires audit log, bulk ban, prune and scheduled events', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.82.0', () => {
-  assert.equal(pkg.version, '1.82.0');
-  assert.match(built, /\/\/ @version\s+1.82.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.82.0';"));
-  assert.match(meta, /\/\/ @version\s+1.82.0\b/);
-  assert.match(changelog, /^## 1\.82\.0 /m);
-  assert.match(readme, /1\.82\.0/);
+test('docs, package and built bundle agree on 1.83.0', () => {
+  assert.equal(pkg.version, '1.83.0');
+  assert.match(built, /\/\/ @version\s+1.83.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.83.0';"));
+  assert.match(meta, /\/\/ @version\s+1.83.0\b/);
+  assert.match(changelog, /^## 1\.83\.0 /m);
+  assert.match(readme, /1\.83\.0/);
   assert.ok(verify.includes('## 87. Audit log, bulk ban, prune and scheduled events (1.75.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND133.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.75.0.md')));

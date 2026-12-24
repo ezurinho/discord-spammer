@@ -2516,6 +2516,38 @@ const DS_UI_SHELL = (function () {
                       <label class="field" for="eventChannel">CHANNEL ID <span>voice or stage</span><input id="eventChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     </div>
                     <label class="field" for="eventLocation">LOCATION <span>external only · 1–100 chars</span><input id="eventLocation" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Park or address"></label>
+                    <div class="group-head"><span>recurrence</span></div>
+                    <div class="two">
+                      <label class="field" for="eventRecurrence">REPEAT<select id="eventRecurrence" aria-label="Event repeat">
+                        <option value="none" selected>none</option>
+                        <option value="daily">every day</option>
+                        <option value="weekdays">every weekday</option>
+                        <option value="weekly">every week</option>
+                        <option value="biweekly">every 2 weeks</option>
+                        <option value="monthly">every month</option>
+                        <option value="yearly">every year</option>
+                      </select></label>
+                      <label class="field" for="eventWeekday">WEEKDAY <span>weekly and monthly</span><select id="eventWeekday" aria-label="Event weekday">
+                        <option value="0" selected>Monday</option>
+                        <option value="1">Tuesday</option>
+                        <option value="2">Wednesday</option>
+                        <option value="3">Thursday</option>
+                        <option value="4">Friday</option>
+                        <option value="5">Saturday</option>
+                        <option value="6">Sunday</option>
+                      </select></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="eventNth">WEEK OF MONTH <span>monthly only</span><select id="eventNth" aria-label="Event week of month">
+                        <option value="1" selected>first</option>
+                        <option value="2">second</option>
+                        <option value="3">third</option>
+                        <option value="4">fourth</option>
+                        <option value="5">fifth</option>
+                      </select></label>
+                      <label class="field" for="eventMonth">MONTH <span>yearly only · 1–12</span><input id="eventMonth" type="number" min="1" max="12" step="1" value="1"></label>
+                    </div>
+                    <label class="field" for="eventMonthDay">DAY OF MONTH <span>yearly only · 1–31</span><input id="eventMonthDay" type="number" min="1" max="31" step="1" value="1"></label>
                     <div class="embed-actions"><button data-act="createEvent" type="button">create event</button></div>
                     <div class="group-head"><span>edit event</span></div>
                     <div class="two">
@@ -2536,6 +2568,38 @@ const DS_UI_SHELL = (function () {
                       <label class="field" for="eventEditChannel">CHANNEL ID <span>voice or stage</span><input id="eventEditChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     </div>
                     <label class="field" for="eventEditLocation">LOCATION <span>external only · 1–100 chars</span><input id="eventEditLocation" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Park or address"></label>
+                    <div class="group-head"><span>recurrence</span></div>
+                    <div class="two">
+                      <label class="field" for="eventEditRecurrence">REPEAT<select id="eventEditRecurrence" aria-label="Event repeat">
+                        <option value="none" selected>none</option>
+                        <option value="daily">every day</option>
+                        <option value="weekdays">every weekday</option>
+                        <option value="weekly">every week</option>
+                        <option value="biweekly">every 2 weeks</option>
+                        <option value="monthly">every month</option>
+                        <option value="yearly">every year</option>
+                      </select></label>
+                      <label class="field" for="eventEditWeekday">WEEKDAY <span>weekly and monthly</span><select id="eventEditWeekday" aria-label="Event weekday">
+                        <option value="0" selected>Monday</option>
+                        <option value="1">Tuesday</option>
+                        <option value="2">Wednesday</option>
+                        <option value="3">Thursday</option>
+                        <option value="4">Friday</option>
+                        <option value="5">Saturday</option>
+                        <option value="6">Sunday</option>
+                      </select></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="eventEditNth">WEEK OF MONTH <span>monthly only</span><select id="eventEditNth" aria-label="Event week of month">
+                        <option value="1" selected>first</option>
+                        <option value="2">second</option>
+                        <option value="3">third</option>
+                        <option value="4">fourth</option>
+                        <option value="5">fifth</option>
+                      </select></label>
+                      <label class="field" for="eventEditMonth">MONTH <span>yearly only · 1–12</span><input id="eventEditMonth" type="number" min="1" max="12" step="1" value="1"></label>
+                    </div>
+                    <label class="field" for="eventEditMonthDay">DAY OF MONTH <span>yearly only · 1–31</span><input id="eventEditMonthDay" type="number" min="1" max="31" step="1" value="1"></label>
                     <div class="two">
                       <label class="field" for="eventEditImage">COVER IMAGE <span>optional · png, jpg or gif · max 8 MB</span><input id="eventEditImage" type="file" accept="image/png,image/jpeg,image/gif,.png,.jpg,.jpeg,.gif"></label>
                       <label class="field" for="eventEditReason">REASON <span>optional · max 512 chars</span><input id="eventEditReason" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="why"></label>

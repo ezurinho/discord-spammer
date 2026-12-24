@@ -456,13 +456,13 @@ test('the panel wires the profile tools, the channel settings and the fold filte
   }
 });
 
-test('the version, changelog, readme and verify docs match 1.82.0', () => {
-  assert.equal(pkg.version, '1.82.0');
-  assert.match(built, /@version\s+1\.82\.0/);
-  assert.ok(ui.includes("const VERSION = '1.82.0';"));
-  assert.match(meta, /@version\s+1\.82\.0/);
-  assert.ok(changelog.includes('## 1.82.0'));
-  assert.ok(readme.includes('1.82.0'));
+test('the version, changelog, readme and verify docs match 1.83.0', () => {
+  assert.equal(pkg.version, '1.83.0');
+  assert.match(built, /@version\s+1\.83\.0/);
+  assert.ok(ui.includes("const VERSION = '1.83.0';"));
+  assert.match(meta, /@version\s+1\.83\.0/);
+  assert.ok(changelog.includes('## 1.83.0'));
+  assert.ok(readme.includes('1.83.0'));
   assert.ok(verify.includes('## 91.'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND137.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.79.0.md')));

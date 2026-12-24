@@ -60,8 +60,8 @@ test('searchGuildMembers sends the query and limit and parses the rows', async (
   assert.equal(seen.options.headers.Authorization, TOKEN);
   assert.equal(result.count, 2);
   assert.deepEqual(result.members, [
-    { id: USER, name: 'Bobby', username: 'bob', nick: 'Bobby', bot: false, joinedAt: '2026-12-01T00:00:00.000Z' },
-    { id: USER2, name: 'Ann', username: 'ann', nick: '', bot: true, joinedAt: '2026-12-02T00:00:00.000Z' },
+    { id: USER, name: 'Bobby', username: 'bob', nick: 'Bobby', bot: false, joinedAt: '2026-12-01T00:00:00.000Z', premiumSince: '', pending: false },
+    { id: USER2, name: 'Ann', username: 'ann', nick: '', bot: true, joinedAt: '2026-12-02T00:00:00.000Z', premiumSince: '', pending: false },
   ]);
 });
 
@@ -504,13 +504,13 @@ test('the panel wires member search, thread edit and thread members', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.82.0', () => {
-  assert.equal(pkg.version, '1.82.0');
-  assert.match(built, /\/\/ @version\s+1.82.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.82.0';"));
-  assert.match(meta, /\/\/ @version\s+1.82.0\b/);
-  assert.match(changelog, /^## 1\.82\.0 /m);
-  assert.match(readme, /1\.82\.0/);
+test('docs, package and built bundle agree on 1.83.0', () => {
+  assert.equal(pkg.version, '1.83.0');
+  assert.match(built, /\/\/ @version\s+1.83.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.83.0';"));
+  assert.match(meta, /\/\/ @version\s+1.83.0\b/);
+  assert.match(changelog, /^## 1\.83\.0 /m);
+  assert.match(readme, /1\.83\.0/);
   assert.ok(verify.includes('## 83. Server member search, thread edit and thread members (1.71.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND129.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.71.0.md')));
