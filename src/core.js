@@ -373,6 +373,16 @@
     return { text: removed ? kept.join('\n') : raw, removed, count: kept.length };
   }
 
+  // Round 143: reverse the queue order. It works on the same whole rows as the
+  // board, so a fenced block stays one block. Local text only: no token, no net.
+  function reverseMessages(text) {
+    const raw = String(text == null ? '' : text);
+    const blocks = messageBlocks(raw);
+    if (blocks.length < 2) return { text: raw, count: blocks.length, reversed: false };
+    const out = blocks.slice().reverse().join(String.fromCharCode(10));
+    return { text: out, count: blocks.length, reversed: out !== raw };
+  }
+
   // Round 105: find and replace across the queue. It works on the same whole
   // rows as the board, so a fenced block stays one block. The search is plain
   // text, not a pattern: every character matches itself. Case is ignored
@@ -3537,6 +3547,7 @@
     moveMessage,
     messageBlocks,
     dedupeMessages,
+    reverseMessages,
     countMatches,
     replaceMessages,
     filterQueue,

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.85.0 - 2026-12-28
+
+- **Reverse queue**: the queue tools add a `reverse queue` button next to `dedupe queue`. One click flips the order of the composer lines and keeps fenced blocks whole. The board, next up and budget repaint through the same input event a paste uses, and `undo` puts the old order back. One line or repeated lines say `Need at least two different lines to reverse.`
+- `src/core.js`: `reverseMessages(text)` returns `{ text, count, reversed }`; `src/ui-shell.js`: the button; `src/ui.js`: the handler and the listener.
+- `tests/round143.test.js` and `tools/round143-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.85.0.md`; renders `docs/renders/panel-round143-*`.
+- Version 1.85.0.
+
 ## 1.84.0 - 2026-12-23
 
 - **Card messages**: COMPOSE has a `CARD` fold under `EMBED` with `send as a card`, `ACCENT` (hex like `#63d69b`), `IMAGE` (`http(s)` or `attachment://name`), `spoiler card`, a live preview and `clear card`. A card sends one components v2 container (type 17) with a text display (type 10), an optional divider and image gallery (types 14 and 12), one file component (type 13) per attached file and the link buttons from `BUTTONS`, with the `IS_COMPONENTS_V2` flag (32768) and no `content`. Cards work in token mode, webhook mode (with `with_components=true`) and forum thread starters. A card cannot share a message with an embed, a poll, stickers or a theme. `api.cleanCard`, `api.cardComponents` and `core.cardFromConfig` hold the check and build side; the preflight adds `sends a card` or `card: <error>`, and the receipt adds `Card: yes` or `Card: spoiler`.

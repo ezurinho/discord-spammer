@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.84.0
+// @version      1.85.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.84.0
+* Discord Spammer 1.85.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -383,6 +383,15 @@ seen.add(block);
 kept.push(block);
 }
 return { text: removed ? kept.join('\n') : raw, removed, count: kept.length };
+}
+// Round 143: reverse the queue order. It works on the same whole rows as the
+// board, so a fenced block stays one block. Local text only: no token, no net.
+function reverseMessages(text) {
+const raw = String(text == null ? '' : text);
+const blocks = messageBlocks(raw);
+if (blocks.length < 2) return { text: raw, count: blocks.length, reversed: false };
+const out = blocks.slice().reverse().join(String.fromCharCode(10));
+return { text: out, count: blocks.length, reversed: out !== raw };
 }
 // Round 105: find and replace across the queue. It works on the same whole
 // rows as the board, so a fenced block stays one block. The search is plain
@@ -3389,6 +3398,7 @@ removeMessage,
 moveMessage,
 messageBlocks,
 dedupeMessages,
+reverseMessages,
 countMatches,
 replaceMessages,
 filterQueue,
@@ -16466,6 +16476,7 @@ return `
 <button data-act="importQueue" type="button">import queue</button>
 <button data-act="exportQueue" type="button">export queue</button>
 <button data-act="dedupeQueue" type="button">dedupe queue</button>
+<button data-act="reverseQueue" type="button">reverse queue</button>
 <button data-act="toggleReplace" type="button" aria-expanded="false" aria-controls="replaceBox">find &amp; replace</button>
 <button data-act="undoQueue" type="button" hidden>undo</button>
 <button data-act="clearQueue" type="button">clear queue</button>
@@ -18122,7 +18133,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.84.0';
+const VERSION = '1.85.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -37340,6 +37351,20 @@ pushQueueUndo('dedupe queue');
 writeQueueText(result.text);
 setNotice('Removed ' + result.removed + ' duplicate line' + (result.removed === 1 ? '' : 's') + '.');
 }
+// Reverse queue: flip the order of the composer lines, keeping fenced blocks
+// whole. The board, next up and budget repaint through the same input event
+// a paste uses.
+function reverseQueue() {
+const area = field('messages');
+const result = C.reverseMessages(area.value);
+if (!result.reversed) {
+setNotice('Need at least two different lines to reverse.');
+return;
+}
+pushQueueUndo('reverse queue');
+writeQueueText(result.text);
+setNotice('Reversed ' + result.count + ' line' + (result.count === 1 ? '' : 's') + '.');
+}
 // Drop the lines the board flags as long (over 1800 characters). The button
 // only shows while such a line exists, and removing them repaints through
 // the same input event a paste uses.
@@ -38305,6 +38330,8 @@ const exportQueueButton = shell.querySelector('[data-act="exportQueue"]');
 if (exportQueueButton) exportQueueButton.addEventListener('click', exportQueue);
 const dedupeQueueButton = shell.querySelector('[data-act="dedupeQueue"]');
 if (dedupeQueueButton) dedupeQueueButton.addEventListener('click', dedupeQueue);
+const reverseQueueButton = shell.querySelector('[data-act="reverseQueue"]');
+if (reverseQueueButton) reverseQueueButton.addEventListener('click', reverseQueue);
 const clearQueueButton = shell.querySelector('[data-act="clearQueue"]');
 if (clearQueueButton) clearQueueButton.addEventListener('click', clearQueue);
 const dropLongButton = shell.querySelector('[data-act="dropLong"]');

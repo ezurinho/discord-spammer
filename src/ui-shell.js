@@ -1816,6 +1816,7 @@ const DS_UI_SHELL = (function () {
                   <button data-act="importQueue" type="button">import queue</button>
                   <button data-act="exportQueue" type="button">export queue</button>
                   <button data-act="dedupeQueue" type="button">dedupe queue</button>
+                  <button data-act="reverseQueue" type="button">reverse queue</button>
                   <button data-act="toggleReplace" type="button" aria-expanded="false" aria-controls="replaceBox">find &amp; replace</button>
                   <button data-act="undoQueue" type="button" hidden>undo</button>
                   <button data-act="clearQueue" type="button">clear queue</button>

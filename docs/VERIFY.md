@@ -1207,3 +1207,13 @@ Pass: no page errors, events create and save with a repeat rule and clear it, re
 7. Reload the page: the card switch, accent and image stay, the loaded files are gone and the notes reset. Press `Clear saved`: the fields clear, the notes reset, and the new buttons say to add a token in token mode.
 
 Pass: no page errors, a card sends with the components v2 flag and no content in token, webhook and forum starters, card conflicts and bad fields stop Start, recent rows and loaded messages show the new flags, loaded files edit alt text and spoiler, member rows show flags and the server card shows the extra info. Run `node --test tests/round142.test.js` and `node tools/round142-check.js` (needs Playwright).
+
+## 97. Reverse queue (1.85.0)
+
+1. Open COMPOSE and type three lines in MESSAGES: `alpha`, `bravo`, `charlie`. Press `reverse queue` in the queue tools: the box reads `charlie`, `bravo`, `alpha`, the notice says `Reversed 3 lines.` and the board shows the new order.
+2. Press `undo`: the box reads `alpha`, `bravo`, `charlie` again.
+3. Type a fenced block between two lines (`a`, a fenced block, `b`) and press `reverse queue`: the block stays whole and moves as one row.
+4. Type one line, or the same line twice, and press `reverse queue`: the notice says `Need at least two different lines to reverse.` and the box does not change.
+5. Reload the page: the queue stays as it was and the new button is still in the queue tools.
+
+Pass: no page errors, reverse queue flips the lines, undo restores them, fenced blocks stay whole and short queues are left alone. Run `node --test tests/round143.test.js` and `node tools/round143-check.js` (needs Playwright).
