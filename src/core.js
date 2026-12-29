@@ -1610,6 +1610,19 @@
     return Math.max(1, scan(src));
   }
 
+  // Round 146: {random:min-max} picks a whole number in a range, both ends
+  // included. A bad range returns null so the plain {random} value stays.
+  function randomRange(arg, random) {
+    const match = /^(\d{1,9})-(\d{1,9})$/.exec(String(arg == null ? '' : arg).trim());
+    if (!match) return null;
+    const min = Number(match[1]);
+    const max = Number(match[2]);
+    if (max < min) return null;
+    const roll = Number(random());
+    const safe = Number.isFinite(roll) ? Math.min(0.999999999, Math.max(0, roll)) : 0;
+    return String(min + Math.floor(safe * (max - min + 1)));
+  }
+
   function renderTemplate(text, context, random) {
     const ctx = context || {};
     const rnd = typeof random === 'function' ? random : Math.random;
@@ -1641,6 +1654,10 @@
     return expandSpintax(withVariables, rnd).replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (whole, name, arg) => {
       const key = String(name).toLowerCase();
       if (key === 'pick' && arg) return pick(arg.split('|'), rnd).trim();
+      if (key === 'random' && arg) {
+        const ranged = randomRange(arg, rnd);
+        if (ranged != null) return ranged;
+      }
       return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : whole;
     });
   }

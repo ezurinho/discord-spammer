@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.88.0 - 2026-12-29
+
+- **Create group DM**: the `USER` fold `group DM` block has a `create group DM` group with `ACCESS TOKENS` (one per line, 1 to 9, never saved) and optional `NICKS` (`USER ID: NICK` per line, up to 9). `create group DM` sends `POST /users/@me/channels` with `access_tokens` and an optional `nicks` map, shows the new group DM with `copy` and `use`, clears the tokens after a success and never logs them. `api.createGroupDm`, `api.cleanGroupDmTokens`, `api.cleanGroupDmNicks` and `api.groupDmTokens` hold the check and request side.
+- **User connections**: the `USER` fold has a `connections` group with `load connections`. It reads `GET /users/@me/connections` and lists each linked account with type, name, ID, verified, visible, friend sync, activity, two-way link, revoked and app count, with `copy`. `api.userConnectionsUrl`, `api.connectionFromJson` and `api.listUserConnections` hold the read side.
+- **Add member**: the `MEMBERS` fold has an `add member` group with `USER ID`, `ACCESS TOKEN` (for add, never saved), `NICK`, `ROLE IDS`, `mute`, `deaf` and `add member`. It sends `PUT /guilds/{guild.id}/members/{user.id}` with `access_token` and the optional fields, clears the access token after a success and never logs it. `api.addGuildMember` holds the request side.
+- **Delete server**: the `SERVER` fold has a `danger zone` group with `delete server`. The first press arms the button for 4 seconds; the second press sends `DELETE /guilds/{guild.id}` and hides the server info card. Only the owner can delete a server. `api.deleteGuild` holds the request side.
+- **Random range token**: `{random:1-6}` picks a whole number in a range, both ends included, up to 9 digits each. A bad range falls back to the plain 4-digit `{random}` value. The INSERT bar adds a `range` button that drops `{random:1-6}` at the caret. `core.randomRange` holds the rule.
+- `src/api.js`: group DM create, user connections, add member and delete server helpers; `src/core.js`: `randomRange` and the `{random:min-max}` token in `renderTemplate`; `src/ui.js`: the new groups, handlers and clear wiring; `src/ui-shell.js`: the new markup and the `range` insert button.
+- `tests/round146.test.js` and `tools/round146-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.88.0.md`; renders `docs/renders/panel-round146-*`.
+- Version 1.88.0.
+
 ## 1.87.0 - 2026-12-29
 
 - **Card collapsible items**: COMPOSE has a `COLLAPSIBLE ITEMS` list in the `CARD` fold with up to 10 rows. Each row has a label (1 to 100 chars), text (max 4000 chars), an optional description (max 100 chars) and an `open at start` switch. Each item becomes a child text display inside one Collapsible (type 24). The preview shows `▸ <label>` tags and the hint counts the items. `api.cleanCardCollapsible` and `core.normalizeCardCollapsible` hold the check side.

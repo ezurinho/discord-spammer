@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.88.0 adds **create group DM**, **user connections**, **add member**, **delete server** and the **`{random:1-6}` range token**. The `USER` fold can open a group DM with 1 to 9 access tokens and optional nicks, and list the connected accounts on the account. The `MEMBERS` fold can add a user to the server with an access token, nick, roles, mute and deaf. The `SERVER` fold has a `danger zone` with a two-step `delete server` button. The template renderer takes `{random:min-max}` for a whole number in a range, and the INSERT bar has a `range` button.
+
 Release 1.87.0 adds **card collapsible items**, **card overflow menu links**, **card thumbnails**, **group DM recipients** and a **shuffle queue** button. COMPOSE has the `CARD` fold with a `COLLAPSIBLE ITEMS` list (up to 10 items), an `OVERFLOW MENU LINKS` list (up to 8 link rows with optional groups) and `THUMBNAIL`, `THUMBNAIL SIZE` and `spoiler thumbnail` fields, with preview tags and a live preview. The `USER` fold has a `group DM` block to add or remove a recipient in a group DM. The queue tools add `shuffle queue` next to `reverse queue`, with undo.
 
 Release 1.86.0 adds **channel info extras**: `Check channel` now shows a channel info card under the channel line. It reads the extra fields from `GET /channels/{id}`: position, last message, last pin time, total messages sent, overwrites, channel flags with names, voice bitrate, user limit, region, video quality, thread slowmode, forum sort, forum layout, default reaction, tags, applied tags, thread member and message counts, group DM recipients, owner, icon, managed and app. The last message row has `edit`, `reply` and `copy` buttons, and the notice adds a short summary of the extras.
@@ -110,6 +112,11 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Create group DM**: the `USER` fold `group DM` block has a `create group DM` group with `ACCESS TOKENS` (one per line, 1 to 9, never saved) and optional `NICKS` (`USER ID: NICK` per line, up to 9, nick max 100 chars). `create group DM` sends `POST /users/@me/channels` with `access_tokens` and an optional `nicks` map. On success the new group DM shows in the DM row with `copy` and `use`, the token field clears and the notice says `Created group DM <id> with N recipients.` `api.createGroupDm`, `api.cleanGroupDmTokens`, `api.cleanGroupDmNicks` and `api.groupDmTokens` hold the check and request side.
+- **User connections**: the `USER` fold has a `connections` group with `load connections`. It reads `GET /users/@me/connections` and lists each linked account with type, name, ID, verified, visible, friend sync, activity, two-way link, revoked and the app count, with `copy` for the connection ID. `api.userConnectionsUrl`, `api.connectionFromJson` and `api.listUserConnections` hold the read side.
+- **Add member**: the `MEMBERS` fold has an `add member` group with `USER ID`, `ACCESS TOKEN` (for add, never saved), `NICK` (optional, max 32 chars), `ROLE IDS` (optional, comma separated, up to 100), `mute`, `deaf` and `add member`. It sends `PUT /guilds/{guild.id}/members/{user.id}` with `access_token` and the optional fields, clears the access token field after a success and never logs it. `api.addGuildMember` holds the request side.
+- **Delete server**: the `SERVER` fold has a `danger zone` group with `delete server`. The first press arms the button for 4 seconds and warns that the delete cannot be undone; the second press sends `DELETE /guilds/{guild.id}` and hides the server info card. Only the owner can delete a server. `api.deleteGuild` holds the request side.
+- **Random range token**: `{random:1-6}` picks a whole number from min to max, both ends included, up to 9 digits each. A bad range falls back to the plain 4-digit `{random}` value. The INSERT bar adds a `range` button that drops `{random:1-6}` at the caret. `core.randomRange` holds the rule.
 - **Card collapsible items**: the `CARD` fold in COMPOSE has a `COLLAPSIBLE ITEMS` list with up to 10 rows. Each row has a label (1 to 100 chars), text (max 4000 chars), an optional description (max 100 chars) and an `open at start` switch. Each item becomes a child text display (type 10) inside one Collapsible (type 24). The fold hint counts the items, the preview shows `▸ <label>` tags and `clear card` empties the list. Empty rows drop on save. `api.cleanCardCollapsible` and `core.normalizeCardCollapsible` hold the check side; `core.cardFromConfig` checks the form side.
 - **Card overflow menu links**: the `CARD` fold has an `OVERFLOW MENU LINKS` list with up to 8 link rows. Each row has a label (max 80 chars), an `http(s)` URL (max 512 chars), an optional description (max 100 chars) and an optional group label (max 80 chars). Rows with the same group label share a group. The card adds one Overflow Menu (type 25) with link Menu Action Items (type 26, style 3) in its own action row, up to 8 groups. The preview shows `↗ <label>` tags. `api.cleanCardOverflow` and `core.normalizeCardOverflow` hold the check side.
 - **Card thumbnail**: the `CARD` fold has `THUMBNAIL` (`http(s)` or `attachment://name`), `THUMBNAIL SIZE` (large responsive, large, medium responsive, medium, small) and a `spoiler thumbnail` switch. With a thumbnail the main text becomes a Section (type 9) with a Thumbnail (type 11) accessory that carries `size` 0 to 4 and an optional `spoiler` flag. The preview shows a small square thumbnail next to the text. `api.cleanCardThumb` checks the request side; `core.cardFromConfig` checks the form side and the attachment link. Cards count every component toward Discord's 40 component limit and stop with `Cards allow up to 40 components.`
@@ -223,7 +230,7 @@ Dry run is on by default and returns on every page load. Live mode is never save
 - Legit delay from 1 second to 1 hour. Default is 3 seconds.
 - Optional typing pause, start delay and a real messages-per-minute value in the status card. The value uses a 60 second sliding window. A `429` wait is not a send and does not raise it.
 - Long break after a set number of messages. The default is 45 seconds after every 8.
-- Templates: `{n}`, `{total}`, `{time}`, `{date}`, `{random}`, `{channel}`, `{channelid}`, `{pick:red|blue}` and nested spintax `{red|blue|green}`; `{hi|hello} {there|friend}` gives four variations, `{a|{b|c}}` gives three, and the queue line shows the count. `{channel}` and `{channelid}` resolve at send time from the channel that send goes to. Custom variables in VARIABLES (`name=value` per line, `#` comments, up to 20, duplicate names keep the last value) fill `{{name}}` case-insensitively; values can nest variables, built-in tokens and spintax, unknown names stay literal, and mass mentions from a value are neutralised at render time.
+- Templates: `{n}`, `{total}`, `{time}`, `{date}`, `{random}`, `{random:1-6}`, `{channel}`, `{channelid}`, `{pick:red|blue}` and nested spintax `{red|blue|green}`; `{hi|hello} {there|friend}` gives four variations, `{a|{b|c}}` gives three, and the queue line shows the count. `{channel}` and `{channelid}` resolve at send time from the channel that send goes to. Custom variables in VARIABLES (`name=value` per line, `#` comments, up to 20, duplicate names keep the last value) fill `{{name}}` case-insensitively; values can nest variables, built-in tokens and spintax, unknown names stay literal, and mass mentions from a value are neutralised at render time.
 - Dry run, live mode, and an end sound.
 - Progress, next-send countdown, time left, and sent/failed counts.
 - **CADENCE** chart: the real gap between the last sends, with the average, the low, the last and the peak in text.
@@ -323,13 +330,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, role extras, event edit, auto mod edit, webhook edit, my DMs, polls, soundboard send and edit, voice states, server invites, invite target users, server webhooks, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID, event recurrence, message extras and member extras, card messages, message flags, attachment editing, member flags and server info extras, channel info extras, card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, role extras, event edit, auto mod edit, webhook edit, my DMs, polls, soundboard send and edit, voice states, server invites, invite target users, server webhooks, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID, event recurrence, message extras and member extras, card messages, message flags, attachment editing, member flags and server info extras, channel info extras, card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue, create group DM, user connections, add member, delete server and the `{random:min-max}` range token. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 1102 tests, no dependencies
+npm test        # 1113 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -381,6 +388,7 @@ npm run test:round142 # card messages, message flags, attachment editing and ser
 npm run test:round143 # reverse queue in Chromium
 npm run test:round144 # channel info extras in Chromium
 npm run test:round145 # card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue in Chromium
+npm run test:round146 # create group DM, user connections, add member, delete server and random range in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -434,6 +442,7 @@ Files:
 - `tests/round143.test.js`: reverse queue: order flip, fenced blocks, short and repeated queues, the button and handler wiring and the docs.
 - `tests/round144.test.js`: channel info extras: flag names, extras parse and text, channel info fields, the card wiring and the built bundle.
 - `tests/round145.test.js`: card collapsibles, overflow menus and thumbnails, group DM recipients and shuffle queue: checks, builders, routes, guards, errors, panel wiring and the built bundle.
+- `tests/round146.test.js`: create group DM, user connections, add member, delete server and the random range token: checks, routes, guards, errors, panel wiring and the built bundle.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -480,6 +489,7 @@ Files:
 - `docs/ROUND143.md`: sources and decisions for the reverse queue button.
 - `docs/ROUND144.md`: sources and decisions for the channel info extras.
 - `docs/ROUND145.md`: sources and decisions for card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue.
+- `docs/ROUND146.md`: sources and decisions for create group DM, user connections, add member, delete server and the random range token.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -520,6 +530,7 @@ Files:
 - `docs/research/round-1.85.0.md`: sources and notes behind 1.85.0.
 - `docs/research/round-1.86.0.md`: sources and notes behind 1.86.0.
 - `docs/research/round-1.87.0.md`: sources and notes behind 1.87.0.
+- `docs/research/round-1.88.0.md`: sources and notes behind 1.88.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

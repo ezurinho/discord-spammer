@@ -427,6 +427,11 @@
   const CARD_THUMB_MAX = 2048;
   const CARD_THUMB_SIZE_NAMES = ['large responsive', 'large', 'medium responsive', 'medium', 'small'];
   const GROUP_DM_NICK_MAX = 100;
+  // Round 146: group DM create takes 1 to 9 access tokens (you plus up to 9
+  // other people fills a 10 person group) and an optional nick per user ID.
+  const GROUP_DM_TOKENS_MAX = 9;
+  const GROUP_DM_NICKS_MAX = 9;
+  const GUILD_MEMBER_ROLES_MAX = 100;
   const MESSAGE_FLAG_SILENT = 4096;
   const MESSAGE_FLAG_VOICE = 8192;
   const MESSAGE_FLAG_SNAPSHOT = 16384;
@@ -9134,6 +9139,51 @@
     };
   }
 
+  // Round 146: add a user to a server with an OAuth2 access token that has
+  // the guilds.join scope. The access token is a secret: it is sent once and
+  // never saved, logged or shown in the panel.
+  async function addGuildMember(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const access = clean(opts.accessToken);
+    if (!access) return { ok: false, error: 'Add the user access token first.' };
+    const body = { access_token: access };
+    const nick = clean(opts.nick);
+    if (nick) {
+      if (nick.length > 32) return { ok: false, error: 'Nick must be 32 characters or less.' };
+      body.nick = nick;
+    }
+    if (opts.roles !== undefined && opts.roles !== null && opts.roles !== '') {
+      const parsed = parseIdList(opts.roles, GUILD_MEMBER_ROLES_MAX);
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          error: parsed.error === 'max' ? 'Use up to 100 role IDs.' : 'Role IDs must be 15 to 22 digits.',
+        };
+      }
+      if (parsed.ids.length) body.roles = parsed.ids;
+    }
+    if (opts.mute === true) body.mute = true;
+    if (opts.deaf === true) body.deaf = true;
+    const result = await jsonRequest(opts, 'PUT', url, body, null, {
+      403: 'No permission to add that member.',
+      404: 'Server or user not found.',
+    });
+    if (!result.ok) return result;
+    return {
+      ok: true,
+      guildId: snowflake(opts.guildId),
+      userId: snowflake(opts.userId),
+      roles: Array.isArray(body.roles) ? body.roles.length : 0,
+      nick,
+    };
+  }
+
   function channelPermissionUrl(channelIdValue, overwriteIdValue, origin) {
     const cid = channelId(channelIdValue);
     if (!cid) throw new Error('Channel ID is not valid.');
@@ -10144,6 +10194,24 @@
     }
     const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
       403: 'No permission to leave that server.',
+      404: 'Server not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, guildId: snowflake(opts.guildId) };
+  }
+
+  // Round 146: delete a server. Only the server owner can do this, and it
+  // cannot be undone, so the panel asks for a second press first.
+  async function deleteGuild(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = guildUrl(opts.guildId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
+      403: 'Only the server owner can delete a server.',
       404: 'Server not found.',
     });
     if (!result.ok) return result;
@@ -11526,6 +11594,49 @@
     return { ok: true, channels, count: channels.length };
   }
 
+  // Round 146: connected accounts on the current user. Read only.
+  function userConnectionsUrl(origin) {
+    return baseFor(origin) + '/users/@me/connections';
+  }
+
+  function connectionFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const visibility = Number(row.visibility);
+    const integrations = Array.isArray(row.integrations)
+      ? row.integrations.map((item) => (item && typeof item === 'object' ? clean(item.id || item.name) : clean(item))).filter(Boolean)
+      : [];
+    return {
+      id: clean(row.id),
+      name: clean(row.name),
+      type: clean(row.type),
+      verified: row.verified === true,
+      friendSync: row.friend_sync === true,
+      showActivity: row.show_activity === true,
+      twoWayLink: row.two_way_link === true,
+      revoked: row.revoked === true,
+      visibility: Number.isFinite(visibility) ? visibility : 0,
+      integrations,
+    };
+  }
+
+  async function listUserConnections(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = userConnectionsUrl(opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+      403: 'No permission to read your connections.',
+      404: 'User not found.',
+    });
+    if (!result.ok) return result;
+    const raw = Array.isArray(result.json) ? result.json : [];
+    const connections = raw.map(connectionFromJson).filter((item) => item.id || item.type || item.name);
+    return { ok: true, connections, count: connections.length };
+  }
+
   // Round 145: group DM recipients. Add takes the user access token (the
   // gdm.join scope) and an optional nick; remove takes no body. Neither logs
   // the access token.
@@ -11580,6 +11691,83 @@
     });
     if (!result.ok) return result;
     return { ok: true, channelId: channelId(opts.channelId), userId: snowflake(opts.userId) };
+  }
+
+  // Round 146: create a group DM with 1 to 9 user access tokens (gdm.join
+  // scope) and an optional nick per user ID. The tokens are a secret: they
+  // are sent once and never saved, logged or shown in the panel.
+  function createGroupDmUrl(origin) {
+    return baseFor(origin) + '/users/@me/channels';
+  }
+
+  function groupDmTokens(value) {
+    if (value == null) return [];
+    const list = Array.isArray(value) ? value : String(value).split(/[\s,]+/);
+    const tokens = [];
+    for (const item of list) {
+      const text = clean(item);
+      if (!text || tokens.includes(text)) continue;
+      tokens.push(text);
+    }
+    return tokens;
+  }
+
+  function cleanGroupDmTokens(value) {
+    const tokens = groupDmTokens(value);
+    if (!tokens.length) throw new Error('Add at least one access token.');
+    if (tokens.length > GROUP_DM_TOKENS_MAX) throw new Error('Use up to 9 access tokens.');
+    return tokens;
+  }
+
+  function cleanGroupDmNicks(value) {
+    if (value == null) return {};
+    const raw = Array.isArray(value) ? value : String(value).replace(/\r\n?/g, '\n').split('\n');
+    const nicks = {};
+    let count = 0;
+    for (const line of raw) {
+      const trimmed = clean(line);
+      if (!trimmed) continue;
+      const at = trimmed.indexOf(':');
+      if (at < 1) throw new Error('Nick line ' + (count + 1) + ' needs USER ID: NICK.');
+      const uid = snowflake(trimmed.slice(0, at));
+      if (!uid) throw new Error('Nick line ' + (count + 1) + ' has a bad user ID.');
+      const nick = clean(trimmed.slice(at + 1));
+      if (!nick) throw new Error('Nick line ' + (count + 1) + ' needs a nick.');
+      if (nick.length > GROUP_DM_NICK_MAX) throw new Error('Nick line ' + (count + 1) + ' is over 100 characters.');
+      count += 1;
+      if (count > GROUP_DM_NICKS_MAX) throw new Error('Use up to 9 nicks.');
+      nicks[uid] = nick;
+    }
+    return nicks;
+  }
+
+  async function createGroupDm(options) {
+    const opts = options || {};
+    let tokens;
+    let nicks;
+    try {
+      tokens = cleanGroupDmTokens(opts.accessTokens);
+      nicks = cleanGroupDmNicks(opts.nicks);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const body = { access_tokens: tokens };
+    if (Object.keys(nicks).length) body.nicks = nicks;
+    const result = await jsonRequest(opts, 'POST', createGroupDmUrl(opts.origin), body, null, {
+      403: 'No permission to create a group DM with those tokens.',
+      404: 'User not found.',
+    });
+    if (!result.ok) return result;
+    const channel = dmChannelFromJson(result.json);
+    if (!channel) return { ok: false, error: 'Discord did not return a group DM.' };
+    return {
+      ok: true,
+      channelId: channel.id,
+      name: channel.name,
+      type: channel.type,
+      recipients: channel.recipients,
+      recipientCount: channel.recipientCount,
+    };
   }
 
   return {
@@ -11891,6 +12079,8 @@
     parsePermissionBits,
     guildMemberDetails,
     modifyGuildMember,
+    addGuildMember,
+    GUILD_MEMBER_ROLES_MAX,
     channelPermissionUrl,
     overwriteFromJson,
     listChannelOverwrites,
@@ -11964,10 +12154,20 @@
     userDmsUrl,
     dmChannelFromJson,
     listUserDms,
+    userConnectionsUrl,
+    connectionFromJson,
+    listUserConnections,
     GROUP_DM_NICK_MAX,
+    GROUP_DM_TOKENS_MAX,
+    GROUP_DM_NICKS_MAX,
     groupDmRecipientUrl,
     addGroupDmRecipient,
     removeGroupDmRecipient,
+    createGroupDmUrl,
+    groupDmTokens,
+    cleanGroupDmTokens,
+    cleanGroupDmNicks,
+    createGroupDm,
     typingUrl,
     userByIdUrl,
     currentUserGuildMemberUrl,
@@ -11978,6 +12178,7 @@
     imageDataCheck,
     listMyGuilds,
     leaveGuild,
+    deleteGuild,
     createDm,
     sendTyping,
     getUser,

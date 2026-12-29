@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.87.0
+// @version      1.88.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.87.0
+* Discord Spammer 1.88.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -1559,6 +1559,18 @@ return total;
 }
 return Math.max(1, scan(src));
 }
+// Round 146: {random:min-max} picks a whole number in a range, both ends
+// included. A bad range returns null so the plain {random} value stays.
+function randomRange(arg, random) {
+const match = /^(\d{1,9})-(\d{1,9})$/.exec(String(arg == null ? '' : arg).trim());
+if (!match) return null;
+const min = Number(match[1]);
+const max = Number(match[2]);
+if (max < min) return null;
+const roll = Number(random());
+const safe = Number.isFinite(roll) ? Math.min(0.999999999, Math.max(0, roll)) : 0;
+return String(min + Math.floor(safe * (max - min + 1)));
+}
 function renderTemplate(text, context, random) {
 const ctx = context || {};
 const rnd = typeof random === 'function' ? random : Math.random;
@@ -1590,6 +1602,10 @@ if (ctx.channelId) values.channelid = String(ctx.channelId);
 return expandSpintax(withVariables, rnd).replace(/\{([a-z]+)(?::([^}]+))?\}/gi, (whole, name, arg) => {
 const key = String(name).toLowerCase();
 if (key === 'pick' && arg) return pick(arg.split('|'), rnd).trim();
+if (key === 'random' && arg) {
+const ranged = randomRange(arg, rnd);
+if (ranged != null) return ranged;
+}
 return Object.prototype.hasOwnProperty.call(values, key) ? values[key] : whole;
 });
 }
@@ -5300,6 +5316,11 @@ const CARD_OVERFLOW_URL_MAX = 512;
 const CARD_THUMB_MAX = 2048;
 const CARD_THUMB_SIZE_NAMES = ['large responsive', 'large', 'medium responsive', 'medium', 'small'];
 const GROUP_DM_NICK_MAX = 100;
+// Round 146: group DM create takes 1 to 9 access tokens (you plus up to 9
+// other people fills a 10 person group) and an optional nick per user ID.
+const GROUP_DM_TOKENS_MAX = 9;
+const GROUP_DM_NICKS_MAX = 9;
+const GUILD_MEMBER_ROLES_MAX = 100;
 const MESSAGE_FLAG_SILENT = 4096;
 const MESSAGE_FLAG_VOICE = 8192;
 const MESSAGE_FLAG_SNAPSHOT = 16384;
@@ -13748,6 +13769,50 @@ roles: Array.isArray(json.roles) ? json.roles.map((item) => messageId(item)).fil
 },
 };
 }
+// Round 146: add a user to a server with an OAuth2 access token that has
+// the guilds.join scope. The access token is a secret: it is sent once and
+// never saved, logged or shown in the panel.
+async function addGuildMember(options) {
+const opts = options || {};
+let url;
+try {
+url = guildMemberUrl(opts.guildId, opts.userId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const access = clean(opts.accessToken);
+if (!access) return { ok: false, error: 'Add the user access token first.' };
+const body = { access_token: access };
+const nick = clean(opts.nick);
+if (nick) {
+if (nick.length > 32) return { ok: false, error: 'Nick must be 32 characters or less.' };
+body.nick = nick;
+}
+if (opts.roles !== undefined && opts.roles !== null && opts.roles !== '') {
+const parsed = parseIdList(opts.roles, GUILD_MEMBER_ROLES_MAX);
+if (!parsed.ok) {
+return {
+ok: false,
+error: parsed.error === 'max' ? 'Use up to 100 role IDs.' : 'Role IDs must be 15 to 22 digits.',
+};
+}
+if (parsed.ids.length) body.roles = parsed.ids;
+}
+if (opts.mute === true) body.mute = true;
+if (opts.deaf === true) body.deaf = true;
+const result = await jsonRequest(opts, 'PUT', url, body, null, {
+403: 'No permission to add that member.',
+404: 'Server or user not found.',
+});
+if (!result.ok) return result;
+return {
+ok: true,
+guildId: snowflake(opts.guildId),
+userId: snowflake(opts.userId),
+roles: Array.isArray(body.roles) ? body.roles.length : 0,
+nick,
+};
+}
 function channelPermissionUrl(channelIdValue, overwriteIdValue, origin) {
 const cid = channelId(channelIdValue);
 if (!cid) throw new Error('Channel ID is not valid.');
@@ -14696,6 +14761,23 @@ return { ok: false, error: error.message };
 }
 const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
 403: 'No permission to leave that server.',
+404: 'Server not found.',
+});
+if (!result.ok) return result;
+return { ok: true, guildId: snowflake(opts.guildId) };
+}
+// Round 146: delete a server. Only the server owner can do this, and it
+// cannot be undone, so the panel asks for a second press first.
+async function deleteGuild(options) {
+const opts = options || {};
+let url;
+try {
+url = guildUrl(opts.guildId, opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
+403: 'Only the server owner can delete a server.',
 404: 'Server not found.',
 });
 if (!result.ok) return result;
@@ -16010,6 +16092,46 @@ const raw = Array.isArray(result.json) ? result.json : [];
 const channels = raw.map(dmChannelFromJson).filter(Boolean);
 return { ok: true, channels, count: channels.length };
 }
+// Round 146: connected accounts on the current user. Read only.
+function userConnectionsUrl(origin) {
+return baseFor(origin) + '/users/@me/connections';
+}
+function connectionFromJson(json) {
+const row = json && typeof json === 'object' ? json : {};
+const visibility = Number(row.visibility);
+const integrations = Array.isArray(row.integrations)
+? row.integrations.map((item) => (item && typeof item === 'object' ? clean(item.id || item.name) : clean(item))).filter(Boolean)
+: [];
+return {
+id: clean(row.id),
+name: clean(row.name),
+type: clean(row.type),
+verified: row.verified === true,
+friendSync: row.friend_sync === true,
+showActivity: row.show_activity === true,
+twoWayLink: row.two_way_link === true,
+revoked: row.revoked === true,
+visibility: Number.isFinite(visibility) ? visibility : 0,
+integrations,
+};
+}
+async function listUserConnections(options) {
+const opts = options || {};
+let url;
+try {
+url = userConnectionsUrl(opts.origin);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const result = await jsonRequest(opts, 'GET', url, undefined, null, {
+403: 'No permission to read your connections.',
+404: 'User not found.',
+});
+if (!result.ok) return result;
+const raw = Array.isArray(result.json) ? result.json : [];
+const connections = raw.map(connectionFromJson).filter((item) => item.id || item.type || item.name);
+return { ok: true, connections, count: connections.length };
+}
 // Round 145: group DM recipients. Add takes the user access token (the
 // gdm.join scope) and an optional nick; remove takes no body. Neither logs
 // the access token.
@@ -16062,6 +16184,78 @@ const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
 });
 if (!result.ok) return result;
 return { ok: true, channelId: channelId(opts.channelId), userId: snowflake(opts.userId) };
+}
+// Round 146: create a group DM with 1 to 9 user access tokens (gdm.join
+// scope) and an optional nick per user ID. The tokens are a secret: they
+// are sent once and never saved, logged or shown in the panel.
+function createGroupDmUrl(origin) {
+return baseFor(origin) + '/users/@me/channels';
+}
+function groupDmTokens(value) {
+if (value == null) return [];
+const list = Array.isArray(value) ? value : String(value).split(/[\s,]+/);
+const tokens = [];
+for (const item of list) {
+const text = clean(item);
+if (!text || tokens.includes(text)) continue;
+tokens.push(text);
+}
+return tokens;
+}
+function cleanGroupDmTokens(value) {
+const tokens = groupDmTokens(value);
+if (!tokens.length) throw new Error('Add at least one access token.');
+if (tokens.length > GROUP_DM_TOKENS_MAX) throw new Error('Use up to 9 access tokens.');
+return tokens;
+}
+function cleanGroupDmNicks(value) {
+if (value == null) return {};
+const raw = Array.isArray(value) ? value : String(value).replace(/\r\n?/g, '\n').split('\n');
+const nicks = {};
+let count = 0;
+for (const line of raw) {
+const trimmed = clean(line);
+if (!trimmed) continue;
+const at = trimmed.indexOf(':');
+if (at < 1) throw new Error('Nick line ' + (count + 1) + ' needs USER ID: NICK.');
+const uid = snowflake(trimmed.slice(0, at));
+if (!uid) throw new Error('Nick line ' + (count + 1) + ' has a bad user ID.');
+const nick = clean(trimmed.slice(at + 1));
+if (!nick) throw new Error('Nick line ' + (count + 1) + ' needs a nick.');
+if (nick.length > GROUP_DM_NICK_MAX) throw new Error('Nick line ' + (count + 1) + ' is over 100 characters.');
+count += 1;
+if (count > GROUP_DM_NICKS_MAX) throw new Error('Use up to 9 nicks.');
+nicks[uid] = nick;
+}
+return nicks;
+}
+async function createGroupDm(options) {
+const opts = options || {};
+let tokens;
+let nicks;
+try {
+tokens = cleanGroupDmTokens(opts.accessTokens);
+nicks = cleanGroupDmNicks(opts.nicks);
+} catch (error) {
+return { ok: false, error: error.message };
+}
+const body = { access_tokens: tokens };
+if (Object.keys(nicks).length) body.nicks = nicks;
+const result = await jsonRequest(opts, 'POST', createGroupDmUrl(opts.origin), body, null, {
+403: 'No permission to create a group DM with those tokens.',
+404: 'User not found.',
+});
+if (!result.ok) return result;
+const channel = dmChannelFromJson(result.json);
+if (!channel) return { ok: false, error: 'Discord did not return a group DM.' };
+return {
+ok: true,
+channelId: channel.id,
+name: channel.name,
+type: channel.type,
+recipients: channel.recipients,
+recipientCount: channel.recipientCount,
+};
 }
 return {
 BASE,
@@ -16372,6 +16566,8 @@ modifyGuildRolePositions,
 parsePermissionBits,
 guildMemberDetails,
 modifyGuildMember,
+addGuildMember,
+GUILD_MEMBER_ROLES_MAX,
 channelPermissionUrl,
 overwriteFromJson,
 listChannelOverwrites,
@@ -16445,10 +16641,20 @@ createDmUrl,
 userDmsUrl,
 dmChannelFromJson,
 listUserDms,
+userConnectionsUrl,
+connectionFromJson,
+listUserConnections,
 GROUP_DM_NICK_MAX,
+GROUP_DM_TOKENS_MAX,
+GROUP_DM_NICKS_MAX,
 groupDmRecipientUrl,
 addGroupDmRecipient,
 removeGroupDmRecipient,
+createGroupDmUrl,
+groupDmTokens,
+cleanGroupDmTokens,
+cleanGroupDmNicks,
+createGroupDm,
 typingUrl,
 userByIdUrl,
 currentUserGuildMemberUrl,
@@ -16459,6 +16665,7 @@ myMemberFromJson,
 imageDataCheck,
 listMyGuilds,
 leaveGuild,
+deleteGuild,
 createDm,
 sendTyping,
 getUser,
@@ -16968,6 +17175,7 @@ return `
 <button data-token="{total}" type="button">total</button>
 <button data-token="{time}" type="button">time</button>
 <button data-token="{random}" type="button">4 digits</button>
+<button data-token="{random:1-6}" type="button" title="Random whole number from 1 to 6. Change the range like {random:1-100}.">range</button>
 <button data-token="{channel}" type="button" title="The channel this send goes to (#name, or channel ID when the name is not read yet)">channel</button>
 <button data-token="{channelid}" type="button" title="The numeric channel ID this send goes to">channel id</button>
 <button data-token="{pick:a|b|c}" type="button">pick</button>
@@ -17212,7 +17420,24 @@ return `
 <div class="group-head"><span>find by id</span></div>
 <label class="field" for="memberLookupId">USER ID <span>15 to 22 digits</span><input id="memberLookupId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
 <div class="embed-actions"><button data-act="findMember" type="button">find by id</button></div>
-<p class="api-note" id="membersHelp">Finds server members by name or nickname, or by user ID. list members reads a page of members with a limit and an optional after user ID. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
+<div class="group-head"><span>add member</span></div>
+<div class="two">
+<label class="field" for="memberAddUser">USER ID <span>15 to 22 digits</span><input id="memberAddUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+<label class="field" for="memberAddToken">ACCESS TOKEN <span>for add · never saved</span><input id="memberAddToken" type="password" autocomplete="off" spellcheck="false" placeholder="user access token"></label>
+</div>
+<div class="two">
+<label class="field" for="memberAddNick">NICK <span>optional · max 32 chars</span><input id="memberAddNick" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="Nickname"></label>
+<label class="field" for="memberAddRoles">ROLE IDS <span>optional · comma separated</span><input id="memberAddRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+</div>
+<div class="two">
+<label class="switch"><input id="memberAddMute" type="checkbox"><i></i><span><b>mute</b><small>Server mute in voice.</small></span></label>
+<label class="switch"><input id="memberAddDeaf" type="checkbox"><i></i><span><b>deaf</b><small>Server deafen in voice.</small></span></label>
+</div>
+<div class="embed-actions"><button data-act="addMember" type="button">add member</button></div>
+<div class="tag-row">
+<span class="tag-note" id="memberAddNote">Add a user to the server with an access token that has the guilds.join scope.</span>
+</div>
+<p class="api-note" id="membersHelp">Finds server members by name or nickname, or by user ID. list members reads a page of members with a limit and an optional after user ID. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. add member adds a user to the server with an access token that has the guilds.join scope, with an optional nick, role IDs, mute and deaf. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="rolesBox" data-token-only>
@@ -17912,7 +18137,12 @@ return `
 <div class="tag-row">
 <span class="tag-note" id="incidentNote">0 minutes clears that lock. Max 1440 minutes (24 h).</span>
 </div>
-<p class="api-note" id="serverHelp">Loads the server info and edits the name, description, verification level, notifications, content filter, AFK, system channels and boost bar. Load first, then save. load preview shows public counts; load vanity shows the vanity invite. incident actions turn invites or DMs off for a while. Needs Manage Server. Token mode only.</p>
+<div class="group-head"><span>danger zone</span></div>
+<div class="embed-actions"><button data-act="deleteServer" type="button">delete server</button></div>
+<div class="tag-row">
+<span class="tag-note" id="deleteServerNote">Delete this server after a second press. Only the owner can do this.</span>
+</div>
+<p class="api-note" id="serverHelp">Loads the server info and edits the name, description, verification level, notifications, content filter, AFK, system channels and boost bar. Load first, then save. load preview shows public counts; load vanity shows the vanity invite. incident actions turn invites or DMs off for a while. delete server removes the whole server after a second press; only the owner can do this. Needs Manage Server. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="widgetBox" data-token-only>
@@ -18211,6 +18441,13 @@ return `
 <div class="tag-row">
 <span class="tag-note" id="groupDmNote">Add or remove a user in a group DM. Empty channel ID uses the target channel.</span>
 </div>
+<div class="group-head"><span>create group DM</span></div>
+<label class="field" for="groupDmTokens">ACCESS TOKENS <span>one per line · 1–9 · never saved</span><textarea id="groupDmTokens" rows="2" autocomplete="off" spellcheck="false" placeholder="user access token per line"></textarea></label>
+<label class="field" for="groupDmNicks">NICKS <span>optional · USER ID: NICK per line</span><textarea id="groupDmNicks" rows="2" autocomplete="off" spellcheck="false" placeholder="123456789012345678: pal"></textarea></label>
+<div class="embed-actions"><button data-act="createGroupDm" type="button">create group DM</button></div>
+<div class="tag-row">
+<span class="tag-note" id="createGroupDmNote">Create a group DM with access tokens that have the gdm.join scope.</span>
+</div>
 <div class="group-head"><span>typing and user lookup</span></div>
 <div class="two">
 <label class="field" for="typingChannel">CHANNEL ID <span>empty = target channel</span><input id="typingChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
@@ -18227,6 +18464,12 @@ return `
 <div class="tag-row">
 <span class="tag-note" id="userLookupNote">Load a user profile by ID.</span>
 </div>
+<div class="group-head"><span>connections</span></div>
+<div class="embed-actions"><button data-act="loadConnections" type="button">load connections</button></div>
+<div class="tag-row">
+<span class="tag-note" id="connectionsNote">List the connected accounts on this account with a saved token.</span>
+</div>
+<div class="pin-list connection-list" id="connectionList" role="group" aria-label="Connections" hidden></div>
 <div class="group-head"><span>my member profile</span></div>
 <div class="embed-actions"><button data-act="loadMyMember" type="button">load my member</button></div>
 <div class="two">
@@ -18242,7 +18485,7 @@ return `
 <div class="tag-row">
 <span class="tag-note" id="myMemberNote">Load your member profile first, then save.</span>
 </div>
-<p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. load my DMs lists your DM and group DM channels with copy and use. send typing posts a typing indicator. get user reads a public user profile. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
+<p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. load my DMs lists your DM and group DM channels with copy and use. add recipient and remove recipient change one group DM; create group DM opens a new group DM with 1 to 9 access tokens and optional nicks. send typing posts a typing indicator. get user reads a public user profile. load connections lists the connected accounts on this account. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
 </div>
 </details>
 <details class="embed-box forward-box" id="profileBox" data-token-only>
@@ -18602,7 +18845,7 @@ const DOCTOR = globalThis.DS_DOCTOR;
 const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
-const VERSION = '1.87.0';
+const VERSION = '1.88.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -18748,6 +18991,8 @@ let welcomeLoaded = false;
 let welcomeEnabledTouched = false;
 let serverInfo = null;
 let serverLoaded = false;
+let deleteServerArmed = false;
+let deleteServerTimer = null;
 let previewInfo = null;
 let vanityInfo = null;
 let widgetSettings = null;
@@ -18822,6 +19067,8 @@ let myGuildTimer = null;
 let dmChannel = null;
 let dmList = [];
 let dmsLoaded = false;
+let connectionList = [];
+let connectionsLoaded = false;
 let userLookup = null;
 let myMemberInfo = null;
 let myMemberLoaded = false;
@@ -25146,6 +25393,91 @@ button.textContent = 'find by id';
 }
 }
 }
+// Round 146: add a user to the server with an OAuth2 access token that
+// has the guilds.join scope. The access token is a secret: it is read at
+// click time, cleared after a successful add and never saved or logged.
+async function addMember() {
+if (!userToken(refs.memberAddNote, 'add a member')) return;
+if (!API.channelId(apiState.channelId)) {
+if (refs.memberAddNote) refs.memberAddNote.textContent = 'Add a channel ID first.';
+setNotice('Add a channel ID first.', 'bad');
+return;
+}
+if (apiChannel && apiChannel.direct) {
+if (refs.memberAddNote) refs.memberAddNote.textContent = 'Members work in a server channel.';
+setNotice('Members work in a server channel.', 'bad');
+return;
+}
+const userId = field('memberAddUser') ? field('memberAddUser').value.trim() : '';
+if (!userId) {
+if (refs.memberAddNote) refs.memberAddNote.textContent = 'Add a user ID first.';
+setNotice('Add a user ID first.', 'bad');
+return;
+}
+if (!API.channelId(userId)) {
+if (refs.memberAddNote) refs.memberAddNote.textContent = 'User ID must be 15 to 22 digits.';
+setNotice('User ID must be 15 to 22 digits.', 'bad');
+return;
+}
+const accessToken = field('memberAddToken') ? field('memberAddToken').value.trim() : '';
+if (!accessToken) {
+if (refs.memberAddNote) refs.memberAddNote.textContent = 'Add the user access token first.';
+setNotice('Add the user access token first.', 'bad');
+return;
+}
+const nick = field('memberAddNick') ? field('memberAddNick').value.trim() : '';
+if (nick.length > 32) {
+if (refs.memberAddNote) refs.memberAddNote.textContent = 'Nick must be 32 characters or less.';
+setNotice('Nick must be 32 characters or less.', 'bad');
+return;
+}
+const roles = field('memberAddRoles') ? field('memberAddRoles').value.trim() : '';
+const mute = field('memberAddMute') ? field('memberAddMute').checked : false;
+const deaf = field('memberAddDeaf') ? field('memberAddDeaf').checked : false;
+const button = shell.querySelector('[data-act="addMember"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Adding...';
+}
+try {
+const guild = await resolveGuildId('Members work in a server channel.');
+if (!guild.ok) {
+if (refs.memberAddNote) refs.memberAddNote.textContent = guild.error;
+setNotice(guild.error, 'bad');
+return;
+}
+const result = await API.addGuildMember({
+guildId: guild.guildId,
+userId,
+accessToken,
+nick,
+roles,
+mute,
+deaf,
+token: apiState.token,
+origin: apiOrigin(),
+});
+if (!result.ok) {
+const text = result.error || 'Add member failed.';
+if (refs.memberAddNote) refs.memberAddNote.textContent = text;
+setNotice(text, 'bad');
+logEntry('err', 'Add member failed: ' + (result.error || 'unknown error'));
+return;
+}
+if (field('memberAddToken')) field('memberAddToken').value = '';
+const text = 'Added user ' + userId + ' to the server'
++ (result.roles ? ' with ' + result.roles + (result.roles === 1 ? ' role.' : ' roles.') : '.');
+if (refs.memberAddNote) refs.memberAddNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'server · added member ' + userId + (result.roles ? ' with ' + result.roles + ' roles' : ''));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'add member';
+}
+}
+}
 // Round 132: moderation. Time out, kick, ban or unban one user, and list
 // the server bans. Kick, ban and unban need a second press.
 function paintModHint() {
@@ -28247,6 +28579,64 @@ button.textContent = 'apply incidents';
 }
 }
 }
+// Round 146: delete the server after a second press. Only the owner can do
+// this and it cannot be undone, so the first press only arms the button.
+function disarmDeleteServer(button) {
+deleteServerArmed = false;
+if (deleteServerTimer) {
+clearTimeout(deleteServerTimer);
+deleteServerTimer = null;
+}
+const target = button || shell.querySelector('[data-act="deleteServer"][data-armed="1"]');
+if (target) {
+target.disabled = false;
+target.textContent = 'delete server';
+delete target.dataset.armed;
+}
+}
+async function deleteServer() {
+const guildId = await serverGuild(refs.deleteServerNote, 'delete the server', 'Server settings work in a server channel.');
+if (!guildId) return;
+const button = shell.querySelector('[data-act="deleteServer"]');
+if (!button || button.disabled) return;
+const label = serverInfo && serverInfo.name ? 'server ' + serverInfo.name : 'server ' + guildId;
+if (!deleteServerArmed) {
+deleteServerArmed = true;
+button.dataset.armed = '1';
+button.textContent = 'sure?';
+const warn = 'Press delete server again to delete ' + label + '. This cannot be undone.';
+if (refs.deleteServerNote) refs.deleteServerNote.textContent = warn;
+setNotice(warn, 'bad');
+if (deleteServerTimer) clearTimeout(deleteServerTimer);
+deleteServerTimer = setTimeout(() => {
+if (deleteServerArmed) disarmDeleteServer(button);
+}, 4000);
+return;
+}
+disarmDeleteServer(button);
+button.disabled = true;
+button.textContent = 'Deleting...';
+try {
+const result = await API.deleteGuild({ guildId, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+const text = result.error || 'Delete server failed.';
+if (refs.deleteServerNote) refs.deleteServerNote.textContent = text;
+setNotice(text, 'bad');
+logEntry('err', 'Delete server failed: ' + (result.error || 'unknown error'));
+return;
+}
+serverInfo = null;
+serverLoaded = false;
+paintServer();
+const text = 'Deleted ' + label + '.';
+if (refs.deleteServerNote) refs.deleteServerNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'server · deleted server ' + guildId);
+} finally {
+button.disabled = false;
+button.textContent = 'delete server';
+}
+}
 function paintWidgetHint() {
 if (!refs.widgetHint) return;
 const channel = field('widgetChannel') ? field('widgetChannel').value.trim() : '';
@@ -31169,9 +31559,14 @@ const main = document.createElement('div');
 main.className = 'pin-main dm-main';
 const name = document.createElement('b');
 const names = dmChannel.recipients.map((item) => item.globalName || item.username || item.id).filter(Boolean);
-name.textContent = names.length ? 'DM with ' + names.join(', ') : 'DM channel';
+const kind = dmChannel.type === 3 ? 'Group DM' : 'DM';
+const title = dmChannel.name && dmChannel.name !== 'group dm' && dmChannel.name !== 'dm' ? dmChannel.name : '';
+name.textContent = title
+? kind + ' ' + title + (names.length ? ' · ' + names.join(', ') : '')
+: (names.length ? kind + ' with ' + names.join(', ') : kind + ' channel');
 const small = document.createElement('small');
-small.textContent = 'ID ' + dmChannel.channelId;
+const count = dmChannel.recipients.length;
+small.textContent = 'ID ' + dmChannel.channelId + (dmChannel.type === 3 ? ' · ' + count + (count === 1 ? ' recipient' : ' recipients') : '');
 main.appendChild(name);
 main.appendChild(small);
 item.appendChild(main);
@@ -31210,7 +31605,10 @@ return;
 readApiFields();
 const id = dmChannel.channelId;
 const first = dmChannel.recipients[0] || {};
-const name = first.globalName || first.username || 'dm';
+const group = dmChannel.type === 3;
+const name = group && dmChannel.name && dmChannel.name !== 'group dm'
+? dmChannel.name
+: (first.globalName || first.username || (group ? 'group dm' : 'dm'));
 apiState.channelId = id;
 if (field('apiChannel')) field('apiChannel').value = id;
 saveApi();
@@ -31218,8 +31616,8 @@ apiChannel = {
 ok: true,
 id,
 name,
-type: 1,
-typeName: 'dm',
+type: group ? 3 : 1,
+typeName: group ? 'group dm' : 'dm',
 direct: true,
 sendable: true,
 nsfw: false,
@@ -31234,8 +31632,8 @@ targetInfo[id] = apiChannel;
 rememberChannel({ id, name });
 paintApi();
 paint();
-setNotice('DM channel ' + id + ' is the target.');
-logEntry('ok', 'Target set to DM channel ' + id + '.');
+setNotice((group ? 'Group DM channel ' : 'DM channel ') + id + ' is the target.');
+logEntry('ok', 'Target set to ' + (group ? 'group DM channel ' : 'DM channel ') + id + '.');
 }
 async function createDm() {
 if (!userToken(refs.dmNote, 'create a DM')) return;
@@ -33902,6 +34300,120 @@ button.textContent = 'remove recipient';
 }
 }
 }
+// Round 146: create a group DM with 1 to 9 access tokens and optional
+// nicks. The tokens are a secret: they are read at click time, cleared
+// after a successful create and never saved, logged or shown.
+async function createGroupDm() {
+if (!userToken(refs.createGroupDmNote, 'create a group DM')) return;
+const accessTokens = field('groupDmTokens') ? field('groupDmTokens').value : '';
+const nicks = field('groupDmNicks') ? field('groupDmNicks').value : '';
+const button = shell.querySelector('[data-act="createGroupDm"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Creating...';
+}
+try {
+const result = await API.createGroupDm({ accessTokens, nicks, token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+const text = result.error || 'Create group DM failed.';
+if (refs.createGroupDmNote) refs.createGroupDmNote.textContent = text;
+setNotice(text, 'bad');
+logEntry('err', 'Create group DM failed: ' + (result.error || 'unknown error'));
+return;
+}
+dmChannel = { channelId: result.channelId, name: result.name, type: result.type, recipients: result.recipients };
+paintDm();
+if (field('groupDmTokens')) field('groupDmTokens').value = '';
+if (field('groupDmNicks')) field('groupDmNicks').value = '';
+const text = 'Created group DM ' + result.channelId + ' with ' + result.recipientCount + (result.recipientCount === 1 ? ' recipient.' : ' recipients.');
+if (refs.createGroupDmNote) refs.createGroupDmNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'user · created group DM ' + result.channelId + ' with ' + result.recipientCount + ' recipients');
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'create group DM';
+}
+}
+}
+// Round 146: connected accounts on the current user, read only.
+function paintConnections() {
+const box = refs.connectionList;
+if (!box) return;
+const rows = Array.isArray(connectionList) ? connectionList : [];
+box.hidden = !rows.length;
+box.textContent = '';
+if (!rows.length) return;
+for (const row of rows) {
+const item = document.createElement('div');
+item.className = 'pin-row connection-row';
+item.dataset.connectionType = row.type;
+item.dataset.connectionId = row.id;
+const main = document.createElement('div');
+main.className = 'pin-main connection-main';
+const name = document.createElement('b');
+name.textContent = (row.type || 'connection') + (row.name ? ' · ' + row.name : '');
+const meta = document.createElement('span');
+meta.textContent = 'ID ' + (row.id || '-');
+const small = document.createElement('small');
+const bits = [];
+if (row.verified) bits.push('verified');
+if (row.visibility === 1) bits.push('visible');
+if (row.friendSync) bits.push('friend sync');
+if (row.showActivity) bits.push('activity');
+if (row.twoWayLink) bits.push('two-way');
+if (row.revoked) bits.push('revoked');
+if (Array.isArray(row.integrations) && row.integrations.length) bits.push(row.integrations.length + (row.integrations.length === 1 ? ' app' : ' apps'));
+small.textContent = bits.length ? bits.join(' · ') : 'no extras';
+main.appendChild(name);
+main.appendChild(meta);
+main.appendChild(small);
+const actions = document.createElement('div');
+actions.className = 'recent-actions';
+const copy = document.createElement('button');
+copy.type = 'button';
+copy.dataset.act = 'copyConnectionRow';
+copy.dataset.id = row.id;
+copy.textContent = 'copy';
+copy.addEventListener('click', () => copyRowValue(row.id, 'Connection ID'));
+actions.appendChild(copy);
+item.appendChild(main);
+item.appendChild(actions);
+box.appendChild(item);
+}
+}
+async function loadConnections() {
+if (!userToken(refs.connectionsNote, 'load your connections')) return;
+const button = shell.querySelector('[data-act="loadConnections"]');
+if (button && button.disabled) return;
+if (button) {
+button.disabled = true;
+button.textContent = 'Loading...';
+}
+try {
+const result = await API.listUserConnections({ token: apiState.token, origin: apiOrigin() });
+if (!result.ok) {
+const text = result.error || 'Load connections failed.';
+if (refs.connectionsNote) refs.connectionsNote.textContent = text;
+setNotice(text, 'bad');
+logEntry('err', 'Load connections failed: ' + (result.error || 'unknown error'));
+return;
+}
+connectionList = result.connections;
+connectionsLoaded = true;
+paintConnections();
+const text = result.count ? 'Loaded ' + result.count + (result.count === 1 ? ' connection.' : ' connections.') : 'No connections.';
+if (refs.connectionsNote) refs.connectionsNote.textContent = text;
+setNotice(text);
+logEntry('ok', 'user · loaded ' + result.count + (result.count === 1 ? ' connection' : ' connections'));
+} finally {
+if (button) {
+button.disabled = false;
+button.textContent = 'load connections';
+}
+}
+}
 // Round 128: channel webhook manager. The webhook token is a secret; the
 // panel only uses it to fill the webhook URL field and never logs it.
 function paintWebhooksHint() {
@@ -35008,6 +35520,7 @@ welcomeLoaded = false;
 welcomeEnabledTouched = false;
 serverInfo = null;
 serverLoaded = false;
+disarmDeleteServer();
 previewInfo = null;
 vanityInfo = null;
 widgetSettings = null;
@@ -35052,6 +35565,8 @@ disarmMyGuild();
 dmChannel = null;
 dmList = [];
 dmsLoaded = false;
+connectionList = [];
+connectionsLoaded = false;
 userLookup = null;
 myMemberInfo = null;
 myMemberLoaded = false;
@@ -35092,6 +35607,12 @@ if (field('memberQuery')) field('memberQuery').value = '';
 if (field('memberLookupId')) field('memberLookupId').value = '';
 if (field('memberListLimit')) field('memberListLimit').value = '25';
 if (field('memberListAfter')) field('memberListAfter').value = '';
+if (field('memberAddUser')) field('memberAddUser').value = '';
+if (field('memberAddToken')) field('memberAddToken').value = '';
+if (field('memberAddNick')) field('memberAddNick').value = '';
+if (field('memberAddRoles')) field('memberAddRoles').value = '';
+if (field('memberAddMute')) field('memberAddMute').checked = false;
+if (field('memberAddDeaf')) field('memberAddDeaf').checked = false;
 if (field('channelEditName')) field('channelEditName').value = '';
 if (field('channelEditTopic')) field('channelEditTopic').value = '';
 if (field('channelEditSlow')) field('channelEditSlow').value = '0';
@@ -35271,7 +35792,10 @@ if (field('groupDmChannel')) field('groupDmChannel').value = '';
 if (field('groupDmUser')) field('groupDmUser').value = '';
 if (field('groupDmToken')) field('groupDmToken').value = '';
 if (field('groupDmNick')) field('groupDmNick').value = '';
+if (field('groupDmTokens')) field('groupDmTokens').value = '';
+if (field('groupDmNicks')) field('groupDmNicks').value = '';
 if (refs.groupDmNote) refs.groupDmNote.textContent = 'Add or remove a user in a group DM. Empty channel ID uses the target channel.';
+if (refs.createGroupDmNote) refs.createGroupDmNote.textContent = 'Create a group DM with access tokens that have the gdm.join scope.';
 if (field('typingChannel')) field('typingChannel').value = '';
 if (field('userLookupId')) field('userLookupId').value = '';
 if (field('myMemberNick')) field('myMemberNick').value = '';
@@ -35385,6 +35909,7 @@ paintGuildTemplates();
 paintMyGuilds();
 paintDm();
 paintDms();
+paintConnections();
 paintUserLookup();
 paintMyMemberNote();
 paintProfile();
@@ -35432,11 +35957,14 @@ if (refs.inviteCheckNote) refs.inviteCheckNote.textContent = 'Paste an invite co
 if (refs.threadEditNote) refs.threadEditNote.textContent = 'Load the target thread to edit it.';
 if (refs.threadMembersNote) refs.threadMembersNote.textContent = 'Load the thread members with a saved token.';
 if (refs.membersNote) refs.membersNote.textContent = 'Search the server members with a saved token.';
+if (refs.memberAddNote) refs.memberAddNote.textContent = 'Add a user to the server with an access token that has the guilds.join scope.';
+if (refs.deleteServerNote) refs.deleteServerNote.textContent = 'Delete this server after a second press. Only the owner can do this.';
 if (refs.webhooksNote) refs.webhooksNote.textContent = 'Load the channel webhooks with a saved token.';
 if (refs.eventEditNote) refs.eventEditNote.textContent = 'Press edit on an event or load one by ID. Empty fields stay the same.';
 if (refs.autoModEditNote) refs.autoModEditNote.textContent = 'Load a rule first, then save. The trigger type stays the same.';
 if (refs.webhookEditNote) refs.webhookEditNote.textContent = 'Press edit on a webhook or load one by ID. Empty fields stay the same.';
 if (refs.dmAllNote) refs.dmAllNote.textContent = 'List your DM and group DM channels with a saved token.';
+if (refs.connectionsNote) refs.connectionsNote.textContent = 'List the connected accounts on this account with a saved token.';
 if (refs.editLoadNote) refs.editLoadNote.textContent = 'Load a message to fill the text.';
 if (refs.pollsNote) refs.pollsNote.textContent = 'Load the voters of one poll answer, or end the poll.';
 if (refs.soundSendNote) refs.soundSendNote.textContent = 'Send a sound to a voice channel where you are connected.';
@@ -39648,6 +40176,8 @@ field(id).addEventListener('change', paintPermissionsHint);
 }
 const findMemberButton = shell.querySelector('[data-act="findMember"]');
 if (findMemberButton) findMemberButton.addEventListener('click', findMember);
+const addMemberButton = shell.querySelector('[data-act="addMember"]');
+if (addMemberButton) addMemberButton.addEventListener('click', addMember);
 const createRoleButton = shell.querySelector('[data-act="createRole"]');
 if (createRoleButton) createRoleButton.addEventListener('click', createRole);
 const addMemberRoleButton = shell.querySelector('[data-act="addMemberRole"]');
@@ -39759,6 +40289,8 @@ const copyVanityButton = shell.querySelector('[data-act="copyVanity"]');
 if (copyVanityButton) copyVanityButton.addEventListener('click', copyVanity);
 const applyIncidentsButton = shell.querySelector('[data-act="applyIncidents"]');
 if (applyIncidentsButton) applyIncidentsButton.addEventListener('click', applyIncidents);
+const deleteServerButton = shell.querySelector('[data-act="deleteServer"]');
+if (deleteServerButton) deleteServerButton.addEventListener('click', deleteServer);
 if (field('serverName')) field('serverName').addEventListener('input', paintServerHint);
 const loadWidgetButton = shell.querySelector('[data-act="loadWidget"]');
 if (loadWidgetButton) loadWidgetButton.addEventListener('click', loadWidget);
@@ -39953,6 +40485,10 @@ const addGroupDmButton = shell.querySelector('[data-act="addGroupDm"]');
 if (addGroupDmButton) addGroupDmButton.addEventListener('click', addGroupDm);
 const removeGroupDmButton = shell.querySelector('[data-act="removeGroupDm"]');
 if (removeGroupDmButton) removeGroupDmButton.addEventListener('click', removeGroupDm);
+const createGroupDmButton = shell.querySelector('[data-act="createGroupDm"]');
+if (createGroupDmButton) createGroupDmButton.addEventListener('click', createGroupDm);
+const loadConnectionsButton = shell.querySelector('[data-act="loadConnections"]');
+if (loadConnectionsButton) loadConnectionsButton.addEventListener('click', loadConnections);
 const sendTypingButton = shell.querySelector('[data-act="sendTyping"]');
 if (sendTypingButton) sendTypingButton.addEventListener('click', sendTyping);
 const getUserButton = shell.querySelector('[data-act="getUser"]');
@@ -40076,10 +40612,13 @@ if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 for (const id of ['roleNewEmoji', 'roleEditEmoji', 'eventEditId', 'eventEditName', 'eventEditDesc', 'eventEditStart', 'eventEditEnd', 'eventEditChannel', 'eventEditLocation', 'eventEditReason', 'autoModEditId', 'autoModEditName', 'autoModEditKeywords', 'autoModEditRegex', 'autoModEditAllow', 'autoModEditMention', 'autoModEditAlertChannel', 'autoModEditMinutes', 'autoModEditMessage', 'autoModEditExemptRoles', 'autoModEditExemptChannels', 'autoModEditReason', 'webhookEditId', 'webhookEditName', 'webhookEditChannel', 'webhookEditReason']) {
 if (field(id)) field(id).addEventListener('paste', pasteIntoField);
 }
+for (const id of ['groupDmTokens', 'groupDmNicks', 'memberAddUser', 'memberAddToken', 'memberAddNick', 'memberAddRoles']) {
+if (field(id)) field(id).addEventListener('paste', pasteIntoField);
+}
 guardPanelKeys();
 shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
 for (const input of shell.querySelectorAll('input, textarea')) {
-if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'groupDmChannel' || input.id === 'groupDmUser' || input.id === 'groupDmToken' || input.id === 'groupDmNick' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason' || input.id === 'pollMessageId' || input.id === 'pollAnswerId' || input.id === 'pollVoterLimit' || input.id === 'pollVoterAfter' || input.id === 'soundSendChannel' || input.id === 'soundSendId' || input.id === 'soundSendGuild' || input.id === 'soundEditId' || input.id === 'soundEditName' || input.id === 'soundEditVolume' || input.id === 'soundEditEmoji' || input.id === 'soundEditReason' || input.id === 'voiceStateUser' || input.id === 'voiceStateChannel' || input.id === 'inviteTargetCode' || input.id === 'inviteTargetUser' || input.id === 'roleNewEmoji' || input.id === 'roleNewIcon' || input.id === 'roleEditEmoji' || input.id === 'roleEditIcon' || input.id === 'eventEditId' || input.id === 'eventEditName' || input.id === 'eventEditDesc' || input.id === 'eventEditStart' || input.id === 'eventEditEnd' || input.id === 'eventEditType' || input.id === 'eventEditChannel' || input.id === 'eventEditLocation' || input.id === 'eventEditImage' || input.id === 'eventEditReason' || input.id === 'autoModEditId' || input.id === 'autoModEditName' || input.id === 'autoModEditAction' || input.id === 'autoModEditPreset' || input.id === 'autoModEditKeywords' || input.id === 'autoModEditRegex' || input.id === 'autoModEditAllow' || input.id === 'autoModEditMention' || input.id === 'autoModEditAlertChannel' || input.id === 'autoModEditMinutes' || input.id === 'autoModEditMessage' || input.id === 'autoModEditExemptRoles' || input.id === 'autoModEditExemptChannels' || input.id === 'autoModEditEnabled' || input.id === 'autoModEditReason' || input.id === 'webhookEditId' || input.id === 'webhookEditName' || input.id === 'webhookEditAvatar' || input.id === 'webhookEditChannel' || input.id === 'webhookEditReason' || input.id === 'memberListLimit' || input.id === 'memberListAfter' || input.id === 'eventRecurrence' || input.id === 'eventWeekday' || input.id === 'eventNth' || input.id === 'eventMonth' || input.id === 'eventMonthDay' || input.id === 'eventEditRecurrence' || input.id === 'eventEditWeekday' || input.id === 'eventEditNth' || input.id === 'eventEditMonth' || input.id === 'eventEditMonthDay' || input.id === 'inviteTargetBulk') continue;
+if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'groupDmChannel' || input.id === 'groupDmUser' || input.id === 'groupDmToken' || input.id === 'groupDmNick' || input.id === 'groupDmTokens' || input.id === 'groupDmNicks' || input.id === 'memberAddUser' || input.id === 'memberAddToken' || input.id === 'memberAddNick' || input.id === 'memberAddRoles' || input.id === 'memberAddMute' || input.id === 'memberAddDeaf' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason' || input.id === 'pollMessageId' || input.id === 'pollAnswerId' || input.id === 'pollVoterLimit' || input.id === 'pollVoterAfter' || input.id === 'soundSendChannel' || input.id === 'soundSendId' || input.id === 'soundSendGuild' || input.id === 'soundEditId' || input.id === 'soundEditName' || input.id === 'soundEditVolume' || input.id === 'soundEditEmoji' || input.id === 'soundEditReason' || input.id === 'voiceStateUser' || input.id === 'voiceStateChannel' || input.id === 'inviteTargetCode' || input.id === 'inviteTargetUser' || input.id === 'roleNewEmoji' || input.id === 'roleNewIcon' || input.id === 'roleEditEmoji' || input.id === 'roleEditIcon' || input.id === 'eventEditId' || input.id === 'eventEditName' || input.id === 'eventEditDesc' || input.id === 'eventEditStart' || input.id === 'eventEditEnd' || input.id === 'eventEditType' || input.id === 'eventEditChannel' || input.id === 'eventEditLocation' || input.id === 'eventEditImage' || input.id === 'eventEditReason' || input.id === 'autoModEditId' || input.id === 'autoModEditName' || input.id === 'autoModEditAction' || input.id === 'autoModEditPreset' || input.id === 'autoModEditKeywords' || input.id === 'autoModEditRegex' || input.id === 'autoModEditAllow' || input.id === 'autoModEditMention' || input.id === 'autoModEditAlertChannel' || input.id === 'autoModEditMinutes' || input.id === 'autoModEditMessage' || input.id === 'autoModEditExemptRoles' || input.id === 'autoModEditExemptChannels' || input.id === 'autoModEditEnabled' || input.id === 'autoModEditReason' || input.id === 'webhookEditId' || input.id === 'webhookEditName' || input.id === 'webhookEditAvatar' || input.id === 'webhookEditChannel' || input.id === 'webhookEditReason' || input.id === 'memberListLimit' || input.id === 'memberListAfter' || input.id === 'eventRecurrence' || input.id === 'eventWeekday' || input.id === 'eventNth' || input.id === 'eventMonth' || input.id === 'eventMonthDay' || input.id === 'eventEditRecurrence' || input.id === 'eventEditWeekday' || input.id === 'eventEditNth' || input.id === 'eventEditMonth' || input.id === 'eventEditMonthDay' || input.id === 'inviteTargetBulk') continue;
 if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
 input.addEventListener('input', commitForm);
 input.addEventListener('change', commitForm);
@@ -40356,6 +40895,7 @@ memberList: $('#memberList'),
 memberListLimit: $('#memberListLimit'),
 memberListAfter: $('#memberListAfter'),
 membersNote: $('#membersNote'),
+memberAddNote: $('#memberAddNote'),
 rolesBox: $('#rolesBox'),
 rolesHint: $('#rolesHint'),
 roleList: $('#roleList'),
@@ -40431,6 +40971,7 @@ welcomeNote: $('#welcomeNote'),
 serverBox: $('#serverBox'),
 serverHint: $('#serverHint'),
 serverNote: $('#serverNote'),
+deleteServerNote: $('#deleteServerNote'),
 serverList: $('#serverList'),
 serverPreviewList: $('#serverPreviewList'),
 vanityRow: $('#vanityRow'),
@@ -40562,6 +41103,9 @@ dmList: $('#dmList'),
 dmAllList: $('#dmAllList'),
 dmAllNote: $('#dmAllNote'),
 groupDmNote: $('#groupDmNote'),
+createGroupDmNote: $('#createGroupDmNote'),
+connectionsNote: $('#connectionsNote'),
+connectionList: $('#connectionList'),
 typingChannel: $('#typingChannel'),
 typingNote: $('#typingNote'),
 userLookupId: $('#userLookupId'),

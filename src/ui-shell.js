@@ -1886,6 +1886,7 @@ const DS_UI_SHELL = (function () {
                 <button data-token="{total}" type="button">total</button>
                 <button data-token="{time}" type="button">time</button>
                 <button data-token="{random}" type="button">4 digits</button>
+                <button data-token="{random:1-6}" type="button" title="Random whole number from 1 to 6. Change the range like {random:1-100}.">range</button>
                 <button data-token="{channel}" type="button" title="The channel this send goes to (#name, or channel ID when the name is not read yet)">channel</button>
                 <button data-token="{channelid}" type="button" title="The numeric channel ID this send goes to">channel id</button>
                 <button data-token="{pick:a|b|c}" type="button">pick</button>
@@ -2130,7 +2131,24 @@ const DS_UI_SHELL = (function () {
                     <div class="group-head"><span>find by id</span></div>
                     <label class="field" for="memberLookupId">USER ID <span>15 to 22 digits</span><input id="memberLookupId" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
                     <div class="embed-actions"><button data-act="findMember" type="button">find by id</button></div>
-                    <p class="api-note" id="membersHelp">Finds server members by name or nickname, or by user ID. list members reads a page of members with a limit and an optional after user ID. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. Token mode only.</p>
+                    <div class="group-head"><span>add member</span></div>
+                    <div class="two">
+                      <label class="field" for="memberAddUser">USER ID <span>15 to 22 digits</span><input id="memberAddUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="memberAddToken">ACCESS TOKEN <span>for add · never saved</span><input id="memberAddToken" type="password" autocomplete="off" spellcheck="false" placeholder="user access token"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="memberAddNick">NICK <span>optional · max 32 chars</span><input id="memberAddNick" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="Nickname"></label>
+                      <label class="field" for="memberAddRoles">ROLE IDS <span>optional · comma separated</span><input id="memberAddRoles" type="text" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="two">
+                      <label class="switch"><input id="memberAddMute" type="checkbox"><i></i><span><b>mute</b><small>Server mute in voice.</small></span></label>
+                      <label class="switch"><input id="memberAddDeaf" type="checkbox"><i></i><span><b>deaf</b><small>Server deafen in voice.</small></span></label>
+                    </div>
+                    <div class="embed-actions"><button data-act="addMember" type="button">add member</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="memberAddNote">Add a user to the server with an access token that has the guilds.join scope.</span>
+                    </div>
+                    <p class="api-note" id="membersHelp">Finds server members by name or nickname, or by user ID. list members reads a page of members with a limit and an optional after user ID. copy copies the user ID; mention adds &lt;@ID&gt; to the message box. add member adds a user to the server with an access token that has the guilds.join scope, with an optional nick, role IDs, mute and deaf. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="rolesBox" data-token-only>
@@ -2830,7 +2848,12 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="incidentNote">0 minutes clears that lock. Max 1440 minutes (24 h).</span>
                     </div>
-                    <p class="api-note" id="serverHelp">Loads the server info and edits the name, description, verification level, notifications, content filter, AFK, system channels and boost bar. Load first, then save. load preview shows public counts; load vanity shows the vanity invite. incident actions turn invites or DMs off for a while. Needs Manage Server. Token mode only.</p>
+                    <div class="group-head"><span>danger zone</span></div>
+                    <div class="embed-actions"><button data-act="deleteServer" type="button">delete server</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="deleteServerNote">Delete this server after a second press. Only the owner can do this.</span>
+                    </div>
+                    <p class="api-note" id="serverHelp">Loads the server info and edits the name, description, verification level, notifications, content filter, AFK, system channels and boost bar. Load first, then save. load preview shows public counts; load vanity shows the vanity invite. incident actions turn invites or DMs off for a while. delete server removes the whole server after a second press; only the owner can do this. Needs Manage Server. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="widgetBox" data-token-only>
@@ -3129,6 +3152,13 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="groupDmNote">Add or remove a user in a group DM. Empty channel ID uses the target channel.</span>
                     </div>
+                    <div class="group-head"><span>create group DM</span></div>
+                    <label class="field" for="groupDmTokens">ACCESS TOKENS <span>one per line · 1–9 · never saved</span><textarea id="groupDmTokens" rows="2" autocomplete="off" spellcheck="false" placeholder="user access token per line"></textarea></label>
+                    <label class="field" for="groupDmNicks">NICKS <span>optional · USER ID: NICK per line</span><textarea id="groupDmNicks" rows="2" autocomplete="off" spellcheck="false" placeholder="123456789012345678: pal"></textarea></label>
+                    <div class="embed-actions"><button data-act="createGroupDm" type="button">create group DM</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="createGroupDmNote">Create a group DM with access tokens that have the gdm.join scope.</span>
+                    </div>
                     <div class="group-head"><span>typing and user lookup</span></div>
                     <div class="two">
                       <label class="field" for="typingChannel">CHANNEL ID <span>empty = target channel</span><input id="typingChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
@@ -3145,6 +3175,12 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="userLookupNote">Load a user profile by ID.</span>
                     </div>
+                    <div class="group-head"><span>connections</span></div>
+                    <div class="embed-actions"><button data-act="loadConnections" type="button">load connections</button></div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="connectionsNote">List the connected accounts on this account with a saved token.</span>
+                    </div>
+                    <div class="pin-list connection-list" id="connectionList" role="group" aria-label="Connections" hidden></div>
                     <div class="group-head"><span>my member profile</span></div>
                     <div class="embed-actions"><button data-act="loadMyMember" type="button">load my member</button></div>
                     <div class="two">
@@ -3160,7 +3196,7 @@ const DS_UI_SHELL = (function () {
                     <div class="tag-row">
                       <span class="tag-note" id="myMemberNote">Load your member profile first, then save.</span>
                     </div>
-                    <p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. load my DMs lists your DM and group DM channels with copy and use. send typing posts a typing indicator. get user reads a public user profile. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
+                    <p class="api-note" id="userHelp">my servers lists the servers on this account with copy and a two-step leave. create DM opens a DM channel and can use it as the target channel. load my DMs lists your DM and group DM channels with copy and use. add recipient and remove recipient change one group DM; create group DM opens a new group DM with 1 to 9 access tokens and optional nicks. send typing posts a typing indicator. get user reads a public user profile. load connections lists the connected accounts on this account. load my member and save my member edit your nick, bio, avatar and banner in the server. Token mode only.</p>
                   </div>
                 </details>
                 <details class="embed-box forward-box" id="profileBox" data-token-only>
