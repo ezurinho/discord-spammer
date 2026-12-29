@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "stats": {
+    "sync_versions": {
+      "wins": 1,
+      "losses": 0,
+      "tries": 1,
+      "last": "2026-12-29T20:47:53.936Z"
+    },
+    "fix_docs_index": {
+      "wins": 1,
+      "losses": 0,
+      "tries": 1,
+      "last": "2026-12-29T20:48:15.939Z"
+    },
+    "sync_readme_test_count": {
+      "wins": 1,
+      "losses": 0,
+      "tries": 1,
+      "last": "2026-12-29T20:48:51.116Z"
+    },
+    "save_observation": {
+      "wins": 3,
+      "losses": 0,
+      "tries": 3,
+      "last": "2026-12-29T21:04:52.137Z"
+    }
+  },
+  "blocked": [],
+  "history": [
+    {
+      "ts": "2026-12-29T20:47:53.936Z",
+      "kind": "sync_versions",
+      "context": "versions",
+      "score": 0.5938,
+      "ok": true,
+      "detail": "Synced package-lock.json to 1.89.0."
+    },
+    {
+      "ts": "2026-12-29T20:48:15.939Z",
+      "kind": "fix_docs_index",
+      "context": "readme",
+      "score": 0.45,
+      "ok": true,
+      "detail": "Added 26 docs to the README list."
+    },
+    {
+      "ts": "2026-12-29T20:48:51.116Z",
+      "kind": "sync_readme_test_count",
+      "context": "readme",
+      "score": 0.4,
+      "ok": true,
+      "detail": "Updated the README test count to 1133."
+    },
+    {
+      "ts": "2026-12-29T20:50:16.067Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.1875,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-29T21:03:03.738Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.225,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-29T21:04:52.137Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.2438,
+      "ok": true,
+      "detail": "The observation snapshot is already current."
+    }
+  ]
+}

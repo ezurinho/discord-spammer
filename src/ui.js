@@ -6,7 +6,8 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.88.0';
+  const AGENT = globalThis.DS_AGENT;
+  const VERSION = '1.89.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -682,6 +683,49 @@ const DS_UI = (function () {
       refs.doctorButton.textContent = 'Run check';
       if (refs.doctorList) refs.doctorList.removeAttribute('aria-busy');
       doctorBusy = false;
+    }
+  }
+
+  function agentLine(report) {
+    if (report && report.report_line) return report.report_line;
+    if (AGENT) {
+      try {
+        const state = AGENT.status();
+        if (state && state.report_line) return state.report_line;
+      } catch (_) { /* fall back to the waiting line */ }
+    }
+    return 'agent: waiting for the first run · hit rate 0% (0/0) · 0 blocked';
+  }
+
+  function paintAgent(report) {
+    if (!refs.agentLine) return;
+    refs.agentLine.textContent = agentLine(report);
+  }
+
+  function runAgent(silent) {
+    if (!AGENT) return null;
+    let report = null;
+    try {
+      report = AGENT.run_cycle({ version: VERSION });
+    } catch (error) {
+      const text = error && error.message ? error.message : 'unknown error';
+      if (!silent) setNotice('Agent failed: ' + safeText(text), 'bad');
+      paintAgent(null);
+      return null;
+    }
+    paintAgent(report);
+    if (!silent) setNotice(safeText(report.report_line));
+    return report;
+  }
+
+  function startAgent() {
+    if (!AGENT || !refs.agentLine) return;
+    try {
+      const state = AGENT.status();
+      if (state && state.last) paintAgent(state);
+      else runAgent(true);
+    } catch (_) {
+      paintAgent(null);
     }
   }
 
@@ -21826,6 +21870,8 @@ const DS_UI = (function () {
       paintLog();
     });
     refs.doctorButton.addEventListener('click', () => runDoctor(true));
+    const agentButton = shell.querySelector('[data-act="agent"]');
+    if (agentButton) agentButton.addEventListener('click', () => runAgent(false));
     const checkUpdateButton = shell.querySelector('[data-act="checkUpdate"]');
     if (checkUpdateButton) checkUpdateButton.addEventListener('click', () => checkUpdate(true));
     if (refs.updateInstall) refs.updateInstall.addEventListener('click', () => installUpdate());
@@ -23043,6 +23089,8 @@ const DS_UI = (function () {
       doctorNext: $('#doctorNext'),
       doctorList: $('#doctorList'),
       doctorButton: $('[data-act="doctor"]'),
+      agentLine: $('#agentLine'),
+      agentButton: $('#agentRun'),
       apiName: $('#apiName'),
       channelInfoList: $('#channelInfoList'),
       apiUser: $('#apiUser'),
@@ -23122,6 +23170,7 @@ const DS_UI = (function () {
     paintCadence();
     paintPace();
     paintMount();
+    startAgent();
     bind();
     openTab('compose', false);
     logEntry('info', 'Panel ready. ' + (config.dryRun ? 'Dry run is on.' : 'Live send is on.'));

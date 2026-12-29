@@ -4,9 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const root = path.resolve(__dirname, '..');
-const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const read = (name) => fs.readFileSync(path.join(root, 'src', name), 'utf8').replace(/\r\n?/g, '\n');
+const defaultRoot = path.resolve(__dirname, '..');
 
 // Git on Windows checks text out with CRLF when core.autocrlf is on, while the
 // stored blob is LF. Normalising both sides keeps --check honest there: a
@@ -28,7 +26,25 @@ function minifyCss(source) {
   });
 }
 
-const meta = `// ==UserScript==
+// The built file keeps one newline per source line but no indentation and no
+// blank lines. The template literal below is HTML; browsers collapse that
+// whitespace, and the CSS is already minified.
+function compact(source) {
+  return source
+    .split('\n')
+    .map((line) => line.replace(/^[ \t]+/, ''))
+    .filter((line) => line.trim() !== '')
+    .join('\n');
+}
+
+// The repo agent calls compute and check in-process so one observation stays
+// light. The CLI path below uses the same functions for the real build.
+function compute(rootInput) {
+  const root = rootInput ? path.resolve(rootInput) : defaultRoot;
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const read = (name) => fs.readFileSync(path.join(root, 'src', name), 'utf8').replace(/\r\n?/g, '\n');
+
+  const meta = `// ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
 // @version      ${pkg.version}
@@ -56,28 +72,18 @@ const meta = `// ==UserScript==
 // @license      MIT
 // ==/UserScript==`;
 
-const banner = `/*
+  const banner = `/*
  * Discord Spammer ${pkg.version}
  * made by ezur
  * MIT. The token stays in this browser and is never logged.
  */`;
 
-// The built file keeps one newline per source line but no indentation and no
-// blank lines. The template literal below is HTML; browsers collapse that
-// whitespace, and the CSS is already minified.
-function compact(source) {
-  return source
-    .split('\n')
-    .map((line) => line.replace(/^[ \t]+/, ''))
-    .filter((line) => line.trim() !== '')
-    .join('\n');
-}
-
-const output = compact(`${meta}
+  const output = compact(`${meta}
 ${banner}
 (function () {
   'use strict';
   ${read('core.js')}
+${read('agent.js')}
 ${read('token.js')}
 ${read('presets.js')}
 ${read('doctor.js')}
@@ -88,40 +94,59 @@ ${read('boot.js')}
 })();
 `);
 
-const target = path.join(root, 'discord-spammer.user.js');
-const metaTarget = path.join(root, 'discord-spammer.meta.js');
-const sumsTarget = path.join(root, 'SHA256SUMS.txt');
+  const target = path.join(root, 'discord-spammer.user.js');
+  const metaTarget = path.join(root, 'discord-spammer.meta.js');
+  const sumsTarget = path.join(root, 'SHA256SUMS.txt');
 
-// The metadata-only file is what Tampermonkey reads to check for a new
-// version. The full script is only downloaded when the version is newer.
-const metaOutput = meta + '\n';
-const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
-const sumsOutput = sha256(output) + '  discord-spammer.user.js\n'
-  + sha256(metaOutput) + '  discord-spammer.meta.js\n';
+  // The metadata-only file is what Tampermonkey reads to check for a new
+  // version. The full script is only downloaded when the version is newer.
+  const metaOutput = meta + '\n';
+  const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+  const sumsOutput = sha256(output) + '  discord-spammer.user.js\n'
+    + sha256(metaOutput) + '  discord-spammer.meta.js\n';
 
-if (process.argv.includes('--check')) {
-  if (!fs.existsSync(target)) {
-    console.error('build: discord-spammer.user.js is missing. Run npm run build.');
-    process.exit(1);
-  }
-  const current = normalEnds(fs.readFileSync(target, 'utf8'));
-  if (current !== output) {
-    console.error('build: discord-spammer.user.js is stale. Run npm run build.');
-    process.exit(1);
-  }
-  if (!fs.existsSync(metaTarget) || normalEnds(fs.readFileSync(metaTarget, 'utf8')) !== metaOutput) {
-    console.error('build: discord-spammer.meta.js is stale. Run npm run build.');
-    process.exit(1);
-  }
-  if (!fs.existsSync(sumsTarget) || normalEnds(fs.readFileSync(sumsTarget, 'utf8')) !== sumsOutput) {
-    console.error('build: SHA256SUMS.txt is stale. Run npm run build.');
-    process.exit(1);
-  }
-  console.log('build: discord-spammer.user.js is current at ' + pkg.version + '.');
-  process.exit(0);
+  return { root, pkg, output, metaOutput, sumsOutput, target, metaTarget, sumsTarget };
 }
 
-fs.writeFileSync(target, output);
-fs.writeFileSync(metaTarget, metaOutput);
-fs.writeFileSync(sumsTarget, sumsOutput);
-console.log('built discord-spammer.user.js ' + pkg.version + ' + meta + SHA256SUMS.txt');
+function check(rootInput) {
+  const built = compute(rootInput);
+  const target = built.target;
+  if (!fs.existsSync(target)) {
+    return { ok: false, detail: 'build: discord-spammer.user.js is missing. Run npm run build.' };
+  }
+  const current = normalEnds(fs.readFileSync(target, 'utf8'));
+  if (current !== built.output) {
+    return { ok: false, detail: 'build: discord-spammer.user.js is stale. Run npm run build.' };
+  }
+  if (!fs.existsSync(built.metaTarget) || normalEnds(fs.readFileSync(built.metaTarget, 'utf8')) !== built.metaOutput) {
+    return { ok: false, detail: 'build: discord-spammer.meta.js is stale. Run npm run build.' };
+  }
+  if (!fs.existsSync(built.sumsTarget) || normalEnds(fs.readFileSync(built.sumsTarget, 'utf8')) !== built.sumsOutput) {
+    return { ok: false, detail: 'build: SHA256SUMS.txt is stale. Run npm run build.' };
+  }
+  return { ok: true, detail: 'build: discord-spammer.user.js is current at ' + built.pkg.version + '.' };
+}
+
+function write(rootInput) {
+  const built = compute(rootInput);
+  fs.writeFileSync(built.target, built.output);
+  fs.writeFileSync(built.metaTarget, built.metaOutput);
+  fs.writeFileSync(built.sumsTarget, built.sumsOutput);
+  return built;
+}
+
+if (require.main === module) {
+  if (process.argv.includes('--check')) {
+    const result = check(defaultRoot);
+    if (!result.ok) {
+      console.error(result.detail);
+      process.exit(1);
+    }
+    console.log(result.detail);
+    process.exit(0);
+  }
+  const built = write(defaultRoot);
+  console.log('built discord-spammer.user.js ' + built.pkg.version + ' + meta + SHA256SUMS.txt');
+}
+
+module.exports = { defaultRoot, compute, check, write, normalEnds };

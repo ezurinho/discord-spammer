@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.89.0 - 2026-12-29
+
+- **Repo agent**: every repo now has one small self-learning agent with the same loop: OBSERVE (version, build, checksums, docs list, README truth, English check, memory, unit tests, CI), DECIDE (rules ranked by the learned success rate of each action kind), ACT (safe, idempotent fixes) and LEARN (memory of what worked and what failed; an action that fails twice is blocked and skipped, a success clears the block). `src/agent.js` holds the pure core built into the bundle; `tools/agent-cli.mjs` runs `run [--dry-run] [--json]`, `status [--json]` and `reset-memory`; memory lives in `.agent/memory.json` and the last observation in `.agent/observation.json`. The rate for each kind is `(wins + 1) / (wins + losses + 2)`.
+- **Repo agent actions**: `sync_versions` (package-lock.json and src/ui.js follow package.json), `repair_memory` (schema, 200-entry history cap, blocked list), `rebuild_bundle` (node tools/build.js), `refresh_checksums` (SHA256SUMS.txt), `fix_docs_index` (README docs list covers every docs/ROUND*.md and docs/research/round-*.md), `fix_readme_agent_section` (the Repo agent section), `sync_readme_test_count` (README npm test count) and `save_observation` (latest observation snapshot). Every action is safe, idempotent and supports `--dry-run`.
+- **Panel agent line**: the CHECK tab has a REPO AGENT strip with a `run agent` button and one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel runs a light browser cycle (panel mount, storage, memory schema, version in the header, English panel text) and keeps its own copy in browser storage with the same schema. The paper (light) theme gives the strip its own paper ticket look.
+- `tools/build.js` includes `src/agent.js` in the bundle; `package.json` adds `npm run agent`, `npm run agent:status` and `npm run test:round147`.
+- `tests/round147.test.js` and `tools/round147-check.js` (offline Chromium check with mocked routes); docs in `docs/ROUND147.md` and `docs/research/round-1.89.0.md`; renders `docs/renders/panel-round147-*`.
+- Version 1.89.0.
+
 ## 1.88.0 - 2026-12-29
 
 - **Create group DM**: the `USER` fold `group DM` block has a `create group DM` group with `ACCESS TOKENS` (one per line, 1 to 9, never saved) and optional `NICKS` (`USER ID: NICK` per line, up to 9). `create group DM` sends `POST /users/@me/channels` with `access_tokens` and an optional `nicks` map, shows the new group DM with `copy` and `use`, clears the tokens after a success and never logs them. `api.createGroupDm`, `api.cleanGroupDmTokens`, `api.cleanGroupDmNicks` and `api.groupDmTokens` hold the check and request side.

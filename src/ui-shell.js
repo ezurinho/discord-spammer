@@ -913,6 +913,17 @@ const DS_UI_SHELL = (function () {
         .doc-row small { display: block; color: var(--muted); font-size: 9px; line-height: 1.35; margin-top: 1px; }
         .doc-value { color: var(--ink); font: 600 9px/1.35 ui-monospace, monospace; overflow-wrap: anywhere; text-align: right; }
         .doctor-foot { color: var(--muted); font-size: 9px; line-height: 1.4; margin: 7px 0 0; }
+        .agent-strip { position: relative; margin: 0 0 8px; padding: 8px 9px 8px 12px; border: 1px solid var(--line); border-radius: 7px; background: linear-gradient(135deg, var(--card), var(--soft)); overflow: hidden; }
+        .agent-strip::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: repeating-linear-gradient(180deg, var(--accent) 0 4px, transparent 4px 7px); }
+        .agent-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+        .agent-head span { font: 800 9px "Segoe UI", system-ui, sans-serif; letter-spacing: .09em; color: var(--muted); }
+        .agent-head button { margin-left: auto; border: 1px solid var(--line-strong); background: var(--card); color: var(--ink); border-radius: 999px; padding: 4px 9px; min-height: 24px; font: 700 9px "Segoe UI", system-ui, sans-serif; cursor: pointer; transition: background-color 160ms ease, transform 160ms ease; }
+        .agent-head button:hover { background: var(--soft); transform: translateY(-1px); }
+        .agent-head button:active { transform: translateY(0) scale(.98); }
+        .agent-line { margin: 0; color: var(--ink); font: 600 10px/1.45 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+        .shell[data-theme="paper"] .agent-strip { background: linear-gradient(135deg, #fffdf7 0%, #f6f1e4 100%); box-shadow: 0 1px 0 rgba(27, 32, 28, .06), inset 0 0 0 1px rgba(47, 107, 79, .05); }
+        .shell[data-theme="paper"] .agent-head button { background: #2f6b4f; border-color: #2f6b4f; color: #f8fff9; }
+        .shell[data-theme="paper"] .agent-head button:hover { background: #255840; }
         footer {
           display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line);
           margin-top: 10px; padding-top: 7px; color: var(--muted); font-size: 9px;
@@ -1385,6 +1396,10 @@ const DS_UI_SHELL = (function () {
         .doc-row small { font-size: 10px; line-height: 1.4; }
         .doc-value { font-size: 10px; }
         .doctor-foot { font-size: 10px; }
+        .agent-strip { padding: 9px 11px 9px 14px; border-radius: 8px; }
+        .agent-head span { font-size: 10px; }
+        .agent-head button { min-height: 30px; font-size: 10px; padding: 5px 11px; }
+        .agent-line { font-size: 11px; }
         .preset-head b { font-size: 13px; }
         .preset-head small { font-size: 10px; }
         .preset-head button { min-height: 30px; font-size: 10px; border-radius: 6px; }
@@ -3524,6 +3539,13 @@ const DS_UI_SHELL = (function () {
                 <div><b>Check my setup</b><small>Read-only checks. The storage test writes one key, then removes it.</small></div>
                 <button data-act="doctor" type="button">Run check</button>
                 <button data-act="checkUpdate" type="button">Check update</button>
+              </div>
+              <div class="agent-strip" id="agentStrip">
+                <div class="agent-head">
+                  <span>REPO AGENT</span>
+                  <button data-act="agent" id="agentRun" type="button" title="Run one observe, decide, act, learn cycle">run agent</button>
+                </div>
+                <p class="agent-line" id="agentLine" role="status" aria-live="polite">agent: waiting for the first run · hit rate 0% (0/0) · 0 blocked</p>
               </div>
               <div class="mount-switch">
                 <div><b>Panel mount</b><small id="mountNote">Light DOM is the main mount. The panel uses a normal container and prefixed CSS.</small></div>

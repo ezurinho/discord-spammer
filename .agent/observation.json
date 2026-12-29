@@ -1,0 +1,87 @@
+{
+  "version": "1.89.0",
+  "tests": {
+    "total": 1133,
+    "passed": 1133,
+    "failed": 0,
+    "skipped": 0,
+    "command": "node --test tests/*.test.js"
+  },
+  "checks": [
+    {
+      "name": "version_sync",
+      "ok": true,
+      "detail": "package.json 1.89.0 · ui.js 1.89.0 · package-lock.json 1.89.0"
+    },
+    {
+      "name": "bundle_current",
+      "ok": true,
+      "detail": "build: discord-spammer.user.js is current at 1.89.0."
+    },
+    {
+      "name": "checksums",
+      "ok": true,
+      "detail": "2 of 2 files match."
+    },
+    {
+      "name": "docs_index",
+      "ok": true,
+      "detail": "113 docs listed"
+    },
+    {
+      "name": "readme_agent",
+      "ok": true,
+      "detail": "README.md has the Repo agent section."
+    },
+    {
+      "name": "readme_test_count",
+      "ok": true,
+      "detail": "README.md shows 1133 tests."
+    },
+    {
+      "name": "english",
+      "ok": true,
+      "detail": "218 files clean"
+    },
+    {
+      "name": "docs_version",
+      "ok": true,
+      "detail": "Docs agree on 1.89.0."
+    },
+    {
+      "name": "memory_valid",
+      "ok": true,
+      "detail": "Memory matches the schema."
+    },
+    {
+      "name": "unit_tests",
+      "ok": true,
+      "detail": "1133/1133 passed"
+    },
+    {
+      "name": "ci_workflow",
+      "ok": true,
+      "detail": ".github/workflows/check.yml"
+    }
+  ],
+  "ci": {
+    "workflow": true,
+    "workflowFiles": [
+      ".github/workflows/check.yml"
+    ],
+    "status": "success",
+    "conclusion": "success",
+    "runId": 52597569644,
+    "headSha": "6f4f49dab8470bf8d59415f9714d973518d1495c",
+    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52597569644",
+    "detail": "Last run: success at 6f4f49d."
+  },
+  "errors": [],
+  "deps": {
+    "total": 0,
+    "missing": 0,
+    "outdated": 0,
+    "pinned": 0
+  },
+  "timestamp": "2026-12-29T21:03:03.733Z"
+}

@@ -1,0 +1,1343 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  root.DS_AGENT = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  // The repo agent keeps the repo healthy without an LLM. The same loop runs
+  // in the Node CLI and in the panel: OBSERVE, DECIDE, ACT, LEARN.
+  const MEMORY_VERSION = 1;
+  const HISTORY_MAX = 200;
+  const BLOCKED_AFTER = 2;
+  const MEMORY_FILE = '.agent/memory.json';
+  const OBSERVATION_FILE = '.agent/observation.json';
+  const BROWSER_MEMORY_KEY = 'ds.agent.v1';
+  const BROWSER_OBSERVATION_KEY = 'ds.agent.obs.v1';
+  const TEST_COMMAND = 'node --test tests/*.test.js';
+  const REPO = 'ezurinho/discord-spammer';
+
+  const TITLES = {
+    sync_versions: 'Sync the version files',
+    repair_memory: 'Repair the agent memory',
+    rebuild_bundle: 'Rebuild the userscript bundle',
+    refresh_checksums: 'Refresh the SHA-256 checksums',
+    fix_docs_index: 'Fix the README docs list',
+    fix_readme_agent_section: 'Add the Repo agent section to the README',
+    sync_readme_test_count: 'Sync the README test count',
+    save_observation: 'Save the latest observation snapshot',
+  };
+
+  // Words that are Spanish and not English. The list is used on the copy a
+  // user or a contributor reads. Short words that English shares stay out.
+  const SPANISH_WORDS = [
+    'para', 'por', 'una', 'uno', 'como', 'pero', 'más', 'también', 'desde',
+    'hasta', 'cuando', 'donde', 'todos', 'esta', 'este', 'esto', 'muy',
+    'sobre', 'entre', 'cada', 'otro', 'otra', 'puede', 'hacer', 'tiene',
+    'usar', 'archivo', 'versión', 'código', 'prueba', 'captura', 'ventana',
+    'navegador', 'ajuste', 'botón', 'mensaje', 'enviar', 'cola', 'hora',
+    'día', 'hoy', 'ahora', 'aquí', 'allí', 'porque', 'siempre', 'nunca',
+    'nada', 'algo', 'mucho', 'poco', 'bien', 'ejecuta', 'abre', 'cierra',
+    'guarda', 'carga', 'lista', 'nuevo', 'nueva', 'hecho', 'funciona',
+    'los', 'las', 'está', 'están', 'tambien', 'despues', 'aqui', 'alli',
+  ];
+  const ACCENT_RE = /[áéíóúüñ¿¡]/i;
+
+  const README_AGENT_SECTION = [
+    '## Repo agent',
+    '',
+    'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
+    '',
+    '1. **Observe**: read the version, build state, checksums, docs list, README truth, English check, memory file, unit tests and the last CI state.',
+    '2. **Decide**: rank safe actions with the learned success rate of each action kind. Blocked actions (two failures in a row) are skipped.',
+    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or saving the latest observation snapshot. Actions are safe and idempotent.',
+    '4. **Learn**: save every result in `.agent/memory.json`. The rate for each action kind is `(wins + 1) / (wins + losses + 2)`, so good actions rank higher over time. A success clears a block.',
+    '',
+    'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
+    '',
+    'Run it from the repo root:',
+    '',
+    '```sh',
+    'node tools/agent-cli.mjs run             # one cycle',
+    'node tools/agent-cli.mjs run --dry-run   # observe and decide only',
+    'node tools/agent-cli.mjs run --json      # one cycle as JSON',
+    'node tools/agent-cli.mjs status          # memory summary',
+    'node tools/agent-cli.mjs reset-memory    # archive memory and start fresh',
+    '```',
+    '',
+    'Memory lives in `.agent/memory.json` and the last saved observation in `.agent/observation.json`. Example report line:',
+    '',
+    '`agent: Fix the README docs list · hit rate 75% (3/4) · 0 blocked`',
+  ].join('\n');
+
+  function toInt(value) {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  }
+
+  function makeMemory() {
+    return { version: MEMORY_VERSION, stats: {}, blocked: [], history: [] };
+  }
+
+  function normalizeMemory(raw) {
+    let source = raw;
+    if (typeof source === 'string') {
+      try { source = JSON.parse(source); } catch (_) { source = null; }
+    }
+    if (!source || typeof source !== 'object' || Array.isArray(source)) return makeMemory();
+    const out = makeMemory();
+    if (source.stats && typeof source.stats === 'object' && !Array.isArray(source.stats)) {
+      for (const kind of Object.keys(source.stats)) {
+        const stat = source.stats[kind];
+        if (!stat || typeof stat !== 'object') continue;
+        const wins = toInt(stat.wins);
+        const losses = toInt(stat.losses);
+        const tries = Math.max(toInt(stat.tries), wins + losses);
+        out.stats[kind] = {
+          wins,
+          losses,
+          tries,
+          last: typeof stat.last === 'string' ? stat.last : '',
+        };
+      }
+    }
+    if (Array.isArray(source.history)) {
+      const entries = [];
+      for (const item of source.history) {
+        if (!item || typeof item !== 'object') continue;
+        if (typeof item.kind !== 'string' || !item.kind) continue;
+        entries.push({
+          ts: typeof item.ts === 'string' ? item.ts : '',
+          kind: item.kind,
+          context: typeof item.context === 'string' ? item.context : '',
+          score: Number.isFinite(Number(item.score)) ? Number(item.score) : 0,
+          ok: item.ok === true,
+          detail: typeof item.detail === 'string' ? item.detail : '',
+        });
+      }
+      out.history = entries.slice(-HISTORY_MAX);
+    }
+    if (Array.isArray(source.blocked)) {
+      const seen = {};
+      for (const item of source.blocked) {
+        if (!item || typeof item !== 'object') continue;
+        if (typeof item.kind !== 'string' || !item.kind) continue;
+        if (typeof item.context !== 'string') continue;
+        const key = item.kind + '\u0000' + item.context;
+        if (seen[key]) continue;
+        seen[key] = true;
+        out.blocked.push({
+          kind: item.kind,
+          context: item.context,
+          failures: Math.max(BLOCKED_AFTER, toInt(item.failures)),
+          since: typeof item.since === 'string' ? item.since : '',
+        });
+      }
+    }
+    return out;
+  }
+
+  function memoryValid(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { ok: false, detail: 'Memory is not a JSON object.' };
+    }
+    if (raw.version !== MEMORY_VERSION) {
+      return { ok: false, detail: 'Memory version must be ' + MEMORY_VERSION + '.' };
+    }
+    if (!raw.stats || typeof raw.stats !== 'object' || Array.isArray(raw.stats)) {
+      return { ok: false, detail: 'Memory stats must be an object.' };
+    }
+    if (!Array.isArray(raw.blocked)) return { ok: false, detail: 'Memory blocked must be a list.' };
+    if (!Array.isArray(raw.history)) return { ok: false, detail: 'Memory history must be a list.' };
+    if (raw.history.length > HISTORY_MAX) {
+      return { ok: false, detail: 'Memory history is over ' + HISTORY_MAX + ' entries.' };
+    }
+    for (const entry of raw.history) {
+      if (!entry || typeof entry !== 'object' || typeof entry.kind !== 'string' || typeof entry.context !== 'string' || typeof entry.ok !== 'boolean') {
+        return { ok: false, detail: 'Memory history has a bad entry.' };
+      }
+    }
+    for (const item of raw.blocked) {
+      if (!item || typeof item !== 'object' || typeof item.kind !== 'string' || typeof item.context !== 'string' || !(Number(item.failures) >= BLOCKED_AFTER)) {
+        return { ok: false, detail: 'Memory blocked has a bad entry.' };
+      }
+    }
+    for (const kind of Object.keys(raw.stats)) {
+      const stat = raw.stats[kind];
+      if (!stat || typeof stat !== 'object' || !Number.isFinite(stat.wins) || !Number.isFinite(stat.losses) || !Number.isFinite(stat.tries)) {
+        return { ok: false, detail: 'Memory stats for ' + kind + ' are bad.' };
+      }
+    }
+    return {
+      ok: true,
+      detail: raw.history.length + ' history entries · ' + Object.keys(raw.stats).length + ' kinds · ' + raw.blocked.length + ' blocked',
+    };
+  }
+
+  function totalWins(memory) {
+    const m = normalizeMemory(memory);
+    return Object.keys(m.stats).reduce((sum, kind) => sum + m.stats[kind].wins, 0);
+  }
+
+  function totalTries(memory) {
+    const m = normalizeMemory(memory);
+    return Object.keys(m.stats).reduce((sum, kind) => sum + m.stats[kind].tries, 0);
+  }
+
+  // Laplace prior: starts at 0.5 and moves with every real outcome.
+  function rate(memory, kind) {
+    const m = normalizeMemory(memory);
+    const stat = m.stats[kind] || { wins: 0, losses: 0, tries: 0, last: '' };
+    return (stat.wins + 1) / (stat.wins + stat.losses + 2);
+  }
+
+  function hitRate(memory) {
+    const tries = totalTries(memory);
+    return tries > 0 ? totalWins(memory) / tries : 0;
+  }
+
+  function titleFor(kind) {
+    return TITLES[kind] || String(kind || 'action');
+  }
+
+  function reportLine(title, memory) {
+    const m = normalizeMemory(memory);
+    const wins = totalWins(m);
+    const tries = totalTries(m);
+    const pct = tries > 0 ? Math.round((wins / tries) * 100) : 0;
+    return 'agent: ' + (title || 'nothing to do') + ' · hit rate ' + pct + '% (' + wins + '/' + tries + ') · ' + m.blocked.length + ' blocked';
+  }
+
+  function summary(memory) {
+    const m = normalizeMemory(memory);
+    const wins = totalWins(m);
+    const tries = totalTries(m);
+    const perKind = {};
+    for (const kind of Object.keys(m.stats).sort()) {
+      const stat = m.stats[kind];
+      perKind[kind] = {
+        wins: stat.wins,
+        losses: stat.losses,
+        tries: stat.tries,
+        rate: rate(m, kind),
+        last: stat.last || '',
+      };
+    }
+    const last = m.history.length ? m.history[m.history.length - 1] : null;
+    const out = {
+      version: MEMORY_VERSION,
+      hit_rate: tries > 0 ? wins / tries : 0,
+      wins,
+      tries,
+      per_kind: perKind,
+      blocked: m.blocked.map((item) => ({ kind: item.kind, context: item.context, failures: item.failures, since: item.since })),
+      last: last ? Object.assign({}, last) : null,
+      history_count: m.history.length,
+    };
+    out.report_line = reportLine(last ? titleFor(last.kind) : 'waiting for the first run', m);
+    return out;
+  }
+
+  function isBlocked(memory, kind, context) {
+    const m = normalizeMemory(memory);
+    return m.blocked.some((item) => item.kind === kind && item.context === context);
+  }
+
+  function resolveMemory(options) {
+    if (options && options.stats && options.blocked && options.history) return normalizeMemory(options);
+    if (options && options.memory) return normalizeMemory(options.memory);
+    try {
+      const env = getEnv(options || {});
+      return normalizeMemory(env.loadMemory() || makeMemory());
+    } catch (_) {
+      return makeMemory();
+    }
+  }
+
+  function decide(observation, options) {
+    const obs = observation || {};
+    const memory = resolveMemory(options);
+    const checks = {};
+    for (const check of Array.isArray(obs.checks) ? obs.checks : []) {
+      if (check && check.name) checks[check.name] = check;
+    }
+    const raw = [];
+    function add(kind, context, reason, base, expected) {
+      raw.push({
+        id: kind + ':' + context,
+        kind,
+        context,
+        title: titleFor(kind),
+        reason: String(reason || ''),
+        base,
+        expected,
+      });
+    }
+    if (checks.version_sync && !checks.version_sync.ok) {
+      add('sync_versions', 'versions', checks.version_sync.detail, 0.95, 'package-lock.json and src/ui.js match package.json');
+    }
+    if (checks.memory_valid && !checks.memory_valid.ok) {
+      add('repair_memory', 'memory', checks.memory_valid.detail, 0.9, '.agent/memory.json matches the schema');
+    }
+    if (checks.bundle_current && !checks.bundle_current.ok) {
+      add('rebuild_bundle', 'bundle', checks.bundle_current.detail, 0.88, 'discord-spammer.user.js, discord-spammer.meta.js and SHA256SUMS.txt are current');
+    }
+    if (checks.checksums && !checks.checksums.ok) {
+      add('refresh_checksums', 'checksums', checks.checksums.detail, 0.84, 'SHA256SUMS.txt matches the built files');
+    }
+    if (checks.docs_index && !checks.docs_index.ok) {
+      add('fix_docs_index', 'readme', checks.docs_index.detail, 0.72, 'every docs/ROUND*.md and docs/research/round-*.md file is listed in README.md');
+    }
+    if (checks.readme_agent && !checks.readme_agent.ok) {
+      add('fix_readme_agent_section', 'readme', checks.readme_agent.detail, 0.68, 'README.md has the Repo agent section with the loop, CLI commands and memory path');
+    }
+    if (checks.readme_test_count && !checks.readme_test_count.ok) {
+      add('sync_readme_test_count', 'readme', checks.readme_test_count.detail, 0.64, 'README.md shows the real unit test count');
+    }
+    add('save_observation', 'observation', 'Keep the latest real repo observation for the next cycle.', 0.3, OBSERVATION_FILE + ' matches the current observation');
+    const candidates = raw.map((candidate) => Object.assign({}, candidate, {
+      score: candidate.base * (0.25 + 0.75 * rate(memory, candidate.kind)),
+    }));
+    candidates.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      if (b.base !== a.base) return b.base - a.base;
+      return a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0;
+    });
+    return candidates;
+  }
+
+  function applyLearn(memory, candidate, result, ts) {
+    const m = normalizeMemory(memory);
+    const kind = String(candidate && candidate.kind || 'unknown');
+    const context = String(candidate && candidate.context || '');
+    const ok = Boolean(result && result.ok);
+    const detail = String(result && result.detail != null ? result.detail : (ok ? 'Done.' : 'Failed.')).slice(0, 300);
+    const score = Math.round((Number(candidate && candidate.score) || 0) * 10000) / 10000;
+    const stat = m.stats[kind] || { wins: 0, losses: 0, tries: 0, last: '' };
+    stat.tries += 1;
+    if (ok) stat.wins += 1;
+    else stat.losses += 1;
+    stat.last = ts;
+    m.stats[kind] = stat;
+    m.history.push({ ts, kind, context, score, ok, detail });
+    if (m.history.length > HISTORY_MAX) m.history = m.history.slice(-HISTORY_MAX);
+    if (ok) {
+      m.blocked = m.blocked.filter((item) => !(item.kind === kind && item.context === context));
+    } else {
+      let streak = 0;
+      for (let i = m.history.length - 1; i >= 0; i -= 1) {
+        const entry = m.history[i];
+        if (entry.kind !== kind || entry.context !== context) continue;
+        if (entry.ok) break;
+        streak += 1;
+      }
+      if (streak >= BLOCKED_AFTER) {
+        const existing = m.blocked.find((item) => item.kind === kind && item.context === context);
+        if (existing) existing.failures = streak;
+        else m.blocked.push({ kind, context, failures: streak, since: ts });
+      }
+    }
+    return m;
+  }
+
+  function learn(candidate, result, options) {
+    const opts = options || {};
+    const env = getEnv(opts);
+    const memory = normalizeMemory(opts.memory || env.loadMemory() || makeMemory());
+    const ts = opts.now || new Date().toISOString();
+    const next = applyLearn(memory, candidate, result, ts);
+    let persisted = true;
+    if (opts.persist !== false) persisted = env.saveMemory(next) !== false;
+    const out = summary(next);
+    out.persisted = persisted;
+    return out;
+  }
+
+  function run_cycle(options) {
+    const opts = options || {};
+    const env = getEnv(opts);
+    const observation = observe(opts);
+    let memory = normalizeMemory(env.loadMemory() || makeMemory());
+    const candidates = decide(observation, { memory });
+    const chosen = candidates.find((candidate) => !isBlocked(memory, candidate.kind, candidate.context)) || null;
+    if (opts.dryRun) {
+      const mem = summary(memory);
+      return {
+        observation,
+        candidates,
+        chosen,
+        result: null,
+        memory: { hit_rate: mem.hit_rate, wins: mem.wins, tries: mem.tries, per_kind: mem.per_kind, blocked: mem.blocked },
+        report_line: reportLine(chosen ? chosen.title : 'nothing to do', memory),
+        dry_run: true,
+      };
+    }
+    let result = null;
+    if (chosen) {
+      result = act(chosen, Object.assign({}, opts, { observation }));
+      learn(chosen, result, { env, memory, now: opts.now, persist: true });
+      memory = normalizeMemory(env.loadMemory() || memory);
+    }
+    const mem = summary(memory);
+    return {
+      observation,
+      candidates,
+      chosen,
+      result,
+      memory: { hit_rate: mem.hit_rate, wins: mem.wins, tries: mem.tries, per_kind: mem.per_kind, blocked: mem.blocked },
+      report_line: reportLine(chosen ? chosen.title : 'nothing to do', memory),
+    };
+  }
+
+  function observe(options) {
+    return getEnv(options || {}).observe(options || {});
+  }
+
+  function act(candidate, options) {
+    return getEnv(options || {}).act(candidate, options || {});
+  }
+
+  function status(options) {
+    const opts = options || {};
+    const env = getEnv(opts);
+    const memory = normalizeMemory(opts.memory || env.loadMemory() || makeMemory());
+    return summary(memory);
+  }
+
+  // --- shared checks -------------------------------------------------------
+
+  function uiVersion(text) {
+    const match = /const VERSION = '([^']+)';/.exec(String(text || ''));
+    return match ? match[1] : '';
+  }
+
+  function compareVersions(left, right) {
+    const a = String(left || '').replace(/^v/i, '').split(/[.+-]/).map((part) => parseInt(part, 10)).filter((n) => Number.isFinite(n));
+    const b = String(right || '').replace(/^v/i, '').split(/[.+-]/).map((part) => parseInt(part, 10)).filter((n) => Number.isFinite(n));
+    const size = Math.max(a.length, b.length);
+    for (let i = 0; i < size; i += 1) {
+      const x = a[i] || 0;
+      const y = b[i] || 0;
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    return 0;
+  }
+
+  function englishHits(text, withAccents) {
+    const hits = [];
+    const wordRe = new RegExp('(?<![A-Za-z])(' + SPANISH_WORDS.join('|') + ')(?![A-Za-z])', 'gi');
+    const lines = String(text || '').split('\n');
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      wordRe.lastIndex = 0;
+      let match;
+      while ((match = wordRe.exec(line))) {
+        hits.push('line ' + (i + 1) + ': ' + match[1].toLowerCase());
+        if (hits.length >= 20) return hits;
+      }
+      if (withAccents && ACCENT_RE.test(line)) {
+        hits.push('line ' + (i + 1) + ': accented text');
+        if (hits.length >= 20) return hits;
+      }
+    }
+    return hits;
+  }
+
+  function readmeAgentCheck(readme) {
+    const text = String(readme || '');
+    const needed = ['## Repo agent', 'node tools/agent-cli.mjs run', '.agent/memory.json', 'hit rate'];
+    const missing = needed.filter((part) => text.indexOf(part) === -1);
+    return {
+      ok: missing.length === 0,
+      detail: missing.length ? 'README.md is missing: ' + missing.join(', ') : 'README.md has the Repo agent section.',
+    };
+  }
+
+  function readmeTestCountCheck(readme, tests) {
+    const match = /npm test\s+#\s+(\d+) tests, no dependencies/.exec(String(readme || ''));
+    if (!match) return { ok: false, detail: 'README.md has no npm test count line.' };
+    const total = tests && Number(tests.total) ? Number(tests.total) : 0;
+    if (!total) return { ok: true, detail: 'No test result to compare.' };
+    const ok = Number(match[1]) === total;
+    return {
+      ok,
+      detail: ok ? 'README.md shows ' + total + ' tests.' : 'README.md says ' + match[1] + ' tests, real count is ' + total + '.',
+    };
+  }
+
+  function docsVersionCheck(readme, changelog, verify, version, researchExists) {
+    const v = String(version || '');
+    const missing = [];
+    if (!v) missing.push('version');
+    else {
+      if (!new RegExp('^## ' + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' ', 'm').test(String(changelog || ''))) missing.push('CHANGELOG.md heading');
+      if (String(readme || '').indexOf(v) === -1) missing.push('README.md version');
+      if (String(verify || '').indexOf('(' + v + ')') === -1) missing.push('docs/VERIFY.md heading');
+      if (!researchExists) missing.push('docs/research/round-' + v + '.md');
+    }
+    return {
+      ok: missing.length === 0,
+      detail: missing.length ? 'Missing: ' + missing.join(', ') : 'Docs agree on ' + v + '.',
+    };
+  }
+
+  function sameObservation(left, right) {
+    if (!left || !right) return false;
+    return JSON.stringify(Object.assign({}, left, { timestamp: '' })) === JSON.stringify(Object.assign({}, right, { timestamp: '' }));
+  }
+
+  function cleanTests(raw) {
+    const source = raw && typeof raw === 'object' ? raw : {};
+    return {
+      total: toInt(source.total),
+      passed: toInt(source.passed),
+      failed: toInt(source.failed),
+      skipped: toInt(source.skipped),
+      command: String(source.command || TEST_COMMAND),
+    };
+  }
+
+  // --- Node environment ----------------------------------------------------
+
+  let nodeCache = null;
+
+  function nodeModules() {
+    if (nodeCache) return nodeCache;
+    if (typeof require !== 'function') return null;
+    try {
+      nodeCache = {
+        fs: require('node:fs'),
+        path: require('node:path'),
+        crypto: require('node:crypto'),
+        cp: require('node:child_process'),
+      };
+      return nodeCache;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function nodeEnv(options) {
+    const opts = options || {};
+    const mods = nodeModules();
+    if (!mods) throw new Error('Node modules are not available.');
+    const fs = mods.fs;
+    const path = mods.path;
+    const crypto = mods.crypto;
+    const cp = mods.cp;
+    const baseDir = typeof __dirname === 'string' ? path.resolve(__dirname, '..') : process.cwd();
+    const root = path.resolve(opts.root || baseDir);
+    const join = (rel) => path.join(root, rel);
+    const read = (rel) => {
+      try { return fs.readFileSync(join(rel), 'utf8'); } catch (_) { return null; }
+    };
+    const exists = (rel) => {
+      try { return fs.existsSync(join(rel)); } catch (_) { return false; }
+    };
+    const list = (rel) => {
+      try { return fs.readdirSync(join(rel)); } catch (_) { return []; }
+    };
+    const readJson = (rel) => {
+      const text = read(rel);
+      if (text == null) return null;
+      try { return JSON.parse(text); } catch (_) { return null; }
+    };
+    const sha256 = (text) => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+
+    function writeAtomic(rel, text) {
+      try {
+        const target = join(rel);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        const tmp = target + '.tmp-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+        fs.writeFileSync(tmp, text, 'utf8');
+        try {
+          fs.renameSync(tmp, target);
+        } catch (_) {
+          fs.writeFileSync(target, text, 'utf8');
+          try { fs.unlinkSync(tmp); } catch (_e) { /* temp file is gone or left for the OS */ }
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function memoryState() {
+      const text = read(MEMORY_FILE);
+      if (text == null) return { exists: false, valid: true, raw: null, memory: null, detail: 'No memory file yet.' };
+      let raw;
+      try {
+        raw = JSON.parse(text);
+      } catch (_) {
+        return { exists: true, valid: false, raw: null, memory: null, detail: 'Memory is not valid JSON.' };
+      }
+      const check = memoryValid(raw);
+      return {
+        exists: true,
+        valid: check.ok,
+        raw,
+        memory: check.ok ? normalizeMemory(raw) : null,
+        detail: check.detail,
+      };
+    }
+
+    function loadMemory() {
+      const state = memoryState();
+      return state.exists && state.valid ? state.memory : null;
+    }
+
+    function saveMemory(memory) {
+      return writeAtomic(MEMORY_FILE, JSON.stringify(normalizeMemory(memory), null, 2) + '\n');
+    }
+
+    function loadObservation() {
+      const text = read(OBSERVATION_FILE);
+      if (text == null) return null;
+      try { return JSON.parse(text); } catch (_) { return null; }
+    }
+
+    function saveObservation(observation) {
+      return writeAtomic(OBSERVATION_FILE, JSON.stringify(observation, null, 2) + '\n');
+    }
+
+    function runNode(args, runOpts) {
+      const ro = runOpts || {};
+      return cp.spawnSync(process.execPath, args, {
+        cwd: root,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: ro.timeout || 120000,
+        maxBuffer: 32 * 1024 * 1024,
+        env: Object.assign({}, process.env, ro.env || {}),
+      });
+    }
+
+    function runTool(cmd, args, runOpts) {
+      const ro = runOpts || {};
+      return cp.spawnSync(cmd, args, {
+        cwd: root,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: ro.timeout || 5000,
+        maxBuffer: 8 * 1024 * 1024,
+      });
+    }
+
+    let buildModule = null;
+    let buildLoaded = false;
+    function buildTools() {
+      if (buildLoaded) return buildModule;
+      buildLoaded = true;
+      try {
+        const loaded = require('../tools/build.js');
+        if (loaded && typeof loaded.check === 'function' && typeof loaded.write === 'function' && typeof loaded.compute === 'function') {
+          buildModule = loaded;
+        }
+      } catch (_) {
+        buildModule = null;
+      }
+      return buildModule;
+    }
+
+    function runTests() {
+      const files = list('tests').filter((name) => /\.test\.js$/.test(name)).sort().map((name) => path.join('tests', name));
+      if (!files.length) {
+        return { total: 0, passed: 0, failed: 1, skipped: 0, command: TEST_COMMAND, error: 'No test files found.', failures: [] };
+      }
+      const result = runNode(['--test', ...files], { timeout: 180000, env: { NODE_OPTIONS: '' } });
+      const out = String(result.stdout || '') + '\n' + String(result.stderr || '');
+      const pick = (name) => {
+        const match = new RegExp('(?:ℹ|#)\\s*' + name + '\\s+(\\d+)').exec(out);
+        return match ? Number(match[1]) : 0;
+      };
+      const total = pick('tests');
+      const passed = pick('pass');
+      const failed = pick('fail');
+      const skipped = pick('skipped') + pick('cancelled') + pick('todo');
+      const failures = [];
+      for (const line of out.split('\n')) {
+        const clean = line.replace(/\u001b\[[0-9;]*m/g, '').trim();
+        if (/^(?:✖|not ok \d+ -) /.test(clean) && failures.length < 10) failures.push(clean.slice(0, 200));
+      }
+      if (result.error || (result.status !== 0 && total === 0)) {
+        return {
+          total,
+          passed,
+          failed: failed || 1,
+          skipped,
+          command: TEST_COMMAND,
+          error: result.error ? result.error.message : 'The test runner exited with ' + result.status + '.',
+          failures,
+        };
+      }
+      return { total, passed, failed, skipped, command: TEST_COMMAND, failures };
+    }
+
+    function docsIndex(readme) {
+      const roundFiles = list('docs').filter((name) => /^ROUND\d+\.md$/.test(name)).sort((a, b) => {
+        const na = Number((a.match(/ROUND(\d+)/) || [])[1] || 0);
+        const nb = Number((b.match(/ROUND(\d+)/) || [])[1] || 0);
+        return na - nb;
+      });
+      const researchFiles = list('docs/research').filter((name) => /^round-.*\.md$/.test(name)).sort((a, b) => {
+        return compareVersions((a.match(/^round-(.+)\.md$/) || [])[1] || '', (b.match(/^round-(.+)\.md$/) || [])[1] || '');
+      });
+      const all = roundFiles.map((name) => 'docs/' + name).concat(researchFiles.map((name) => 'docs/research/' + name));
+      const missing = all.filter((rel) => String(readme || '').indexOf(rel) === -1);
+      return {
+        ok: missing.length === 0,
+        missing,
+        detail: missing.length
+          ? missing.length + ' docs not listed: ' + missing.slice(0, 4).join(', ') + (missing.length > 4 ? '...' : '')
+          : all.length + ' docs listed',
+      };
+    }
+
+    function englishCheck() {
+      const prose = ['README.md', 'CHANGELOG.md', 'SECURITY.md'];
+      const walkDocs = (dir) => {
+        for (const entry of list(dir)) {
+          const rel = dir + '/' + entry;
+          let stat = null;
+          try { stat = fs.statSync(join(rel)); } catch (_) { stat = null; }
+          if (stat && stat.isDirectory()) {
+            if (entry !== 'renders') walkDocs(rel);
+          } else if (/\.md$/.test(entry)) {
+            prose.push(rel);
+          }
+        }
+      };
+      walkDocs('docs');
+      for (const name of list('.github/workflows')) {
+        if (/\.ya?ml$/.test(name)) prose.push('.github/workflows/' + name);
+      }
+      const code = [];
+      for (const name of list('src')) {
+        if (/\.js$/.test(name) && name !== 'agent.js') code.push('src/' + name);
+      }
+      for (const name of list('tools')) {
+        if (/\.(?:js|mjs)$/.test(name)) code.push('tools/' + name);
+      }
+      const hits = [];
+      let scanned = 0;
+      for (const rel of prose) {
+        if (!exists(rel)) continue;
+        scanned += 1;
+        for (const hit of englishHits(read(rel) || '', true)) hits.push(rel + ': ' + hit);
+      }
+      for (const rel of code) {
+        if (!exists(rel)) continue;
+        scanned += 1;
+        for (const hit of englishHits(read(rel) || '', false)) hits.push(rel + ': ' + hit);
+      }
+      return {
+        ok: hits.length === 0,
+        detail: hits.length ? hits.length + ' hit(s): ' + hits[0] : scanned + ' files clean',
+      };
+    }
+
+    function readCi(workflowFiles) {
+      const base = {
+        workflow: workflowFiles.length > 0,
+        workflowFiles,
+        status: 'unknown',
+        conclusion: '',
+        runId: null,
+        headSha: '',
+        url: '',
+        detail: 'No CI run checked.',
+      };
+      if (opts.ci === false || process.env.NODE_TEST_CONTEXT || process.env.DS_AGENT_CI === '0') return base;
+      const result = runTool('gh', ['run', 'list', '--repo', REPO, '--limit', '1', '--json', 'status,conclusion,headSha,databaseId,url'], { timeout: 5000 });
+      if (result.error || result.status !== 0) {
+        base.detail = result.error ? result.error.message : ((String(result.stderr || '').trim() || 'gh is not available.'));
+        return base;
+      }
+      try {
+        const runs = JSON.parse(String(result.stdout || '[]'));
+        if (Array.isArray(runs) && runs[0]) {
+          const run = runs[0];
+          base.status = run.conclusion || run.status || 'unknown';
+          base.conclusion = run.conclusion || '';
+          base.runId = run.databaseId || null;
+          base.headSha = run.headSha || '';
+          base.url = run.url || '';
+          base.detail = 'Last run: ' + base.status + (base.headSha ? ' at ' + base.headSha.slice(0, 7) : '') + '.';
+        }
+      } catch (_) {
+        base.detail = 'Could not read the gh output.';
+      }
+      return base;
+    }
+
+    function observe(observeOpts) {
+      const o = observeOpts || {};
+      const pkg = readJson('package.json') || {};
+      const lock = readJson('package-lock.json');
+      const version = String(pkg.version || '');
+      const uiText = read('src/ui.js') || '';
+      const uiVer = uiVersion(uiText);
+      const metaText = read('discord-spammer.meta.js');
+      const builtText = read('discord-spammer.user.js');
+      const sumsText = read('SHA256SUMS.txt');
+      const readme = read('README.md') || '';
+      const changelog = read('CHANGELOG.md') || '';
+      const verify = read('docs/VERIFY.md') || '';
+
+      let tests;
+      let testFailures = [];
+      if (o.tests && typeof o.tests === 'object') {
+        tests = cleanTests(o.tests);
+      } else if (o.runTests === false || process.env.NODE_TEST_CONTEXT || process.env.DS_AGENT_SKIP_TESTS === '1') {
+        const saved = loadObservation();
+        tests = saved && saved.tests ? cleanTests(saved.tests) : { total: 0, passed: 0, failed: 0, skipped: 0, command: TEST_COMMAND };
+      } else {
+        const run = runTests();
+        tests = cleanTests(run);
+        testFailures = Array.isArray(run.failures) ? run.failures : [];
+        if (run.error) testFailures = [run.error].concat(testFailures);
+      }
+
+      let buildOk = false;
+      let buildDetail = '';
+      const build = buildTools();
+      if (build) {
+        try {
+          const result = build.check(root);
+          buildOk = Boolean(result && result.ok);
+          buildDetail = String(result && result.detail || (buildOk ? 'Build is current.' : 'Build check failed.'));
+        } catch (error) {
+          buildOk = false;
+          buildDetail = error && error.message ? error.message : 'Build check failed.';
+        }
+      } else {
+        const buildRun = runNode(['tools/build.js', '--check'], { timeout: 30000 });
+        buildOk = !buildRun.error && buildRun.status === 0;
+        buildDetail = (String(buildRun.stdout || '') + String(buildRun.stderr || '')).trim()
+          || (buildOk ? 'Build is current.' : 'Build check failed.');
+      }
+
+      const lockVer = lock ? String(lock.version || '') : '';
+      const lockRootVer = lock && lock.packages && lock.packages[''] ? String(lock.packages[''].version || '') : '';
+      const versionOk = Boolean(version) && uiVer === version && lockVer === version && lockRootVer === version;
+      const versionDetail = 'package.json ' + (version || '?')
+        + ' · ui.js ' + (uiVer || '?')
+        + ' · package-lock.json ' + (lockVer || '?')
+        + (lockRootVer && lockRootVer !== lockVer ? ' (root ' + lockRootVer + ')' : '');
+
+      let checksums = { ok: false, detail: 'The built files are missing.' };
+      if (builtText != null && metaText != null && sumsText != null) {
+        const expected = sha256(builtText) + '  discord-spammer.user.js\n' + sha256(metaText) + '  discord-spammer.meta.js\n';
+        checksums = expected === sumsText
+          ? { ok: true, detail: '2 of 2 files match.' }
+          : { ok: false, detail: 'SHA256SUMS.txt does not match the built files.' };
+      } else if (sumsText == null) {
+        checksums = { ok: false, detail: 'SHA256SUMS.txt is missing.' };
+      }
+
+      const index = docsIndex(readme);
+      const agentSection = readmeAgentCheck(readme);
+      const testCount = readmeTestCountCheck(readme, tests);
+      const english = englishCheck();
+      const docsVersion = docsVersionCheck(readme, changelog, verify, version, exists('docs/research/round-' + version + '.md'));
+      const memState = memoryState();
+      const workflowFiles = list('.github/workflows').filter((name) => /\.ya?ml$/.test(name)).map((name) => '.github/workflows/' + name);
+      const ci = readCi(workflowFiles);
+
+      const checks = [
+        { name: 'version_sync', ok: versionOk, detail: versionDetail },
+        { name: 'bundle_current', ok: buildOk, detail: buildDetail },
+        { name: 'checksums', ok: checksums.ok, detail: checksums.detail },
+        { name: 'docs_index', ok: index.ok, detail: index.detail },
+        { name: 'readme_agent', ok: agentSection.ok, detail: agentSection.detail },
+        { name: 'readme_test_count', ok: testCount.ok, detail: testCount.detail },
+        { name: 'english', ok: english.ok, detail: english.detail },
+        { name: 'docs_version', ok: docsVersion.ok, detail: docsVersion.detail },
+        { name: 'memory_valid', ok: !memState.exists || memState.valid, detail: (!memState.exists || memState.valid) ? 'Memory matches the schema.' : memState.detail },
+        {
+          name: 'unit_tests',
+          ok: tests.failed === 0,
+          detail: tests.total
+            ? tests.passed + '/' + tests.total + ' passed' + (tests.failed ? ', ' + tests.failed + ' failed' : '') + (tests.skipped ? ', ' + tests.skipped + ' skipped' : '')
+            : 'No test result yet.',
+        },
+        { name: 'ci_workflow', ok: workflowFiles.length > 0, detail: workflowFiles.length ? workflowFiles.join(', ') : 'No workflow file.' },
+      ];
+
+      const errors = [];
+      const memory = memState.exists && memState.valid ? memState.memory : makeMemory();
+      for (let i = memory.history.length - 1; i >= 0 && errors.length < 10; i -= 1) {
+        const entry = memory.history[i];
+        if (!entry.ok) errors.push(entry.kind + ' (' + entry.context + '): ' + entry.detail);
+      }
+      for (const line of testFailures) {
+        if (errors.length < 10) errors.push(line);
+      }
+
+      const depValues = Object.assign({}, pkg.dependencies || {}, pkg.devDependencies || {}, pkg.optionalDependencies || {}, pkg.peerDependencies || {});
+      const depNames = Object.keys(depValues);
+      const deps = {
+        total: depNames.length,
+        missing: depNames.length > 0 && !exists('package-lock.json') ? depNames.length : 0,
+        outdated: 0,
+        pinned: depNames.filter((name) => /^\d/.test(String(depValues[name]))).length,
+      };
+
+      return {
+        version,
+        tests,
+        checks,
+        ci,
+        errors: errors.slice(0, 10),
+        deps,
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    function docDescription(rel) {
+      const text = read(rel) || '';
+      const heading = (text.split('\n')[0] || '').replace(/^#\s*/, '').trim();
+      if (rel.indexOf('docs/research/') === 0) {
+        const match = rel.match(/round-(.+)\.md$/);
+        return 'sources and notes behind ' + (match ? match[1] : 'this round') + '.';
+      }
+      const numMatch = heading.match(/^Round\s+(\d+)/i);
+      const number = numMatch ? numMatch[1] : ((rel.match(/ROUND(\d+)/) || [])[1] || '');
+      let rest = heading.replace(/^Round\s+\d+\s*/i, '').replace(/^[-—:]\s*/, '').trim();
+      rest = rest.replace(/\s*\(v?[\d.]+\)\s*$/, '').trim();
+      if (!rest || /^research$/i.test(rest)) return 'sources and notes for round ' + number + '.';
+      const lower = /^[A-Z][a-z]/.test(rest) ? rest[0].toLowerCase() + rest.slice(1) : rest;
+      return 'sources and decisions for ' + lower + '.';
+    }
+
+    function mergeDocBlock(lines, files, describe, blockRe) {
+      const wanted = files.map((file) => {
+        const existing = lines.find((line) => line.indexOf('- `' + file.rel + '`:') === 0);
+        return { key: file.key, line: existing || ('- `' + file.rel + '`: ' + describe(file.rel)) };
+      });
+      wanted.sort((a, b) => {
+        if (typeof a.key === 'number' && typeof b.key === 'number') return a.key - b.key;
+        if (typeof a.key === 'number') return -1;
+        if (typeof b.key === 'number') return 1;
+        return compareVersions(a.key, b.key);
+      });
+      const blockLines = wanted.map((item) => item.line);
+      const idxs = [];
+      lines.forEach((line, i) => { if (blockRe.test(line)) idxs.push(i); });
+      if (!idxs.length) {
+        const anchor = lines.findIndex((line) => line.indexOf('- `docs/VERIFY.md`') === 0);
+        lines.splice(anchor >= 0 ? anchor : lines.length, 0, ...blockLines);
+        return lines;
+      }
+      const first = idxs[0];
+      const remove = new Set(idxs);
+      const kept = [];
+      for (let i = 0; i < lines.length; i += 1) {
+        if (i === first) kept.push(...blockLines);
+        if (!remove.has(i)) kept.push(lines[i]);
+      }
+      lines.length = 0;
+      for (const line of kept) lines.push(line);
+      return lines;
+    }
+
+    function buildDocsIndex(readme) {
+      const roundFiles = list('docs')
+        .filter((name) => /^ROUND\d+\.md$/.test(name))
+        .map((name) => ({ rel: 'docs/' + name, key: Number((name.match(/ROUND(\d+)/) || [])[1] || 0) }));
+      const researchFiles = list('docs/research')
+        .filter((name) => /^round-.*\.md$/.test(name))
+        .map((name) => ({ rel: 'docs/research/' + name, key: (name.match(/^round-(.+)\.md$/) || [])[1] || '' }));
+      let lines = String(readme || '').split('\n');
+      lines = mergeDocBlock(lines, roundFiles, docDescription, /^- `docs\/ROUND\d+\.md`:/);
+      lines = mergeDocBlock(lines, researchFiles, docDescription, /^- `docs\/research\/round-.*\.md`:/);
+      return lines.join('\n');
+    }
+
+    function insertAgentSection(readme) {
+      if (String(readme).indexOf('## Repo agent') !== -1) return readme;
+      const block = README_AGENT_SECTION + '\n\n';
+      const dev = readme.indexOf('\n## Development');
+      if (dev !== -1) return readme.slice(0, dev + 1) + block + readme.slice(dev + 1);
+      const license = readme.indexOf('\n## License');
+      if (license !== -1) return readme.slice(0, license + 1) + block + readme.slice(license + 1);
+      return readme.replace(/\s*$/, '') + '\n\n' + README_AGENT_SECTION + '\n';
+    }
+
+    function act(candidate, actOpts) {
+      const o = actOpts || {};
+      const kind = String(candidate && candidate.kind || '');
+      const dryRun = Boolean(o.dryRun);
+      try {
+        if (kind === 'sync_versions') {
+          const pkg = readJson('package.json') || {};
+          const version = String(pkg.version || '');
+          if (!version) return { ok: false, changed: false, detail: 'package.json has no version.' };
+          const changedFiles = [];
+          const uiText = read('src/ui.js');
+          let nextUi = uiText;
+          if (uiText != null) {
+            if (!/const VERSION = '[^']+';/.test(uiText)) return { ok: false, changed: false, detail: 'src/ui.js has no VERSION line.' };
+            nextUi = uiText.replace(/const VERSION = '[^']+';/, "const VERSION = '" + version + "';");
+            if (nextUi !== uiText) changedFiles.push('src/ui.js');
+          }
+          const lockText = read('package-lock.json');
+          let nextLock = lockText;
+          if (lockText != null) {
+            let lock = null;
+            try { lock = JSON.parse(lockText); } catch (_) { lock = null; }
+            if (lock) {
+              let touched = false;
+              if (lock.version !== version) { lock.version = version; touched = true; }
+              if (lock.packages && lock.packages[''] && lock.packages[''].version !== version) {
+                lock.packages[''].version = version;
+                touched = true;
+              }
+              if (touched) {
+                nextLock = JSON.stringify(lock, null, 2) + '\n';
+                changedFiles.push('package-lock.json');
+              }
+            }
+          }
+          if (!changedFiles.length) return { ok: true, changed: false, detail: 'Version files already match ' + version + '.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would sync ' + changedFiles.join(' and ') + ' to ' + version + '.' };
+          let ok = true;
+          if (changedFiles.indexOf('src/ui.js') !== -1) ok = writeAtomic('src/ui.js', nextUi) && ok;
+          if (changedFiles.indexOf('package-lock.json') !== -1) ok = writeAtomic('package-lock.json', nextLock) && ok;
+          return ok
+            ? { ok: true, changed: true, detail: 'Synced ' + changedFiles.join(' and ') + ' to ' + version + '.' }
+            : { ok: false, changed: false, detail: 'Could not write the version files.' };
+        }
+        if (kind === 'repair_memory') {
+          const state = memoryState();
+          if (!state.exists) return { ok: true, changed: false, detail: 'No memory file yet.' };
+          if (state.valid) return { ok: true, changed: false, detail: 'Memory already matches the schema.' };
+          const next = normalizeMemory(state.raw || makeMemory());
+          if (dryRun) return { ok: true, changed: true, detail: 'Would repair ' + MEMORY_FILE + '.' };
+          const ok = saveMemory(next);
+          return ok
+            ? { ok: true, changed: true, detail: 'Repaired ' + MEMORY_FILE + '.' }
+            : { ok: false, changed: false, detail: 'Could not write ' + MEMORY_FILE + '.' };
+        }
+        if (kind === 'rebuild_bundle') {
+          const files = ['discord-spammer.user.js', 'discord-spammer.meta.js', 'SHA256SUMS.txt'];
+          const before = files.map((file) => read(file));
+          const tools = buildTools();
+          if (tools) {
+            if (tools.check(root).ok) return { ok: true, changed: false, detail: 'The built bundle is already current.' };
+            if (dryRun) return { ok: true, changed: true, detail: 'Would rebuild the userscript bundle.' };
+            try {
+              tools.write(root);
+            } catch (error) {
+              return { ok: false, changed: false, detail: String(error && error.message || 'Build failed.').slice(0, 240) };
+            }
+            const after = files.map((file) => read(file));
+            const changed = files.some((file, i) => before[i] !== after[i]);
+            return { ok: true, changed, detail: changed ? 'Rebuilt the userscript bundle.' : 'The build ran and the files stayed the same.' };
+          }
+          const check = runNode(['tools/build.js', '--check'], { timeout: 30000 });
+          if (!check.error && check.status === 0) return { ok: true, changed: false, detail: 'The built bundle is already current.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would rebuild the userscript bundle.' };
+          const build = runNode(['tools/build.js'], { timeout: 60000 });
+          if (build.error || build.status !== 0) {
+            const reason = (String(build.stderr || build.stdout || '').trim() || (build.error ? build.error.message : 'Build failed.')).slice(0, 240);
+            return { ok: false, changed: false, detail: reason };
+          }
+          const after = files.map((file) => read(file));
+          const changed = files.some((file, i) => before[i] !== after[i]);
+          return { ok: true, changed, detail: changed ? 'Rebuilt the userscript bundle.' : 'The build ran and the files stayed the same.' };
+        }
+        if (kind === 'refresh_checksums') {
+          const builtText = read('discord-spammer.user.js');
+          const metaText = read('discord-spammer.meta.js');
+          if (builtText == null || metaText == null) return { ok: false, changed: false, detail: 'The built files are missing. Run the build first.' };
+          const expected = sha256(builtText) + '  discord-spammer.user.js\n' + sha256(metaText) + '  discord-spammer.meta.js\n';
+          const current = read('SHA256SUMS.txt');
+          if (current === expected) return { ok: true, changed: false, detail: 'SHA256SUMS.txt already matches the built files.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would refresh SHA256SUMS.txt.' };
+          const ok = writeAtomic('SHA256SUMS.txt', expected);
+          return ok
+            ? { ok: true, changed: true, detail: 'Refreshed SHA256SUMS.txt.' }
+            : { ok: false, changed: false, detail: 'Could not write SHA256SUMS.txt.' };
+        }
+        if (kind === 'fix_docs_index') {
+          const readme = read('README.md');
+          if (readme == null) return { ok: false, changed: false, detail: 'README.md is missing.' };
+          const index = docsIndex(readme);
+          if (index.ok) return { ok: true, changed: false, detail: 'The README docs list is already complete.' };
+          const next = buildDocsIndex(readme);
+          if (next === readme) return { ok: true, changed: false, detail: 'The README docs list is already complete.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would add ' + index.missing.length + ' docs to the README list.' };
+          const ok = writeAtomic('README.md', next);
+          return ok
+            ? { ok: true, changed: true, detail: 'Added ' + index.missing.length + ' docs to the README list.' }
+            : { ok: false, changed: false, detail: 'Could not write README.md.' };
+        }
+        if (kind === 'fix_readme_agent_section') {
+          const readme = read('README.md');
+          if (readme == null) return { ok: false, changed: false, detail: 'README.md is missing.' };
+          if (readme.indexOf('## Repo agent') !== -1) return { ok: true, changed: false, detail: 'README.md already has the Repo agent section.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would add the Repo agent section to README.md.' };
+          const ok = writeAtomic('README.md', insertAgentSection(readme));
+          return ok
+            ? { ok: true, changed: true, detail: 'Added the Repo agent section to README.md.' }
+            : { ok: false, changed: false, detail: 'Could not write README.md.' };
+        }
+        if (kind === 'sync_readme_test_count') {
+          const readme = read('README.md');
+          if (readme == null) return { ok: false, changed: false, detail: 'README.md is missing.' };
+          const re = /(npm test\s+#\s+)(\d+)( tests, no dependencies)/;
+          const match = re.exec(readme);
+          if (!match) return { ok: false, changed: false, detail: 'README.md has no npm test count line.' };
+          const observation = o.observation || loadObservation();
+          const total = observation && observation.tests ? toInt(observation.tests.total) : 0;
+          if (!total) return { ok: false, changed: false, detail: 'No test result is available to sync from.' };
+          if (Number(match[2]) === total) return { ok: true, changed: false, detail: 'README.md already shows ' + total + ' tests.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would set the README test count to ' + total + '.' };
+          const next = readme.replace(re, (whole, pre, oldCount, post) => pre + total + post);
+          const ok = writeAtomic('README.md', next);
+          return ok
+            ? { ok: true, changed: true, detail: 'Updated the README test count to ' + total + '.' }
+            : { ok: false, changed: false, detail: 'Could not write README.md.' };
+        }
+        if (kind === 'save_observation') {
+          const observation = o.observation || observe(o);
+          const saved = loadObservation();
+          if (sameObservation(saved, observation)) return { ok: true, changed: false, detail: 'The observation snapshot is already current.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would save ' + OBSERVATION_FILE + '.' };
+          const ok = saveObservation(observation);
+          return ok
+            ? { ok: true, changed: true, detail: 'Saved ' + OBSERVATION_FILE + '.' }
+            : { ok: false, changed: false, detail: 'Could not write ' + OBSERVATION_FILE + '.' };
+        }
+        return { ok: false, changed: false, detail: 'Unknown action: ' + kind };
+      } catch (error) {
+        return { ok: false, changed: false, detail: error && error.message ? error.message : 'Action failed.' };
+      }
+    }
+
+    return {
+      mode: 'node',
+      root,
+      loadMemory,
+      saveMemory,
+      loadObservation,
+      saveObservation,
+      memoryState,
+      observe,
+      act,
+    };
+  }
+
+  // --- browser environment (panel) -----------------------------------------
+
+  function detectBrowserVersion(doc) {
+    try {
+      if (!doc) return '';
+      const sub = doc.querySelector('#discord-spammer-host .shell .sub');
+      const match = /v(\d+(?:\.\d+){1,3})/.exec(String(sub && sub.textContent || ''));
+      return match ? match[1] : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function browserEnv(options) {
+    const opts = options || {};
+    const storage = opts.storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    const doc = opts.document || (typeof document !== 'undefined' ? document : null);
+    const version = String(opts.version || detectBrowserVersion(doc) || '');
+    const get = (key) => {
+      if (!storage) return null;
+      try { return storage.getItem(key); } catch (_) { return null; }
+    };
+    const set = (key, value) => {
+      if (!storage) return false;
+      try { storage.setItem(key, value); return true; } catch (_) { return false; }
+    };
+
+    function memoryState() {
+      const text = get(BROWSER_MEMORY_KEY);
+      if (text == null) return { exists: false, valid: true, raw: null, memory: null, detail: 'No browser memory yet.' };
+      let raw;
+      try { raw = JSON.parse(text); } catch (_) {
+        return { exists: true, valid: false, raw: null, memory: null, detail: 'Browser memory is not valid JSON.' };
+      }
+      const check = memoryValid(raw);
+      return { exists: true, valid: check.ok, raw, memory: check.ok ? normalizeMemory(raw) : null, detail: check.detail };
+    }
+
+    function loadMemory() {
+      const state = memoryState();
+      return state.exists && state.valid ? state.memory : null;
+    }
+
+    function saveMemory(memory) {
+      return set(BROWSER_MEMORY_KEY, JSON.stringify(normalizeMemory(memory)));
+    }
+
+    function loadObservation() {
+      const text = get(BROWSER_OBSERVATION_KEY);
+      if (text == null) return null;
+      try { return JSON.parse(text); } catch (_) { return null; }
+    }
+
+    function observe() {
+      const state = memoryState();
+      const host = doc ? doc.querySelector('#discord-spammer-host .shell') : null;
+      let storageOk = false;
+      if (storage) {
+        try {
+          storage.setItem('ds.agent.probe', '1');
+          storageOk = storage.getItem('ds.agent.probe') === '1';
+          storage.removeItem('ds.agent.probe');
+        } catch (_) { storageOk = false; }
+      }
+      const text = host ? String(host.textContent || '') : '';
+      const versionShown = Boolean(host && version && text.indexOf('v' + version) !== -1);
+      const panelHits = host ? englishHits(text, true) : [];
+      const checks = [
+        { name: 'panel_mount', ok: Boolean(host), detail: host ? 'Panel shell is mounted.' : 'Panel shell is not mounted.' },
+        { name: 'storage_ready', ok: storageOk, detail: storageOk ? 'Browser storage works.' : 'Browser storage is not available.' },
+        { name: 'memory_valid', ok: !state.exists || state.valid, detail: (!state.exists || state.valid) ? 'Memory matches the schema.' : state.detail },
+        { name: 'version_shown', ok: versionShown, detail: versionShown ? 'Panel header shows v' + version + '.' : 'Panel header does not show v' + version + '.' },
+        { name: 'english_panel', ok: panelHits.length === 0, detail: panelHits.length ? panelHits[0] : 'Panel text is clean.' },
+      ];
+      const saved = loadObservation();
+      const tests = saved && saved.tests ? cleanTests(saved.tests) : { total: 0, passed: 0, failed: 0, skipped: 0, command: TEST_COMMAND };
+      const memory = state.exists && state.valid ? state.memory : makeMemory();
+      const errors = [];
+      for (let i = memory.history.length - 1; i >= 0 && errors.length < 10; i -= 1) {
+        const entry = memory.history[i];
+        if (!entry.ok) errors.push(entry.kind + ' (' + entry.context + '): ' + entry.detail);
+      }
+      return {
+        version,
+        tests,
+        checks,
+        ci: { workflow: false, workflowFiles: [], status: 'unknown', conclusion: '', runId: null, headSha: '', url: '', detail: 'CI state is not available in the browser.' },
+        errors: errors.slice(0, 10),
+        deps: { total: 0, missing: 0, outdated: 0, pinned: 0 },
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    function act(candidate, actOpts) {
+      const o = actOpts || {};
+      const kind = String(candidate && candidate.kind || '');
+      const dryRun = Boolean(o.dryRun);
+      try {
+        if (kind === 'repair_memory') {
+          const state = memoryState();
+          if (!state.exists) return { ok: true, changed: false, detail: 'No browser memory yet.' };
+          if (state.valid) return { ok: true, changed: false, detail: 'Browser memory already matches the schema.' };
+          const next = normalizeMemory(state.raw || makeMemory());
+          if (dryRun) return { ok: true, changed: true, detail: 'Would repair the browser agent memory.' };
+          const ok = saveMemory(next);
+          return ok
+            ? { ok: true, changed: true, detail: 'Repaired the browser agent memory.' }
+            : { ok: false, changed: false, detail: 'Could not write browser storage.' };
+        }
+        if (kind === 'save_observation') {
+          const observation = o.observation || observe(o);
+          const saved = loadObservation();
+          if (sameObservation(saved, observation)) return { ok: true, changed: false, detail: 'The observation snapshot is already current.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would save the latest observation snapshot.' };
+          const ok = set(BROWSER_OBSERVATION_KEY, JSON.stringify(observation));
+          return ok
+            ? { ok: true, changed: true, detail: 'Saved the latest observation snapshot.' }
+            : { ok: false, changed: false, detail: 'Could not write browser storage.' };
+        }
+        return { ok: false, changed: false, detail: 'Run this action from the repo CLI: node tools/agent-cli.mjs run.' };
+      } catch (error) {
+        return { ok: false, changed: false, detail: error && error.message ? error.message : 'Action failed.' };
+      }
+    }
+
+    return {
+      mode: 'browser',
+      version,
+      loadMemory,
+      saveMemory,
+      loadObservation,
+      memoryState,
+      observe,
+      act,
+    };
+  }
+
+  // In-memory environment for tests: no disk, no browser.
+  function memoryEnv(initial, options) {
+    const opts = options || {};
+    let memory = initial ? normalizeMemory(initial) : null;
+    let savedCount = 0;
+    let observation = opts.observation || null;
+    const observeImpl = opts.observe || function () {
+      return observation || {
+        version: '',
+        tests: { total: 0, passed: 0, failed: 0, skipped: 0, command: TEST_COMMAND },
+        checks: [],
+        ci: { status: 'unknown' },
+        errors: [],
+        deps: { missing: 0, outdated: 0, pinned: 0 },
+        timestamp: new Date().toISOString(),
+      };
+    };
+    const actImpl = opts.act || function () { return { ok: true, changed: false, detail: 'Done.' }; };
+    return {
+      mode: 'memory',
+      loadMemory() { return memory ? JSON.parse(JSON.stringify(memory)) : null; },
+      saveMemory(next) {
+        memory = JSON.parse(JSON.stringify(normalizeMemory(next)));
+        savedCount += 1;
+        return true;
+      },
+      observe(o) { return observeImpl(o); },
+      act(candidate, o) { return actImpl(candidate, o); },
+      setObservation(value) { observation = value; },
+      get saved() { return savedCount; },
+      get memory() { return memory ? JSON.parse(JSON.stringify(memory)) : null; },
+    };
+  }
+
+  function getEnv(options) {
+    if (options && options.env) return options.env;
+    if (nodeModules()) return nodeEnv(options || {});
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') return browserEnv(options || {});
+    throw new Error('No environment is available for the repo agent.');
+  }
+
+  return {
+    observe,
+    decide,
+    act,
+    learn,
+    run_cycle,
+    status,
+    rate,
+    hitRate,
+    reportLine,
+    summary,
+    makeMemory,
+    normalizeMemory,
+    memoryValid,
+    applyLearn,
+    isBlocked,
+    titleFor,
+    nodeEnv,
+    browserEnv,
+    memoryEnv,
+    uiVersion,
+    compareVersions,
+    MEMORY_VERSION,
+    HISTORY_MAX,
+    BLOCKED_AFTER,
+    MEMORY_FILE,
+    OBSERVATION_FILE,
+    BROWSER_MEMORY_KEY,
+    BROWSER_OBSERVATION_KEY,
+    TEST_COMMAND,
+    REPO,
+    README_AGENT_SECTION,
+  };
+});

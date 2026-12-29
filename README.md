@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.89.0 adds the **repo agent**: one small self-learning agent that runs the same loop on every repo (OBSERVE, DECIDE, ACT, LEARN) with no LLM and no chat. It checks the version files, build, checksums, docs list, README truth, English copy, memory, unit tests and CI, ranks safe fixes by the learned success rate of each action kind, applies one real fix per cycle and saves every outcome in `.agent/memory.json`. Two failures in a row block an action and a success clears it. Run it with `node tools/agent-cli.mjs run` (or `npm run agent`); the CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`.
+
 Release 1.88.0 adds **create group DM**, **user connections**, **add member**, **delete server** and the **`{random:1-6}` range token**. The `USER` fold can open a group DM with 1 to 9 access tokens and optional nicks, and list the connected accounts on the account. The `MEMBERS` fold can add a user to the server with an access token, nick, roles, mute and deaf. The `SERVER` fold has a `danger zone` with a two-step `delete server` button. The template renderer takes `{random:min-max}` for a whole number in a range, and the INSERT bar has a `range` button.
 
 Release 1.87.0 adds **card collapsible items**, **card overflow menu links**, **card thumbnails**, **group DM recipients** and a **shuffle queue** button. COMPOSE has the `CARD` fold with a `COLLAPSIBLE ITEMS` list (up to 10 items), an `OVERFLOW MENU LINKS` list (up to 8 link rows with optional groups) and `THUMBNAIL`, `THUMBNAIL SIZE` and `spoiler thumbnail` fields, with preview tags and a live preview. The `USER` fold has a `group DM` block to add or remove a recipient in a group DM. The queue tools add `shuffle queue` next to `reverse queue`, with undo.
@@ -112,6 +114,7 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Repo agent**: `src/agent.js` holds the pure agent core (built into the bundle and exposed as `DS_AGENT`); `tools/agent-cli.mjs` runs `run [--dry-run] [--json]`, `status [--json]` and `reset-memory`; memory lives in `.agent/memory.json` and the last observation in `.agent/observation.json`. The CHECK tab has a REPO AGENT strip with a `run agent` button and one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The paper (light) theme gives the strip its own look. See the Repo agent section below.
 - **Create group DM**: the `USER` fold `group DM` block has a `create group DM` group with `ACCESS TOKENS` (one per line, 1 to 9, never saved) and optional `NICKS` (`USER ID: NICK` per line, up to 9, nick max 100 chars). `create group DM` sends `POST /users/@me/channels` with `access_tokens` and an optional `nicks` map. On success the new group DM shows in the DM row with `copy` and `use`, the token field clears and the notice says `Created group DM <id> with N recipients.` `api.createGroupDm`, `api.cleanGroupDmTokens`, `api.cleanGroupDmNicks` and `api.groupDmTokens` hold the check and request side.
 - **User connections**: the `USER` fold has a `connections` group with `load connections`. It reads `GET /users/@me/connections` and lists each linked account with type, name, ID, verified, visible, friend sync, activity, two-way link, revoked and the app count, with `copy` for the connection ID. `api.userConnectionsUrl`, `api.connectionFromJson` and `api.listUserConnections` hold the read side.
 - **Add member**: the `MEMBERS` fold has an `add member` group with `USER ID`, `ACCESS TOKEN` (for add, never saved), `NICK` (optional, max 32 chars), `ROLE IDS` (optional, comma separated, up to 100), `mute`, `deaf` and `add member`. It sends `PUT /guilds/{guild.id}/members/{user.id}` with `access_token` and the optional fields, clears the access token field after a success and never logs it. `api.addGuildMember` holds the request side.
@@ -330,13 +333,39 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, role extras, event edit, auto mod edit, webhook edit, my DMs, polls, soundboard send and edit, voice states, server invites, invite target users, server webhooks, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID, event recurrence, message extras and member extras, card messages, message flags, attachment editing, member flags and server info extras, channel info extras, card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue, create group DM, user connections, add member, delete server and the `{random:min-max}` range token. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, role extras, event edit, auto mod edit, webhook edit, my DMs, polls, soundboard send and edit, voice states, server invites, invite target users, server webhooks, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID, event recurrence, message extras and member extras, card messages, message flags, attachment editing, member flags and server info extras, channel info extras, card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue, create group DM, user connections, add member, delete server and the `{random:min-max}` range token, and the repo agent. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+
+## Repo agent
+
+Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:
+
+1. **Observe**: read the version, build state, checksums, docs list, README truth, English check, memory file, unit tests and the last CI state.
+2. **Decide**: rank safe actions with the learned success rate of each action kind. Blocked actions (two failures in a row) are skipped.
+3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or saving the latest observation snapshot. Actions are safe and idempotent.
+4. **Learn**: save every result in `.agent/memory.json`. The rate for each action kind is `(wins + 1) / (wins + losses + 2)`, so good actions rank higher over time. A success clears a block.
+
+The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.
+
+Run it from the repo root:
+
+```sh
+node tools/agent-cli.mjs run             # one cycle
+node tools/agent-cli.mjs run --dry-run   # observe and decide only
+node tools/agent-cli.mjs run --json      # one cycle as JSON
+node tools/agent-cli.mjs status          # memory summary
+node tools/agent-cli.mjs reset-memory    # archive memory and start fresh
+```
+
+Memory lives in `.agent/memory.json` and the last saved observation in `.agent/observation.json`. Example report line:
+
+`agent: Fix the README docs list · hit rate 75% (3/4) · 0 blocked`
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 1113 tests, no dependencies
+npm run agent   # run one repo agent cycle
+npm test        # 1133 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -389,6 +418,7 @@ npm run test:round143 # reverse queue in Chromium
 npm run test:round144 # channel info extras in Chromium
 npm run test:round145 # card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue in Chromium
 npm run test:round146 # create group DM, user connections, add member, delete server and random range in Chromium
+npm run test:round147 # repo agent line, memory repair and renders in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -443,21 +473,38 @@ Files:
 - `tests/round144.test.js`: channel info extras: flag names, extras parse and text, channel info fields, the card wiring and the built bundle.
 - `tests/round145.test.js`: card collapsibles, overflow menus and thumbnails, group DM recipients and shuffle queue: checks, builders, routes, guards, errors, panel wiring and the built bundle.
 - `tests/round146.test.js`: create group DM, user connections, add member, delete server and the random range token: checks, routes, guards, errors, panel wiring and the built bundle.
+- `tests/round147.test.js`: repo agent: contract, Laplace rate, learning and blocks, memory persistence, dry-run, real cycle on a repo copy, every action, browser cycle, CLI commands, panel wiring and the built bundle.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
 - `docs/ROUND55.md`: the sources and three ideas for the run receipt and the run monitor.
+- `docs/ROUND56.md`: sources and notes for round 56.
+- `docs/ROUND57.md`: sources and notes for a queue you can read before you send.
+- `docs/ROUND58.md`: sources and notes for a queue that shows its repeats.
+- `docs/ROUND59.md`: sources and decisions for recent runs.
 - `docs/ROUND65.md`: sources and decisions for row remove, queue files, scheduled start and skip repeats.
 - `docs/ROUND66.md`: decisions for the run time cap and recent channels.
 - `docs/ROUND67.md`: decisions for the slowmode check and dedupe queue.
 - `docs/ROUND68.md`: decisions and sources for match slowmode.
 - `docs/ROUND69.md`: sources and decisions for the send window, spintax, themes panel and update button.
+- `docs/ROUND70.md`: sources and decisions for preflight and recent runs CSV.
+- `docs/ROUND71.md`: sources and decisions for window-aware ETA and legit jitter.
+- `docs/ROUND72.md`: sources and decisions for saved drafts and the recent runs breakdown.
 - `docs/ROUND73.md`: sources and decisions for channel rotation.
+- `docs/ROUND74.md`: sources and decisions for queue filter and long-line cleanup.
+- `docs/ROUND75.md`: sources and decisions for preflight quick fixes and paused ETA.
 - `docs/ROUND76.md`: sources and decisions for channel tokens and split long lines.
 - `docs/ROUND77.md`: sources and decisions for custom template variables.
+- `docs/ROUND78.md`: sources and decisions for dry-run preview.
+- `docs/ROUND79.md`: sources and decisions for queue stats.
+- `docs/ROUND82.md`: sources and decisions for simple and advanced mode and the gap range line.
+- `docs/ROUND83.md`: sources and decisions for dry-run send estimate.
+- `docs/ROUND86.md`: sources and decisions for message templates, scheduled start line, update check via the API.
 - `docs/ROUND103.md`: sources and decisions for the panel layout pass.
 - `docs/ROUND104.md`: sources and decisions for auto-update from GitHub releases.
+- `docs/ROUND105.md`: sources and decisions for queue edit tools and Discord look.
 - `docs/ROUND106.md`: sources and decisions for the start delay, clear queue and preview cache fixes.
+- `docs/ROUND107.md`: sources and decisions for safe retries, quiet send and clear errors.
 - `docs/ROUND108.md`: sources and decisions for the review fixes and the 1.50.0 extras.
 - `docs/ROUND109.md`: sources and decisions for the target checks, account check, reply and TTS and the bucket wait.
 - `docs/ROUND110.md`: sources and decisions for the server channel list, forum thread starter and announcement publish.
@@ -485,13 +532,24 @@ Files:
 - `docs/ROUND132.md`: sources and decisions for moderation, role management, invite upgrades and search filters.
 - `docs/ROUND133.md`: sources and decisions for the audit log, bulk ban, prune and scheduled events.
 - `docs/ROUND134.md`: sources and decisions for auto mod, channels, soundboard and the welcome screen.
+- `docs/ROUND135.md`: sources and decisions for server, widget, onboarding, integrations, stage, voice, role edit, member edit, overwrites and channel move.
+- `docs/ROUND136.md`: sources and decisions for emoji manager, sticker manager, guild templates and user tools.
+- `docs/ROUND137.md`: sources and decisions for profile editor, channel settings and fold filter.
+- `docs/ROUND138.md`: sources and decisions for polls, soundboard send and edit, voice states, invite targets and server webhooks.
+- `docs/ROUND139.md`: sources and decisions for role extras, event edit, auto mod edit, webhook edit and my DMs.
+- `docs/ROUND140.md`: sources and decisions for ban lookup, list members, thread member lookup, webhook message lookup, get emoji and guild tag.
+- `docs/ROUND141.md`: sources and decisions for event recurrence, message extras and member extras.
 - `docs/ROUND142.md`: sources and decisions for card messages, message flags, attachment editing, member flags and server info extras.
 - `docs/ROUND143.md`: sources and decisions for the reverse queue button.
 - `docs/ROUND144.md`: sources and decisions for the channel info extras.
 - `docs/ROUND145.md`: sources and decisions for card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue.
 - `docs/ROUND146.md`: sources and decisions for create group DM, user connections, add member, delete server and the random range token.
+- `docs/ROUND147.md`: sources and decisions for the repo agent.
+- `docs/research/round-1.45.0.md`: sources and notes behind 1.45.0.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
+- `docs/research/round-1.47.0.md`: sources and notes behind 1.47.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
+- `docs/research/round-1.49.0.md`: sources and notes behind 1.49.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
 - `docs/research/round-1.51.0.md`: sources and notes behind 1.51.0.
 - `docs/research/round-1.52.0.md`: sources and notes behind 1.52.0.
@@ -531,6 +589,7 @@ Files:
 - `docs/research/round-1.86.0.md`: sources and notes behind 1.86.0.
 - `docs/research/round-1.87.0.md`: sources and notes behind 1.87.0.
 - `docs/research/round-1.88.0.md`: sources and notes behind 1.88.0.
+- `docs/research/round-1.89.0.md`: sources and notes behind 1.89.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

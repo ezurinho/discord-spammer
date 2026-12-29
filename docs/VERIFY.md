@@ -1248,3 +1248,14 @@ Pass: no page errors, a card sends the section thumbnail, the collapsible items 
 6. Reload the page: the group DM token fields, the member add fields and the notes reset; the connection rows and the server card are gone until the next load. Press `Clear saved`: the new fields clear and the notes reset.
 
 Pass: no page errors, create group DM sends the tokens and nicks without logging them, connections list with copy, add member sends the body without logging the access token, delete server asks for a second press, and the range token fills a number from min to max. Run `node --test tests/round146.test.js` and `node tools/round146-check.js` (needs Playwright).
+
+## 101. Repo agent (1.89.0)
+
+1. Run `node tools/agent-cli.mjs status`: it prints `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`, the wins/tries line, one line per action kind and the blocked list (or `blocked: none`).
+2. Run `node tools/agent-cli.mjs run --dry-run`: it prints the report line for the best available action and writes nothing. `git status --short` stays clean.
+3. Run `node tools/agent-cli.mjs run --json`: the JSON has `observation` (version, tests, checks, ci, errors, deps, timestamp), `candidates` (each with `id`, `kind`, `context`, `title`, `reason`, `base`, `score`, `expected`), `chosen`, `result` and `memory` (`hit_rate`, `per_kind`, `blocked`). `.agent/memory.json` gains one history entry and `.agent/observation.json` updates.
+4. Open the panel CHECK tab: the REPO AGENT strip shows one line like `agent: Save the latest observation snapshot · hit rate 100% (1/1) · 0 blocked`. Press `run agent`: the line and the notice show the new report, and the tries count goes up by one. Switch to the paper theme: the strip keeps the paper ticket look and the green pill button.
+5. Put a bad memory in browser storage and reload the page: the agent repairs it (`agent: Repair the agent memory`) and the next press saves the observation snapshot. In the repo, corrupt `.agent/memory.json` and run the CLI: the first run repairs it.
+6. Remove one line from the README docs list, set the README `npm test` count to 1, remove the Repo agent section, or set `package-lock.json` version to 1.0.0: the agent picks the matching fix, applies it once and the next run sees the check pass.
+
+Pass: no page errors, the CLI commands and the panel line show the same report format, memory keeps the schema and the history cap, and every action is safe and idempotent. Run `node --test tests/round147.test.js` and `node tools/round147-check.js` (needs Playwright).
