@@ -1841,6 +1841,7 @@
       topic: clean(json && json.topic).slice(0, 200),
       slowmode: slowmode(json && json.rate_limit_per_user),
       flags: Number(json && json.flags) || 0,
+      flagNames: channelFlagNames(json && json.flags),
       availableTags: tags,
       thread: json && json.thread_metadata
         ? {
@@ -1850,6 +1851,7 @@
           archiveTimestamp: clean(json.thread_metadata.archive_timestamp),
         }
         : null,
+      ...channelInfoExtrasFromJson(json),
     };
   }
 
@@ -10256,6 +10258,68 @@
     return extras;
   }
 
+  // Round 144: channel info extras. The channel check card shows activity,
+  // pins, position, voice, forum and group DM details from GET /channels/{id}.
+  function channelFlagNames(flags) {
+    const n = Number(flags) || 0;
+    const names = [];
+    if ((n & 2) === 2) names.push('pinned');
+    if ((n & 16) === 16) names.push('requires tag');
+    if ((n & 32768) === 32768) names.push('hides media download');
+    if ((n & 131072) === 131072) names.push('obfuscated');
+    if ((n & 2097152) === 2097152) names.push('spoiler channel');
+    return names;
+  }
+
+  function channelInfoExtrasFromJson(json) {
+    const row = json && typeof json === 'object' ? json : {};
+    const positionRaw = Number(row.position);
+    const videoRaw = Number(row.video_quality_mode);
+    const sortRaw = row.default_sort_order;
+    const sort = sortRaw === null || sortRaw === undefined || sortRaw === '' ? null : Number(sortRaw);
+    const hasPosition = row.position !== null && row.position !== undefined && row.position !== '' && Number.isFinite(positionRaw);
+    return {
+      position: hasPosition ? Math.round(positionRaw) : null,
+      lastMessageId: messageId(row.last_message_id),
+      lastPinTimestamp: clean(row.last_pin_timestamp),
+      totalMessageSent: Math.max(0, Math.round(Number(row.total_message_sent) || 0)),
+      messageCount: Math.max(0, Math.round(Number(row.message_count) || 0)),
+      memberCount: Math.max(0, Math.round(Number(row.member_count) || 0)),
+      ownerId: messageId(row.owner_id),
+      icon: clean(row.icon),
+      videoQualityMode: Number.isFinite(videoRaw) && videoRaw > 0 ? Math.round(videoRaw) : 1,
+      appliedTags: Array.isArray(row.applied_tags) ? row.applied_tags.map((id) => messageId(id)).filter(Boolean).slice(0, 5) : [],
+      overwriteCount: Array.isArray(row.permission_overwrites) ? row.permission_overwrites.length : 0,
+      recipientCount: Array.isArray(row.recipients) ? row.recipients.length : 0,
+      managed: row.managed === true,
+      applicationId: messageId(row.application_id),
+      bitrate: Math.max(0, Math.round(Number(row.bitrate) || 0)),
+      userLimit: Math.max(0, Math.round(Number(row.user_limit) || 0)),
+      rtcRegion: clean(row.rtc_region),
+      defaultAutoArchiveDuration: Math.max(0, Math.round(Number(row.default_auto_archive_duration) || 0)),
+      defaultThreadRateLimitPerUser: Math.max(0, Math.round(Number(row.default_thread_rate_limit_per_user) || 0)),
+      defaultSortOrder: sort === 0 || sort === 1 ? sort : null,
+      defaultForumLayout: Math.max(0, Math.round(Number(row.default_forum_layout) || 0)),
+      defaultReactionEmoji: channelReactionFromJson(row.default_reaction_emoji),
+    };
+  }
+
+  function channelInfoExtrasText(info) {
+    const row = info && typeof info === 'object' ? info : {};
+    const parts = [];
+    if (row.totalMessageSent > 0) parts.push(row.totalMessageSent + (row.totalMessageSent === 1 ? ' message sent' : ' messages sent'));
+    if (row.lastPinTimestamp) parts.push('last pin ' + row.lastPinTimestamp.slice(0, 10));
+    if (row.lastMessageId) {
+      const when = snowflakeTime(row.lastMessageId);
+      parts.push('last message ' + (when ? when.slice(0, 10) : row.lastMessageId));
+    }
+    if (row.position !== null && row.position !== undefined) parts.push('position ' + row.position);
+    if (row.overwriteCount > 0) parts.push(row.overwriteCount + (row.overwriteCount === 1 ? ' overwrite' : ' overwrites'));
+    if (Array.isArray(row.flagNames) && row.flagNames.length) parts.push('flags ' + row.flagNames.join(', '));
+    else if (row.flags > 0) parts.push('flags ' + row.flags);
+    return parts.join(' · ');
+  }
+
   async function getCurrentUser(options) {
     const opts = options || {};
     const result = await jsonRequest(opts, 'GET', userUrl(opts.origin), undefined, null, {
@@ -11712,6 +11776,9 @@
     channelReactionFromJson,
     channelExtrasFromJson,
     channelExtrasFallback,
+    channelFlagNames,
+    channelInfoExtrasFromJson,
+    channelInfoExtrasText,
     getCurrentUser,
     modifyCurrentUser,
     POLL_ANSWER_ID_MIN,

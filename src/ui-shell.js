@@ -683,6 +683,8 @@ const DS_UI_SHELL = (function () {
         .pin-row button[data-armed="1"] { color: var(--bad); border-color: var(--bad); }
         .pin-row button:disabled { opacity: .6; cursor: default; }
         .pin-row[hidden] { display: none; }
+        .channel-info-row { align-items: flex-start; }
+        .channel-info-main span { white-space: normal; overflow: visible; text-overflow: clip; }
         .widget-image { display: block; max-width: 100%; height: auto; margin-top: 8px; border-radius: 8px; }
         .widget-image[hidden] { display: none; }
         .recent-pick { flex: 0 0 auto; width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; }
@@ -1916,6 +1918,7 @@ const DS_UI_SHELL = (function () {
                   <button data-act="clearApi" type="button">Clear saved</button>
                 </div>
                 <p class="api-name" id="apiName" aria-live="polite">Add a channel ID and a token.</p>
+                <div class="pin-list channel-info-list" id="channelInfoList" role="group" aria-label="Channel info" data-token-only hidden></div>
                 <div class="thread-box" id="threadBox" hidden>
                   <div class="thread-head"><span>new forum thread</span><small class="thread-hint">The first queue line starts the thread.</small></div>
                   <label class="field" for="threadName">THREAD NAME <span>1–100 chars · empty = first line</span><input id="threadName" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="thread name"></label>

@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.85.0';
+  const VERSION = '1.86.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -1403,6 +1403,134 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 144: the channel info card under the channel line. It shows the
+  // extra fields from GET /channels/{id}: activity, pins, position, voice,
+  // forum and group DM details. The last message has edit, reply and copy.
+  function paintChannelInfo() {
+    const box = refs.channelInfoList;
+    if (!box) return;
+    box.textContent = '';
+    const info = apiChannel;
+    if (webhookMode() || !info || !info.id) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    const rows = [];
+    const addRow = (title, meta, small, actions) => {
+      const row = document.createElement('div');
+      row.className = 'pin-row channel-info-row';
+      const main = document.createElement('div');
+      main.className = 'pin-main channel-info-main';
+      if (title) {
+        const b = document.createElement('b');
+        b.textContent = title;
+        main.appendChild(b);
+      }
+      if (meta) {
+        const span = document.createElement('span');
+        span.textContent = meta;
+        main.appendChild(span);
+      }
+      if (small) {
+        const note = document.createElement('small');
+        note.textContent = small;
+        main.appendChild(note);
+      }
+      row.appendChild(main);
+      if (actions && actions.length) {
+        const wrap = document.createElement('div');
+        wrap.className = 'recent-actions';
+        for (const action of actions) wrap.appendChild(action);
+        row.appendChild(wrap);
+      }
+      rows.push(row);
+    };
+    const typeName = info.typeName || (info.direct ? 'direct message' : 'text');
+    const head = ['ID ' + info.id, typeName];
+    if (info.position !== null && info.position !== undefined) head.push('position ' + info.position);
+    addRow(info.name ? '#' + info.name : 'channel ' + info.id, head.join(' · '));
+    const activity = [];
+    if (info.totalMessageSent > 0) activity.push(info.totalMessageSent + (info.totalMessageSent === 1 ? ' message sent' : ' messages sent'));
+    if (info.lastPinTimestamp) activity.push('last pin ' + info.lastPinTimestamp.slice(0, 10));
+    if (activity.length) addRow('', activity.join(' · '));
+    if (info.lastMessageId) {
+      const when = API.snowflakeTime ? API.snowflakeTime(info.lastMessageId) : '';
+      const meta = 'last message ' + info.lastMessageId;
+      const small = when ? when.slice(0, 16).replace('T', ' ') : '';
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.dataset.act = 'channelInfoEdit';
+      edit.textContent = 'edit';
+      edit.addEventListener('click', () => recentEdit(info.lastMessageId));
+      const reply = document.createElement('button');
+      reply.type = 'button';
+      reply.dataset.act = 'channelInfoReply';
+      reply.textContent = 'reply';
+      reply.addEventListener('click', () => recentReply(info.lastMessageId));
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.dataset.act = 'channelInfoCopy';
+      copy.textContent = 'copy';
+      copy.addEventListener('click', () => copyChannelLastMessage(info.lastMessageId));
+      addRow('', meta, small, [edit, reply, copy]);
+    }
+    const structure = [];
+    if (info.parentId) structure.push('parent ' + info.parentId);
+    if (info.overwriteCount > 0) structure.push(info.overwriteCount + (info.overwriteCount === 1 ? ' overwrite' : ' overwrites'));
+    if (info.flags > 0) {
+      const names = Array.isArray(info.flagNames) && info.flagNames.length ? info.flagNames.join(', ') : String(info.flags);
+      structure.push('flags ' + names);
+    }
+    if (structure.length) addRow('', structure.join(' · '));
+    const voice = [];
+    if (info.bitrate > 0) voice.push('bitrate ' + info.bitrate);
+    if (info.userLimit > 0) voice.push('user limit ' + info.userLimit);
+    if (info.rtcRegion) voice.push('region ' + info.rtcRegion);
+    if (info.videoQualityMode === 2) voice.push('video 720p');
+    if (voice.length) addRow('', voice.join(' · '));
+    const forum = [];
+    if (info.defaultThreadRateLimitPerUser > 0) forum.push('thread slowmode ' + info.defaultThreadRateLimitPerUser + ' s');
+    if (info.defaultSortOrder === 0) forum.push('forum sort latest activity');
+    if (info.defaultSortOrder === 1) forum.push('forum sort creation date');
+    if (info.defaultForumLayout === 1) forum.push('forum layout list');
+    if (info.defaultForumLayout === 2) forum.push('forum layout gallery');
+    if (info.defaultReactionEmoji) {
+      const emoji = info.defaultReactionEmoji.emojiName || info.defaultReactionEmoji.emojiId;
+      if (emoji) forum.push('default reaction ' + emoji);
+    }
+    if (Array.isArray(info.availableTags) && info.availableTags.length) {
+      forum.push(info.availableTags.length + (info.availableTags.length === 1 ? ' tag' : ' tags'));
+    }
+    if (Array.isArray(info.appliedTags) && info.appliedTags.length) {
+      forum.push(info.appliedTags.length + (info.appliedTags.length === 1 ? ' applied tag' : ' applied tags'));
+    }
+    if (forum.length) addRow('', forum.join(' · '));
+    const thread = [];
+    if (info.memberCount > 0) thread.push(info.memberCount + (info.memberCount === 1 ? ' member' : ' members'));
+    if (info.messageCount > 0) thread.push(info.messageCount + (info.messageCount === 1 ? ' message' : ' messages'));
+    if (thread.length) addRow('', thread.join(' · '));
+    const dm = [];
+    if (info.recipientCount > 0) dm.push(info.recipientCount + (info.recipientCount === 1 ? ' recipient' : ' recipients'));
+    if (info.ownerId) dm.push('owner ' + info.ownerId);
+    if (info.icon) dm.push('icon ' + info.icon);
+    if (info.managed) dm.push('managed');
+    if (info.applicationId) dm.push('app ' + info.applicationId);
+    if (dm.length) addRow('', dm.join(' · '));
+    if (info.topic) addRow('', '', 'topic: ' + info.topic);
+    for (const row of rows) box.appendChild(row);
+  }
+
+  async function copyChannelLastMessage(id) {
+    if (!id) return;
+    try {
+      await navigator.clipboard.writeText(id);
+      setNotice('Last message ID copied.');
+    } catch (_) {
+      setNotice('Copy failed. The ID stays in the panel.', 'bad');
+    }
+  }
+
   function paintApi() {
     paintApiUser();
     const node = refs.apiName;
@@ -1452,6 +1580,7 @@ const DS_UI = (function () {
       return;
     }
     paintThreadBox();
+    paintChannelInfo();
     if (!node) return;
     const hasId = Boolean(API.channelId(apiState.channelId));
     const hasToken = Boolean(API.token(apiState.token));
@@ -15935,6 +16064,7 @@ const DS_UI = (function () {
     const gate = API.startCheck({ channelId: apiState.channelId, token: apiState.token });
     if (!gate.ok) {
       apiChannel = null;
+      paintChannelInfo();
       paintSlowmodeMatch();
       refs.apiName.textContent = gate.message;
       refs.apiName.className = 'api-name bad';
@@ -15959,6 +16089,7 @@ const DS_UI = (function () {
         const label = id === primaryId ? '' : API.target({ channelId: id }) + ' · ';
         if (!info.ok) {
           apiChannel = null;
+          paintChannelInfo();
           paintSlowmodeMatch();
           refs.apiName.textContent = label + info.error;
           refs.apiName.className = 'api-name bad';
@@ -15972,6 +16103,7 @@ const DS_UI = (function () {
           if (apiChannel) {
             paintApi();
           } else {
+            paintChannelInfo();
             refs.apiName.textContent = label + blocked;
             refs.apiName.className = 'api-name bad';
           }
@@ -15991,9 +16123,10 @@ const DS_UI = (function () {
       const slowLine = warning || (slow ? 'Slowmode ' + slow + ' s.' : '');
       const nsfwLine = apiChannel.nsfw ? 'NSFW channel.' : '';
       const extra = [slowLine, nsfwLine].filter(Boolean).join(' ');
+      const extrasText = API.channelInfoExtrasText ? API.channelInfoExtrasText(apiChannel) : '';
       const more = targets.length > 1 ? ' + ' + (targets.length - 1) + ' more' : '';
       setNotice('Channel checked: ' + (apiChannel.name ? '#' + apiChannel.name : apiChannel.id) + more + '.'
-        + (extra ? ' ' + extra : ''), warning ? 'bad' : '');
+        + (extra ? ' ' + extra : '') + (extrasText ? ' ' + extrasText + '.' : ''), warning ? 'bad' : '');
       paint();
     } finally {
       if (button) {
@@ -22213,6 +22346,7 @@ const DS_UI = (function () {
       doctorList: $('#doctorList'),
       doctorButton: $('[data-act="doctor"]'),
       apiName: $('#apiName'),
+      channelInfoList: $('#channelInfoList'),
       apiUser: $('#apiUser'),
       tokenState: $('#tokenState'),
       apiTitle: $('#apiTitle'),

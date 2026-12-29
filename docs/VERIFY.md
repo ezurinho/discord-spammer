@@ -1217,3 +1217,12 @@ Pass: no page errors, a card sends with the components v2 flag and no content in
 5. Reload the page: the queue stays as it was and the new button is still in the queue tools.
 
 Pass: no page errors, reverse queue flips the lines, undo restores them, fenced blocks stay whole and short queues are left alone. Run `node --test tests/round143.test.js` and `node tools/round143-check.js` (needs Playwright).
+
+## 98. Channel info extras (1.86.0)
+
+1. Open COMPOSE with a token and a server text channel. Press `Check channel`: the request is `GET /channels/<channel>` and a channel info card shows under the channel line. The first row shows `#<name>` and `ID <id> · text · position <n>`. The next rows show `N messages sent · last pin <date>` when Discord returns them, `last message <id> · <date>` with `edit`, `reply` and `copy`, `parent <id> · N overwrites · flags <names>`, `bitrate <n> · user limit <n> · region <name> · video 720p`, `thread slowmode <n> s · forum sort <name> · forum layout <name> · default reaction <emoji> · N tags · N applied tags`, `N members · N messages`, `N recipients · owner <id> · icon <hash> · managed · app <id>` and `topic: <text>` when those fields are set. The notice adds a short summary of the extras.
+2. Press `edit` on the last message row: `MESSAGE ID` in `EDIT A MESSAGE` fills with the last message ID and the fold opens. Press `reply`: `REPLY TO MESSAGE ID` in TIMING fills with the same ID. Press `copy`: the notice says `Last message ID copied.`
+3. Check a forum channel: the card shows the forum rows and `flags requires tag`. Check a group DM: the card shows the recipients, owner, icon, managed and app rows and the notice says `Direct messages are blocked.` Check a missing channel: the card hides.
+4. Reload the page: the card is gone until the next `Check channel`. Press `Clear saved`: the card hides and the fields clear.
+
+Pass: no page errors, the channel info card shows the extra fields, the last message actions fill the edit and reply IDs and copy the ID, the forum and group DM rows show, and a missing channel hides the card. Run `node --test tests/round144.test.js` and `node tools/round144-check.js` (needs Playwright).

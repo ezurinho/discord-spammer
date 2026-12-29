@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.86.0 - 2026-12-29
+
+- **Channel info extras**: `Check channel` now shows a channel info card under the channel line. It reads the extra fields from `GET /channels/{id}`: position, last message, last pin time, total messages sent, overwrites, channel flags with names, voice bitrate, user limit, region, video quality, thread slowmode, forum sort, forum layout, default reaction, tags, applied tags, thread member and message counts, group DM recipients, owner, icon, managed and app. The last message row has `edit`, `reply` and `copy` buttons. The notice adds a short summary of the extras. `api.channelFlagNames`, `api.channelInfoExtrasFromJson` and `api.channelInfoExtrasText` hold the read and text side; `api.channelInfo` returns the new fields.
+- `src/api.js`: channel flag names, channel info extras and text helpers; `src/ui.js`: the card, the last message actions and the notice; `src/ui-shell.js`: the card markup.
+- `tests/round144.test.js` and `tools/round144-check.js` (offline Chromium check with mocked routes); research in `docs/research/round-1.86.0.md`; renders `docs/renders/panel-round144-*`.
+- Version 1.86.0.
+
 ## 1.85.0 - 2026-12-28
 
 - **Reverse queue**: the queue tools add a `reverse queue` button next to `dedupe queue`. One click flips the order of the composer lines and keeps fenced blocks whole. The board, next up and budget repaint through the same input event a paste uses, and `undo` puts the old order back. One line or repeated lines say `Need at least two different lines to reverse.`
