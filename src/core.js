@@ -50,6 +50,17 @@
     themeMixMax: 100,
     themeBaseMax: 4,
     cardImageMax: 2048,
+    cardTextMax: 4000,
+    cardCollapseItemsMax: 10,
+    cardCollapseLabelMax: 100,
+    cardCollapseDescMax: 100,
+    cardOverflowItemsMax: 8,
+    cardOverflowGroupsMax: 8,
+    cardOverflowLabelMax: 80,
+    cardOverflowDescMax: 100,
+    cardOverflowGroupMax: 80,
+    cardOverflowUrlMax: 512,
+    cardThumbMax: 2048,
   };
 
   // A live send repeats the same line to the same channel inside this window
@@ -75,6 +86,8 @@
   }
   // Three skins: dark is the default, rgb animates the accent hue, light is paper.
   const THEMES = ['night', 'rgb', 'paper'];
+  // Round 145: thumbnail sizes from the component docs (type 11, size 0 to 4).
+  const CARD_THUMB_SIZE_NAMES = ['large responsive', 'large', 'medium responsive', 'medium', 'small'];
 
   const DEFAULTS = {
     messages: ['Hello chat.', 'This is a test message.', 'Dry run is on.'],
@@ -150,6 +163,11 @@
     cardAccent: '',
     cardSpoiler: false,
     cardImage: '',
+    cardCollapsible: [],
+    cardOverflow: [],
+    cardThumb: '',
+    cardThumbSize: '0',
+    cardThumbSpoiler: false,
     dryRun: true,
     sound: false,
     theme: 'night',
@@ -381,6 +399,33 @@
     if (blocks.length < 2) return { text: raw, count: blocks.length, reversed: false };
     const out = blocks.slice().reverse().join(String.fromCharCode(10));
     return { text: out, count: blocks.length, reversed: out !== raw };
+  }
+
+  // Round 145: shuffle the queue order. It works on the same whole rows as
+  // the board, so a fenced block stays one block. The optional random
+  // function makes tests deterministic; it defaults to Math.random. A short
+  // queue or one with every row the same comes back unchanged.
+  function shuffleMessages(text, random) {
+    const raw = String(text == null ? '' : text);
+    const blocks = messageBlocks(raw);
+    if (blocks.length < 2) return { text: raw, count: blocks.length, shuffled: false };
+    const rnd = typeof random === 'function' ? random : Math.random;
+    const distinct = new Set(blocks).size > 1;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const out = blocks.slice();
+      for (let i = out.length - 1; i > 0; i -= 1) {
+        const roll = Number(rnd());
+        const safe = Number.isFinite(roll) ? Math.min(0.999999999, Math.max(0, roll)) : 0;
+        const j = Math.floor(safe * (i + 1));
+        const swap = out[i];
+        out[i] = out[j];
+        out[j] = swap;
+      }
+      const next = out.join('\n');
+      if (next !== raw) return { text: next, count: blocks.length, shuffled: true };
+      if (!distinct) break;
+    }
+    return { text: raw, count: blocks.length, shuffled: false };
   }
 
   // Round 105: find and replace across the queue. It works on the same whole
@@ -949,6 +994,11 @@
       cardAccent: normalizeText(value.cardAccent).slice(0, 16),
       cardSpoiler: value.cardSpoiler === true,
       cardImage: normalizeText(value.cardImage).slice(0, LIMITS.cardImageMax),
+      cardCollapsible: normalizeCardCollapsible(value.cardCollapsible),
+      cardOverflow: normalizeCardOverflow(value.cardOverflow),
+      cardThumb: normalizeText(value.cardThumb).slice(0, LIMITS.cardThumbMax),
+      cardThumbSize: normalizeText(value.cardThumbSize).slice(0, 4) || DEFAULTS.cardThumbSize,
+      cardThumbSpoiler: value.cardThumbSpoiler === true,
       dryRun: value.dryRun !== false,
       sound: value.sound === true,
       theme: THEMES.includes(value.theme) ? value.theme : DEFAULTS.theme,
@@ -1017,6 +1067,40 @@
       if (!label && !url) continue;
       out.push({ label, url });
       if (out.length >= LIMITS.linkButtonsMax + 1) break;
+    }
+    return out;
+  }
+
+  // Round 145: card collapsible items and link overflow items. Empty rows
+  // drop, one row past each limit stays so the check can name the error, and
+  // each text keeps one char past its limit for the same reason.
+  function normalizeCardCollapsible(raw) {
+    const list = Array.isArray(raw) ? raw : [];
+    const out = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const label = normalizeText(item.label).slice(0, LIMITS.cardCollapseLabelMax + 1);
+      const description = normalizeText(item.description).slice(0, LIMITS.cardCollapseDescMax + 1);
+      const text = normalizeBlock(item.text).slice(0, LIMITS.cardTextMax + 1);
+      if (!label && !description && !text) continue;
+      out.push({ label, description, expanded: item.expanded === true, text });
+      if (out.length >= LIMITS.cardCollapseItemsMax + 1) break;
+    }
+    return out;
+  }
+
+  function normalizeCardOverflow(raw) {
+    const list = Array.isArray(raw) ? raw : [];
+    const out = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const label = normalizeText(item.label).slice(0, LIMITS.cardOverflowLabelMax + 1);
+      const url = normalizeText(item.url).slice(0, LIMITS.cardOverflowUrlMax + 1);
+      const description = normalizeText(item.description).slice(0, LIMITS.cardOverflowDescMax + 1);
+      const group = normalizeText(item.group).slice(0, LIMITS.cardOverflowGroupMax + 1);
+      if (!label && !url && !description && !group) continue;
+      out.push({ label, url, description, group });
+      if (out.length >= LIMITS.cardOverflowItemsMax + 1) break;
     }
     return out;
   }
@@ -1285,7 +1369,8 @@
   // Round 142: components v2 card. The message text becomes a text display
   // inside a container with an optional accent color, spoiler blur, image
   // gallery, file components and link buttons. A card cannot share a message
-  // with an embed, a poll, stickers or a theme.
+  // with an embed, a poll, stickers or a theme. Round 145 adds collapsible
+  // items, link overflow items and a section thumbnail with a size.
   function cardFromConfig(raw, options) {
     const cfg = raw && typeof raw === 'object' ? raw : {};
     const opts = options && typeof options === 'object' ? options : {};
@@ -1293,18 +1378,59 @@
     const accentRaw = normalizeText(cfg.cardAccent);
     const image = normalizeText(cfg.cardImage);
     const spoiler = cfg.cardSpoiler === true;
-    const active = cfg.card === true || Boolean(accentRaw || image || spoiler);
+    const thumbRaw = normalizeText(cfg.cardThumb);
+    const thumbSizeRaw = normalizeText(cfg.cardThumbSize);
+    const thumbSpoiler = cfg.cardThumbSpoiler === true;
+    const collapsible = normalizeCardCollapsible(cfg.cardCollapsible);
+    const overflow = normalizeCardOverflow(cfg.cardOverflow);
+    const active = cfg.card === true || Boolean(accentRaw || image || spoiler || thumbRaw || thumbSpoiler || collapsible.length || overflow.length);
     const fail = (error) => ({ active: true, valid: false, card: null, error, accent: '', spoiler, image });
     if (!active) return { active: false, valid: true, card: null, error: '', accent: '', spoiler: false, image: '' };
     const colorCheck = parseEmbedColor(accentRaw);
     if (!colorCheck.ok) return fail('Card accent must be a hex color like #63d69b.');
     const imageCheck = embedMediaCheck(image, 'Card image', files);
     if (!imageCheck.ok) return fail(imageCheck.error);
+    const thumbCheck = embedMediaCheck(thumbRaw, 'Card thumbnail', files);
+    if (!thumbCheck.ok) return fail(thumbCheck.error);
+    const thumbSize = thumbSizeRaw === '' ? 0 : Number(thumbSizeRaw);
+    if (!Number.isInteger(thumbSize) || thumbSize < 0 || thumbSize > 4) return fail('Card thumbnail size must be 0 to 4.');
+    if (collapsible.length > LIMITS.cardCollapseItemsMax) return fail('Use up to 10 collapsible items.');
+    for (let i = 0; i < collapsible.length; i += 1) {
+      const item = collapsible[i];
+      const n = i + 1;
+      if (!item.label) return fail('Collapsible item ' + n + ' needs a label.');
+      if (item.label.length > LIMITS.cardCollapseLabelMax) return fail('Collapsible item ' + n + ' label is over 100 characters.');
+      if (item.description.length > LIMITS.cardCollapseDescMax) return fail('Collapsible item ' + n + ' description is over 100 characters.');
+      if (!item.text) return fail('Collapsible item ' + n + ' needs text.');
+      if (item.text.length > LIMITS.cardTextMax) return fail('Collapsible item ' + n + ' text is over 4000 characters.');
+    }
+    if (overflow.length > LIMITS.cardOverflowItemsMax) return fail('Use up to 8 overflow items.');
+    const groups = new Set();
+    for (let i = 0; i < overflow.length; i += 1) {
+      const item = overflow[i];
+      const n = i + 1;
+      if (!item.label) return fail('Overflow item ' + n + ' needs a label.');
+      if (item.label.length > LIMITS.cardOverflowLabelMax) return fail('Overflow item ' + n + ' label is over 80 characters.');
+      if (!item.url) return fail('Overflow item ' + n + ' needs a URL.');
+      if (item.url.length > LIMITS.cardOverflowUrlMax) return fail('Overflow item ' + n + ' URL is over 512 characters.');
+      if (!/^https?:\/\//i.test(item.url)) return fail('Overflow item ' + n + ' URL must start with http:// or https://.');
+      if (item.description.length > LIMITS.cardOverflowDescMax) return fail('Overflow item ' + n + ' description is over 100 characters.');
+      if (item.group.length > LIMITS.cardOverflowGroupMax) return fail('Overflow group label is over 80 characters.');
+      if (item.group) groups.add(item.group);
+    }
+    if (groups.size > LIMITS.cardOverflowGroupsMax) return fail('Use up to 8 overflow groups.');
     if (embedFromConfig(cfg, { files }).active) return fail('Cards cannot use an embed.');
     if (pollFromConfig(cfg).active) return fail('Cards cannot use a poll.');
     if (stickerIdsFromConfig(cfg).active) return fail('Cards cannot use stickers.');
     if (sharedThemeFromConfig(cfg).active) return fail('Cards cannot use a theme.');
     const card = { accent: colorCheck.color, spoiler, image: imageCheck.url };
+    if (collapsible.length) {
+      card.collapsible = collapsible.map((item) => ({ label: item.label, description: item.description, expanded: item.expanded, text: item.text }));
+    }
+    if (overflow.length) {
+      card.overflow = overflow.map((item) => ({ label: item.label, url: item.url, description: item.description, group: item.group }));
+    }
+    if (thumbCheck.url) card.thumb = { url: thumbCheck.url, size: thumbSize, spoiler: thumbSpoiler };
     return { active: true, valid: true, card, error: '', accent: colorCheck.hex, spoiler, image: imageCheck.url };
   }
 
@@ -3452,7 +3578,16 @@
     const card = data.card && typeof data.card === 'object' ? data.card : null;
     const cardError = normalizeText(data.cardError);
     if (cardError) notes.push('card: ' + cardError);
-    else if (card) notes.push(card.spoiler ? 'sends a spoiler card' : 'sends a card');
+    else if (card) {
+      notes.push(card.spoiler ? 'sends a spoiler card' : 'sends a card');
+      if (Array.isArray(card.collapsible) && card.collapsible.length) {
+        notes.push(card.collapsible.length + (card.collapsible.length === 1 ? ' collapsible item' : ' collapsible items'));
+      }
+      if (Array.isArray(card.overflow) && card.overflow.length) {
+        notes.push(card.overflow.length + (card.overflow.length === 1 ? ' overflow link' : ' overflow links'));
+      }
+      if (card.thumb) notes.push('card thumbnail ' + (CARD_THUMB_SIZE_NAMES[card.thumb.size] || 'large responsive'));
+    }
     const ready = board.count > 0 && !invalid;
     const state = !ready ? 'empty' : notes.length ? 'check' : 'ready';
     const mode = cfg.dryRun ? 'Dry run' : 'Live send';
@@ -3548,6 +3683,7 @@
     messageBlocks,
     dedupeMessages,
     reverseMessages,
+    shuffleMessages,
     countMatches,
     replaceMessages,
     filterQueue,
@@ -3582,6 +3718,9 @@
     parseEmbedColor,
     normalizeEmbedFields,
     normalizeLinkButtons,
+    normalizeCardCollapsible,
+    normalizeCardOverflow,
+    CARD_THUMB_SIZE_NAMES,
     parseTagIds,
     parseStickerIds,
     stickerIdsFromConfig,

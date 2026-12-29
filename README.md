@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.87.0 adds **card collapsible items**, **card overflow menu links**, **card thumbnails**, **group DM recipients** and a **shuffle queue** button. COMPOSE has the `CARD` fold with a `COLLAPSIBLE ITEMS` list (up to 10 items), an `OVERFLOW MENU LINKS` list (up to 8 link rows with optional groups) and `THUMBNAIL`, `THUMBNAIL SIZE` and `spoiler thumbnail` fields, with preview tags and a live preview. The `USER` fold has a `group DM` block to add or remove a recipient in a group DM. The queue tools add `shuffle queue` next to `reverse queue`, with undo.
+
 Release 1.86.0 adds **channel info extras**: `Check channel` now shows a channel info card under the channel line. It reads the extra fields from `GET /channels/{id}`: position, last message, last pin time, total messages sent, overwrites, channel flags with names, voice bitrate, user limit, region, video quality, thread slowmode, forum sort, forum layout, default reaction, tags, applied tags, thread member and message counts, group DM recipients, owner, icon, managed and app. The last message row has `edit`, `reply` and `copy` buttons, and the notice adds a short summary of the extras.
 
 Release 1.85.0 adds **reverse queue**: the queue tools add a `reverse queue` button next to `dedupe queue`. One click flips the order of the composer lines and keeps fenced blocks whole; `undo` puts the old order back. One line or repeated lines say `Need at least two different lines to reverse.`
@@ -108,6 +110,11 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
+- **Card collapsible items**: the `CARD` fold in COMPOSE has a `COLLAPSIBLE ITEMS` list with up to 10 rows. Each row has a label (1 to 100 chars), text (max 4000 chars), an optional description (max 100 chars) and an `open at start` switch. Each item becomes a child text display (type 10) inside one Collapsible (type 24). The fold hint counts the items, the preview shows `▸ <label>` tags and `clear card` empties the list. Empty rows drop on save. `api.cleanCardCollapsible` and `core.normalizeCardCollapsible` hold the check side; `core.cardFromConfig` checks the form side.
+- **Card overflow menu links**: the `CARD` fold has an `OVERFLOW MENU LINKS` list with up to 8 link rows. Each row has a label (max 80 chars), an `http(s)` URL (max 512 chars), an optional description (max 100 chars) and an optional group label (max 80 chars). Rows with the same group label share a group. The card adds one Overflow Menu (type 25) with link Menu Action Items (type 26, style 3) in its own action row, up to 8 groups. The preview shows `↗ <label>` tags. `api.cleanCardOverflow` and `core.normalizeCardOverflow` hold the check side.
+- **Card thumbnail**: the `CARD` fold has `THUMBNAIL` (`http(s)` or `attachment://name`), `THUMBNAIL SIZE` (large responsive, large, medium responsive, medium, small) and a `spoiler thumbnail` switch. With a thumbnail the main text becomes a Section (type 9) with a Thumbnail (type 11) accessory that carries `size` 0 to 4 and an optional `spoiler` flag. The preview shows a small square thumbnail next to the text. `api.cleanCardThumb` checks the request side; `core.cardFromConfig` checks the form side and the attachment link. Cards count every component toward Discord's 40 component limit and stop with `Cards allow up to 40 components.`
+- **Group DM recipients**: the `USER` fold has a `group DM` block with `CHANNEL ID` (empty = target channel), `USER ID`, `ACCESS TOKEN` (for add, never saved or logged), `NICK` (optional, max 100 chars), `add recipient` and `remove recipient`. `add recipient` sends `PUT /channels/{channel.id}/recipients/{user.id}` with `access_token` and an optional `nick`; `remove recipient` sends `DELETE /channels/{channel.id}/recipients/{user.id}` with no body. `api.groupDmRecipientUrl`, `api.addGroupDmRecipient` and `api.removeGroupDmRecipient` hold the request side.
+- **Shuffle queue**: the queue tools add a `shuffle queue` button next to `reverse queue`. One click puts the composer lines in a random order and keeps fenced blocks whole; `undo` puts the old order back. One line says `Need at least two lines to shuffle.` and repeated lines say `Need at least two different lines to shuffle.` `core.shuffleMessages(text, random)` holds the order side.
 - **Channel info extras**: `Check channel` now shows a channel info card under the channel line. It reads the extra fields from `GET /channels/{id}`: position, last message, last pin time, total messages sent, overwrites, channel flags with names, voice bitrate, user limit, region, video quality, thread slowmode, forum sort, forum layout, default reaction, tags, applied tags, thread member and message counts, group DM recipients, owner, icon, managed and app. The last message row has `edit`, `reply` and `copy` buttons. The notice adds a short summary of the extras. `api.channelFlagNames`, `api.channelInfoExtrasFromJson` and `api.channelInfoExtrasText` hold the read and text side; `api.channelInfo` returns the new fields.
 - **Reverse queue**: the queue tools add a `reverse queue` button next to `dedupe queue`. One click flips the order of the composer lines and keeps fenced blocks whole; `undo` puts the old order back. One line or repeated lines say `Need at least two different lines to reverse.`
 - **Card messages**: COMPOSE has a `CARD` fold under `EMBED`. `send as a card` turns the message text into a components v2 card: one container (type 17) with a text display (type 10), an optional divider and image gallery (types 14 and 12), one file component (type 13) per attached file and the link buttons from `BUTTONS`. `ACCENT` takes a hex color like `#63d69b`, `IMAGE` takes an `http(s)` URL or `attachment://name`, and `spoiler card` blurs the whole card. The fold shows a live preview with the accent bar, the text, the image and a meta line. The message carries the `IS_COMPONENTS_V2` flag (32768) and no `content`. A card cannot share a message with an embed, a poll, stickers or a theme, and Start blocks each with a clear notice. Cards work in token mode, webhook mode (with `with_components=true`) and forum thread starters. `api.cleanCard` and `api.cardComponents` check and build the request side; `core.cardFromConfig` checks the form side. The preflight adds `sends a card` or `card: <error>`, and the receipt adds `Card: yes` or `Card: spoiler`.
@@ -316,13 +323,13 @@ I checked the public options on 13 December 2026. Most are selfbots outside the 
 | [nonrice discord-auto-message](https://github.com/nonrice/discord-auto-message) | Python | One channel | One message, random sleep | No | None | Yes |
 | **Discord Spammer** | **Userscript** | **Up to 10 channels (rotation)** | **Order, shuffle, random** | **Yes** | **Yes, light DOM** | **Yes, saved in this browser** |
 
-What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, role extras, event edit, auto mod edit, webhook edit, my DMs, polls, soundboard send and edit, voice states, server invites, invite target users, server webhooks, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID, event recurrence, message extras and member extras, card messages, message flags, attachment editing, member flags and server info extras, channel info extras. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
+What this adds: a browser panel, dry run, a real queue, planned breaks, a channel name check, a rate-limit wait, hard stops, delete after send, delete sent, rich embeds with fields, time and icons, attachment alt text and spoilers, link buttons, stickers, a format bar, server emojis, a webhook mode that needs no user token, thread tools, a load message button for edits, bulk delete, channel invites, reaction tools, older messages, pick all, message search, archived threads, channel webhooks, server member search, thread edit, thread members, server roles, private archived threads, search filters, moderation, role management, invite upgrades, search filters, audit log, bulk ban, prune, scheduled events, auto mod, channels, soundboard, welcome screen, role extras, event edit, auto mod edit, webhook edit, my DMs, polls, soundboard send and edit, voice states, server invites, invite target users, server webhooks, profile editor, channel settings, fold filter, channel edit, role member counts, permission checks and member lookup by ID, event recurrence, message extras and member extras, card messages, message flags, attachment editing, member flags and server info extras, channel info extras, card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue. The target channel can stay closed. What it gives up: multiple tokens at once. This one sends with one token and rotates over up to 10 channels, or sends through one webhook.
 
 ## Development
 
 ```sh
 npm run build   # build discord-spammer.user.js from src/
-npm test        # 1087 tests, no dependencies
+npm test        # 1102 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -371,7 +378,9 @@ npm run test:round139 # role extras, event edit, auto mod edit, webhook edit and
 npm run test:round140 # ban lookup, list members, thread member lookup, webhook message lookup, get emoji and guild tag in Chromium
 npm run test:round141 # event recurrence, message extras and member extras in Chromium
 npm run test:round142 # card messages, message flags, attachment editing and server info in Chromium
+npm run test:round143 # reverse queue in Chromium
 npm run test:round144 # channel info extras in Chromium
+npm run test:round145 # card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -422,7 +431,9 @@ Files:
 - `tests/round133.test.js`: audit log, bulk ban, prune and scheduled events: routes, guards, errors, panel wiring and the built bundle.
 - `tests/round134.test.js`: auto mod, channels, soundboard and welcome screen: routes, guards, errors, panel wiring and the built bundle.
 - `tests/round142.test.js`: card messages, message flags and scan extras, attachment editing, member flags and server info extras: routes, guards, errors, panel wiring and the built bundle.
+- `tests/round143.test.js`: reverse queue: order flip, fenced blocks, short and repeated queues, the button and handler wiring and the docs.
 - `tests/round144.test.js`: channel info extras: flag names, extras parse and text, channel info fields, the card wiring and the built bundle.
+- `tests/round145.test.js`: card collapsibles, overflow menus and thumbnails, group DM recipients and shuffle queue: checks, builders, routes, guards, errors, panel wiring and the built bundle.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -466,7 +477,9 @@ Files:
 - `docs/ROUND133.md`: sources and decisions for the audit log, bulk ban, prune and scheduled events.
 - `docs/ROUND134.md`: sources and decisions for auto mod, channels, soundboard and the welcome screen.
 - `docs/ROUND142.md`: sources and decisions for card messages, message flags, attachment editing, member flags and server info extras.
+- `docs/ROUND143.md`: sources and decisions for the reverse queue button.
 - `docs/ROUND144.md`: sources and decisions for the channel info extras.
+- `docs/ROUND145.md`: sources and decisions for card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.48.0.md`: sources and notes behind 1.48.0.
 - `docs/research/round-1.50.0.md`: sources and notes behind 1.50.0.
@@ -504,7 +517,9 @@ Files:
 - `docs/research/round-1.82.0.md`: sources and notes behind 1.82.0.
 - `docs/research/round-1.83.0.md`: sources and notes behind 1.83.0.
 - `docs/research/round-1.84.0.md`: sources and notes behind 1.84.0.
+- `docs/research/round-1.85.0.md`: sources and notes behind 1.85.0.
 - `docs/research/round-1.86.0.md`: sources and notes behind 1.86.0.
+- `docs/research/round-1.87.0.md`: sources and notes behind 1.87.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

@@ -651,6 +651,14 @@ const DS_UI_SHELL = (function () {
         .card-preview-body img { display: block; margin-top: 6px; max-width: 100%; max-height: 120px; border-radius: 4px; object-fit: cover; }
         .card-preview-body img[hidden] { display: none; }
         .card-preview-body small { display: block; margin-top: 6px; font-size: 9px; color: var(--muted); }
+        .card-preview-head { display: flex; align-items: flex-start; gap: 8px; }
+        .card-preview-head p { flex: 1; min-width: 0; }
+        .card-preview-thumb { width: 42px; height: 42px; max-width: 42px; max-height: 42px; flex: none; margin-top: 0; border-radius: 4px; object-fit: cover; }
+        .card-preview-items { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+        .card-preview-items[hidden] { display: none; }
+        .card-preview-items span { display: inline-flex; align-items: center; min-height: 20px; max-width: 100%; padding: 0 7px; border: 1px solid var(--line); border-radius: 4px; background: var(--card); color: var(--muted); font-size: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .card-collapse-row [data-card-collapse="text"] { grid-column: 1 / -1; }
+        .card-overflow-row [data-card-overflow="url"], .card-overflow-row [data-card-overflow="group"] { grid-column: 1 / -1; }
         .card-preview[data-spoiler="true"] .card-preview-body p,
         .card-preview[data-spoiler="true"] .card-preview-body img { filter: blur(4px); }
         .edit-file-row b { align-self: center; font-size: 10px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1756,12 +1764,31 @@ const DS_UI_SHELL = (function () {
                   <label class="field" for="cardAccent">ACCENT <span>hex like #63d69b · optional</span><input id="cardAccent" type="text" maxlength="7" autocomplete="off" spellcheck="false" placeholder="#63d69b"></label>
                   <label class="field" for="cardImage">IMAGE <span>http or attachment://name · optional</span><input id="cardImage" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
                   <label class="switch"><input id="cardSpoiler" type="checkbox"><i></i><span><b>spoiler card</b><small>Blur the whole card until clicked.</small></span></label>
+                  <div class="two">
+                    <label class="field" for="cardThumb">THUMBNAIL <span>http or attachment://name · optional</span><input id="cardThumb" type="text" autocomplete="off" spellcheck="false" placeholder="https://... or attachment://pic.png"></label>
+                    <label class="field" for="cardThumbSize">THUMBNAIL SIZE <span>small to large</span><select id="cardThumbSize"><option value="0">large responsive</option><option value="1">large</option><option value="2">medium responsive</option><option value="3">medium</option><option value="4">small</option></select></label>
+                  </div>
+                  <label class="switch"><input id="cardThumbSpoiler" type="checkbox"><i></i><span><b>spoiler thumbnail</b><small>Blur the thumbnail until clicked.</small></span></label>
+                  <div class="embed-fields">
+                    <div class="embed-fields-head"><span>COLLAPSIBLE ITEMS</span><small id="cardCollapsibleHint">0 of 10 items</small></div>
+                    <div class="embed-fields-list" id="cardCollapsibleList"></div>
+                    <button data-act="addCollapsible" type="button">add collapsible</button>
+                  </div>
+                  <div class="embed-fields">
+                    <div class="embed-fields-head"><span>OVERFLOW MENU LINKS</span><small id="cardOverflowHint">0 of 8 links</small></div>
+                    <div class="embed-fields-list" id="cardOverflowList"></div>
+                    <button data-act="addOverflow" type="button">add overflow link</button>
+                  </div>
                   <div class="card-preview" id="cardPreview" hidden aria-label="Card preview">
                     <div class="card-preview-bar" id="cardPreviewBar"></div>
                     <div class="card-preview-body">
                       <b>card preview</b>
-                      <p id="cardPreviewText">Your message text shows here.</p>
+                      <div class="card-preview-head">
+                        <p id="cardPreviewText">Your message text shows here.</p>
+                        <img class="card-preview-thumb" id="cardPreviewThumb" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" hidden>
+                      </div>
                       <img id="cardPreviewImage" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" hidden>
+                      <div class="card-preview-items" id="cardPreviewItems" hidden></div>
                       <small id="cardPreviewMeta"></small>
                     </div>
                   </div>
@@ -1819,6 +1846,7 @@ const DS_UI_SHELL = (function () {
                   <button data-act="exportQueue" type="button">export queue</button>
                   <button data-act="dedupeQueue" type="button">dedupe queue</button>
                   <button data-act="reverseQueue" type="button">reverse queue</button>
+                  <button data-act="shuffleQueue" type="button">shuffle queue</button>
                   <button data-act="toggleReplace" type="button" aria-expanded="false" aria-controls="replaceBox">find &amp; replace</button>
                   <button data-act="undoQueue" type="button" hidden>undo</button>
                   <button data-act="clearQueue" type="button">clear queue</button>
@@ -3085,6 +3113,22 @@ const DS_UI_SHELL = (function () {
                       <span class="tag-note" id="dmAllNote">List your DM and group DM channels with a saved token.</span>
                     </div>
                     <div class="pin-list dm-list" id="dmAllList" role="group" aria-label="My DMs" hidden></div>
+                    <div class="group-head"><span>group DM</span></div>
+                    <div class="two">
+                      <label class="field" for="groupDmChannel">CHANNEL ID <span>empty = target channel</span><input id="groupDmChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                      <label class="field" for="groupDmUser">USER ID <span>15 to 22 digits</span><input id="groupDmUser" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>
+                    </div>
+                    <div class="two">
+                      <label class="field" for="groupDmToken">ACCESS TOKEN <span>for add · never saved</span><input id="groupDmToken" type="password" autocomplete="off" spellcheck="false" placeholder="user access token"></label>
+                      <label class="field" for="groupDmNick">NICK <span>optional · max 100 chars</span><input id="groupDmNick" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Nickname"></label>
+                    </div>
+                    <div class="embed-actions">
+                      <button data-act="addGroupDm" type="button">add recipient</button>
+                      <button data-act="removeGroupDm" type="button">remove recipient</button>
+                    </div>
+                    <div class="tag-row">
+                      <span class="tag-note" id="groupDmNote">Add or remove a user in a group DM. Empty channel ID uses the target channel.</span>
+                    </div>
                     <div class="group-head"><span>typing and user lookup</span></div>
                     <div class="two">
                       <label class="field" for="typingChannel">CHANNEL ID <span>empty = target channel</span><input id="typingChannel" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="123456789012345678"></label>

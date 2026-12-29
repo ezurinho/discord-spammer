@@ -411,6 +411,22 @@
   const CARD_ACCENT_MAX = 0xFFFFFF;
   const CARD_IMAGE_MAX = 2048;
   const CARD_TEXT_MAX = 4000;
+  // Round 145: components v2 extras from the December 2026 changelog.
+  // Collapsible (type 24), Overflow Menu (type 25), Menu Action Item
+  // (type 26) with link style 3, and Thumbnail (type 11) sizes.
+  const CARD_COMPONENTS_MAX = 40;
+  const CARD_COLLAPSE_ITEMS_MAX = 10;
+  const CARD_COLLAPSE_LABEL_MAX = 100;
+  const CARD_COLLAPSE_DESC_MAX = 100;
+  const CARD_OVERFLOW_ITEMS_MAX = 8;
+  const CARD_OVERFLOW_GROUPS_MAX = 8;
+  const CARD_OVERFLOW_LABEL_MAX = 80;
+  const CARD_OVERFLOW_DESC_MAX = 100;
+  const CARD_OVERFLOW_GROUP_MAX = 80;
+  const CARD_OVERFLOW_URL_MAX = 512;
+  const CARD_THUMB_MAX = 2048;
+  const CARD_THUMB_SIZE_NAMES = ['large responsive', 'large', 'medium responsive', 'medium', 'small'];
+  const GROUP_DM_NICK_MAX = 100;
   const MESSAGE_FLAG_SILENT = 4096;
   const MESSAGE_FLAG_VOICE = 8192;
   const MESSAGE_FLAG_SNAPSHOT = 16384;
@@ -508,10 +524,79 @@
     return [{ type: 1, components: buttons }];
   }
 
+  // Round 145: collapsible items (type 24), link overflow items (type 25
+  // with type 26 link items) and the thumbnail (type 11) for the card.
+  function cleanCardCollapsible(value) {
+    if (value == null) return [];
+    if (!Array.isArray(value)) throw new Error('Card collapsible items are not valid.');
+    if (value.length > CARD_COLLAPSE_ITEMS_MAX) throw new Error('Use up to 10 collapsible items.');
+    const items = [];
+    for (let i = 0; i < value.length; i += 1) {
+      const raw = value[i] && typeof value[i] === 'object' ? value[i] : {};
+      const n = i + 1;
+      const label = clean(raw.label);
+      const description = clean(raw.description);
+      const text = String(raw.text == null ? '' : raw.text).replace(/\r\n?/g, '\n').trim();
+      if (!label) throw new Error('Collapsible item ' + n + ' needs a label.');
+      if (label.length > CARD_COLLAPSE_LABEL_MAX) throw new Error('Collapsible item ' + n + ' label is over 100 characters.');
+      if (description.length > CARD_COLLAPSE_DESC_MAX) throw new Error('Collapsible item ' + n + ' description is over 100 characters.');
+      if (!text) throw new Error('Collapsible item ' + n + ' needs text.');
+      if (text.length > CARD_TEXT_MAX) throw new Error('Collapsible item ' + n + ' text is over 4000 characters.');
+      items.push({ label, description, expanded: raw.expanded === true, text });
+    }
+    return items;
+  }
+
+  function cleanCardOverflow(value) {
+    if (value == null) return [];
+    if (!Array.isArray(value)) throw new Error('Card overflow items are not valid.');
+    if (value.length > CARD_OVERFLOW_ITEMS_MAX) throw new Error('Use up to 8 overflow items.');
+    const groups = new Set();
+    const items = [];
+    for (let i = 0; i < value.length; i += 1) {
+      const raw = value[i] && typeof value[i] === 'object' ? value[i] : {};
+      const n = i + 1;
+      const label = clean(raw.label);
+      const url = clean(raw.url);
+      const description = clean(raw.description);
+      const group = clean(raw.group);
+      if (!label) throw new Error('Overflow item ' + n + ' needs a label.');
+      if (label.length > CARD_OVERFLOW_LABEL_MAX) throw new Error('Overflow item ' + n + ' label is over 80 characters.');
+      if (!url) throw new Error('Overflow item ' + n + ' needs a URL.');
+      if (url.length > CARD_OVERFLOW_URL_MAX) throw new Error('Overflow item ' + n + ' URL is over 512 characters.');
+      if (!/^https?:\/\//i.test(url)) throw new Error('Overflow item ' + n + ' URL must start with http:// or https://.');
+      if (description.length > CARD_OVERFLOW_DESC_MAX) throw new Error('Overflow item ' + n + ' description is over 100 characters.');
+      if (group.length > CARD_OVERFLOW_GROUP_MAX) throw new Error('Overflow group label is over 80 characters.');
+      if (group) groups.add(group);
+      items.push({ label, url, description, group });
+    }
+    if (groups.size > CARD_OVERFLOW_GROUPS_MAX) throw new Error('Use up to 8 overflow groups.');
+    return items;
+  }
+
+  function cleanCardThumb(value) {
+    if (value == null || value === '') return null;
+    const raw = typeof value === 'string' ? { url: value } : (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
+    if (!raw) throw new Error('Card thumbnail is not valid.');
+    const url = clean(raw.url);
+    if (!url) return null;
+    if (url.length > CARD_THUMB_MAX) throw new Error('Card thumbnail URL is over 2048 characters.');
+    if (!/^https?:\/\//i.test(url) && !/^attachment:\/\//i.test(url)) {
+      throw new Error('Card thumbnail must start with http://, https:// or attachment://.');
+    }
+    if (/^attachment:\/\//i.test(url) && !url.slice('attachment://'.length)) {
+      throw new Error('Card thumbnail needs a file name after attachment://.');
+    }
+    const sizeRaw = raw.size == null || raw.size === '' ? 0 : Number(raw.size);
+    if (!Number.isInteger(sizeRaw) || sizeRaw < 0 || sizeRaw > 4) throw new Error('Card thumbnail size must be 0 to 4.');
+    return { url, size: sizeRaw, spoiler: raw.spoiler === true };
+  }
+
   // Round 142: components v2 card messages. A card is one container with a
   // text display, an optional image gallery, file components and link
   // buttons. The message flag IS_COMPONENTS_V2 turns it on. content, embeds,
-  // stickers, polls and themes are not allowed with this flag.
+  // stickers, polls and themes are not allowed with this flag. Round 145
+  // adds collapsible items, link overflow items and a section thumbnail.
   function cleanCard(value) {
     if (value == null) return null;
     if (typeof value !== 'object' || Array.isArray(value)) throw new Error('Card is not valid.');
@@ -529,7 +614,38 @@
         throw new Error('Card image must start with http://, https:// or attachment://.');
       }
     }
-    return { accent, spoiler, image };
+    const collapsible = cleanCardCollapsible(value.collapsible);
+    const overflow = cleanCardOverflow(value.overflow);
+    const thumb = cleanCardThumb(value.thumb);
+    const card = { accent, spoiler, image };
+    if (collapsible.length) card.collapsible = collapsible;
+    if (overflow.length) card.overflow = overflow;
+    if (thumb) card.thumb = thumb;
+    return card;
+  }
+
+  // Every component counts toward the 40 total limit: the container, its
+  // children, the collapsible, the child components inside each collapsible
+  // item, the overflow menu and each menu action item. Collapsible items and
+  // overflow groups themselves do not count.
+  function cardComponentCount(components) {
+    let count = 0;
+    for (const item of Array.isArray(components) ? components : []) {
+      if (!item || typeof item !== 'object') continue;
+      count += 1;
+      if (Array.isArray(item.components)) count += cardComponentCount(item.components);
+      if (Array.isArray(item.items)) {
+        for (const entry of item.items) {
+          if (entry && Array.isArray(entry.components)) count += cardComponentCount(entry.components);
+        }
+      }
+      if (Array.isArray(item.groups)) {
+        for (const group of item.groups) {
+          if (group && Array.isArray(group.components)) count += cardComponentCount(group.components);
+        }
+      }
+    }
+    return count;
   }
 
   function cardComponents(content, card, files, buttons) {
@@ -537,7 +653,17 @@
     const text = String(content == null ? '' : content);
     if (!text.trim()) throw new Error('Add a message for the card.');
     if (text.length > CARD_TEXT_MAX) throw new Error('Card text is over 4000 characters.');
-    const children = [{ type: 10, content: text }];
+    const children = [];
+    const thumb = info.thumb && typeof info.thumb === 'object' ? info.thumb : null;
+    if (thumb && clean(thumb.url)) {
+      const accessory = { type: 11, media: { url: clean(thumb.url) } };
+      const size = Number(thumb.size);
+      if (Number.isInteger(size) && size >= 0 && size <= 4) accessory.size = size;
+      if (thumb.spoiler === true) accessory.spoiler = true;
+      children.push({ type: 9, components: [{ type: 10, content: text }], accessory });
+    } else {
+      children.push({ type: 10, content: text });
+    }
     const image = clean(info.image);
     if (image) {
       children.push({ type: 14, divider: true, spacing: 1 });
@@ -549,11 +675,49 @@
       if (!name) continue;
       children.push({ type: 13, file: { url: 'attachment://' + name } });
     }
+    const collapsible = Array.isArray(info.collapsible) ? info.collapsible : [];
+    if (collapsible.length) {
+      children.push({
+        type: 24,
+        items: collapsible.map((raw) => {
+          const item = raw && typeof raw === 'object' ? raw : {};
+          const entry = {
+            label: clean(item.label),
+            components: [{ type: 10, content: String(item.text == null ? '' : item.text) }],
+          };
+          const description = clean(item.description);
+          if (description) entry.description = description;
+          if (item.expanded === true) entry.expanded = true;
+          return entry;
+        }),
+      });
+    }
     const rows = cleanComponents(buttons);
     if (rows) children.push(...rows);
+    const overflow = Array.isArray(info.overflow) ? info.overflow : [];
+    if (overflow.length) {
+      const groups = [];
+      const index = new Map();
+      for (const raw of overflow) {
+        const item = raw && typeof raw === 'object' ? raw : {};
+        const label = clean(item.group);
+        let group = index.has(label) ? groups[index.get(label)] : null;
+        if (!group) {
+          group = label ? { label, components: [] } : { components: [] };
+          index.set(label, groups.length);
+          groups.push(group);
+        }
+        const entry = { type: 26, label: clean(item.label), style: 3, url: clean(item.url) };
+        const description = clean(item.description);
+        if (description) entry.description = description;
+        group.components.push(entry);
+      }
+      children.push({ type: 1, components: [{ type: 25, groups }] });
+    }
     const container = { type: 17, components: children };
     if (info.accent != null) container.accent_color = info.accent;
     if (info.spoiler === true) container.spoiler = true;
+    if (cardComponentCount([container]) > CARD_COMPONENTS_MAX) throw new Error('Cards allow up to 40 components.');
     return [container];
   }
 
@@ -11362,6 +11526,62 @@
     return { ok: true, channels, count: channels.length };
   }
 
+  // Round 145: group DM recipients. Add takes the user access token (the
+  // gdm.join scope) and an optional nick; remove takes no body. Neither logs
+  // the access token.
+  function groupDmRecipientUrl(channelIdValue, userIdValue, origin) {
+    const cid = channelId(channelIdValue);
+    if (!cid) throw new Error('Channel ID is not valid.');
+    const uid = snowflake(userIdValue);
+    if (!uid) throw new Error('User ID is not valid.');
+    return baseFor(origin) + '/channels/' + cid + '/recipients/' + uid;
+  }
+
+  async function addGroupDmRecipient(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = groupDmRecipientUrl(opts.channelId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const access = clean(opts.accessToken);
+    if (!access) return { ok: false, error: 'Add the user access token first.' };
+    const body = { access_token: access };
+    const nick = clean(opts.nick);
+    if (nick) {
+      if (nick.length > GROUP_DM_NICK_MAX) return { ok: false, error: 'Nick is over 100 characters.' };
+      body.nick = nick;
+    }
+    const result = await jsonRequest(opts, 'PUT', url, body, null, {
+      403: 'No permission to add that user to the group DM.',
+      404: 'Group DM or user not found.',
+    });
+    if (!result.ok) return result;
+    const json = result.json && typeof result.json === 'object' ? result.json : {};
+    return {
+      ok: true,
+      channelId: messageId(json.id) || channelId(opts.channelId),
+      recipientCount: Array.isArray(json.recipients) ? json.recipients.length : 0,
+    };
+  }
+
+  async function removeGroupDmRecipient(options) {
+    const opts = options || {};
+    let url;
+    try {
+      url = groupDmRecipientUrl(opts.channelId, opts.userId, opts.origin);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const result = await jsonRequest(opts, 'DELETE', url, undefined, null, {
+      403: 'No permission to remove that user from the group DM.',
+      404: 'Group DM or user not found.',
+    });
+    if (!result.ok) return result;
+    return { ok: true, channelId: channelId(opts.channelId), userId: snowflake(opts.userId) };
+  }
+
   return {
     BASE,
     baseFor,
@@ -11744,6 +11964,10 @@
     userDmsUrl,
     dmChannelFromJson,
     listUserDms,
+    GROUP_DM_NICK_MAX,
+    groupDmRecipientUrl,
+    addGroupDmRecipient,
+    removeGroupDmRecipient,
     typingUrl,
     userByIdUrl,
     currentUserGuildMemberUrl,
@@ -11828,6 +12052,21 @@
     messageExtrasText,
     cleanCard,
     cardComponents,
+    cleanCardCollapsible,
+    cleanCardOverflow,
+    cleanCardThumb,
+    CARD_COMPONENTS_MAX,
+    CARD_COLLAPSE_ITEMS_MAX,
+    CARD_COLLAPSE_LABEL_MAX,
+    CARD_COLLAPSE_DESC_MAX,
+    CARD_OVERFLOW_ITEMS_MAX,
+    CARD_OVERFLOW_GROUPS_MAX,
+    CARD_OVERFLOW_LABEL_MAX,
+    CARD_OVERFLOW_DESC_MAX,
+    CARD_OVERFLOW_GROUP_MAX,
+    CARD_OVERFLOW_URL_MAX,
+    CARD_THUMB_MAX,
+    CARD_THUMB_SIZE_NAMES,
     cleanEditAttachments,
     attachmentList,
     memberFlagNames,

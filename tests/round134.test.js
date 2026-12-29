@@ -900,13 +900,13 @@ test('the panel wires auto mod, channels, soundboard and welcome', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.86.0', () => {
-  assert.equal(pkg.version, '1.86.0');
-  assert.match(built, /\/\/ @version\s+1.86.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.86.0';"));
-  assert.match(meta, /\/\/ @version\s+1.86.0\b/);
-  assert.match(changelog, /^## 1\.86\.0 /m);
-  assert.match(readme, /1\.86\.0/);
+test('docs, package and built bundle agree on 1.87.0', () => {
+  assert.equal(pkg.version, '1.87.0');
+  assert.match(built, /\/\/ @version\s+1.87.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.87.0';"));
+  assert.match(meta, /\/\/ @version\s+1.87.0\b/);
+  assert.match(changelog, /^## 1\.87\.0 /m);
+  assert.match(readme, /1\.87\.0/);
   assert.ok(verify.includes('## 88. Auto mod, channels, soundboard and welcome screen (1.76.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND134.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.76.0.md')));

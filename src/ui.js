@@ -6,7 +6,7 @@ const DS_UI = (function () {
   const API = globalThis.DS_API;
   const TOKEN = globalThis.DS_TOKEN;
   const PRESETS = globalThis.DS_PRESETS;
-  const VERSION = '1.86.0';
+  const VERSION = '1.87.0';
   const STORE_CONFIG = 'ds.config.v1';
   const STORE_API = 'ds.api.v1';
   const STORE_WEBHOOK = 'ds.webhook.v1';
@@ -1855,7 +1855,8 @@ const DS_UI = (function () {
   }
 
   // Round 142: components v2 card summary, state and preview. The preview
-  // uses textContent only, never HTML.
+  // uses textContent only, never HTML. Round 145 adds the thumbnail, the
+  // collapsible items and the overflow menu links.
   function paintCard() {
     if (!refs.cardHint) return;
     const raw = {
@@ -1863,9 +1864,16 @@ const DS_UI = (function () {
       cardAccent: field('cardAccent') ? field('cardAccent').value : config.cardAccent,
       cardSpoiler: field('cardSpoiler') ? field('cardSpoiler').checked : config.cardSpoiler === true,
       cardImage: field('cardImage') ? field('cardImage').value : config.cardImage,
+      cardCollapsible: readCardCollapsible(),
+      cardOverflow: readCardOverflow(),
+      cardThumb: field('cardThumb') ? field('cardThumb').value : config.cardThumb,
+      cardThumbSize: field('cardThumbSize') ? field('cardThumbSize').value : config.cardThumbSize,
+      cardThumbSpoiler: field('cardThumbSpoiler') ? field('cardThumbSpoiler').checked : config.cardThumbSpoiler === true,
     };
     const files = attachmentFiles.map((file) => (file && file.name ? file.name : ''));
     const check = C.cardFromConfig ? C.cardFromConfig(raw, { files }) : { active: false, valid: true, card: null, error: '', accent: '', spoiler: false, image: '' };
+    const sizeNames = C.CARD_THUMB_SIZE_NAMES || ['large responsive', 'large', 'medium responsive', 'medium', 'small'];
+    const card = check.valid && check.card ? check.card : null;
     if (!check.active) {
       refs.cardHint.textContent = 'optional · send as a components v2 card';
     } else if (!check.valid) {
@@ -1875,6 +1883,9 @@ const DS_UI = (function () {
       if (check.accent) bits.push('accent ' + check.accent);
       if (check.spoiler) bits.push('spoiler');
       if (check.image) bits.push('image');
+      if (card && card.thumb) bits.push('thumbnail ' + (sizeNames[card.thumb.size] || card.thumb.size));
+      if (card && card.collapsible && card.collapsible.length) bits.push(card.collapsible.length + (card.collapsible.length === 1 ? ' collapsible' : ' collapsibles'));
+      if (card && card.overflow && card.overflow.length) bits.push(card.overflow.length + (card.overflow.length === 1 ? ' overflow link' : ' overflow links'));
       refs.cardHint.textContent = bits.join(' · ');
     }
     if (refs.cardBox) refs.cardBox.dataset.state = check.active ? (check.valid ? 'on' : 'bad') : 'off';
@@ -1888,6 +1899,13 @@ const DS_UI = (function () {
       const text = field('messages') ? field('messages').value.trim() : '';
       refs.cardPreviewText.textContent = text ? text.slice(0, 160) : 'Your message text shows here.';
     }
+    if (refs.cardPreviewThumb) {
+      const thumb = card && card.thumb ? card.thumb.url : '';
+      const show = /^https?:\/\//i.test(thumb);
+      refs.cardPreviewThumb.hidden = !show;
+      if (show) refs.cardPreviewThumb.src = thumb;
+      else refs.cardPreviewThumb.removeAttribute('src');
+    }
     if (refs.cardPreviewImage) {
       const image = check.image || '';
       const show = /^https?:\/\//i.test(image);
@@ -1895,13 +1913,240 @@ const DS_UI = (function () {
       if (show) refs.cardPreviewImage.src = image;
       else refs.cardPreviewImage.removeAttribute('src');
     }
+    if (refs.cardPreviewItems) {
+      refs.cardPreviewItems.textContent = '';
+      const tags = [];
+      for (const item of (card && card.collapsible) || []) tags.push('▸ ' + item.label);
+      for (const item of (card && card.overflow) || []) tags.push('↗ ' + item.label);
+      refs.cardPreviewItems.hidden = !tags.length;
+      for (const tag of tags) {
+        const span = document.createElement('span');
+        span.textContent = tag;
+        refs.cardPreviewItems.appendChild(span);
+      }
+    }
     if (refs.cardPreviewMeta) {
       const bits = [];
       if (check.accent) bits.push('accent ' + check.accent);
       if (check.spoiler) bits.push('spoiler');
       if (check.image) bits.push(check.image.startsWith('attachment://') ? 'file image' : 'image');
+      if (card && card.thumb) {
+        bits.push(card.thumb.url.startsWith('attachment://') ? 'file thumbnail' : 'thumbnail ' + (sizeNames[card.thumb.size] || card.thumb.size));
+        if (card.thumb.spoiler) bits.push('thumb spoiler');
+      }
+      if (card && card.collapsible && card.collapsible.length) bits.push(card.collapsible.length + (card.collapsible.length === 1 ? ' collapsible' : ' collapsibles'));
+      if (card && card.overflow && card.overflow.length) bits.push(card.overflow.length + (card.overflow.length === 1 ? ' overflow link' : ' overflow links'));
       refs.cardPreviewMeta.textContent = bits.join(' · ') || 'plain card';
     }
+  }
+
+  // Round 145: one row per collapsible item. The list is built only on load,
+  // add, remove and clear, so typing in a row never loses focus.
+  function paintCardCollapsible(items) {
+    const list = refs.cardCollapsibleList;
+    if (!list) return;
+    const rows = Array.isArray(items) ? items : [];
+    list.textContent = '';
+    rows.forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'embed-field-row card-collapse-row';
+      const label = document.createElement('input');
+      label.type = 'text';
+      label.maxLength = 100;
+      label.placeholder = 'item label';
+      label.autocomplete = 'off';
+      label.spellcheck = false;
+      label.dataset.cardCollapse = 'label';
+      label.value = item && item.label ? item.label : '';
+      label.setAttribute('aria-label', 'Collapsible ' + (index + 1) + ' label');
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.dataset.act = 'removeCollapsible';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove collapsible ' + (index + 1));
+      const text = document.createElement('input');
+      text.type = 'text';
+      text.maxLength = 4000;
+      text.placeholder = 'text inside the item';
+      text.autocomplete = 'off';
+      text.spellcheck = false;
+      text.dataset.cardCollapse = 'text';
+      text.value = item && item.text ? item.text : '';
+      text.setAttribute('aria-label', 'Collapsible ' + (index + 1) + ' text');
+      const description = document.createElement('input');
+      description.type = 'text';
+      description.maxLength = 100;
+      description.placeholder = 'description (optional)';
+      description.autocomplete = 'off';
+      description.spellcheck = false;
+      description.dataset.cardCollapse = 'description';
+      description.value = item && item.description ? item.description : '';
+      description.setAttribute('aria-label', 'Collapsible ' + (index + 1) + ' description');
+      const openLabel = document.createElement('label');
+      openLabel.className = 'embed-inline';
+      const open = document.createElement('input');
+      open.type = 'checkbox';
+      open.dataset.cardCollapse = 'expanded';
+      open.checked = Boolean(item && item.expanded);
+      openLabel.appendChild(open);
+      openLabel.appendChild(document.createTextNode(' open at start'));
+      row.appendChild(label);
+      row.appendChild(remove);
+      row.appendChild(text);
+      row.appendChild(description);
+      row.appendChild(openLabel);
+      list.appendChild(row);
+      for (const input of [label, text, description, open]) {
+        input.addEventListener('input', commitForm);
+        input.addEventListener('change', commitForm);
+      }
+      remove.addEventListener('click', () => removeCardCollapsible(index));
+    });
+    if (refs.cardCollapsibleHint) refs.cardCollapsibleHint.textContent = rows.length + ' of 10 items';
+    const addButton = shell ? shell.querySelector('[data-act="addCollapsible"]') : null;
+    if (addButton) addButton.disabled = rows.length >= 10;
+  }
+
+  function readCardCollapsible() {
+    if (!refs.cardCollapsibleList) return [];
+    return Array.from(refs.cardCollapsibleList.querySelectorAll('.card-collapse-row')).map((row) => {
+      const pick = (name) => row.querySelector('[data-card-collapse="' + name + '"]');
+      const label = pick('label');
+      const description = pick('description');
+      const expanded = pick('expanded');
+      const text = pick('text');
+      return {
+        label: label ? label.value : '',
+        description: description ? description.value : '',
+        expanded: Boolean(expanded && expanded.checked),
+        text: text ? text.value : '',
+      };
+    });
+  }
+
+  function addCardCollapsible() {
+    const rows = readCardCollapsible();
+    if (rows.length >= 10) {
+      setNotice('You can add up to 10 collapsible items.', 'bad');
+      return;
+    }
+    rows.push({ label: '', description: '', expanded: false, text: '' });
+    paintCardCollapsible(rows);
+    const inputs = refs.cardCollapsibleList ? refs.cardCollapsibleList.querySelectorAll('[data-card-collapse="label"]') : [];
+    if (inputs.length) inputs[inputs.length - 1].focus();
+    commitForm();
+  }
+
+  function removeCardCollapsible(index) {
+    const rows = readCardCollapsible();
+    rows.splice(index, 1);
+    paintCardCollapsible(rows);
+    commitForm();
+  }
+
+  // Round 145: one row per link overflow item. Items with the same group
+  // label share a group in the menu; an empty group has no header.
+  function paintCardOverflow(items) {
+    const list = refs.cardOverflowList;
+    if (!list) return;
+    const rows = Array.isArray(items) ? items : [];
+    list.textContent = '';
+    rows.forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'embed-field-row card-overflow-row';
+      const label = document.createElement('input');
+      label.type = 'text';
+      label.maxLength = 80;
+      label.placeholder = 'link label';
+      label.autocomplete = 'off';
+      label.spellcheck = false;
+      label.dataset.cardOverflow = 'label';
+      label.value = item && item.label ? item.label : '';
+      label.setAttribute('aria-label', 'Overflow link ' + (index + 1) + ' label');
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.dataset.act = 'removeOverflow';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove overflow link ' + (index + 1));
+      const url = document.createElement('input');
+      url.type = 'text';
+      url.maxLength = 512;
+      url.placeholder = 'https://example.com';
+      url.autocomplete = 'off';
+      url.spellcheck = false;
+      url.dataset.cardOverflow = 'url';
+      url.value = item && item.url ? item.url : '';
+      url.setAttribute('aria-label', 'Overflow link ' + (index + 1) + ' URL');
+      const description = document.createElement('input');
+      description.type = 'text';
+      description.maxLength = 100;
+      description.placeholder = 'description (optional)';
+      description.autocomplete = 'off';
+      description.spellcheck = false;
+      description.dataset.cardOverflow = 'description';
+      description.value = item && item.description ? item.description : '';
+      description.setAttribute('aria-label', 'Overflow link ' + (index + 1) + ' description');
+      const group = document.createElement('input');
+      group.type = 'text';
+      group.maxLength = 80;
+      group.placeholder = 'group label (optional)';
+      group.autocomplete = 'off';
+      group.spellcheck = false;
+      group.dataset.cardOverflow = 'group';
+      group.value = item && item.group ? item.group : '';
+      group.setAttribute('aria-label', 'Overflow link ' + (index + 1) + ' group');
+      row.appendChild(label);
+      row.appendChild(remove);
+      row.appendChild(url);
+      row.appendChild(description);
+      row.appendChild(group);
+      list.appendChild(row);
+      for (const input of [label, url, description, group]) {
+        input.addEventListener('input', commitForm);
+        input.addEventListener('change', commitForm);
+      }
+      remove.addEventListener('click', () => removeCardOverflow(index));
+    });
+    if (refs.cardOverflowHint) refs.cardOverflowHint.textContent = rows.length + ' of 8 links';
+    const addButton = shell ? shell.querySelector('[data-act="addOverflow"]') : null;
+    if (addButton) addButton.disabled = rows.length >= 8;
+  }
+
+  function readCardOverflow() {
+    if (!refs.cardOverflowList) return [];
+    return Array.from(refs.cardOverflowList.querySelectorAll('.card-overflow-row')).map((row) => {
+      const pick = (name) => row.querySelector('[data-card-overflow="' + name + '"]');
+      const label = pick('label');
+      const url = pick('url');
+      const description = pick('description');
+      const group = pick('group');
+      return {
+        label: label ? label.value : '',
+        url: url ? url.value : '',
+        description: description ? description.value : '',
+        group: group ? group.value : '',
+      };
+    });
+  }
+
+  function addCardOverflow() {
+    const rows = readCardOverflow();
+    if (rows.length >= 8) {
+      setNotice('You can add up to 8 overflow links.', 'bad');
+      return;
+    }
+    rows.push({ label: '', url: '', description: '', group: '' });
+    paintCardOverflow(rows);
+    const inputs = refs.cardOverflowList ? refs.cardOverflowList.querySelectorAll('[data-card-overflow="label"]') : [];
+    if (inputs.length) inputs[inputs.length - 1].focus();
+    commitForm();
+  }
+
+  function removeCardOverflow(index) {
+    const rows = readCardOverflow();
+    rows.splice(index, 1);
+    paintCardOverflow(rows);
+    commitForm();
   }
 
   // Round 120: one-shot forward hint. The forward sends only a message
@@ -15445,6 +15690,94 @@ const DS_UI = (function () {
     }
   }
 
+  // Round 145: add or remove a group DM recipient. The access token field is
+  // a secret: it is read at click time and never saved, logged or shown.
+  function groupDmTarget(noteEl, action) {
+    if (!userToken(noteEl, action)) return null;
+    const channelRaw = field('groupDmChannel') ? field('groupDmChannel').value.trim() : '';
+    const channelId = channelRaw || apiState.channelId || '';
+    if (!API.channelId(channelId)) {
+      const text = 'Add a group DM channel ID first.';
+      if (noteEl) noteEl.textContent = text;
+      setNotice(text, 'bad');
+      return null;
+    }
+    const userId = field('groupDmUser') ? field('groupDmUser').value.trim() : '';
+    if (!API.channelId(userId)) {
+      const text = 'Add a user ID first.';
+      if (noteEl) noteEl.textContent = text;
+      setNotice(text, 'bad');
+      return null;
+    }
+    return { channelId, userId };
+  }
+
+  async function addGroupDm() {
+    const target = groupDmTarget(refs.groupDmNote, 'add a recipient');
+    if (!target) return;
+    const accessToken = field('groupDmToken') ? field('groupDmToken').value.trim() : '';
+    if (!accessToken) {
+      const text = 'Add the user access token first.';
+      if (refs.groupDmNote) refs.groupDmNote.textContent = text;
+      setNotice(text, 'bad');
+      return;
+    }
+    const nick = field('groupDmNick') ? field('groupDmNick').value.trim() : '';
+    const button = shell.querySelector('[data-act="addGroupDm"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Adding...';
+    }
+    try {
+      const result = await API.addGroupDmRecipient({ channelId: target.channelId, userId: target.userId, accessToken, nick, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.groupDmNote) refs.groupDmNote.textContent = result.error || 'Add recipient failed.';
+        setNotice(result.error || 'Add recipient failed.', 'bad');
+        logEntry('err', 'Add group DM recipient failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const text = 'Added user ' + target.userId + ' to the group DM.';
+      if (refs.groupDmNote) refs.groupDmNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', 'user · added ' + target.userId + ' to group DM ' + target.channelId);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'add recipient';
+      }
+    }
+  }
+
+  async function removeGroupDm() {
+    const target = groupDmTarget(refs.groupDmNote, 'remove a recipient');
+    if (!target) return;
+    const button = shell.querySelector('[data-act="removeGroupDm"]');
+    if (button && button.disabled) return;
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Removing...';
+    }
+    try {
+      const result = await API.removeGroupDmRecipient({ channelId: target.channelId, userId: target.userId, token: apiState.token, origin: apiOrigin() });
+      if (!result.ok) {
+        if (refs.groupDmNote) refs.groupDmNote.textContent = result.error || 'Remove recipient failed.';
+        setNotice(result.error || 'Remove recipient failed.', 'bad');
+        logEntry('err', 'Remove group DM recipient failed: ' + (result.error || 'unknown error'));
+        return;
+      }
+      const text = 'Removed user ' + target.userId + ' from the group DM.';
+      if (refs.groupDmNote) refs.groupDmNote.textContent = text;
+      setNotice(text);
+      logEntry('ok', 'user · removed ' + target.userId + ' from group DM ' + target.channelId);
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'remove recipient';
+      }
+    }
+  }
+
   // Round 128: channel webhook manager. The webhook token is a secret; the
   // panel only uses it to fill the webhook URL field and never logs it.
   function paintWebhooksHint() {
@@ -15748,6 +16081,11 @@ const DS_UI = (function () {
     if (field('cardAccent')) field('cardAccent').value = '';
     if (field('cardSpoiler')) field('cardSpoiler').checked = false;
     if (field('cardImage')) field('cardImage').value = '';
+    if (field('cardThumb')) field('cardThumb').value = '';
+    if (field('cardThumbSize')) field('cardThumbSize').value = '0';
+    if (field('cardThumbSpoiler')) field('cardThumbSpoiler').checked = false;
+    paintCardCollapsible([]);
+    paintCardOverflow([]);
     commitForm();
     paintCard();
     setNotice('Card cleared.');
@@ -16834,6 +17172,11 @@ const DS_UI = (function () {
     if (field('tplEditName')) field('tplEditName').value = '';
     if (field('tplEditDesc')) field('tplEditDesc').value = '';
     if (field('dmUserId')) field('dmUserId').value = '';
+    if (field('groupDmChannel')) field('groupDmChannel').value = '';
+    if (field('groupDmUser')) field('groupDmUser').value = '';
+    if (field('groupDmToken')) field('groupDmToken').value = '';
+    if (field('groupDmNick')) field('groupDmNick').value = '';
+    if (refs.groupDmNote) refs.groupDmNote.textContent = 'Add or remove a user in a group DM. Empty channel ID uses the target channel.';
     if (field('typingChannel')) field('typingChannel').value = '';
     if (field('userLookupId')) field('userLookupId').value = '';
     if (field('myMemberNick')) field('myMemberNick').value = '';
@@ -17362,6 +17705,11 @@ const DS_UI = (function () {
       cardAccent: field('cardAccent') ? field('cardAccent').value : config.cardAccent,
       cardSpoiler: field('cardSpoiler') ? field('cardSpoiler').checked : config.cardSpoiler === true,
       cardImage: field('cardImage') ? field('cardImage').value : config.cardImage,
+      cardCollapsible: readCardCollapsible(),
+      cardOverflow: readCardOverflow(),
+      cardThumb: field('cardThumb') ? field('cardThumb').value : config.cardThumb,
+      cardThumbSize: field('cardThumbSize') ? field('cardThumbSize').value : config.cardThumbSize,
+      cardThumbSpoiler: field('cardThumbSpoiler') ? field('cardThumbSpoiler').checked : config.cardThumbSpoiler === true,
       sound: field('sound').checked,
     });
     next.messages = messages;
@@ -17884,6 +18232,9 @@ const DS_UI = (function () {
     const themeKey = themeCheck.active ? (themeCheck.valid ? 'theme:' + themeCheck.count + ':' + themeCheck.theme.gradient_angle + ':' + themeCheck.theme.base_mix + ':' + themeCheck.theme.base_theme : 'themebad:' + themeCheck.error) : '';
     const cardCheck = C.cardFromConfig ? C.cardFromConfig(config, { files }) : { active: false, valid: true, card: null, error: '', accent: '', spoiler: false, image: '' };
     const cardKey = cardCheck.active ? (cardCheck.valid ? 'card:' + (cardCheck.accent || '') + ':' + (cardCheck.spoiler ? '1' : '0') + ':' + (cardCheck.image || '') : 'cardbad:' + cardCheck.error) : '';
+    const cardExtraKey = cardCheck.active && cardCheck.valid && cardCheck.card
+      ? ':' + JSON.stringify(cardCheck.card.collapsible || []) + ':' + JSON.stringify(cardCheck.card.overflow || []) + ':' + JSON.stringify(cardCheck.card.thumb || null)
+      : '';
     const alts = attachmentAlts.filter((text) => String(text == null ? '' : text).trim()).length;
     const spoilers = attachmentSpoilers.filter(Boolean).length;
     const webhookThreadName = webhook ? apiState.webhookThreadName || '' : '';
@@ -17918,6 +18269,7 @@ const DS_UI = (function () {
       stickerKey,
       themeKey,
       cardKey,
+      cardExtraKey,
       webhookThreadName,
       webhookTags,
       webhook ? 'webhook' : 'token',
@@ -18292,7 +18644,13 @@ const DS_UI = (function () {
     if (field('cardAccent')) field('cardAccent').value = config.cardAccent || '';
     if (field('cardSpoiler')) field('cardSpoiler').checked = config.cardSpoiler === true;
     if (field('cardImage')) field('cardImage').value = config.cardImage || '';
+    if (field('cardThumb')) field('cardThumb').value = config.cardThumb || '';
+    if (field('cardThumbSize')) field('cardThumbSize').value = String(config.cardThumbSize == null ? 0 : config.cardThumbSize);
+    if (field('cardThumbSpoiler')) field('cardThumbSpoiler').checked = config.cardThumbSpoiler === true;
+    paintCardCollapsible(config.cardCollapsible || []);
+    paintCardOverflow(config.cardOverflow || []);
     if (refs.cardBox) refs.cardBox.open = Boolean(config.card || config.cardAccent || config.cardImage || config.cardSpoiler);
+    if (refs.cardBox && !refs.cardBox.open) refs.cardBox.open = Boolean(config.cardThumb || config.cardThumbSpoiler || (config.cardCollapsible && config.cardCollapsible.length) || (config.cardOverflow && config.cardOverflow.length));
     field('sound').checked = config.sound;
     applyTheme(themeBeforeChoice());
     mode(config.mode);
@@ -19963,6 +20321,21 @@ const DS_UI = (function () {
     setNotice('Reversed ' + result.count + ' line' + (result.count === 1 ? '' : 's') + '.');
   }
 
+  // Shuffle queue: random order of the composer lines, keeping fenced blocks
+  // whole. The board, next up and budget repaint through the same input event
+  // a paste uses, and undo puts the old order back.
+  function shuffleQueue() {
+    const area = field('messages');
+    const result = C.shuffleMessages(area.value);
+    if (!result.shuffled) {
+      setNotice(result.count < 2 ? 'Need at least two lines to shuffle.' : 'Need at least two different lines to shuffle.');
+      return;
+    }
+    pushQueueUndo('shuffle queue');
+    writeQueueText(result.text);
+    setNotice('Shuffled ' + result.count + ' lines.');
+  }
+
   // Drop the lines the board flags as long (over 1800 characters). The button
   // only shows while such a line exists, and removing them repaints through
   // the same input event a paste uses.
@@ -20968,6 +21341,8 @@ const DS_UI = (function () {
     if (dedupeQueueButton) dedupeQueueButton.addEventListener('click', dedupeQueue);
     const reverseQueueButton = shell.querySelector('[data-act="reverseQueue"]');
     if (reverseQueueButton) reverseQueueButton.addEventListener('click', reverseQueue);
+    const shuffleQueueButton = shell.querySelector('[data-act="shuffleQueue"]');
+    if (shuffleQueueButton) shuffleQueueButton.addEventListener('click', shuffleQueue);
     const clearQueueButton = shell.querySelector('[data-act="clearQueue"]');
     if (clearQueueButton) clearQueueButton.addEventListener('click', clearQueue);
     const dropLongButton = shell.querySelector('[data-act="dropLong"]');
@@ -21071,6 +21446,10 @@ const DS_UI = (function () {
     if (addEmbedFieldButton) addEmbedFieldButton.addEventListener('click', addEmbedField);
     const addButtonButton = shell.querySelector('[data-act="addButton"]');
     if (addButtonButton) addButtonButton.addEventListener('click', addLinkButton);
+    const addCollapsibleButton = shell.querySelector('[data-act="addCollapsible"]');
+    if (addCollapsibleButton) addCollapsibleButton.addEventListener('click', addCardCollapsible);
+    const addOverflowButton = shell.querySelector('[data-act="addOverflow"]');
+    if (addOverflowButton) addOverflowButton.addEventListener('click', addCardOverflow);
     const clearButtonsButton = shell.querySelector('[data-act="clearButtons"]');
     if (clearButtonsButton) clearButtonsButton.addEventListener('click', clearLinkButtons);
     for (const formatButton of shell.querySelectorAll('.format-row [data-format]')) {
@@ -21618,6 +21997,10 @@ const DS_UI = (function () {
     if (createDmButton) createDmButton.addEventListener('click', createDm);
     const loadDmsButton = shell.querySelector('[data-act="loadDms"]');
     if (loadDmsButton) loadDmsButton.addEventListener('click', loadDms);
+    const addGroupDmButton = shell.querySelector('[data-act="addGroupDm"]');
+    if (addGroupDmButton) addGroupDmButton.addEventListener('click', addGroupDm);
+    const removeGroupDmButton = shell.querySelector('[data-act="removeGroupDm"]');
+    if (removeGroupDmButton) removeGroupDmButton.addEventListener('click', removeGroupDm);
     const sendTypingButton = shell.querySelector('[data-act="sendTyping"]');
     if (sendTypingButton) sendTypingButton.addEventListener('click', sendTyping);
     const getUserButton = shell.querySelector('[data-act="getUser"]');
@@ -21688,6 +22071,7 @@ const DS_UI = (function () {
     if (addThreadMemberButton) addThreadMemberButton.addEventListener('click', addThreadMember);
     if (field('threadMemberUser')) field('threadMemberUser').addEventListener('input', paintThreadMembersHint);
     if (field('themeBase')) field('themeBase').addEventListener('change', commitForm);
+    if (field('cardThumbSize')) field('cardThumbSize').addEventListener('change', commitForm);
     const clearThemeButton = shell.querySelector('[data-act="clearTheme"]');
     if (clearThemeButton) clearThemeButton.addEventListener('click', clearTheme);
     const clearCardButton = shell.querySelector('[data-act="clearCard"]');
@@ -21728,7 +22112,7 @@ const DS_UI = (function () {
     for (const id of ['threadFromMessage', 'threadFromName', 'threadEditName', 'threadEditSlow', 'threadMemberUser']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
-    for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'channelEditBitrate', 'channelEditUserLimit', 'channelEditRegion', 'channelEditThreadSlow', 'channelEditReaction', 'channelEditTags', 'channelEditReason', 'profileUsername', 'permsId', 'memberLookupId', 'cardAccent', 'cardImage']) {
+    for (const id of ['channelEditName', 'channelEditTopic', 'channelEditSlow', 'channelEditBitrate', 'channelEditUserLimit', 'channelEditRegion', 'channelEditThreadSlow', 'channelEditReaction', 'channelEditTags', 'channelEditReason', 'profileUsername', 'permsId', 'memberLookupId', 'cardAccent', 'cardImage', 'cardThumb']) {
       if (field(id)) field(id).addEventListener('paste', pasteIntoField);
     }
     for (const id of ['pollMessageId', 'pollVoterAfter', 'soundSendChannel', 'soundSendId', 'soundSendGuild', 'soundEditId', 'soundEditName', 'soundEditEmoji', 'soundEditReason', 'voiceStateUser', 'voiceStateChannel', 'inviteTargetCode', 'inviteTargetUser', 'inviteTargetBulk', 'memberListAfter']) {
@@ -21743,7 +22127,7 @@ const DS_UI = (function () {
     guardPanelKeys();
     shell.querySelector('[data-act="clearApi"]').addEventListener('click', clearApi);
     for (const input of shell.querySelectorAll('input, textarea')) {
-      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason' || input.id === 'pollMessageId' || input.id === 'pollAnswerId' || input.id === 'pollVoterLimit' || input.id === 'pollVoterAfter' || input.id === 'soundSendChannel' || input.id === 'soundSendId' || input.id === 'soundSendGuild' || input.id === 'soundEditId' || input.id === 'soundEditName' || input.id === 'soundEditVolume' || input.id === 'soundEditEmoji' || input.id === 'soundEditReason' || input.id === 'voiceStateUser' || input.id === 'voiceStateChannel' || input.id === 'inviteTargetCode' || input.id === 'inviteTargetUser' || input.id === 'roleNewEmoji' || input.id === 'roleNewIcon' || input.id === 'roleEditEmoji' || input.id === 'roleEditIcon' || input.id === 'eventEditId' || input.id === 'eventEditName' || input.id === 'eventEditDesc' || input.id === 'eventEditStart' || input.id === 'eventEditEnd' || input.id === 'eventEditType' || input.id === 'eventEditChannel' || input.id === 'eventEditLocation' || input.id === 'eventEditImage' || input.id === 'eventEditReason' || input.id === 'autoModEditId' || input.id === 'autoModEditName' || input.id === 'autoModEditAction' || input.id === 'autoModEditPreset' || input.id === 'autoModEditKeywords' || input.id === 'autoModEditRegex' || input.id === 'autoModEditAllow' || input.id === 'autoModEditMention' || input.id === 'autoModEditAlertChannel' || input.id === 'autoModEditMinutes' || input.id === 'autoModEditMessage' || input.id === 'autoModEditExemptRoles' || input.id === 'autoModEditExemptChannels' || input.id === 'autoModEditEnabled' || input.id === 'autoModEditReason' || input.id === 'webhookEditId' || input.id === 'webhookEditName' || input.id === 'webhookEditAvatar' || input.id === 'webhookEditChannel' || input.id === 'webhookEditReason' || input.id === 'memberListLimit' || input.id === 'memberListAfter' || input.id === 'eventRecurrence' || input.id === 'eventWeekday' || input.id === 'eventNth' || input.id === 'eventMonth' || input.id === 'eventMonthDay' || input.id === 'eventEditRecurrence' || input.id === 'eventEditWeekday' || input.id === 'eventEditNth' || input.id === 'eventEditMonth' || input.id === 'eventEditMonthDay' || input.id === 'inviteTargetBulk') continue;
+      if (input.id === 'apiChannel' || input.id === 'apiExtra' || input.id === 'apiToken' || input.id === 'apiWebhook' || input.id === 'webhookName' || input.id === 'webhookAvatar' || input.id === 'webhookThreadName' || input.id === 'webhookTags' || input.id === 'forwardMessage' || input.id === 'forwardChannel' || input.id === 'editMessageId' || input.id === 'editText' || input.id === 'editThreadId' || input.id === 'pinMessageId' || input.id === 'reactMessageId' || input.id === 'reactEmoji' || input.id === 'searchText' || input.id === 'searchAuthor' || input.id === 'searchWhole' || input.id === 'searchPinned' || input.id === 'searchMention' || input.id === 'searchMentionRole' || input.id === 'webhookNewName' || input.id === 'threadFromMessage' || input.id === 'threadFromName' || input.id === 'threadEditName' || input.id === 'threadEditLocked' || input.id === 'threadEditSlow' || input.id === 'threadMemberUser' || input.id === 'memberQuery' || input.id === 'memberLookupId' || input.id === 'channelEditName' || input.id === 'channelEditTopic' || input.id === 'channelEditSlow' || input.id === 'channelEditNsfw' || input.id === 'permsTarget' || input.id === 'permsScope' || input.id === 'permsId' || input.id === 'permsImplicit' || input.id === 'roleNewName' || input.id === 'roleNewColor' || input.id === 'roleNewHoist' || input.id === 'roleNewMentionable' || input.id === 'roleMemberUser' || input.id === 'roleMemberRole' || input.id === 'modUserId' || input.id === 'modAction' || input.id === 'modMinutes' || input.id === 'modDeleteSeconds' || input.id === 'modReason' || input.id === 'inviteRoleIds' || input.id === 'inviteTargetUsers' || input.id === 'inviteCheckCode' || input.id === 'searchEveryone' || input.id === 'searchNsfw' || input.id === 'searchHost' || input.id === 'searchFile' || input.id === 'auditAction' || input.id === 'auditUserId' || input.id === 'bulkBanIds' || input.id === 'bulkBanSeconds' || input.id === 'pruneDays' || input.id === 'pruneRoles' || input.id === 'eventName' || input.id === 'eventDesc' || input.id === 'eventStart' || input.id === 'eventEnd' || input.id === 'eventType' || input.id === 'eventChannel' || input.id === 'eventLocation' || input.id === 'autoModName' || input.id === 'autoModTrigger' || input.id === 'autoModAction' || input.id === 'autoModKeywords' || input.id === 'autoModRegex' || input.id === 'autoModAllow' || input.id === 'autoModMention' || input.id === 'autoModPreset' || input.id === 'autoModAlertChannel' || input.id === 'autoModMinutes' || input.id === 'autoModMessage' || input.id === 'autoModExemptRoles' || input.id === 'autoModExemptChannels' || input.id === 'autoModEnabled' || input.id === 'channelNewName' || input.id === 'channelNewType' || input.id === 'channelNewTopic' || input.id === 'channelNewParent' || input.id === 'channelNewSlow' || input.id === 'channelNewNsfw' || input.id === 'channelNewUserLimit' || input.id === 'channelDeleteId' || input.id === 'channelDeleteReason' || input.id === 'soundName' || input.id === 'soundFile' || input.id === 'soundVolume' || input.id === 'soundEmoji' || input.id === 'welcomeDesc' || input.id === 'welcomeChannels' || input.id === 'welcomeEnabled' || input.id === 'inviteMaxAge' || input.id === 'inviteMaxUses' || input.id === 'inviteTemporary' || input.id === 'inviteUnique' || input.id === 'draftName' || input.id === 'templateName' || input.id === 'queueSearch' || input.id === 'channelPickFilter' || input.id === 'serverName' || input.id === 'serverDesc' || input.id === 'serverVerification' || input.id === 'serverNotifications' || input.id === 'serverFilter' || input.id === 'serverAfkTimeout' || input.id === 'serverAfkChannel' || input.id === 'serverSystemChannel' || input.id === 'serverRulesChannel' || input.id === 'serverUpdatesChannel' || input.id === 'serverSafetyChannel' || input.id === 'serverReason' || input.id === 'serverBoostBar' || input.id === 'incidentInvites' || input.id === 'incidentDms' || input.id === 'widgetEnabled' || input.id === 'widgetChannel' || input.id === 'widgetStyle' || input.id === 'onboardingEnabled' || input.id === 'onboardingMode' || input.id === 'onboardingChannels' || input.id === 'integrationReason' || input.id === 'stageChannel' || input.id === 'stageTopic' || input.id === 'stagePrivacy' || input.id === 'stageEvent' || input.id === 'stageReason' || input.id === 'stageNotify' || input.id === 'voiceChannel' || input.id === 'voiceStatus' || input.id === 'roleEditId' || input.id === 'roleEditName' || input.id === 'roleEditColor' || input.id === 'roleEditPerms' || input.id === 'roleEditHoist' || input.id === 'roleEditMentionable' || input.id === 'memberEditUser' || input.id === 'memberEditNick' || input.id === 'memberEditChannel' || input.id === 'memberEditReason' || input.id === 'memberEditMute' || input.id === 'memberEditDeaf' || input.id === 'overwriteChannel' || input.id === 'overwriteTarget' || input.id === 'overwriteType' || input.id === 'overwriteReason' || input.id === 'overwriteAllow' || input.id === 'overwriteDeny' || input.id === 'channelMovePosition' || input.id === 'channelMoveParent' || input.id === 'channelMoveLock' || input.id === 'channelFollowTarget' || input.id === 'emName' || input.id === 'emFile' || input.id === 'emRoles' || input.id === 'emReason' || input.id === 'emId' || input.id === 'emEditName' || input.id === 'emEditRoles' || input.id === 'stkName' || input.id === 'stkTags' || input.id === 'stkDesc' || input.id === 'stkFile' || input.id === 'stkReason' || input.id === 'stkId' || input.id === 'stkEditName' || input.id === 'stkEditTags' || input.id === 'stkEditDesc' || input.id === 'stkPackId' || input.id === 'tplName' || input.id === 'tplDesc' || input.id === 'tplCode' || input.id === 'tplEditName' || input.id === 'tplEditDesc' || input.id === 'dmUserId' || input.id === 'groupDmChannel' || input.id === 'groupDmUser' || input.id === 'groupDmToken' || input.id === 'groupDmNick' || input.id === 'typingChannel' || input.id === 'userLookupId' || input.id === 'myMemberNick' || input.id === 'myMemberBio' || input.id === 'myMemberAvatar' || input.id === 'myMemberBanner' || input.id === 'myMemberReason' || input.id === 'profileUsername' || input.id === 'profileAvatar' || input.id === 'profileBanner' || input.id === 'foldFilter' || input.id === 'channelEditBitrate' || input.id === 'channelEditUserLimit' || input.id === 'channelEditRegion' || input.id === 'channelEditThreadSlow' || input.id === 'channelEditReaction' || input.id === 'channelEditTags' || input.id === 'channelEditReason' || input.id === 'pollMessageId' || input.id === 'pollAnswerId' || input.id === 'pollVoterLimit' || input.id === 'pollVoterAfter' || input.id === 'soundSendChannel' || input.id === 'soundSendId' || input.id === 'soundSendGuild' || input.id === 'soundEditId' || input.id === 'soundEditName' || input.id === 'soundEditVolume' || input.id === 'soundEditEmoji' || input.id === 'soundEditReason' || input.id === 'voiceStateUser' || input.id === 'voiceStateChannel' || input.id === 'inviteTargetCode' || input.id === 'inviteTargetUser' || input.id === 'roleNewEmoji' || input.id === 'roleNewIcon' || input.id === 'roleEditEmoji' || input.id === 'roleEditIcon' || input.id === 'eventEditId' || input.id === 'eventEditName' || input.id === 'eventEditDesc' || input.id === 'eventEditStart' || input.id === 'eventEditEnd' || input.id === 'eventEditType' || input.id === 'eventEditChannel' || input.id === 'eventEditLocation' || input.id === 'eventEditImage' || input.id === 'eventEditReason' || input.id === 'autoModEditId' || input.id === 'autoModEditName' || input.id === 'autoModEditAction' || input.id === 'autoModEditPreset' || input.id === 'autoModEditKeywords' || input.id === 'autoModEditRegex' || input.id === 'autoModEditAllow' || input.id === 'autoModEditMention' || input.id === 'autoModEditAlertChannel' || input.id === 'autoModEditMinutes' || input.id === 'autoModEditMessage' || input.id === 'autoModEditExemptRoles' || input.id === 'autoModEditExemptChannels' || input.id === 'autoModEditEnabled' || input.id === 'autoModEditReason' || input.id === 'webhookEditId' || input.id === 'webhookEditName' || input.id === 'webhookEditAvatar' || input.id === 'webhookEditChannel' || input.id === 'webhookEditReason' || input.id === 'memberListLimit' || input.id === 'memberListAfter' || input.id === 'eventRecurrence' || input.id === 'eventWeekday' || input.id === 'eventNth' || input.id === 'eventMonth' || input.id === 'eventMonthDay' || input.id === 'eventEditRecurrence' || input.id === 'eventEditWeekday' || input.id === 'eventEditNth' || input.id === 'eventEditMonth' || input.id === 'eventEditMonthDay' || input.id === 'inviteTargetBulk') continue;
       if (input.id === 'replaceFind' || input.id === 'replaceWith') continue;
       input.addEventListener('input', commitForm);
       input.addEventListener('change', commitForm);
@@ -21993,6 +22377,12 @@ const DS_UI = (function () {
       cardPreviewText: $('#cardPreviewText'),
       cardPreviewImage: $('#cardPreviewImage'),
       cardPreviewMeta: $('#cardPreviewMeta'),
+      cardPreviewThumb: $('#cardPreviewThumb'),
+      cardPreviewItems: $('#cardPreviewItems'),
+      cardCollapsibleList: $('#cardCollapsibleList'),
+      cardCollapsibleHint: $('#cardCollapsibleHint'),
+      cardOverflowList: $('#cardOverflowList'),
+      cardOverflowHint: $('#cardOverflowHint'),
       forwardBox: $('#forwardBox'),
       forwardHint: $('#forwardHint'),
       editBox: $('#editBox'),
@@ -22229,6 +22619,7 @@ const DS_UI = (function () {
       dmList: $('#dmList'),
       dmAllList: $('#dmAllList'),
       dmAllNote: $('#dmAllNote'),
+      groupDmNote: $('#groupDmNote'),
       typingChannel: $('#typingChannel'),
       typingNote: $('#typingNote'),
       userLookupId: $('#userLookupId'),
