@@ -3,6 +3,8 @@
 A Tampermonkey panel for Discord Web. It finds the Discord token in the page, then sends queued messages by **Channel ID** through Discord API v9. The target channel does not need to be open in the window.
 [![Download the userscript](https://img.shields.io/badge/Download-discord--spammer.user.js-63d69b?style=for-the-badge&logo=tampermonkey&logoColor=0b1a11)](https://github.com/ezurinho/discord-spammer/releases/latest/download/discord-spammer.user.js) [![Install](https://img.shields.io/badge/Install-Tampermonkey-2f6b4f?style=for-the-badge)](https://www.tampermonkey.net/) [![Latest release](https://img.shields.io/badge/Release-latest-1f6feb?style=for-the-badge)](https://github.com/ezurinho/discord-spammer/releases/latest)
 
+Release 1.90.0 makes the **repo agent** learn faster and do more real work. It adds a research note check with a `create_research_note` action, an observation freshness check and an agent temp file check with a `clean_temp_files` action. Learning is now context-aware and recency-weighted, a failure streak resets on success, blocked actions wait a 24 hour cooldown before a retry, the agent explores the next ranked action when the top one is blocked, and `status` shows a confidence label for each action kind. Repeated observations reuse the saved test result when the files did not change. The CHECK tab keeps the same one-line report: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`.
+
 Release 1.89.0 adds the **repo agent**: one small self-learning agent that runs the same loop on every repo (OBSERVE, DECIDE, ACT, LEARN) with no LLM and no chat. It checks the version files, build, checksums, docs list, README truth, English copy, memory, unit tests and CI, ranks safe fixes by the learned success rate of each action kind, applies one real fix per cycle and saves every outcome in `.agent/memory.json`. Two failures in a row block an action and a success clears it. Run it with `node tools/agent-cli.mjs run` (or `npm run agent`); the CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`.
 
 Release 1.88.0 adds **create group DM**, **user connections**, **add member**, **delete server** and the **`{random:1-6}` range token**. The `USER` fold can open a group DM with 1 to 9 access tokens and optional nicks, and list the connected accounts on the account. The `MEMBERS` fold can add a user to the server with an access token, nick, roles, mute and deaf. The `SERVER` fold has a `danger zone` with a two-step `delete server` button. The template renderer takes `{random:min-max}` for a whole number in a range, and the INSERT bar has a `range` button.
@@ -114,7 +116,7 @@ Dry run is on by default and returns on every page load. Live mode is never save
 ![Discord Spammer panel over a mock Discord page](docs/panel.png)
 
 ## Features
-- **Repo agent**: `src/agent.js` holds the pure agent core (built into the bundle and exposed as `DS_AGENT`); `tools/agent-cli.mjs` runs `run [--dry-run] [--json]`, `status [--json]` and `reset-memory`; memory lives in `.agent/memory.json` and the last observation in `.agent/observation.json`. The CHECK tab has a REPO AGENT strip with a `run agent` button and one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The paper (light) theme gives the strip its own look. See the Repo agent section below.
+- **Repo agent**: `src/agent.js` holds the pure agent core (built into the bundle and exposed as `DS_AGENT`); `tools/agent-cli.mjs` runs `run [--dry-run] [--json]`, `status [--json]` and `reset-memory`; memory lives in `.agent/memory.json` and the last observation in `.agent/observation.json`. It checks the version files, build, checksums, docs list, README truth, research note, observation freshness, leftover agent temp files, English copy, memory, unit tests and CI. Learning is context-aware and recency-weighted, failure streaks reset on success, blocked actions cool down for 24 hours, the agent explores the next ranked action when the top one is blocked, and `status` shows the confidence for each kind. The CHECK tab has a REPO AGENT strip with a `run agent` button and one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The paper (light) theme gives the strip its own look. See the Repo agent section below.
 - **Create group DM**: the `USER` fold `group DM` block has a `create group DM` group with `ACCESS TOKENS` (one per line, 1 to 9, never saved) and optional `NICKS` (`USER ID: NICK` per line, up to 9, nick max 100 chars). `create group DM` sends `POST /users/@me/channels` with `access_tokens` and an optional `nicks` map. On success the new group DM shows in the DM row with `copy` and `use`, the token field clears and the notice says `Created group DM <id> with N recipients.` `api.createGroupDm`, `api.cleanGroupDmTokens`, `api.cleanGroupDmNicks` and `api.groupDmTokens` hold the check and request side.
 - **User connections**: the `USER` fold has a `connections` group with `load connections`. It reads `GET /users/@me/connections` and lists each linked account with type, name, ID, verified, visible, friend sync, activity, two-way link, revoked and the app count, with `copy` for the connection ID. `api.userConnectionsUrl`, `api.connectionFromJson` and `api.listUserConnections` hold the read side.
 - **Add member**: the `MEMBERS` fold has an `add member` group with `USER ID`, `ACCESS TOKEN` (for add, never saved), `NICK` (optional, max 32 chars), `ROLE IDS` (optional, comma separated, up to 100), `mute`, `deaf` and `add member`. It sends `PUT /guilds/{guild.id}/members/{user.id}` with `access_token` and the optional fields, clears the access token field after a success and never logs it. `api.addGuildMember` holds the request side.
@@ -339,10 +341,10 @@ What this adds: a browser panel, dry run, a real queue, planned breaks, a channe
 
 Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:
 
-1. **Observe**: read the version, build state, checksums, docs list, README truth, English check, memory file, unit tests and the last CI state.
-2. **Decide**: rank safe actions with the learned success rate of each action kind. Blocked actions (two failures in a row) are skipped.
-3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or saving the latest observation snapshot. Actions are safe and idempotent.
-4. **Learn**: save every result in `.agent/memory.json`. The rate for each action kind is `(wins + 1) / (wins + losses + 2)`, so good actions rank higher over time. A success clears a block.
+1. **Observe**: read the version, build state, checksums, docs list, README truth, English check, memory file, observation snapshot, research note, leftover temp files, unit tests and the last CI state. Repeated observations reuse the saved test result when the files did not change.
+2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Blocked actions (two failures in a row) are skipped during a 24 hour cooldown; when the top action is blocked the agent tries the next one.
+3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, creating a missing research note, cleaning leftover temp files or saving the latest observation snapshot. Actions are safe and idempotent.
+4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak and clears a block. `status` shows the confidence for each kind.
 
 The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.
 
@@ -365,7 +367,7 @@ Memory lives in `.agent/memory.json` and the last saved observation in `.agent/o
 ```sh
 npm run build   # build discord-spammer.user.js from src/
 npm run agent   # run one repo agent cycle
-npm test        # 1133 tests, no dependencies
+npm test        # 1150 tests, no dependencies
 npm run check   # build check, syntax check, tests
 npm run test:browser  # real Chromium panel checks (needs Playwright)
 npm run test:discord  # fake discord.com channel, light DOM, retry and clean parse
@@ -419,6 +421,7 @@ npm run test:round144 # channel info extras in Chromium
 npm run test:round145 # card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue in Chromium
 npm run test:round146 # create group DM, user connections, add member, delete server and random range in Chromium
 npm run test:round147 # repo agent line, memory repair and renders in Chromium
+npm run test:round148 # smarter repo agent learning, confidence and renders in Chromium
 npm run check:release # unit checks plus both Chromium checks (needs Playwright)
 ```
 
@@ -474,6 +477,7 @@ Files:
 - `tests/round145.test.js`: card collapsibles, overflow menus and thumbnails, group DM recipients and shuffle queue: checks, builders, routes, guards, errors, panel wiring and the built bundle.
 - `tests/round146.test.js`: create group DM, user connections, add member, delete server and the random range token: checks, routes, guards, errors, panel wiring and the built bundle.
 - `tests/round147.test.js`: repo agent: contract, Laplace rate, learning and blocks, memory persistence, dry-run, real cycle on a repo copy, every action, browser cycle, CLI commands, panel wiring and the built bundle.
+- `tests/round148.test.js`: repo agent learning: context-aware and recency-weighted rates, failure streaks, cooldown, explore when the top action is blocked, confidence in status, research note and temp file checks and actions, observation cache and the real cycle.
 - `docs/RESEARCH-R51.md`: the three sources used for the 1.1.2 UI and safety work.
 - `docs/RESEARCH-R52.md`: the sources and fit for PACE, the size cut and the chart text.
 - `docs/RESEARCH-R53.md`: the sources and fit for the mobile preset grid, the rate window and the new setup rows.
@@ -545,6 +549,7 @@ Files:
 - `docs/ROUND145.md`: sources and decisions for card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue.
 - `docs/ROUND146.md`: sources and decisions for create group DM, user connections, add member, delete server and the random range token.
 - `docs/ROUND147.md`: sources and decisions for the repo agent.
+- `docs/ROUND148.md`: sources and decisions for the smarter repo agent learning.
 - `docs/research/round-1.45.0.md`: sources and notes behind 1.45.0.
 - `docs/research/round-1.46.0.md`: update docs, security notes and the sources behind 1.46.0.
 - `docs/research/round-1.47.0.md`: sources and notes behind 1.47.0.
@@ -590,6 +595,7 @@ Files:
 - `docs/research/round-1.87.0.md`: sources and notes behind 1.87.0.
 - `docs/research/round-1.88.0.md`: sources and notes behind 1.88.0.
 - `docs/research/round-1.89.0.md`: sources and notes behind 1.89.0.
+- `docs/research/round-1.90.0.md`: sources and notes behind 1.90.0.
 - `docs/VERIFY.md`: manual checks for a real browser.
 
 ## License

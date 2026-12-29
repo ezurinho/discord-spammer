@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.89.0
+// @version      1.90.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.89.0
+* Discord Spammer 1.90.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -3694,6 +3694,9 @@ root.DS_AGENT = api;
 const MEMORY_VERSION = 1;
 const HISTORY_MAX = 200;
 const BLOCKED_AFTER = 2;
+const BLOCKED_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const RECENCY_ALPHA = 0.35;
+const CONFIDENCE_PRIOR = 4;
 const MEMORY_FILE = '.agent/memory.json';
 const OBSERVATION_FILE = '.agent/observation.json';
 const BROWSER_MEMORY_KEY = 'ds.agent.v1';
@@ -3708,6 +3711,8 @@ refresh_checksums: 'Refresh the SHA-256 checksums',
 fix_docs_index: 'Fix the README docs list',
 fix_readme_agent_section: 'Add the Repo agent section to the README',
 sync_readme_test_count: 'Sync the README test count',
+create_research_note: 'Create the round research note',
+clean_temp_files: 'Clean leftover agent temp files',
 save_observation: 'Save the latest observation snapshot',
 };
 // Words that are Spanish and not English. The list is used on the copy a
@@ -3729,10 +3734,10 @@ const README_AGENT_SECTION = [
 '',
 'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
 '',
-'1. **Observe**: read the version, build state, checksums, docs list, README truth, English check, memory file, unit tests and the last CI state.',
-'2. **Decide**: rank safe actions with the learned success rate of each action kind. Blocked actions (two failures in a row) are skipped.',
-'3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or saving the latest observation snapshot. Actions are safe and idempotent.',
-'4. **Learn**: save every result in `.agent/memory.json`. The rate for each action kind is `(wins + 1) / (wins + losses + 2)`, so good actions rank higher over time. A success clears a block.',
+'1. **Observe**: read the version, build state, checksums, docs list, README truth, English check, memory file, observation snapshot, research note, leftover temp files, unit tests and the last CI state. Repeated observations reuse the saved test result when the files did not change.',
+'2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Blocked actions (two failures in a row) are skipped during a 24 hour cooldown; when the top action is blocked the agent tries the next one.',
+'3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, creating a missing research note, cleaning leftover temp files or saving the latest observation snapshot. Actions are safe and idempotent.',
+'4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak and clears a block. `status` shows the confidence for each kind.',
 '',
 'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
 '',
@@ -3868,6 +3873,63 @@ function hitRate(memory) {
 const tries = totalTries(memory);
 return tries > 0 ? totalWins(memory) / tries : 0;
 }
+// Exponential moving average over the saved outcomes, oldest first. It
+// starts at the 0.5 prior and reacts faster than the plain Laplace rate.
+function emaRate(entries) {
+let value = 0.5;
+for (const entry of entries) {
+value += RECENCY_ALPHA * ((entry.ok ? 1 : 0) - value);
+}
+return value;
+}
+// Context-aware recency-weighted rate used to rank candidates. It falls back
+// to the Laplace rate when a kind has stats but no history yet.
+function learnedRate(memory, kind, context) {
+const m = normalizeMemory(memory);
+const kindEntries = m.history.filter((entry) => entry.kind === kind);
+const base = kindEntries.length ? emaRate(kindEntries) : rate(m, kind);
+if (context == null || context === '') return base;
+const ctxEntries = kindEntries.filter((entry) => entry.context === context);
+if (!ctxEntries.length) return base;
+const ctx = emaRate(ctxEntries);
+const weight = ctxEntries.length / (ctxEntries.length + 2);
+return weight * ctx + (1 - weight) * base;
+}
+// Consecutive failures at the end of the history for a kind (and context).
+// A success ends the streak, so it resets to zero.
+function streak(memory, kind, context) {
+const m = normalizeMemory(memory);
+let count = 0;
+for (let i = m.history.length - 1; i >= 0; i -= 1) {
+const entry = m.history[i];
+if (entry.kind !== kind) continue;
+if (context != null && context !== '' && entry.context !== context) continue;
+if (entry.ok) break;
+count += 1;
+}
+return count;
+}
+function confidence(tries) {
+const n = toInt(tries);
+const value = n / (n + CONFIDENCE_PRIOR);
+const label = n === 0 ? 'none' : n < 3 ? 'low' : n < 8 ? 'medium' : 'high';
+return { value, label };
+}
+function cooldownLeft(memory, kind, context, now) {
+const m = normalizeMemory(memory);
+const item = m.blocked.find((entry) => entry.kind === kind && entry.context === context);
+if (!item) return 0;
+if (!now) return BLOCKED_COOLDOWN_MS;
+const since = Date.parse(item.since);
+const at = Date.parse(now);
+if (!Number.isFinite(since) || !Number.isFinite(at)) return BLOCKED_COOLDOWN_MS;
+return Math.max(0, BLOCKED_COOLDOWN_MS - (at - since));
+}
+function retryAt(item) {
+const since = Date.parse(item && item.since);
+if (!Number.isFinite(since)) return '';
+return new Date(since + BLOCKED_COOLDOWN_MS).toISOString();
+}
 function titleFor(kind) {
 return TITLES[kind] || String(kind || 'action');
 }
@@ -3885,11 +3947,16 @@ const tries = totalTries(m);
 const perKind = {};
 for (const kind of Object.keys(m.stats).sort()) {
 const stat = m.stats[kind];
+const conf = confidence(stat.tries);
 perKind[kind] = {
 wins: stat.wins,
 losses: stat.losses,
 tries: stat.tries,
 rate: rate(m, kind),
+weighted_rate: learnedRate(m, kind),
+confidence: conf.value,
+confidence_label: conf.label,
+streak: streak(m, kind),
 last: stat.last || '',
 };
 }
@@ -3900,16 +3967,21 @@ hit_rate: tries > 0 ? wins / tries : 0,
 wins,
 tries,
 per_kind: perKind,
-blocked: m.blocked.map((item) => ({ kind: item.kind, context: item.context, failures: item.failures, since: item.since })),
+blocked: m.blocked.map((item) => ({ kind: item.kind, context: item.context, failures: item.failures, since: item.since, retry_at: retryAt(item) })),
+cooldown_ms: BLOCKED_COOLDOWN_MS,
+recency_alpha: RECENCY_ALPHA,
 last: last ? Object.assign({}, last) : null,
 history_count: m.history.length,
 };
 out.report_line = reportLine(last ? titleFor(last.kind) : 'waiting for the first run', m);
 return out;
 }
-function isBlocked(memory, kind, context) {
+function isBlocked(memory, kind, context, now) {
 const m = normalizeMemory(memory);
-return m.blocked.some((item) => item.kind === kind && item.context === context);
+const item = m.blocked.find((entry) => entry.kind === kind && entry.context === context);
+if (!item) return false;
+if (!now) return true;
+return cooldownLeft(m, kind, context, now) > 0;
 }
 function resolveMemory(options) {
 if (options && options.stats && options.blocked && options.history) return normalizeMemory(options);
@@ -3924,6 +3996,7 @@ return makeMemory();
 function decide(observation, options) {
 const obs = observation || {};
 const memory = resolveMemory(options);
+const now = options && options.now ? String(options.now) : '';
 const checks = {};
 for (const check of Array.isArray(obs.checks) ? obs.checks : []) {
 if (check && check.name) checks[check.name] = check;
@@ -3961,14 +4034,31 @@ add('fix_readme_agent_section', 'readme', checks.readme_agent.detail, 0.68, 'REA
 if (checks.readme_test_count && !checks.readme_test_count.ok) {
 add('sync_readme_test_count', 'readme', checks.readme_test_count.detail, 0.64, 'README.md shows the real unit test count');
 }
-add('save_observation', 'observation', 'Keep the latest real repo observation for the next cycle.', 0.3, OBSERVATION_FILE + ' matches the current observation');
-const candidates = raw.map((candidate) => Object.assign({}, candidate, {
-score: candidate.base * (0.25 + 0.75 * rate(memory, candidate.kind)),
-}));
+if (checks.research_note && !checks.research_note.ok) {
+add('create_research_note', 'docs', checks.research_note.detail, 0.7, 'docs/research/round-<version>.md exists with real notes');
+}
+if (checks.agent_clean && !checks.agent_clean.ok) {
+add('clean_temp_files', 'agent', checks.agent_clean.detail, 0.5, 'no leftover .agent/*.tmp-* files');
+}
+const observationReason = checks.observation_current && !checks.observation_current.ok
+? checks.observation_current.detail
+: 'Keep the latest real repo observation for the next cycle.';
+add('save_observation', 'observation', observationReason, 0.3, OBSERVATION_FILE + ' matches the current observation');
+const candidates = raw.map((candidate) => {
+const learned = learnedRate(memory, candidate.kind, candidate.context);
+const left = cooldownLeft(memory, candidate.kind, candidate.context, now || null);
+return Object.assign({}, candidate, {
+score: candidate.base * (0.25 + 0.75 * learned),
+learned_rate: learned,
+blocked: left > 0,
+cooldown_left_ms: left,
+});
+});
 candidates.sort((a, b) => {
 if (b.score !== a.score) return b.score - a.score;
 if (b.base !== a.base) return b.base - a.base;
-return a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0;
+if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+return a.context < b.context ? -1 : a.context > b.context ? 1 : 0;
 });
 return candidates;
 }
@@ -3999,8 +4089,12 @@ streak += 1;
 }
 if (streak >= BLOCKED_AFTER) {
 const existing = m.blocked.find((item) => item.kind === kind && item.context === context);
-if (existing) existing.failures = streak;
-else m.blocked.push({ kind, context, failures: streak, since: ts });
+if (existing) {
+existing.failures = streak;
+existing.since = ts;
+} else {
+m.blocked.push({ kind, context, failures: streak, since: ts });
+}
 }
 }
 return m;
@@ -4020,10 +4114,24 @@ return out;
 function run_cycle(options) {
 const opts = options || {};
 const env = getEnv(opts);
+const now = opts.now || new Date().toISOString();
 const observation = observe(opts);
 let memory = normalizeMemory(env.loadMemory() || makeMemory());
-const candidates = decide(observation, { memory });
-const chosen = candidates.find((candidate) => !isBlocked(memory, candidate.kind, candidate.context)) || null;
+const candidates = decide(observation, { memory, now });
+const skippedBlocked = candidates
+.filter((candidate) => isBlocked(memory, candidate.kind, candidate.context, now))
+.map((candidate) => candidate.id);
+const chosenIndex = candidates.findIndex((candidate) => !isBlocked(memory, candidate.kind, candidate.context, now));
+const chosen = chosenIndex >= 0
+? Object.assign({}, candidates[chosenIndex], { explored: chosenIndex > 0 })
+: null;
+const memoryPart = (mem) => ({
+hit_rate: mem.hit_rate,
+wins: mem.wins,
+tries: mem.tries,
+per_kind: mem.per_kind,
+blocked: mem.blocked,
+});
 if (opts.dryRun) {
 const mem = summary(memory);
 return {
@@ -4031,9 +4139,11 @@ observation,
 candidates,
 chosen,
 result: null,
-memory: { hit_rate: mem.hit_rate, wins: mem.wins, tries: mem.tries, per_kind: mem.per_kind, blocked: mem.blocked },
+memory: memoryPart(mem),
 report_line: reportLine(chosen ? chosen.title : 'nothing to do', memory),
 dry_run: true,
+explored: Boolean(chosen && chosen.explored),
+skipped_blocked: skippedBlocked,
 };
 }
 let result = null;
@@ -4048,8 +4158,10 @@ observation,
 candidates,
 chosen,
 result,
-memory: { hit_rate: mem.hit_rate, wins: mem.wins, tries: mem.tries, per_kind: mem.per_kind, blocked: mem.blocked },
+memory: memoryPart(mem),
 report_line: reportLine(chosen ? chosen.title : 'nothing to do', memory),
+explored: Boolean(chosen && chosen.explored),
+skipped_blocked: skippedBlocked,
 };
 }
 function observe(options) {
@@ -4241,6 +4353,79 @@ try { return JSON.parse(text); } catch (_) { return null; }
 function saveObservation(observation) {
 return writeAtomic(OBSERVATION_FILE, JSON.stringify(observation, null, 2) + '\n');
 }
+function testsFingerprint() {
+const files = [];
+for (const name of list('tests')) {
+if (/\.test\.js$/.test(name)) files.push('tests/' + name);
+}
+for (const name of list('src')) {
+if (/\.js$/.test(name)) files.push('src/' + name);
+}
+for (const name of list('tools')) {
+if (/\.(?:js|mjs)$/.test(name)) files.push('tools/' + name);
+}
+for (const name of list('docs')) {
+if (/^ROUND\d+\.md$/.test(name)) files.push('docs/' + name);
+}
+for (const name of list('docs/research')) {
+if (/^round-.*\.md$/.test(name)) files.push('docs/research/' + name);
+}
+for (const name of list('.github/workflows')) {
+if (/\.ya?ml$/.test(name)) files.push('.github/workflows/' + name);
+}
+for (const name of [
+'package.json', 'package-lock.json', 'README.md', 'CHANGELOG.md', 'SECURITY.md',
+'docs/VERIFY.md', 'discord-spammer.user.js', 'discord-spammer.meta.js', 'SHA256SUMS.txt',
+]) files.push(name);
+const parts = files.sort().map((rel) => {
+const text = read(rel);
+return rel + ':' + sha256(text == null ? '<missing>' : text);
+});
+return sha256(parts.join('\n'));
+}
+function listTempFiles() {
+return list('.agent').filter((name) => /\.tmp-/.test(name)).sort();
+}
+function researchNoteCheck(version) {
+const rel = 'docs/research/round-' + version + '.md';
+const text = read(rel);
+if (text == null) return { ok: false, detail: rel + ' is missing.' };
+if (text.trim().length < 40) return { ok: false, detail: rel + ' is too short.' };
+return { ok: true, detail: rel + ' is present.' };
+}
+function observationCurrentCheck(saved, version, fingerprint) {
+if (!saved || typeof saved !== 'object') return { ok: false, detail: 'No saved observation yet.' };
+if (String(saved.version || '') !== String(version || '')) {
+return { ok: false, detail: 'Saved observation is for ' + (saved.version || 'unknown') + '.' };
+}
+if (saved.tests_signature !== fingerprint) {
+return { ok: false, detail: 'Saved observation is older than the current files.' };
+}
+return { ok: true, detail: 'Observation matches ' + version + '.' };
+}
+function roundForVersion(version) {
+const files = list('docs').filter((name) => /^ROUND\d+\.md$/.test(name));
+let max = 0;
+for (const name of files) {
+const n = Number((name.match(/ROUND(\d+)/) || [])[1] || 0);
+if (n > max) max = n;
+const text = read('docs/' + name) || '';
+if (text.indexOf('(' + version + ')') !== -1) return n;
+}
+return max + 1;
+}
+function markObservationCurrent(observation) {
+const copy = Object.assign({}, observation);
+const pkg = readJson('package.json') || {};
+const ok = String(copy.version || '') === String(pkg.version || '') && copy.tests_signature === testsFingerprint();
+if (Array.isArray(copy.checks)) {
+copy.checks = copy.checks.map((check) => {
+if (!check || check.name !== 'observation_current') return check;
+return { name: 'observation_current', ok, detail: ok ? 'Observation matches ' + copy.version + '.' : (check.detail || 'Observation is stale.') };
+});
+}
+return copy;
+}
 function runNode(args, runOpts) {
 const ro = runOpts || {};
 return cp.spawnSync(process.execPath, args, {
@@ -4417,13 +4602,25 @@ const sumsText = read('SHA256SUMS.txt');
 const readme = read('README.md') || '';
 const changelog = read('CHANGELOG.md') || '';
 const verify = read('docs/VERIFY.md') || '';
+const savedObservation = loadObservation();
+const fingerprint = testsFingerprint();
 let tests;
 let testFailures = [];
 if (o.tests && typeof o.tests === 'object') {
 tests = cleanTests(o.tests);
+} else if (o.freshTests) {
+const run = runTests();
+tests = cleanTests(run);
+testFailures = Array.isArray(run.failures) ? run.failures : [];
+if (run.error) testFailures = [run.error].concat(testFailures);
 } else if (o.runTests === false || process.env.NODE_TEST_CONTEXT || process.env.DS_AGENT_SKIP_TESTS === '1') {
-const saved = loadObservation();
-tests = saved && saved.tests ? cleanTests(saved.tests) : { total: 0, passed: 0, failed: 0, skipped: 0, command: TEST_COMMAND };
+tests = savedObservation && savedObservation.tests
+? cleanTests(savedObservation.tests)
+: { total: 0, passed: 0, failed: 0, skipped: 0, command: TEST_COMMAND };
+} else if (savedObservation && savedObservation.tests
+&& toInt(savedObservation.tests.total) > 0 && toInt(savedObservation.tests.failed) === 0
+&& savedObservation.tests_signature === fingerprint) {
+tests = cleanTests(savedObservation.tests);
 } else {
 const run = runTests();
 tests = cleanTests(run);
@@ -4469,6 +4666,9 @@ const agentSection = readmeAgentCheck(readme);
 const testCount = readmeTestCountCheck(readme, tests);
 const english = englishCheck();
 const docsVersion = docsVersionCheck(readme, changelog, verify, version, exists('docs/research/round-' + version + '.md'));
+const research = researchNoteCheck(version);
+const observationCurrent = observationCurrentCheck(savedObservation, version, fingerprint);
+const tempFiles = listTempFiles();
 const memState = memoryState();
 const workflowFiles = list('.github/workflows').filter((name) => /\.ya?ml$/.test(name)).map((name) => '.github/workflows/' + name);
 const ci = readCi(workflowFiles);
@@ -4481,6 +4681,9 @@ const checks = [
 { name: 'readme_test_count', ok: testCount.ok, detail: testCount.detail },
 { name: 'english', ok: english.ok, detail: english.detail },
 { name: 'docs_version', ok: docsVersion.ok, detail: docsVersion.detail },
+{ name: 'research_note', ok: research.ok, detail: research.detail },
+{ name: 'observation_current', ok: observationCurrent.ok, detail: observationCurrent.detail },
+{ name: 'agent_clean', ok: tempFiles.length === 0, detail: tempFiles.length ? tempFiles.length + ' temp file(s) left in .agent.' : 'No temp files in .agent.' },
 { name: 'memory_valid', ok: !memState.exists || memState.valid, detail: (!memState.exists || memState.valid) ? 'Memory matches the schema.' : memState.detail },
 {
 name: 'unit_tests',
@@ -4516,6 +4719,7 @@ ci,
 errors: errors.slice(0, 10),
 deps,
 timestamp: new Date().toISOString(),
+tests_signature: fingerprint,
 };
 }
 function docDescription(rel) {
@@ -4720,8 +4924,63 @@ return ok
 ? { ok: true, changed: true, detail: 'Updated the README test count to ' + total + '.' }
 : { ok: false, changed: false, detail: 'Could not write README.md.' };
 }
-if (kind === 'save_observation') {
+if (kind === 'clean_temp_files') {
+const files = listTempFiles();
+if (!files.length) return { ok: true, changed: false, detail: 'No temp files in .agent.' };
+if (dryRun) return { ok: true, changed: true, detail: 'Would remove ' + files.length + ' temp file(s) from .agent.' };
+let removed = 0;
+for (const name of files) {
+try {
+fs.unlinkSync(join('.agent/' + name));
+removed += 1;
+} catch (_) { /* leave the file for the next run */ }
+}
+if (removed !== files.length) {
+return { ok: false, changed: removed > 0, detail: 'Removed ' + removed + ' of ' + files.length + ' temp files.' };
+}
+return { ok: true, changed: true, detail: 'Removed ' + removed + ' temp file(s) from .agent.' };
+}
+if (kind === 'create_research_note') {
+const pkg = readJson('package.json') || {};
+const version = String(pkg.version || '');
+if (!version) return { ok: false, changed: false, detail: 'package.json has no version.' };
+const rel = 'docs/research/round-' + version + '.md';
+if (exists(rel)) return { ok: true, changed: false, detail: rel + ' already exists.' };
+if (dryRun) return { ok: true, changed: true, detail: 'Would create ' + rel + '.' };
+const round = roundForVersion(version);
 const observation = o.observation || observe(o);
+const tests = observation && observation.tests ? observation.tests : {};
+const testLine = tests.total ? (tests.passed || 0) + '/' + tests.total + ' passed' : 'not recorded yet';
+const checks = Array.isArray(observation && observation.checks) ? observation.checks : [];
+const okCount = checks.filter((check) => check && check.ok).length;
+const date = String(observation && observation.timestamp || new Date().toISOString()).slice(0, 10);
+const lines = [
+'# Round ' + round + ' research - ' + version,
+'',
+'Date: ' + date + '.',
+'',
+'This note was created by the repo agent because `' + rel + '` was missing.',
+'',
+'## Repo snapshot',
+'',
+'- Version: ' + version,
+'- Unit tests: ' + testLine,
+'- Checks passing: ' + okCount + '/' + checks.length,
+'- Observation: ' + (observation && observation.timestamp || 'unknown'),
+'',
+'## Sources',
+'',
+'- Repository files and checks observed by the repo agent.',
+'- Shared repo agent spec (`agent_spec.md`, 2026-12-29).',
+'',
+];
+const ok = writeAtomic(rel, lines.join('\n'));
+return ok
+? { ok: true, changed: true, detail: 'Created ' + rel + '.' }
+: { ok: false, changed: false, detail: 'Could not write ' + rel + '.' };
+}
+if (kind === 'save_observation') {
+const observation = markObservationCurrent(o.observation || observe(o));
 const saved = loadObservation();
 if (sameObservation(saved, observation)) return { ok: true, changed: false, detail: 'The observation snapshot is already current.' };
 if (dryRun) return { ok: true, changed: true, detail: 'Would save ' + OBSERVATION_FILE + '.' };
@@ -4743,6 +5002,7 @@ saveMemory,
 loadObservation,
 saveObservation,
 memoryState,
+testsFingerprint,
 observe,
 act,
 };
@@ -4922,6 +5182,10 @@ run_cycle,
 status,
 rate,
 hitRate,
+learnedRate,
+streak,
+confidence,
+cooldownLeft,
 reportLine,
 summary,
 makeMemory,
@@ -4938,6 +5202,9 @@ compareVersions,
 MEMORY_VERSION,
 HISTORY_MAX,
 BLOCKED_AFTER,
+BLOCKED_COOLDOWN_MS,
+RECENCY_ALPHA,
+CONFIDENCE_PRIOR,
 MEMORY_FILE,
 OBSERVATION_FILE,
 BROWSER_MEMORY_KEY,
@@ -20117,7 +20384,7 @@ const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
 const AGENT = globalThis.DS_AGENT;
-const VERSION = '1.89.0';
+const VERSION = '1.90.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';

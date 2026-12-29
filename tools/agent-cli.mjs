@@ -27,11 +27,14 @@ function printStatus(summary) {
   if (!kinds.length) console.log('no actions learned yet');
   for (const kind of kinds) {
     const stat = summary.per_kind[kind];
-    console.log('  ' + kind + ': ' + stat.wins + ' wins / ' + stat.losses + ' losses (' + Math.round(stat.rate * 100) + '%)' + (stat.last ? ' · last ' + stat.last : ''));
+    const conf = stat.confidence_label || 'none';
+    const confPct = Math.round((stat.confidence || 0) * 100);
+    const recent = Math.round((stat.weighted_rate != null ? stat.weighted_rate : stat.rate) * 100);
+    console.log('  ' + kind + ': ' + stat.wins + ' wins / ' + stat.losses + ' losses (' + Math.round(stat.rate * 100) + '%) · confidence ' + conf + ' (' + confPct + '%) · recent ' + recent + '% · streak ' + (stat.streak || 0) + (stat.last ? ' · last ' + stat.last : ''));
   }
   if (summary.blocked && summary.blocked.length) {
     for (const item of summary.blocked) {
-      console.log('  blocked: ' + item.kind + ' (' + item.context + ') after ' + item.failures + ' failures since ' + (item.since || '?'));
+      console.log('  blocked: ' + item.kind + ' (' + item.context + ') after ' + item.failures + ' failures since ' + (item.since || '?') + (item.retry_at ? ' · retry after ' + item.retry_at : ''));
     }
   } else {
     console.log('blocked: none');

@@ -1,8 +1,8 @@
 {
-  "version": "1.89.0",
+  "version": "1.90.0",
   "tests": {
-    "total": 1133,
-    "passed": 1133,
+    "total": 1150,
+    "passed": 1150,
     "failed": 0,
     "skipped": 0,
     "command": "node --test tests/*.test.js"
@@ -11,12 +11,12 @@
     {
       "name": "version_sync",
       "ok": true,
-      "detail": "package.json 1.89.0 · ui.js 1.89.0 · package-lock.json 1.89.0"
+      "detail": "package.json 1.90.0 · ui.js 1.90.0 · package-lock.json 1.90.0"
     },
     {
       "name": "bundle_current",
       "ok": true,
-      "detail": "build: discord-spammer.user.js is current at 1.89.0."
+      "detail": "build: discord-spammer.user.js is current at 1.90.0."
     },
     {
       "name": "checksums",
@@ -26,7 +26,7 @@
     {
       "name": "docs_index",
       "ok": true,
-      "detail": "113 docs listed"
+      "detail": "115 docs listed"
     },
     {
       "name": "readme_agent",
@@ -36,17 +36,32 @@
     {
       "name": "readme_test_count",
       "ok": true,
-      "detail": "README.md shows 1133 tests."
+      "detail": "README.md shows 1150 tests."
     },
     {
       "name": "english",
       "ok": true,
-      "detail": "218 files clean"
+      "detail": "221 files clean"
     },
     {
       "name": "docs_version",
       "ok": true,
-      "detail": "Docs agree on 1.89.0."
+      "detail": "Docs agree on 1.90.0."
+    },
+    {
+      "name": "research_note",
+      "ok": true,
+      "detail": "docs/research/round-1.90.0.md is present."
+    },
+    {
+      "name": "observation_current",
+      "ok": true,
+      "detail": "Observation matches 1.90.0."
+    },
+    {
+      "name": "agent_clean",
+      "ok": true,
+      "detail": "No temp files in .agent."
     },
     {
       "name": "memory_valid",
@@ -56,7 +71,7 @@
     {
       "name": "unit_tests",
       "ok": true,
-      "detail": "1133/1133 passed"
+      "detail": "1150/1150 passed"
     },
     {
       "name": "ci_workflow",
@@ -71,10 +86,10 @@
     ],
     "status": "success",
     "conclusion": "success",
-    "runId": 52597569644,
-    "headSha": "6f4f49dab8470bf8d59415f9714d973518d1495c",
-    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52597569644",
-    "detail": "Last run: success at 6f4f49d."
+    "runId": 52614287596,
+    "headSha": "41ce7b007ec287abddbfdf6c06df0c4f37a483b3",
+    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52614287596",
+    "detail": "Last run: success at 41ce7b0."
   },
   "errors": [],
   "deps": {
@@ -83,5 +98,6 @@
     "outdated": 0,
     "pinned": 0
   },
-  "timestamp": "2026-12-29T21:03:03.733Z"
+  "timestamp": "2026-12-29T23:10:07.431Z",
+  "tests_signature": "e4b49d2437adfba4bf699b2ad7981af90785a3344fc380c45ae704dbb2051a5b"
 }

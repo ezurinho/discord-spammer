@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.90.0 - 2026-12-29
+
+- **Smarter repo agent learning**: `src/agent.js` now ranks actions with a context-aware, recency-weighted rate (`learnedRate`, exponential moving average with alpha 0.35) while keeping the plain Laplace rate `(wins + 1) / (wins + losses + 2)`. A failure streak resets on success. Blocked actions wait a 24 hour cooldown before one retry; a failed retry refreshes the cooldown and a success clears the block. When the top-ranked action is blocked, `run_cycle` explores the next available action (`explored`, `skipped_blocked`). `status()` shows per-kind `confidence` (0 to 1) and a `confidence_label` (`none`, `low`, `medium`, `high`), plus `weighted_rate` and `streak`; the CLI prints them and blocked entries show `retry after`.
+- **New repo agent checks and actions**: `research_note` checks `docs/research/round-<version>.md` and `create_research_note` writes a real note from the observation when it is missing; `observation_current` checks `.agent/observation.json` against the version and file fingerprint; `agent_clean` checks for leftover `.agent/*.tmp-*` files and `clean_temp_files` removes them. Every action stays safe and idempotent.
+- **Faster observation**: `tests_signature` (a SHA-256 over tests, source, tools, docs and package files) lets repeated observations reuse the saved test result when nothing changed; `freshTests: true` forces a full run. The observation JSON keeps the same fields and adds the new checks.
+- **Tests and docs**: `tests/round148.test.js` covers the new learning rules, cooldown, explore, confidence, new checks and actions, the observation cache and the real cycle; `tools/round148-check.js` runs the offline Chromium check with renders `docs/renders/panel-round148-*`; docs in `docs/ROUND148.md`, `docs/research/round-1.90.0.md` and `docs/VERIFY.md` section 102.
+- Version 1.90.0.
+
 ## 1.89.0 - 2026-12-29
 
 - **Repo agent**: every repo now has one small self-learning agent with the same loop: OBSERVE (version, build, checksums, docs list, README truth, English check, memory, unit tests, CI), DECIDE (rules ranked by the learned success rate of each action kind), ACT (safe, idempotent fixes) and LEARN (memory of what worked and what failed; an action that fails twice is blocked and skipped, a success clears the block). `src/agent.js` holds the pure core built into the bundle; `tools/agent-cli.mjs` runs `run [--dry-run] [--json]`, `status [--json]` and `reset-memory`; memory lives in `.agent/memory.json` and the last observation in `.agent/observation.json`. The rate for each kind is `(wins + 1) / (wins + losses + 2)`.

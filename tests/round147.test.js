@@ -44,7 +44,7 @@ function makeObservation(overrides) {
     if (row) { row.ok = false; row.detail = name + ' failed'; }
   }
   return {
-    version: '1.89.0',
+    version: '1.90.0',
     tests: FAKE_TESTS,
     checks,
     ci: { workflow: true, workflowFiles: ['.github/workflows/check.yml'], status: 'unknown', detail: 'test' },
@@ -317,7 +317,7 @@ test('sync_versions fixes package-lock.json and src/ui.js', () => {
     makeHealthy(tmp, FAKE_TESTS.total);
     setLockVersion(tmp, '1.0.0');
     const uiFile = path.join(tmp, 'src', 'ui.js');
-    fs.writeFileSync(uiFile, fs.readFileSync(uiFile, 'utf8').replace("const VERSION = '1.89.0';", "const VERSION = '1.0.0';") + '\n// round 147 temp change\n', 'utf8');
+    fs.writeFileSync(uiFile, fs.readFileSync(uiFile, 'utf8').replace("const VERSION = '1.90.0';", "const VERSION = '1.0.0';") + '\n// round 147 temp change\n', 'utf8');
     const env = agent.nodeEnv({ root: tmp });
     const before = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false });
     assert.equal(before.checks.find((c) => c.name === 'version_sync').ok, false);
@@ -374,7 +374,7 @@ test('fix_docs_index adds missing round and research docs in order', () => {
     makeHealthy(tmp, FAKE_TESTS.total);
     const file = path.join(tmp, 'README.md');
     const full = fs.readFileSync(file, 'utf8');
-    const cut = full.split('\n').filter((line) => !line.startsWith('- `docs/ROUND146.md`:') && !line.startsWith('- `docs/research/round-1.89.0.md`:')).join('\n');
+    const cut = full.split('\n').filter((line) => !line.startsWith('- `docs/ROUND146.md`:') && !line.startsWith('- `docs/research/round-1.90.0.md`:')).join('\n');
     fs.writeFileSync(file, cut, 'utf8');
     const env = agent.nodeEnv({ root: tmp });
     const before = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false });
@@ -387,7 +387,7 @@ test('fix_docs_index adds missing round and research docs in order', () => {
     assert.equal(result.detail, 'Added 2 docs to the README list.');
     const fixed = fs.readFileSync(file, 'utf8');
     assert.ok(fixed.includes('- `docs/ROUND146.md`: sources and decisions for create group DM, user connections, add member, delete server and random range.'));
-    assert.ok(fixed.includes('- `docs/research/round-1.89.0.md`: sources and notes behind 1.89.0.'));
+    assert.ok(fixed.includes('- `docs/research/round-1.90.0.md`: sources and notes behind 1.90.0.'));
     const lines = fixed.split('\n');
     assert.ok(lines.indexOf('- `docs/ROUND145.md`: sources and decisions for card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue.') < lines.indexOf('- `docs/ROUND146.md`: sources and decisions for create group DM, user connections, add member, delete server and random range.'));
     assert.ok(lines.indexOf('- `docs/ROUND146.md`: sources and decisions for create group DM, user connections, add member, delete server and random range.') < lines.indexOf('- `docs/ROUND147.md`: sources and decisions for the repo agent.'));
@@ -512,8 +512,8 @@ function fakeBrowser() {
   };
   const doc = {
     querySelector(selector) {
-      if (selector === '#discord-spammer-host .shell .sub') return { textContent: 'v1.89.0 · made by ezur' };
-      if (selector === '#discord-spammer-host .shell') return { textContent: 'DISCORD SPAMMER v1.89.0 REPO AGENT run agent agent: ready' };
+      if (selector === '#discord-spammer-host .shell .sub') return { textContent: 'v1.90.0 · made by ezur' };
+      if (selector === '#discord-spammer-host .shell') return { textContent: 'DISCORD SPAMMER v1.90.0 REPO AGENT run agent agent: ready' };
       return null;
     },
   };
@@ -522,9 +522,9 @@ function fakeBrowser() {
 
 test('the browser environment runs the same loop with localStorage memory', () => {
   const fake = fakeBrowser();
-  const env = agent.browserEnv({ version: '1.89.0', storage: fake.storage, document: fake.doc });
-  const first = agent.run_cycle({ env, version: '1.89.0', now: '2026-12-29T20:50:00Z' });
-  assert.equal(first.observation.version, '1.89.0');
+  const env = agent.browserEnv({ version: '1.90.0', storage: fake.storage, document: fake.doc });
+  const first = agent.run_cycle({ env, version: '1.90.0', now: '2026-12-29T20:50:00Z' });
+  assert.equal(first.observation.version, '1.90.0');
   assert.equal(first.chosen.kind, 'save_observation');
   assert.equal(first.result.ok, true);
   assert.equal(first.report_line, 'agent: Save the latest observation snapshot · hit rate 100% (1/1) · 0 blocked');
@@ -534,22 +534,22 @@ test('the browser environment runs the same loop with localStorage memory', () =
   const status = agent.status({ env });
   assert.equal(status.last.kind, 'save_observation');
   assert.equal(status.hit_rate, 1);
-  const second = agent.run_cycle({ env, version: '1.89.0', now: '2026-12-29T20:51:00Z' });
+  const second = agent.run_cycle({ env, version: '1.90.0', now: '2026-12-29T20:51:00Z' });
   assert.equal(second.result.changed, false, 'the browser observation is idempotent');
   assert.equal(second.report_line, 'agent: Save the latest observation snapshot · hit rate 100% (2/2) · 0 blocked');
 
   fake.storage.setItem('ds.agent.v1', '{broken');
-  const repair = agent.run_cycle({ env, version: '1.89.0', now: '2026-12-29T20:52:00Z' });
+  const repair = agent.run_cycle({ env, version: '1.90.0', now: '2026-12-29T20:52:00Z' });
   assert.equal(repair.chosen.kind, 'repair_memory');
   assert.equal(repair.result.ok, true);
   assert.equal(repair.report_line, 'agent: Repair the agent memory · hit rate 100% (1/1) · 0 blocked');
   assert.equal(agent.memoryValid(JSON.parse(fake.storage.getItem('ds.agent.v1'))).ok, true);
-  const after = agent.run_cycle({ env, version: '1.89.0', now: '2026-12-29T20:53:00Z' });
+  const after = agent.run_cycle({ env, version: '1.90.0', now: '2026-12-29T20:53:00Z' });
   assert.equal(after.chosen.kind, 'save_observation');
   assert.equal(after.report_line, 'agent: Save the latest observation snapshot · hit rate 100% (2/2) · 0 blocked');
 
   const savedMemory = fake.storage.getItem('ds.agent.v1');
-  const dry = agent.run_cycle({ env, version: '1.89.0', dryRun: true });
+  const dry = agent.run_cycle({ env, version: '1.90.0', dryRun: true });
   assert.equal(dry.result, null);
   assert.equal(fake.storage.getItem('ds.agent.v1'), savedMemory);
 });
@@ -633,7 +633,7 @@ test('the real repo passes every agent check', () => {
   const count = Number((/npm test\s+#\s+(\d+) tests, no dependencies/.exec(readme) || [])[1] || 0);
   assert.ok(count > 1000, 'README.md shows the real test count');
   const obs = env.observe({ runTests: false, ci: false, tests: { total: count, passed: count, failed: 0, skipped: 0, command: agent.TEST_COMMAND } });
-  assert.equal(obs.version, '1.89.0');
+  assert.equal(obs.version, '1.90.0');
   assert.ok(Array.isArray(obs.checks) && obs.checks.length >= 11);
   const failed = obs.checks.filter((check) => !check.ok);
   assert.deepEqual(failed, [], 'all repo checks pass: ' + JSON.stringify(failed));
@@ -654,7 +654,7 @@ test('the repo memory and observation files keep the schema', () => {
   assert.ok(memory.history.some((entry) => entry.ok === true));
   assert.ok(Object.keys(memory.stats).length >= 1);
   const observation = JSON.parse(fs.readFileSync(path.join(root, '.agent', 'observation.json'), 'utf8'));
-  assert.equal(observation.version, '1.89.0');
+  assert.equal(observation.version, '1.90.0');
   assert.ok(Array.isArray(observation.checks));
   assert.equal(typeof observation.tests.total, 'number');
   assert.equal(typeof observation.tests.passed, 'number');
@@ -667,17 +667,17 @@ test('the repo memory and observation files keep the schema', () => {
   assert.match(observation.timestamp, /^\d{4}-\d{2}-\d{2}T/);
 });
 
-test('the docs, package, lockfile and built bundle agree on 1.89.0', () => {
-  assert.equal(pkg.version, '1.89.0');
-  assert.equal(lock.version, '1.89.0');
-  assert.equal(lock.packages[''].version, '1.89.0');
-  assert.match(built, /\/\/ @version\s+1\.89\.0\b/);
-  assert.match(meta, /\/\/ @version\s+1\.89\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.89.0';"));
-  assert.match(changelog, /^## 1\.89\.0 /m);
+test('the docs, package, lockfile and built bundle agree on 1.90.0', () => {
+  assert.equal(pkg.version, '1.90.0');
+  assert.equal(lock.version, '1.90.0');
+  assert.equal(lock.packages[''].version, '1.90.0');
+  assert.match(built, /\/\/ @version\s+1\.90\.0\b/);
+  assert.match(meta, /\/\/ @version\s+1\.90\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.90.0';"));
+  assert.match(changelog, /^## 1\.90\.0 /m);
   assert.ok(changelog.includes('Repo agent'));
   assert.ok(changelog.includes('.agent/memory.json'));
-  assert.ok(readme.includes('1.89.0'));
+  assert.ok(readme.includes('1.90.0'));
   assert.ok(readme.includes('## Repo agent'));
   assert.ok(readme.includes('node tools/agent-cli.mjs run'));
   assert.ok(readme.includes('node tools/agent-cli.mjs run --dry-run'));
@@ -687,10 +687,10 @@ test('the docs, package, lockfile and built bundle agree on 1.89.0', () => {
   assert.ok(readme.includes('agent: <last decision> · hit rate NN% (wins/tries) · N blocked'));
   assert.ok(readme.includes('`agent: Fix the README docs list · hit rate 75% (3/4) · 0 blocked`'));
   assert.ok(readme.includes('docs/ROUND147.md'));
-  assert.ok(readme.includes('docs/research/round-1.89.0.md'));
+  assert.ok(readme.includes('docs/research/round-1.90.0.md'));
   assert.ok(verify.includes('## 101. Repo agent (1.89.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND147.md')));
-  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.89.0.md')));
+  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.90.0.md')));
   assert.equal(pkg.scripts['test:round147'], 'node tools/round147-check.js');
   assert.equal(pkg.scripts.agent, 'node tools/agent-cli.mjs run');
   assert.equal(pkg.scripts['agent:status'], 'node tools/agent-cli.mjs status');

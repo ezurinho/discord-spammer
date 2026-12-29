@@ -1259,3 +1259,15 @@ Pass: no page errors, create group DM sends the tokens and nicks without logging
 6. Remove one line from the README docs list, set the README `npm test` count to 1, remove the Repo agent section, or set `package-lock.json` version to 1.0.0: the agent picks the matching fix, applies it once and the next run sees the check pass.
 
 Pass: no page errors, the CLI commands and the panel line show the same report format, memory keeps the schema and the history cap, and every action is safe and idempotent. Run `node --test tests/round147.test.js` and `node tools/round147-check.js` (needs Playwright).
+
+## 102. Smarter repo agent learning (1.90.0)
+
+1. Run `node tools/agent-cli.mjs status`: each action kind shows wins, losses, the plain rate, its confidence label and percent, the recent weighted rate and the failure streak. Blocked actions show `retry after <time>`.
+2. Run `node tools/agent-cli.mjs run --dry-run --json`: the JSON adds `explored` and `skipped_blocked`, every candidate has `learned_rate`, `blocked` and `cooldown_left_ms`, and the observation includes the new checks `research_note`, `observation_current` and `agent_clean` plus `tests_signature`.
+3. Run `node tools/agent-cli.mjs run` twice: the second run reuses the saved test result when no tracked file changed (fast), and `.agent/observation.json` shows `observation_current` ok and `tests_signature`.
+4. Remove `docs/research/round-1.90.0.md` and run `node tools/agent-cli.mjs run`: the agent picks `Create the round research note`, writes the file from the real observation, and the next run sees the check pass. Add `docs/ROUND148.md` or a new research file without a README line: `Fix the README docs list` adds it.
+5. Put a leftover `.agent/memory.json.tmp-1` file and run the CLI: `Clean leftover agent temp files` removes it. A second run says the folder is clean.
+6. Force two failures of the same kind and context in memory: the action is blocked and skipped for 24 hours; after the cooldown the agent tries it again once, explores the next ranked action while it is blocked, and a success clears the block and resets the streak.
+7. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. Press `run agent`: the line and notice update, and `DS_AGENT.status().per_kind` shows confidence, weighted rate and streak.
+
+Pass: no page errors, the CLI shows confidence and cooldown, the new checks and actions work and stay idempotent, blocked actions wait for the cooldown, and the panel line keeps the shared format. Run `node --test tests/round148.test.js` and `node tools/round148-check.js` (needs Playwright).

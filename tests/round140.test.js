@@ -343,13 +343,13 @@ test('clear saved resets the ban lookup and the list member fields', () => {
 
 // --- Version, docs and built bundle ----------------------------------------
 
-test('the version, changelog, readme and verify docs match 1.89.0', () => {
-  assert.equal(pkg.version, '1.89.0');
-  assert.match(built, /@version\s+1\.89\.0/);
-  assert.ok(ui.includes("const VERSION = '1.89.0';"));
-  assert.match(meta, /@version\s+1\.89\.0/);
-  assert.ok(changelog.includes('## 1.89.0'));
-  assert.ok(readme.includes('1.89.0'));
+test('the version, changelog, readme and verify docs match 1.90.0', () => {
+  assert.equal(pkg.version, '1.90.0');
+  assert.match(built, /@version\s+1\.90\.0/);
+  assert.ok(ui.includes("const VERSION = '1.90.0';"));
+  assert.match(meta, /@version\s+1\.90\.0/);
+  assert.ok(changelog.includes('## 1.90.0'));
+  assert.ok(readme.includes('1.90.0'));
   assert.ok(verify.includes('## 94.'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND140.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.82.0.md')));
