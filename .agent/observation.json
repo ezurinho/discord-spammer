@@ -1,8 +1,8 @@
 {
-  "version": "1.94.0",
+  "version": "1.95.0",
   "tests": {
-    "total": 1201,
-    "passed": 1201,
+    "total": 1212,
+    "passed": 1212,
     "failed": 0,
     "skipped": 0,
     "command": "node --test tests/*.test.js"
@@ -11,12 +11,12 @@
     {
       "name": "version_sync",
       "ok": true,
-      "detail": "package.json 1.94.0 · ui.js 1.94.0 · package-lock.json 1.94.0"
+      "detail": "package.json 1.95.0 · ui.js 1.95.0 · package-lock.json 1.95.0"
     },
     {
       "name": "bundle_current",
       "ok": true,
-      "detail": "build: discord-spammer.user.js is current at 1.94.0."
+      "detail": "build: discord-spammer.user.js is current at 1.95.0."
     },
     {
       "name": "checksums",
@@ -26,7 +26,7 @@
     {
       "name": "docs_index",
       "ok": true,
-      "detail": "123 docs listed"
+      "detail": "125 docs listed"
     },
     {
       "name": "docs_stale",
@@ -41,7 +41,7 @@
     {
       "name": "readme_test_count",
       "ok": true,
-      "detail": "README.md shows 1201 tests."
+      "detail": "README.md shows 1212 tests."
     },
     {
       "name": "package_scripts",
@@ -51,27 +51,27 @@
     {
       "name": "english",
       "ok": true,
-      "detail": "233 files clean"
+      "detail": "236 files clean"
     },
     {
       "name": "docs_version",
       "ok": true,
-      "detail": "Docs agree on 1.94.0."
+      "detail": "Docs agree on 1.95.0."
     },
     {
       "name": "changelog_entry",
       "ok": true,
-      "detail": "CHANGELOG.md has the 1.94.0 entry."
+      "detail": "CHANGELOG.md has the 1.95.0 entry."
     },
     {
       "name": "research_note",
       "ok": true,
-      "detail": "docs/research/round-1.94.0.md is present."
+      "detail": "docs/research/round-1.95.0.md is present."
     },
     {
       "name": "round_note",
       "ok": true,
-      "detail": "docs/ROUND152.md is present."
+      "detail": "docs/ROUND153.md is present."
     },
     {
       "name": "security_policy",
@@ -79,9 +79,14 @@
       "detail": "SECURITY.md has the security policy."
     },
     {
+      "name": "license_file",
+      "ok": true,
+      "detail": "LICENSE has the MIT license."
+    },
+    {
       "name": "observation_current",
       "ok": true,
-      "detail": "Observation matches 1.94.0."
+      "detail": "Observation matches 1.95.0."
     },
     {
       "name": "agent_clean",
@@ -106,7 +111,7 @@
     {
       "name": "unit_tests",
       "ok": true,
-      "detail": "1201/1201 passed"
+      "detail": "1212/1212 passed"
     },
     {
       "name": "ci_workflow",
@@ -114,6 +119,8 @@
       "detail": ".github/workflows/check.yml runs npm run check."
     }
   ],
+  "checks_ok": 22,
+  "checks_failed": 0,
   "ci": {
     "workflow": true,
     "workflowFiles": [
@@ -121,20 +128,20 @@
     ],
     "status": "success",
     "conclusion": "success",
-    "runId": 52703038218,
-    "headSha": "c603a70d2a94e39418ddbe4f47a10c2791b0665e",
-    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52703038218",
-    "local_head": "c603a70",
-    "detail": "Last run: success at c603a70."
+    "runId": 52717728507,
+    "headSha": "cabc33b3a3104472ce5f557db8896f5dcb806537",
+    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52717728507",
+    "local_head": "cabc33b",
+    "detail": "Last run: success at cabc33b."
   },
   "git": {
-    "head": "c603a70",
+    "head": "cabc33b",
     "branch": "HEAD",
     "dirty": true,
-    "dirty_files": 93,
+    "dirty_files": 94,
     "ahead": 0,
     "behind": 0,
-    "detail": "HEAD at c603a70 · dirty"
+    "detail": "HEAD at cabc33b · dirty"
   },
   "errors": [],
   "deps": {
@@ -143,6 +150,6 @@
     "outdated": 0,
     "pinned": 0
   },
-  "timestamp": "2026-12-30T09:04:33.114Z",
-  "tests_signature": "ca4af3c4d08ba857710624a918a779be9f6230be027807c6f6b4788ab7dbb137"
+  "timestamp": "2026-12-30T18:21:33.036Z",
+  "tests_signature": "0c2c96e1990f2c6131e3da081d767bf0828a996090e701fbfc995328b3214eb0"
 }

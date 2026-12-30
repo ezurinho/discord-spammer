@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.95.0 - 2026-12-30
+
+- **New repo agent check and action**: `license_file` checks that `LICENSE` has the MIT license text, and `create_license` writes the real license when the file is missing or weak.
+- **Sharper checks and rules**: `docs_index` now requires a description after the colon on each docs line and `fix_docs_index` rebuilds empty lines with a real description; when the top action has a recent failure and a healthier unblocked action (base 0.6 or more) has a better learned rate, `run_cycle` tries the healthier action and reports `explore_reason: 'healthier_action'`.
+- **Better learning and observation**: `longestWinStreak` adds `best_win_streak` to each kind and context in `status()` and the CLI; observation adds `checks_ok` and `checks_failed` counts.
+- **Tests and docs**: `tests/round153.test.js` covers the license check and action, the docs description rule, the healthier action rule, the best win streak, the CLI output, the real cycle, the browser line and the real repo checks; `tools/round153-check.js` runs the offline Chromium check; docs in `docs/ROUND153.md`, `docs/research/round-1.95.0.md` and `docs/VERIFY.md` section 107.
+- Version 1.95.0.
+
 ## 1.94.0 - 2026-12-30
 
 - **New repo agent check and action**: `changelog_entry` checks that `CHANGELOG.md` has a heading for the current version with a date and at least one bullet, and `create_changelog_entry` adds or repairs that entry.

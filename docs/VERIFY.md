@@ -1319,3 +1319,14 @@ Pass: no page errors, the security policy check and action work and stay idempot
 6. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows `win_streak` for each kind and context.
 
 Pass: no page errors, the changelog check and action work and stay idempotent, the research note version rule holds, the win streak follows the newest outcomes, and the panel line keeps the shared format. Run `node --test tests/round152.test.js` and `node tools/round152-check.js` (needs Playwright).
+
+## 107. Tidier repo agent (1.95.0)
+
+1. Run `node tools/agent-cli.mjs status`: each kind and context shows `best win streak N`, and `--json` adds `best_win_streak`. `run --dry-run --json` adds `checks_ok` and `checks_failed` to the observation.
+2. Delete `LICENSE` (or remove its grant line) and run `node tools/agent-cli.mjs run`: the agent picks `Create the license file` and writes the real MIT license; a second run sees `license_file` pass.
+3. Clear the description after the colon on a README docs line (for example `- \`docs/ROUND153.md\`:`) and run the CLI: `docs_index` fails and `Fix the README docs list` rebuilds the line with a real description.
+4. Give the top action a recent failure while another failing check has a healthier action (base 0.6 or more, higher learned rate, no block): the next cycle tries the healthier action and reports `explore_reason: "healthier_action"`.
+5. Win several cycles in a row: `status` shows `best win streak` above the current `win streak`; a failure resets only the current streak.
+6. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows `best_win_streak` for each kind and context.
+
+Pass: no page errors, the license check and action work and stay idempotent, empty docs descriptions are repaired, the healthier action rule switches away from a recent failure, and the panel line keeps the shared format. Run `node --test tests/round153.test.js` and `node tools/round153-check.js` (needs Playwright).

@@ -51,6 +51,7 @@
     create_round_note: 'Create the round note',
     create_changelog_entry: 'Create the changelog entry',
     create_security_policy: 'Create the security policy',
+    create_license: 'Create the license file',
     create_ci_workflow: 'Create the CI workflow',
     clean_temp_files: 'Clean leftover agent temp files',
     prune_blocks: 'Prune expired agent blocks',
@@ -134,6 +135,33 @@
     '',
   ].join('\n');
 
+  // The MIT license the agent writes when LICENSE is missing or weak.
+  const LICENSE_MARKERS = ['MIT License', 'Permission is hereby granted', 'THE SOFTWARE IS PROVIDED "AS IS"'];
+  const LICENSE_MD = [
+    'MIT License',
+    '',
+    'Copyright (c) 2026 ezurinho',
+    '',
+    'Permission is hereby granted, free of charge, to any person obtaining a copy',
+    'of this software and associated documentation files (the "Software"), to deal',
+    'in the Software without restriction, including without limitation the rights',
+    'to use, copy, modify, merge, publish, distribute, sublicense, and/or sell',
+    'copies of the Software, and to permit persons to whom the Software is',
+    'furnished to do so, subject to the following conditions:',
+    '',
+    'The above copyright notice and this permission notice shall be included in all',
+    'copies or substantial portions of the Software.',
+    '',
+    'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR',
+    'IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,',
+    'FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE',
+    'AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER',
+    'LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,',
+    'OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE',
+    'SOFTWARE.',
+    '',
+  ].join('\n');
+
   // Words that are Spanish and not English. The list is used on the copy a
   // user or a contributor reads. Short words that English shares stay out.
   const SPANISH_WORDS = [
@@ -154,10 +182,10 @@
     '',
     'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
     '',
-    '1. **Observe**: read the version, build state, checksums, docs list, stale docs entries, npm scripts, README truth, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
-    '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once.',
-    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry or security policy, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
-    '4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak, clears a block and grows the win streak. `status` shows the confidence, the context stats, the recent window, the loss and win streaks and the recent trend for each kind, plus the last error for each blocked entry.',
+    '1. **Observe**: read the version, build state, checksums, docs list with descriptions, stale docs entries, npm scripts, README truth, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, license file, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
+    '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action has a recent failure and another unblocked action with a base of 0.6 or more has a better learned rate, the agent tries the healthier action first. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once.',
+    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or a missing description, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry, security policy or license file, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
+    '4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak, clears a block and grows the win streak. `status` shows the confidence, the context stats, the recent window, the loss and win streaks, the best win streak and the trend for each kind, plus the last error for each blocked entry.',
     '',
     'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
     '',
@@ -516,6 +544,7 @@
         confidence_label: conf.label,
         streak: streak(m, kind, ctx),
         win_streak: winStreak(m, kind, ctx),
+        best_win_streak: longestWinStreak(m, kind, ctx),
         trend: recentFromEntries(rows).trend,
         recent: recentFromEntries(rows),
         last: rows.length ? rows[rows.length - 1].ts : '',
@@ -551,6 +580,24 @@
       count += 1;
     }
     return count;
+  }
+
+  // Longest run of successes in the history for a kind (and context).
+  function longestWinStreak(memory, kind, context) {
+    const m = normalizeMemory(memory);
+    let best = 0;
+    let run = 0;
+    for (const entry of m.history) {
+      if (entry.kind !== kind) continue;
+      if (context != null && context !== '' && entry.context !== context) continue;
+      if (entry.ok) {
+        run += 1;
+        if (run > best) best = run;
+      } else {
+        run = 0;
+      }
+    }
+    return best;
   }
 
   function confidence(tries) {
@@ -618,6 +665,7 @@
         confidence_label: conf.label,
         streak: streak(m, kind),
         win_streak: winStreak(m, kind),
+        best_win_streak: longestWinStreak(m, kind),
         trend: recentFromEntries(kindEntries).trend,
         recent: recentFromEntries(kindEntries),
         contexts: contextStats(m, kind),
@@ -806,6 +854,9 @@
     if (checks.security_policy && !checks.security_policy.ok) {
       add('create_security_policy', 'security', checks.security_policy.detail, 0.74, 'SECURITY.md has the security policy');
     }
+    if (checks.license_file && !checks.license_file.ok) {
+      add('create_license', 'license', checks.license_file.detail, 0.76, 'LICENSE has the MIT license');
+    }
     if (checks.ci_workflow && !checks.ci_workflow.ok) {
       add('create_ci_workflow', 'workflow', checks.ci_workflow.detail, 0.58, '.github/workflows/check.yml runs npm run check');
     }
@@ -916,6 +967,18 @@
     if (chosen && chosenIndex > 0) {
       explored = true;
       exploreReason = 'blocked_top';
+    }
+    if (chosen && !explored && streak(memory, chosen.kind, chosen.context) >= 1) {
+      const healthierIndex = candidates.findIndex((candidate, i) => i !== chosenIndex
+        && !isBlocked(memory, candidate.kind, candidate.context, now)
+        && candidate.base >= 0.6
+        && candidate.learned_rate > chosen.learned_rate);
+      if (healthierIndex >= 0) {
+        chosenIndex = healthierIndex;
+        chosen = Object.assign({}, candidates[healthierIndex]);
+        explored = true;
+        exploreReason = 'healthier_action';
+      }
     }
     const exploreThresholdValue = chosen ? exploreThreshold(memory, chosen.kind) : 0;
     if (chosen && !explored && kindTries(memory, chosen.kind) >= exploreThresholdValue) {
@@ -1375,6 +1438,8 @@
           if (!check || check.name !== 'observation_current') return check;
           return { name: 'observation_current', ok, detail: ok ? 'Observation matches ' + copy.version + '.' : (check.detail || 'Observation is stale.') };
         });
+        copy.checks_ok = copy.checks.filter((check) => check && check.ok).length;
+        copy.checks_failed = copy.checks.filter((check) => check && !check.ok).length;
       }
       return copy;
     }
@@ -1463,13 +1528,30 @@
       });
       const all = roundFiles.map((name) => 'docs/' + name).concat(researchFiles.map((name) => 'docs/research/' + name));
       const missing = all.filter((rel) => String(readme || '').indexOf(rel) === -1);
-      return {
-        ok: missing.length === 0,
-        missing,
-        detail: missing.length
-          ? missing.length + ' docs not listed: ' + missing.slice(0, 4).join(', ') + (missing.length > 4 ? '...' : '')
-          : all.length + ' docs listed',
-      };
+      const lines = String(readme || '').split('\n');
+      const blank = [];
+      for (const rel of all) {
+        const prefix = '- `' + rel + '`:';
+        const line = lines.find((row) => row.indexOf(prefix) === 0);
+        if (line && line.slice(prefix.length).trim() === '') blank.push(rel);
+      }
+      if (missing.length) {
+        return {
+          ok: false,
+          missing,
+          blank,
+          detail: missing.length + ' docs not listed: ' + missing.slice(0, 4).join(', ') + (missing.length > 4 ? '...' : ''),
+        };
+      }
+      if (blank.length) {
+        return {
+          ok: false,
+          missing,
+          blank,
+          detail: blank.length + ' docs lines need a description: ' + blank.slice(0, 4).join(', ') + (blank.length > 4 ? '...' : ''),
+        };
+      }
+      return { ok: true, missing, blank, detail: all.length + ' docs listed' };
     }
 
     function englishCheck(reader) {
@@ -1662,6 +1744,16 @@
           ? { ok: false, detail: 'SECURITY.md is missing: ' + missingSecurity.join(', ') + '.' }
           : { ok: true, detail: 'SECURITY.md has the security policy.' };
       }
+      const licenseText = readOnce('LICENSE');
+      let license;
+      if (licenseText == null) license = { ok: false, detail: 'LICENSE is missing.' };
+      else if (licenseText.trim().length < 40) license = { ok: false, detail: 'LICENSE is too short.' };
+      else {
+        const missingLicense = LICENSE_MARKERS.filter((marker) => licenseText.indexOf(marker) === -1);
+        license = missingLicense.length
+          ? { ok: false, detail: 'LICENSE is missing: ' + missingLicense.join(', ') + '.' }
+          : { ok: true, detail: 'LICENSE has the MIT license.' };
+      }
       const observationCurrent = observationCurrentCheck(savedObservation, version, fingerprint);
       const tempFiles = listTempFiles();
       const memState = memoryState();
@@ -1693,6 +1785,7 @@
         { name: 'research_note', ok: research.ok, detail: research.detail },
         { name: 'round_note', ok: roundNote.ok, detail: roundNote.detail },
         { name: 'security_policy', ok: security.ok, detail: security.detail },
+        { name: 'license_file', ok: license.ok, detail: license.detail },
         { name: 'observation_current', ok: observationCurrent.ok, detail: observationCurrent.detail },
         { name: 'agent_clean', ok: tempFiles.length === 0, detail: tempFiles.length ? tempFiles.length + ' temp file(s) left in .agent.' : 'No temp files in .agent.' },
         { name: 'blocks_fresh', ok: expired.length === 0, detail: expired.length ? expired.length + ' expired block(s) in memory.' : 'No expired blocks in memory.' },
@@ -1737,10 +1830,13 @@
         pinned: depNames.filter((name) => /^\d/.test(String(depValues[name]))).length,
       };
 
+      const checksOk = checks.filter((check) => check.ok).length;
       return {
         version,
         tests,
         checks,
+        checks_ok: checksOk,
+        checks_failed: checks.length - checksOk,
         ci,
         git,
         errors: errors.slice(0, 10),
@@ -1801,7 +1897,8 @@
 
     function mergeDocBlock(lines, files, describe, blockRe) {
       const wanted = files.map((file) => {
-        const existing = lines.find((line) => line.indexOf('- `' + file.rel + '`:') === 0);
+        const prefix = '- `' + file.rel + '`:';
+        const existing = lines.find((line) => line.indexOf(prefix) === 0 && line.slice(prefix.length).trim() !== '');
         return { key: file.key, line: existing || ('- `' + file.rel + '`: ' + describe(file.rel)) };
       });
       wanted.sort((a, b) => {
@@ -1958,10 +2055,19 @@
           if (index.ok) return { ok: true, changed: false, detail: 'The README docs list is already complete.' };
           const next = buildDocsIndex(readme);
           if (next === readme) return { ok: true, changed: false, detail: 'The README docs list is already complete.' };
-          if (dryRun) return { ok: true, changed: true, detail: 'Would add ' + index.missing.length + ' docs to the README list.' };
+          const missingCount = index.missing.length;
+          const blankCount = index.blank ? index.blank.length : 0;
+          const total = missingCount + blankCount;
+          const dryWhat = missingCount && !blankCount
+            ? 'add ' + missingCount + ' docs to the README list'
+            : (!missingCount ? 'fix ' + blankCount + ' docs descriptions in the README list' : 'fix ' + total + ' docs lines in the README list');
+          if (dryRun) return { ok: true, changed: true, detail: 'Would ' + dryWhat + '.' };
+          const doneWhat = missingCount && !blankCount
+            ? 'Added ' + missingCount + ' docs to the README list.'
+            : (!missingCount ? 'Fixed ' + blankCount + ' docs descriptions in the README list.' : 'Fixed ' + total + ' docs lines in the README list.');
           const ok = writeAtomic('README.md', next);
           return ok
-            ? { ok: true, changed: true, detail: 'Added ' + index.missing.length + ' docs to the README list.' }
+            ? { ok: true, changed: true, detail: doneWhat }
             : { ok: false, changed: false, detail: 'Could not write README.md.' };
         }
         if (kind === 'prune_docs_index') {
@@ -2157,6 +2263,17 @@
           return ok
             ? { ok: true, changed: true, detail: (hasHeading ? 'Fixed the ' : 'Added the ') + version + ' changelog entry.' }
             : { ok: false, changed: false, detail: 'Could not write CHANGELOG.md.' };
+        }
+        if (kind === 'create_license') {
+          const current = read('LICENSE');
+          const complete = current != null && current.trim().length >= 40
+            && LICENSE_MARKERS.every((marker) => current.indexOf(marker) !== -1);
+          if (complete) return { ok: true, changed: false, detail: 'LICENSE already has the MIT license.' };
+          if (dryRun) return { ok: true, changed: true, detail: (current == null ? 'Would create ' : 'Would update ') + 'LICENSE.' };
+          const ok = writeAtomic('LICENSE', LICENSE_MD);
+          return ok
+            ? { ok: true, changed: true, detail: (current == null ? 'Created ' : 'Updated ') + 'LICENSE.' }
+            : { ok: false, changed: false, detail: 'Could not write LICENSE.' };
         }
         if (kind === 'create_security_policy') {
           const current = read('SECURITY.md');
@@ -2415,6 +2532,7 @@
     contextStats,
     streak,
     winStreak,
+    longestWinStreak,
     confidence,
     cooldownFor,
     cooldownLeft,
@@ -2456,6 +2574,8 @@
     CI_WORKFLOW_YAML,
     SECURITY_POLICY_MD,
     SECURITY_POLICY_MARKERS,
+    LICENSE_MD,
+    LICENSE_MARKERS,
     REQUIRED_SCRIPTS,
     MEMORY_FILE,
     OBSERVATION_FILE,
