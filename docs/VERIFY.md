@@ -1296,3 +1296,15 @@ Pass: no page errors, the CLI shows context stats, the three new checks and acti
 8. Write a test result JSON file and run `node tools/agent-cli.mjs run --tests-json result.json`: the observation uses that test count and the agent saves the snapshot without running the suite. A missing or broken file stops with a clear error.
 
 Pass: no page errors, the CLI shows the recent window, confidence and trend, the new checks and actions work and stay idempotent, the cooldown doubles on failed retries, and the panel line keeps the shared format. Run `node --test tests/round150.test.js` and `node tools/round150-check.js` (needs Playwright).
+
+## 105. Harder repo agent (1.93.0)
+
+1. Run `node tools/agent-cli.mjs status`: each kind and context shows a `recent` window in `--json`, and a blocked entry shows `last_detail` and `last_failed_at`. The CLI blocked line ends with `last: <error>`.
+2. Run `node tools/agent-cli.mjs run --dry-run --json`: the observation includes `security_policy` and `git.dirty_files`; `ci_workflow` reports the hardening state.
+3. Delete `SECURITY.md` (or remove its reporting section) and run `node tools/agent-cli.mjs run`: the agent picks `Create the security policy` and writes the real policy; a second run sees `security_policy` pass.
+4. Put a workflow that runs `npm run check` but uses `actions/checkout@v4` and no `permissions:` block in `.github/workflows/check.yml`: `ci_workflow` fails with `is not hardened`, and `node tools/agent-cli.mjs run` replaces it with the pinned workflow.
+5. Make the README `## Repo agent` section incomplete (for example remove the memory path) and run the CLI: `fix_readme_agent_section` updates the section in place. Write a research note without `## Notes` or a round note without the current version: the agent rewrites the note.
+6. Give the top action 3 tries with the last one failed and another failing check with an untried action: the next cycle tries the untried action and reports `explore_threshold: 3`. With clean history the threshold stays 5.
+7. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows the per-kind and per-context `recent` windows.
+
+Pass: no page errors, the security policy check and action work and stay idempotent, the hardened workflow check replaces weak workflows, incomplete notes and README sections are repaired, exploration starts after 3 tries on a recent failure, and the panel line keeps the shared format. Run `node --test tests/round151.test.js` and `node tools/round151-check.js` (needs Playwright).

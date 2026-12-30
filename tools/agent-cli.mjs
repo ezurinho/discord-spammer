@@ -63,7 +63,8 @@ function printStatus(summary) {
   if (summary.blocked && summary.blocked.length) {
     for (const item of summary.blocked) {
       const hours = Math.round((item.cooldown_ms || summary.cooldown_ms || 0) / (60 * 60 * 1000));
-      console.log('  blocked: ' + item.kind + ' (' + item.context + ') after ' + item.failures + ' failures since ' + (item.since || '?') + (item.retry_at ? ' · retry after ' + item.retry_at : '') + (hours ? ' · ' + hours + 'h cooldown' : ''));
+      const last = item.last_detail ? ' · last: ' + String(item.last_detail).slice(0, 80) : '';
+      console.log('  blocked: ' + item.kind + ' (' + item.context + ') after ' + item.failures + ' failures since ' + (item.since || '?') + (item.retry_at ? ' · retry after ' + item.retry_at : '') + (hours ? ' · ' + hours + 'h cooldown' : '') + last);
     }
   } else {
     console.log('blocked: none');

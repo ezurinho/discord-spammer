@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.93.0 - 2026-12-30
+
+- **New repo agent check and action**: `security_policy` checks that `SECURITY.md` has the supported versions, the private reporting steps and the script data notes; `create_security_policy` writes the real policy when it is missing or weak.
+- **Sharper checks and repairs**: `ci_workflow` now requires read-only permissions, 40 character action pins and `persist-credentials: false` (`workflowIssues`), and `create_ci_workflow` replaces a workflow that is not hardened. `fix_readme_agent_section` updates an incomplete section (and the check requires `--tests-json`); `research_note` requires `## Sources` and `## Notes`; `round_note` requires the current version; the create actions rewrite short or broken notes.
+- **Better learning and faster observation**: `exploreThreshold` drops from 5 to 3 tries after a recent failure or a falling trend (`explore_threshold` in the report); `status()` adds per-kind and per-context `recent` windows and `last_detail` / `last_failed_at` for blocked entries; the CLI prints the last error; `readGit` uses one `git status --porcelain=v2 --branch` call (`parseGitStatusV2`) and adds `git.dirty_files`.
+- **Tests and docs**: `tests/round151.test.js` covers the new helpers, the security policy check and action, the hardened CI check, the README section repair, the sharper note checks, the dynamic explore threshold, the richer status, the CLI dry run, the real cycle, the browser line, the git read and the real repo checks; `tools/round151-check.js` runs the offline Chromium check; docs in `docs/ROUND151.md`, `docs/research/round-1.93.0.md` and `docs/VERIFY.md` section 105.
+- Version 1.93.0.
+
 ## 1.92.0 - 2026-12-30
 
 - **Better repo agent learning**: a blocked action now waits a cooldown that doubles on each failed retry, from 24 hours up to 7 days (`cooldownFor`, `MAX_COOLDOWN_MS`). `status()` adds a recent window (`recent`: the last 10 outcomes with wins, losses, hit rate and a `trend` of `up`, `down` or `flat`) plus a trend for each kind and context, and blocked entries show their own `cooldown_ms`. The CLI prints the recent line, the kind and context confidence and the trend.

@@ -51,7 +51,7 @@ function makeObservation(overrides) {
     if (row) { row.ok = false; row.detail = name + ' failed'; }
   }
   return {
-    version: '1.92.0',
+    version: '1.93.0',
     tests: FAKE_TESTS,
     checks,
     ci: { workflow: true, workflowFiles: ['.github/workflows/check.yml'], status: 'unknown', detail: 'test' },
@@ -514,13 +514,13 @@ test('the browser environment keeps the shared line and shows context stats', ()
   };
   const doc = {
     querySelector(selector) {
-      if (selector === '#discord-spammer-host .shell .sub') return { textContent: 'v1.92.0 · made by ezur' };
-      if (selector === '#discord-spammer-host .shell') return { textContent: 'DISCORD SPAMMER v1.92.0 REPO AGENT run agent agent: ready' };
+      if (selector === '#discord-spammer-host .shell .sub') return { textContent: 'v1.93.0 · made by ezur' };
+      if (selector === '#discord-spammer-host .shell') return { textContent: 'DISCORD SPAMMER v1.93.0 REPO AGENT run agent agent: ready' };
       return null;
     },
   };
-  const env = agent.browserEnv({ version: '1.92.0', storage, document: doc });
-  const first = agent.run_cycle({ env, version: '1.92.0', now: '2026-12-29T21:00:00Z' });
+  const env = agent.browserEnv({ version: '1.93.0', storage, document: doc });
+  const first = agent.run_cycle({ env, version: '1.93.0', now: '2026-12-29T21:00:00Z' });
   assert.equal(first.report_line, 'agent: Save the latest observation snapshot · hit rate 100% (1/1) · 0 blocked');
   const status = agent.status({ env });
   const kind = status.per_kind.save_observation;
@@ -530,7 +530,7 @@ test('the browser environment keeps the shared line and shows context stats', ()
   assert.equal(status.recency_half_life_ms, 7 * 24 * 60 * 60 * 1000);
   assert.equal(status.streak_penalty, 0.2);
   assert.equal(status.explore_after_tries, 5);
-  const second = agent.run_cycle({ env, version: '1.92.0', now: '2026-12-29T21:01:00Z' });
+  const second = agent.run_cycle({ env, version: '1.93.0', now: '2026-12-29T21:01:00Z' });
   assert.equal(second.result.changed, false);
   assert.equal(second.report_line, 'agent: Save the latest observation snapshot · hit rate 100% (2/2) · 0 blocked');
 });
@@ -578,26 +578,26 @@ test('the CLI status prints context stats and the CLI run picks the stale docs p
   }
 });
 
-test('the docs, package, lockfile and built bundle agree on 1.92.0', () => {
-  assert.equal(pkg.version, '1.92.0');
-  assert.equal(lock.version, '1.92.0');
-  assert.equal(lock.packages[''].version, '1.92.0');
-  assert.match(built, /\/\/ @version\s+1\.92\.0\b/);
-  assert.match(meta, /\/\/ @version\s+1\.92\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.92.0';"));
-  assert.match(changelog, /^## 1\.92\.0 /m);
+test('the docs, package, lockfile and built bundle agree on 1.93.0', () => {
+  assert.equal(pkg.version, '1.93.0');
+  assert.equal(lock.version, '1.93.0');
+  assert.equal(lock.packages[''].version, '1.93.0');
+  assert.match(built, /\/\/ @version\s+1\.93\.0\b/);
+  assert.match(meta, /\/\/ @version\s+1\.93\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.93.0';"));
+  assert.match(changelog, /^## 1\.93\.0 /m);
   assert.ok(changelog.includes('prune_docs_index'));
   assert.ok(changelog.includes('sync_package_scripts'));
   assert.ok(changelog.includes('prune_blocks'));
-  assert.ok(readme.includes('1.92.0'));
+  assert.ok(readme.includes('1.93.0'));
   assert.ok(readme.includes('prune_docs_index'));
   assert.ok(readme.includes('sync_package_scripts'));
   assert.ok(readme.includes('prune_blocks'));
   assert.ok(readme.includes('docs/ROUND149.md'));
-  assert.ok(readme.includes('docs/research/round-1.92.0.md'));
+  assert.ok(readme.includes('docs/research/round-1.93.0.md'));
   assert.ok(verify.includes('## 103. Sharper repo agent (1.91.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND149.md')));
-  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.92.0.md')));
+  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.93.0.md')));
   assert.equal(pkg.scripts['test:round149'], 'node tools/round149-check.js');
   const pins = [
     'function contextStats(',
@@ -617,7 +617,7 @@ test('the real repo passes every agent check including the new checks', () => {
   const count = Number((/npm test\s+#\s+(\d+) tests, no dependencies/.exec(readme) || [])[1] || 0);
   assert.ok(count > 1100, 'README.md shows the real test count');
   const obs = env.observe({ runTests: false, ci: false, tests: { total: count, passed: count, failed: 0, skipped: 0, command: agent.TEST_COMMAND } });
-  assert.equal(obs.version, '1.92.0');
+  assert.equal(obs.version, '1.93.0');
   assert.ok(Array.isArray(obs.checks) && obs.checks.length >= 17);
   const failed = obs.checks.filter((check) => !check.ok);
   assert.deepEqual(failed, [], 'all repo checks pass: ' + JSON.stringify(failed));
@@ -628,7 +628,7 @@ test('the real repo passes every agent check including the new checks', () => {
   assert.equal(typeof obs.git, 'object');
   assert.match(obs.git.head, /^[0-9a-f]{4,}$/);
   const observation = JSON.parse(fs.readFileSync(path.join(root, '.agent', 'observation.json'), 'utf8'));
-  assert.equal(observation.version, '1.92.0');
+  assert.equal(observation.version, '1.93.0');
   assert.equal(observation.tests_signature, obs.tests_signature);
   assert.equal(observation.checks.find((check) => check.name === 'observation_current').ok, true);
   for (const name of ['docs_stale', 'package_scripts', 'blocks_fresh']) {

@@ -312,13 +312,13 @@ test('the panel wires pin tools, webhook edit and use last sent', () => {
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.92.0', () => {
-  assert.equal(pkg.version, '1.92.0');
-  assert.match(built, /\/\/ @version\s+1.92.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.92.0';"));
-  assert.match(meta, /\/\/ @version\s+1.92.0\b/);
-  assert.match(changelog, /^## 1\.92\.0 /m);
-  assert.match(readme, /1\.92\.0/);
+test('docs, package and built bundle agree on 1.93.0', () => {
+  assert.equal(pkg.version, '1.93.0');
+  assert.match(built, /\/\/ @version\s+1.93.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.93.0';"));
+  assert.match(meta, /\/\/ @version\s+1.93.0\b/);
+  assert.match(changelog, /^## 1\.93\.0 /m);
+  assert.match(readme, /1\.93\.0/);
   assert.ok(verify.includes('## 76. Pins manager, webhook edit and use last sent (1.64.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND122.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.64.0.md')));

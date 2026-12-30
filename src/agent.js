@@ -16,6 +16,7 @@
   const RECENCY_HALF_LIFE_MS = 7 * 24 * 60 * 60 * 1000;
   const STREAK_PENALTY = 0.2;
   const EXPLORE_AFTER_TRIES = 5;
+  const EXPLORE_AFTER_FAILURE_TRIES = 3;
   const CONFIDENCE_PRIOR = 4;
   const RECENT_WINDOW = 10;
   const TREND_MARGIN = 0.05;
@@ -48,6 +49,7 @@
     sync_package_scripts: 'Sync the npm scripts',
     create_research_note: 'Create the round research note',
     create_round_note: 'Create the round note',
+    create_security_policy: 'Create the security policy',
     create_ci_workflow: 'Create the CI workflow',
     clean_temp_files: 'Clean leftover agent temp files',
     prune_blocks: 'Prune expired agent blocks',
@@ -92,6 +94,45 @@
   ];
   const CI_WORKFLOW_YAML = CI_WORKFLOW_LINES.join('\n') + '\n';
 
+  // The security policy the agent writes when SECURITY.md is missing or does
+  // not say how to report a vulnerability.
+  const SECURITY_POLICY_MARKERS = [
+    '## Supported versions',
+    '## Reporting a vulnerability',
+    'Report a vulnerability',
+    '## What the script touches',
+  ];
+  const SECURITY_POLICY_MD = [
+    '# Security Policy',
+    '',
+    '## Supported versions',
+    '',
+    'Only the newest userscript build is supported. Tampermonkey updates it from',
+    '`@updateURL`; an older copy does not receive fixes.',
+    '',
+    '## Reporting a vulnerability',
+    '',
+    'Use GitHub private vulnerability reporting:',
+    '',
+    '1. Open the **Security** tab.',
+    '2. Choose **Report a vulnerability**.',
+    '3. Include the script version from the panel, the browser and Tampermonkey',
+    '   version, and the smallest reproduction you have.',
+    '',
+    'Do not open a public issue for a vulnerability. Never paste a live Discord',
+    'token, a channel ID tied to a private server, or a screenshot that shows one.',
+    '',
+    '## What the script touches',
+    '',
+    '- It reads the `authorization` header that Discord Web already sends, keeps the',
+    '  token in page `localStorage`, and uses it for the sends you start.',
+    '- It writes only its own keys (`ds.*`) and its own panel node.',
+    '- It sends messages only after you press **Start**, and dry run is on by default.',
+    '- It never loads a remote script at runtime. The only network reads are the',
+    '  release check and the GitHub API for the latest tag.',
+    '',
+  ].join('\n');
+
   // Words that are Spanish and not English. The list is used on the copy a
   // user or a contributor reads. Short words that English shares stay out.
   const SPANISH_WORDS = [
@@ -112,10 +153,10 @@
     '',
     'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
     '',
-    '1. **Observe**: read the version, build state, checksums, docs list, stale docs entries, npm scripts, README truth, English check, memory file and memory history match, observation snapshot, research note, round note, leftover temp files, expired blocks, unit tests, the last CI state and the git state. Each file is read once per observation, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
-    '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action was already tried 5 or more times, the agent tries an untried lower action once.',
-    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, pruning stale docs entries, syncing the npm scripts, creating a missing research note or round note, creating a missing CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
-    '4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak and clears a block. `status` shows the confidence, the context stats, the streak and the recent trend for each kind, plus the recent window hit rate and trend.',
+    '1. **Observe**: read the version, build state, checksums, docs list, stale docs entries, npm scripts, README truth, English check, memory file and memory history match, observation snapshot, research note, round note, security policy, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
+    '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once.',
+    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note or security policy, creating a missing or insecure CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
+    '4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak and clears a block. `status` shows the confidence, the context stats, the recent window, the streak and the recent trend for each kind, plus the last error for each blocked entry.',
     '',
     'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
     '',
@@ -302,6 +343,16 @@
     return m.stats[kind] ? m.stats[kind].tries : 0;
   }
 
+  // A well tried action gets an untried lower action tried once. After a
+  // recent failure or a falling trend the agent explores sooner.
+  function exploreThreshold(memory, kind) {
+    const m = normalizeMemory(memory);
+    const entries = m.history.filter((entry) => entry.kind === kind);
+    if (streak(m, kind) >= 1) return EXPLORE_AFTER_FAILURE_TRIES;
+    if (entries.length && recentFromEntries(entries).trend === 'down') return EXPLORE_AFTER_FAILURE_TRIES;
+    return EXPLORE_AFTER_TRIES;
+  }
+
   // A blocked action waits 24 hours, then 48, 96 and so on, capped at 7 days.
   function cooldownFor(failures) {
     const n = Math.max(BLOCKED_AFTER, toInt(failures));
@@ -464,6 +515,7 @@
         confidence_label: conf.label,
         streak: streak(m, kind, ctx),
         trend: recentFromEntries(rows).trend,
+        recent: recentFromEntries(rows),
         last: rows.length ? rows[rows.length - 1].ts : '',
       };
     }
@@ -514,6 +566,15 @@
     return TITLES[kind] || String(kind || 'action');
   }
 
+  function lastFailure(memory, kind, context) {
+    const m = normalizeMemory(memory);
+    for (let i = m.history.length - 1; i >= 0; i -= 1) {
+      const entry = m.history[i];
+      if (entry.kind === kind && entry.context === context && !entry.ok) return entry;
+    }
+    return null;
+  }
+
   function reportLine(title, memory) {
     const m = normalizeMemory(memory);
     const wins = totalWins(m);
@@ -541,6 +602,7 @@
         confidence_label: conf.label,
         streak: streak(m, kind),
         trend: recentFromEntries(kindEntries).trend,
+        recent: recentFromEntries(kindEntries),
         contexts: contextStats(m, kind),
         last: stat.last || '',
       };
@@ -552,14 +614,19 @@
       wins,
       tries,
       per_kind: perKind,
-      blocked: m.blocked.map((item) => ({
-        kind: item.kind,
-        context: item.context,
-        failures: item.failures,
-        since: item.since,
-        cooldown_ms: cooldownFor(item.failures),
-        retry_at: retryAt(item),
-      })),
+      blocked: m.blocked.map((item) => {
+        const failed = lastFailure(m, item.kind, item.context);
+        return {
+          kind: item.kind,
+          context: item.context,
+          failures: item.failures,
+          since: item.since,
+          cooldown_ms: cooldownFor(item.failures),
+          retry_at: retryAt(item),
+          last_detail: failed ? String(failed.detail || '') : '',
+          last_failed_at: failed ? String(failed.ts || '') : '',
+        };
+      }),
       cooldown_ms: BLOCKED_COOLDOWN_MS,
       max_cooldown_ms: MAX_COOLDOWN_MS,
       recent: recentStats(m),
@@ -592,6 +659,51 @@
     const status = String(saved.status || '');
     if (!status || status === 'unknown' || status === 'in_progress' || status === 'queued' || status === 'waiting' || status === 'pending') return null;
     return Object.assign({}, saved);
+  }
+
+  // A CI workflow should run with read-only permissions, pinned actions and
+  // no saved checkout credentials.
+  function workflowIssues(text) {
+    const lines = String(text || '').split('\n');
+    const issues = [];
+    const permissions = lines.some((line) => /^\s*permissions:\s*$/.test(line));
+    const readOnly = lines.some((line) => /^\s*contents:\s*read\s*$/.test(line));
+    if (!permissions || !readOnly) issues.push('no read-only permissions');
+    const uses = lines.filter((line) => /^\s*(?:-\s*)?uses:/.test(line));
+    const pinned = uses.every((line) => {
+      const value = line.replace(/#.*$/, '').replace(/^\s*(?:-\s*)?uses:\s*/, '').trim();
+      return /^[^@\s]+@[0-9a-f]{40}$/i.test(value);
+    });
+    if (uses.length && !pinned) issues.push('actions are not pinned to commit SHAs');
+    if (!lines.some((line) => /^\s*persist-credentials:\s*false\s*$/.test(line))) {
+      issues.push('checkout keeps credentials');
+    }
+    return issues;
+  }
+
+  // One git command gives the head, branch, ahead, behind and dirty state.
+  function parseGitStatusV2(stdout) {
+    const lines = String(stdout || '').split('\n').filter((line) => line.trim() !== '');
+    const out = { head: '', branch: '', dirty: false, dirty_files: 0, ahead: 0, behind: 0 };
+    for (const line of lines) {
+      if (line.indexOf('# branch.oid ') === 0) {
+        const oid = line.slice('# branch.oid '.length).trim();
+        if (/^[0-9a-f]{4,}$/i.test(oid)) out.head = oid.slice(0, 7);
+      } else if (line.indexOf('# branch.head ') === 0) {
+        const name = line.slice('# branch.head '.length).trim();
+        out.branch = name === '(detached)' ? 'HEAD' : name;
+      } else if (line.indexOf('# branch.ab ') === 0) {
+        const match = /\+(\d+)\s+-(\d+)/.exec(line);
+        if (match) {
+          out.ahead = Number(match[1]);
+          out.behind = Number(match[2]);
+        }
+      } else if (line.charAt(0) !== '#') {
+        out.dirty = true;
+        out.dirty_files += 1;
+      }
+    }
+    return out;
   }
 
   function resolveMemory(options) {
@@ -670,6 +782,9 @@
     }
     if (checks.round_note && !checks.round_note.ok) {
       add('create_round_note', 'docs', checks.round_note.detail, 0.66, 'docs/ROUND<N>.md exists for the current version');
+    }
+    if (checks.security_policy && !checks.security_policy.ok) {
+      add('create_security_policy', 'security', checks.security_policy.detail, 0.74, 'SECURITY.md has the security policy');
     }
     if (checks.ci_workflow && !checks.ci_workflow.ok) {
       add('create_ci_workflow', 'workflow', checks.ci_workflow.detail, 0.58, '.github/workflows/check.yml runs npm run check');
@@ -776,7 +891,8 @@
       explored = true;
       exploreReason = 'blocked_top';
     }
-    if (chosen && !explored && kindTries(memory, chosen.kind) >= EXPLORE_AFTER_TRIES) {
+    const exploreThresholdValue = chosen ? exploreThreshold(memory, chosen.kind) : 0;
+    if (chosen && !explored && kindTries(memory, chosen.kind) >= exploreThresholdValue) {
       const untriedIndex = candidates.findIndex((candidate, i) => i > chosenIndex
         && !isBlocked(memory, candidate.kind, candidate.context, now)
         && kindTries(memory, candidate.kind) === 0);
@@ -787,7 +903,7 @@
         exploreReason = 'untried_action';
       }
     }
-    if (chosen) chosen = Object.assign(chosen, { explored, explore_reason: exploreReason });
+    if (chosen) chosen = Object.assign(chosen, { explored, explore_reason: exploreReason, explore_threshold: exploreThresholdValue });
     const memoryPart = (mem) => ({
       hit_rate: mem.hit_rate,
       wins: mem.wins,
@@ -807,6 +923,7 @@
         dry_run: true,
         explored,
         explore_reason: exploreReason,
+        explore_threshold: exploreThresholdValue,
         skipped_blocked: skippedBlocked,
       };
     }
@@ -827,6 +944,7 @@
       report_line: reportLine(chosen ? chosen.title : 'nothing to do', memory),
       explored,
       explore_reason: exploreReason,
+      explore_threshold: exploreThresholdValue,
       skipped_blocked: skippedBlocked,
     };
   }
@@ -885,10 +1003,21 @@
     return hits;
   }
 
+  function readmeAgentSection(readme) {
+    const text = String(readme || '');
+    const start = text.indexOf('## Repo agent');
+    if (start === -1) return '';
+    const rest = text.slice(start + '## Repo agent'.length);
+    const next = rest.search(/\n## /);
+    return text.slice(start, next === -1 ? text.length : start + '## Repo agent'.length + next);
+  }
+
   function readmeAgentCheck(readme) {
     const text = String(readme || '');
-    const needed = ['## Repo agent', 'node tools/agent-cli.mjs run', '.agent/memory.json', 'hit rate'];
-    const missing = needed.filter((part) => text.indexOf(part) === -1);
+    if (text.indexOf('## Repo agent') === -1) return { ok: false, detail: 'README.md is missing: ## Repo agent' };
+    const section = readmeAgentSection(text);
+    const needed = ['node tools/agent-cli.mjs run', '.agent/memory.json', 'hit rate', '--tests-json'];
+    const missing = needed.filter((part) => section.indexOf(part) === -1);
     return {
       ok: missing.length === 0,
       detail: missing.length ? 'README.md is missing: ' + missing.join(', ') : 'README.md has the Repo agent section.',
@@ -1084,6 +1213,9 @@
       const text = scan(rel);
       if (text == null) return { ok: false, detail: rel + ' is missing.' };
       if (text.trim().length < 40) return { ok: false, detail: rel + ' is too short.' };
+      for (const marker of ['## Sources', '## Notes']) {
+        if (text.indexOf(marker) === -1) return { ok: false, detail: rel + ' is missing ' + marker + '.' };
+      }
       return { ok: true, detail: rel + ' is present.' };
     }
 
@@ -1113,25 +1245,20 @@
     }
 
     function readGit(o) {
-      const base = { head: '', branch: '', dirty: false, ahead: 0, behind: 0, detail: 'No git checkout.' };
+      const base = { head: '', branch: '', dirty: false, dirty_files: 0, ahead: 0, behind: 0, detail: 'No git checkout.' };
       if ((o && o.git === false) || !exists('.git')) return base;
-      const status = runTool('git', ['status', '--porcelain=v1', '--branch'], { timeout: 15000 });
+      const status = runTool('git', ['status', '--porcelain=v2', '--branch'], { timeout: 15000 });
       if (status.error || status.status !== 0) {
         base.detail = 'Git status is not available.';
         return base;
       }
-      const lines = String(status.stdout || '').split('\n').filter((line) => line.trim() !== '');
-      const headLine = lines[0] || '';
-      const match = /^## ([^\s]+?)(?:\.\.\.|\s|$)/.exec(headLine);
-      base.branch = match ? match[1] : '';
-      const info = /\[(.+)\]/.exec(headLine);
-      const ahead = info ? /ahead (\d+)/.exec(info[1]) : null;
-      const behind = info ? /behind (\d+)/.exec(info[1]) : null;
-      base.ahead = ahead ? Number(ahead[1]) : 0;
-      base.behind = behind ? Number(behind[1]) : 0;
-      base.dirty = lines.length > 1;
-      const rev = runTool('git', ['rev-parse', '--short', 'HEAD'], { timeout: 15000 });
-      if (!rev.error && rev.status === 0) base.head = String(rev.stdout || '').trim();
+      const parsed = parseGitStatusV2(status.stdout);
+      base.head = parsed.head;
+      base.branch = parsed.branch;
+      base.dirty = parsed.dirty;
+      base.dirty_files = parsed.dirty_files;
+      base.ahead = parsed.ahead;
+      base.behind = parsed.behind;
       base.detail = (base.branch || 'detached')
         + (base.head ? ' at ' + base.head : '')
         + (base.dirty ? ' · dirty' : ' · clean')
@@ -1176,6 +1303,7 @@
       const text = scan(rel);
       if (text == null) return { ok: false, round, rel, detail: rel + ' is missing.' };
       if (text.trim().length < 40) return { ok: false, round, rel, detail: rel + ' is too short.' };
+      if (text.indexOf(version) === -1) return { ok: false, round, rel, detail: rel + ' does not mention ' + version + '.' };
       return { ok: true, round, rel, detail: rel + ' is present.' };
     }
 
@@ -1459,6 +1587,16 @@
       const docsVersion = docsVersionCheck(readme, changelog, verify, version, exists('docs/research/round-' + version + '.md'));
       const research = researchNoteCheck(version, readOnce);
       const roundNote = roundNoteCheck(version, readOnce);
+      const securityText = readOnce('SECURITY.md');
+      let security;
+      if (securityText == null) security = { ok: false, detail: 'SECURITY.md is missing.' };
+      else if (securityText.trim().length < 40) security = { ok: false, detail: 'SECURITY.md is too short.' };
+      else {
+        const missingSecurity = SECURITY_POLICY_MARKERS.filter((marker) => securityText.indexOf(marker) === -1);
+        security = missingSecurity.length
+          ? { ok: false, detail: 'SECURITY.md is missing: ' + missingSecurity.join(', ') + '.' }
+          : { ok: true, detail: 'SECURITY.md has the security policy.' };
+      }
       const observationCurrent = observationCurrentCheck(savedObservation, version, fingerprint);
       const tempFiles = listTempFiles();
       const memState = memoryState();
@@ -1470,7 +1608,8 @@
       const now = o.now || new Date().toISOString();
       const expired = expiredBlocks(memState.exists && memState.valid ? memState.memory : null, now);
       const workflowFiles = list('.github/workflows').filter((name) => /\.ya?ml$/.test(name)).map((name) => '.github/workflows/' + name);
-      const workflowReady = workflowFiles.filter((rel) => String(readOnce(rel) || '').indexOf('npm run check') !== -1);
+      const workflowRunsCheck = workflowFiles.filter((rel) => String(readOnce(rel) || '').indexOf('npm run check') !== -1);
+      const workflowReady = workflowRunsCheck.filter((rel) => workflowIssues(readOnce(rel)).length === 0);
       const git = readGit(o);
       const ci = readCi(workflowFiles, git, savedObservation);
 
@@ -1487,6 +1626,7 @@
         { name: 'docs_version', ok: docsVersion.ok, detail: docsVersion.detail },
         { name: 'research_note', ok: research.ok, detail: research.detail },
         { name: 'round_note', ok: roundNote.ok, detail: roundNote.detail },
+        { name: 'security_policy', ok: security.ok, detail: security.detail },
         { name: 'observation_current', ok: observationCurrent.ok, detail: observationCurrent.detail },
         { name: 'agent_clean', ok: tempFiles.length === 0, detail: tempFiles.length ? tempFiles.length + ' temp file(s) left in .agent.' : 'No temp files in .agent.' },
         { name: 'blocks_fresh', ok: expired.length === 0, detail: expired.length ? expired.length + ' expired block(s) in memory.' : 'No expired blocks in memory.' },
@@ -1504,7 +1644,11 @@
           ok: workflowReady.length > 0,
           detail: workflowReady.length
             ? workflowReady.join(', ') + ' runs npm run check.'
-            : (workflowFiles.length ? workflowFiles.join(', ') + ' does not run npm run check.' : 'No workflow file.'),
+            : (workflowFiles.length
+              ? (workflowRunsCheck.length
+                ? workflowRunsCheck[0] + ' is not hardened: ' + workflowIssues(readOnce(workflowRunsCheck[0])).join(', ') + '.'
+                : workflowFiles.join(', ') + ' does not run npm run check.')
+              : 'No workflow file.'),
         },
       ];
 
@@ -1565,6 +1709,10 @@
         '',
         '- Repository files and checks observed by the repo agent.',
         '- Shared repo agent spec (`agent_spec.md`, 2026-12-29).',
+        '',
+        '## Notes',
+        '',
+        '- Generated from the latest observation by the repo agent.',
         '',
       ];
     }
@@ -1768,11 +1916,28 @@
         if (kind === 'fix_readme_agent_section') {
           const readme = read('README.md');
           if (readme == null) return { ok: false, changed: false, detail: 'README.md is missing.' };
-          if (readme.indexOf('## Repo agent') !== -1) return { ok: true, changed: false, detail: 'README.md already has the Repo agent section.' };
-          if (dryRun) return { ok: true, changed: true, detail: 'Would add the Repo agent section to README.md.' };
-          const ok = writeAtomic('README.md', insertAgentSection(readme));
+          if (readmeAgentCheck(readme).ok) return { ok: true, changed: false, detail: 'README.md already has the Repo agent section.' };
+          const start = readme.indexOf('## Repo agent');
+          const hasSection = start !== -1;
+          if (dryRun) {
+            return {
+              ok: true,
+              changed: true,
+              detail: (hasSection ? 'Would update the Repo agent section in README.md.' : 'Would add the Repo agent section to README.md.'),
+            };
+          }
+          let next;
+          if (!hasSection) next = insertAgentSection(readme);
+          else {
+            const rest = readme.slice(start + '## Repo agent'.length);
+            const nextHeading = rest.search(/\n## /);
+            next = nextHeading === -1
+              ? readme.slice(0, start) + README_AGENT_SECTION + '\n'
+              : readme.slice(0, start) + README_AGENT_SECTION + '\n' + rest.slice(nextHeading);
+          }
+          const ok = writeAtomic('README.md', next);
           return ok
-            ? { ok: true, changed: true, detail: 'Added the Repo agent section to README.md.' }
+            ? { ok: true, changed: true, detail: (hasSection ? 'Updated the Repo agent section in README.md.' : 'Added the Repo agent section to README.md.') }
             : { ok: false, changed: false, detail: 'Could not write README.md.' };
         }
         if (kind === 'sync_readme_test_count') {
@@ -1840,14 +2005,17 @@
           const version = String(pkg.version || '');
           if (!version) return { ok: false, changed: false, detail: 'package.json has no version.' };
           const rel = 'docs/research/round-' + version + '.md';
-          if (exists(rel)) return { ok: true, changed: false, detail: rel + ' already exists.' };
-          if (dryRun) return { ok: true, changed: true, detail: 'Would create ' + rel + '.' };
+          const current = read(rel);
+          const complete = current != null && current.trim().length >= 40
+            && current.indexOf('## Sources') !== -1 && current.indexOf('## Notes') !== -1;
+          if (complete) return { ok: true, changed: false, detail: rel + ' already exists.' };
+          if (dryRun) return { ok: true, changed: true, detail: (current == null ? 'Would create ' : 'Would update ') + rel + '.' };
           const round = roundForVersion(version);
           const observation = o.observation || observe(o);
           const lines = snapshotNoteLines(rel, '# Round ' + round + ' research - ' + version, version, observation);
           const ok = writeAtomic(rel, lines.join('\n'));
           return ok
-            ? { ok: true, changed: true, detail: 'Created ' + rel + '.' }
+            ? { ok: true, changed: true, detail: (current == null ? 'Created ' : 'Updated ') + rel + '.' }
             : { ok: false, changed: false, detail: 'Could not write ' + rel + '.' };
         }
         if (kind === 'create_round_note') {
@@ -1857,18 +2025,33 @@
           const round = roundForVersion(version);
           const rel = 'docs/ROUND' + round + '.md';
           const current = read(rel);
-          if (current != null && current.trim().length >= 40) return { ok: true, changed: false, detail: rel + ' already exists.' };
-          if (dryRun) return { ok: true, changed: true, detail: 'Would create ' + rel + '.' };
+          const complete = current != null && current.trim().length >= 40 && current.indexOf(version) !== -1;
+          if (complete) return { ok: true, changed: false, detail: rel + ' already exists.' };
+          if (dryRun) return { ok: true, changed: true, detail: (current == null ? 'Would create ' : 'Would update ') + rel + '.' };
           const observation = o.observation || observe(o);
           const lines = snapshotNoteLines(rel, '# Round ' + round + ' - repo agent update (' + version + ')', version, observation);
           const ok = writeAtomic(rel, lines.join('\n'));
           return ok
-            ? { ok: true, changed: true, detail: 'Created ' + rel + '.' }
+            ? { ok: true, changed: true, detail: (current == null ? 'Created ' : 'Updated ') + rel + '.' }
             : { ok: false, changed: false, detail: 'Could not write ' + rel + '.' };
+        }
+        if (kind === 'create_security_policy') {
+          const current = read('SECURITY.md');
+          const complete = current != null && current.trim().length >= 40
+            && SECURITY_POLICY_MARKERS.every((marker) => current.indexOf(marker) !== -1);
+          if (complete) return { ok: true, changed: false, detail: 'SECURITY.md already has the security policy.' };
+          if (dryRun) return { ok: true, changed: true, detail: (current == null ? 'Would create ' : 'Would update ') + 'SECURITY.md.' };
+          const ok = writeAtomic('SECURITY.md', SECURITY_POLICY_MD);
+          return ok
+            ? { ok: true, changed: true, detail: (current == null ? 'Created ' : 'Updated ') + 'SECURITY.md.' }
+            : { ok: false, changed: false, detail: 'Could not write SECURITY.md.' };
         }
         if (kind === 'create_ci_workflow') {
           const workflowFiles = list('.github/workflows').filter((name) => /\.ya?ml$/.test(name)).map((name) => '.github/workflows/' + name);
-          const ready = workflowFiles.some((rel) => String(read(rel) || '').indexOf('npm run check') !== -1);
+          const ready = workflowFiles.some((rel) => {
+            const text = String(read(rel) || '');
+            return text.indexOf('npm run check') !== -1 && workflowIssues(text).length === 0;
+          });
           if (ready) return { ok: true, changed: false, detail: 'A CI workflow already runs npm run check.' };
           const rel = '.github/workflows/check.yml';
           if (dryRun) return { ok: true, changed: true, detail: 'Would create ' + rel + '.' };
@@ -2104,6 +2287,7 @@
     hitRate,
     learnedRate,
     kindTries,
+    exploreThreshold,
     expiredBlocks,
     contextStats,
     streak,
@@ -2115,6 +2299,9 @@
     memoryConsistency,
     repairMemoryData,
     cachedCi,
+    workflowIssues,
+    parseGitStatusV2,
+    lastFailure,
     reportLine,
     summary,
     makeMemory,
@@ -2137,10 +2324,13 @@
     RECENCY_HALF_LIFE_MS,
     STREAK_PENALTY,
     EXPLORE_AFTER_TRIES,
+    EXPLORE_AFTER_FAILURE_TRIES,
     CONFIDENCE_PRIOR,
     RECENT_WINDOW,
     TREND_MARGIN,
     CI_WORKFLOW_YAML,
+    SECURITY_POLICY_MD,
+    SECURITY_POLICY_MARKERS,
     REQUIRED_SCRIPTS,
     MEMORY_FILE,
     OBSERVATION_FILE,
