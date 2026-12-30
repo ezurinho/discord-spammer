@@ -1,8 +1,8 @@
 {
-  "version": "1.91.0",
+  "version": "1.92.0",
   "tests": {
-    "total": 1165,
-    "passed": 1165,
+    "total": 1178,
+    "passed": 1178,
     "failed": 0,
     "skipped": 0,
     "command": "node --test tests/*.test.js"
@@ -11,12 +11,12 @@
     {
       "name": "version_sync",
       "ok": true,
-      "detail": "package.json 1.91.0 · ui.js 1.91.0 · package-lock.json 1.91.0"
+      "detail": "package.json 1.92.0 · ui.js 1.92.0 · package-lock.json 1.92.0"
     },
     {
       "name": "bundle_current",
       "ok": true,
-      "detail": "build: discord-spammer.user.js is current at 1.91.0."
+      "detail": "build: discord-spammer.user.js is current at 1.92.0."
     },
     {
       "name": "checksums",
@@ -26,7 +26,7 @@
     {
       "name": "docs_index",
       "ok": true,
-      "detail": "117 docs listed"
+      "detail": "119 docs listed"
     },
     {
       "name": "docs_stale",
@@ -41,7 +41,7 @@
     {
       "name": "readme_test_count",
       "ok": true,
-      "detail": "README.md shows 1165 tests."
+      "detail": "README.md shows 1178 tests."
     },
     {
       "name": "package_scripts",
@@ -51,22 +51,27 @@
     {
       "name": "english",
       "ok": true,
-      "detail": "224 files clean"
+      "detail": "227 files clean"
     },
     {
       "name": "docs_version",
       "ok": true,
-      "detail": "Docs agree on 1.91.0."
+      "detail": "Docs agree on 1.92.0."
     },
     {
       "name": "research_note",
       "ok": true,
-      "detail": "docs/research/round-1.91.0.md is present."
+      "detail": "docs/research/round-1.92.0.md is present."
+    },
+    {
+      "name": "round_note",
+      "ok": true,
+      "detail": "docs/ROUND150.md is present."
     },
     {
       "name": "observation_current",
       "ok": true,
-      "detail": "Observation matches 1.91.0."
+      "detail": "Observation matches 1.92.0."
     },
     {
       "name": "agent_clean",
@@ -84,14 +89,19 @@
       "detail": "Memory matches the schema."
     },
     {
+      "name": "memory_consistent",
+      "ok": true,
+      "detail": "Memory stats and history match."
+    },
+    {
       "name": "unit_tests",
       "ok": true,
-      "detail": "1165/1165 passed"
+      "detail": "1178/1178 passed"
     },
     {
       "name": "ci_workflow",
       "ok": true,
-      "detail": ".github/workflows/check.yml"
+      "detail": ".github/workflows/check.yml runs npm run check."
     }
   ],
   "ci": {
@@ -99,20 +109,21 @@
     "workflowFiles": [
       ".github/workflows/check.yml"
     ],
-    "status": "unknown",
-    "conclusion": "",
-    "runId": null,
-    "headSha": "",
-    "url": "",
-    "detail": "spawnSync gh ETIMEDOUT"
+    "status": "success",
+    "conclusion": "success",
+    "runId": 52648466390,
+    "headSha": "faf78d225441fca9fe94b2e0cb97e9fc4c00f19a",
+    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52648466390",
+    "local_head": "faf78d2",
+    "detail": "Last run: success at faf78d2."
   },
   "git": {
-    "head": "e34350f",
+    "head": "faf78d2",
     "branch": "HEAD",
     "dirty": true,
     "ahead": 0,
     "behind": 0,
-    "detail": "HEAD at e34350f · dirty"
+    "detail": "HEAD at faf78d2 · dirty"
   },
   "errors": [],
   "deps": {
@@ -121,6 +132,6 @@
     "outdated": 0,
     "pinned": 0
   },
-  "timestamp": "2026-12-30T00:21:47.842Z",
-  "tests_signature": "6273163ca3c11a67c8b8a5182943e9e7a2895714cc9bf2723b23d7203d9502b2"
+  "timestamp": "2026-12-30T04:53:56.764Z",
+  "tests_signature": "ac8f1f746cf4bb68d5565b974c4f324d70b5e230cc0211f2ddc5c11b2802527e"
 }

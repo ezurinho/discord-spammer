@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.92.0 - 2026-12-30
+
+- **Better repo agent learning**: a blocked action now waits a cooldown that doubles on each failed retry, from 24 hours up to 7 days (`cooldownFor`, `MAX_COOLDOWN_MS`). `status()` adds a recent window (`recent`: the last 10 outcomes with wins, losses, hit rate and a `trend` of `up`, `down` or `flat`) plus a trend for each kind and context, and blocked entries show their own `cooldown_ms`. The CLI prints the recent line, the kind and context confidence and the trend.
+- **New repo agent checks and actions**: `round_note` checks that `docs/ROUND<N>.md` exists for the current version and `create_round_note` writes a real note from the observation when it is missing or too short; `memory_consistent` checks that memory stats agree with the history and `repair_memory` now rebuilds stats and drops blocks that the history does not support; `ci_workflow` now checks that a workflow runs `npm run check` and `create_ci_workflow` writes the real workflow when it is missing or wrong.
+- **Sharper rules and faster observation**: `decide` lists one candidate per id and keeps the higher base when two checks map to the same action. A saved CI result is reused while the git head stays the same and the run is finished (`cachedCi`), and the gh timeout is shorter. The round lookup shares the per-observation read cache. `node tools/agent-cli.mjs run --tests-json <file>` feeds a saved test result (from CI or a light local run) to the agent so it can observe without running the suite again.
+- **Tests and docs**: `tests/round150.test.js` covers the cooldown backoff, the recent window and trend, memory consistency and repair, the round note and CI workflow checks and actions, the CI cache, candidate dedupe, the CLI output, the browser repair and the real cycle; `tools/round150-check.js` runs the offline Chromium check for the panel strip and the new status fields; docs in `docs/ROUND150.md`, `docs/research/round-1.92.0.md` and `docs/VERIFY.md` section 104.
+- Version 1.92.0.
+
 ## 1.91.0 - 2026-12-29
 
 - **Sharper repo agent rules**: the candidate score now divides by `1 + 0.2 * streak`, so an action that keeps failing drops faster. When the top available action was already tried 5 or more times, `run_cycle` tries an untried lower-ranked action once and marks the report with `explored: true` and `explore_reason: 'untried_action'` (blocked-top exploration keeps `blocked_top`). The agent reloads memory after an action before it saves the outcome, so actions that edit memory keep their change.

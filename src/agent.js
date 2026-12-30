@@ -11,11 +11,14 @@
   const HISTORY_MAX = 200;
   const BLOCKED_AFTER = 2;
   const BLOCKED_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+  const MAX_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
   const RECENCY_ALPHA = 0.35;
   const RECENCY_HALF_LIFE_MS = 7 * 24 * 60 * 60 * 1000;
   const STREAK_PENALTY = 0.2;
   const EXPLORE_AFTER_TRIES = 5;
   const CONFIDENCE_PRIOR = 4;
+  const RECENT_WINDOW = 10;
+  const TREND_MARGIN = 0.05;
   const MEMORY_FILE = '.agent/memory.json';
   const OBSERVATION_FILE = '.agent/observation.json';
   const BROWSER_MEMORY_KEY = 'ds.agent.v1';
@@ -44,10 +47,50 @@
     sync_readme_test_count: 'Sync the README test count',
     sync_package_scripts: 'Sync the npm scripts',
     create_research_note: 'Create the round research note',
+    create_round_note: 'Create the round note',
+    create_ci_workflow: 'Create the CI workflow',
     clean_temp_files: 'Clean leftover agent temp files',
     prune_blocks: 'Prune expired agent blocks',
     save_observation: 'Save the latest observation snapshot',
   };
+
+  // The workflow the agent writes when the repo has no CI file that runs the
+  // full check. It matches .github/workflows/check.yml in this repo.
+  const CI_WORKFLOW_LINES = [
+    'name: check',
+    '',
+    'on:',
+    '  push:',
+    '    branches: [main]',
+    '  pull_request:',
+    '  workflow_dispatch:',
+    '',
+    'permissions:',
+    '  contents: read',
+    '',
+    '# A newer push to the same branch makes the older run moot.',
+    'concurrency:',
+    '  group: check-${{ github.ref }}',
+    '  cancel-in-progress: true',
+    '',
+    'jobs:',
+    '  check:',
+    '    runs-on: ubuntu-latest',
+    '    timeout-minutes: 10',
+    '    steps:',
+    '      # Tags are mutable: a moved v4 tag runs new code with this repo\'s token.',
+    '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1',
+    '        with:',
+    '          persist-credentials: false',
+    '      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0',
+    '        with:',
+    '          node-version: 22',
+    '      - name: Verify the checked-in checksum',
+    '        # The in-panel updater compares the release against this file.',
+    '        run: sha256sum -c SHA256SUMS.txt',
+    '      - run: npm run check',
+  ];
+  const CI_WORKFLOW_YAML = CI_WORKFLOW_LINES.join('\n') + '\n';
 
   // Words that are Spanish and not English. The list is used on the copy a
   // user or a contributor reads. Short words that English shares stay out.
@@ -69,10 +112,10 @@
     '',
     'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
     '',
-    '1. **Observe**: read the version, build state, checksums, docs list, stale docs entries, npm scripts, README truth, English check, memory file, observation snapshot, research note, leftover temp files, expired blocks, unit tests, the last CI state and the git state. Each file is read once per observation, and repeated observations reuse the saved test result when the files did not change.',
-    '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) are skipped during a 24 hour cooldown; when the top action is blocked the agent tries the next one. When the top action was already tried 5 or more times, the agent tries an untried lower action once.',
-    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, pruning stale docs entries, syncing the npm scripts, creating a missing research note, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
-    '4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak and clears a block. `status` shows the confidence, the context stats and the streak for each kind.',
+    '1. **Observe**: read the version, build state, checksums, docs list, stale docs entries, npm scripts, README truth, English check, memory file and memory history match, observation snapshot, research note, round note, leftover temp files, expired blocks, unit tests, the last CI state and the git state. Each file is read once per observation, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
+    '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action was already tried 5 or more times, the agent tries an untried lower action once.',
+    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, pruning stale docs entries, syncing the npm scripts, creating a missing research note or round note, creating a missing CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
+    '4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak and clears a block. `status` shows the confidence, the context stats, the streak and the recent trend for each kind, plus the recent window hit rate and trend.',
     '',
     'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
     '',
@@ -82,6 +125,7 @@
     'node tools/agent-cli.mjs run             # one cycle',
     'node tools/agent-cli.mjs run --dry-run   # observe and decide only',
     'node tools/agent-cli.mjs run --json      # one cycle as JSON',
+    'node tools/agent-cli.mjs run --tests-json result.json  # reuse a saved test result',
     'node tools/agent-cli.mjs status          # memory summary',
     'node tools/agent-cli.mjs reset-memory    # archive memory and start fresh',
     '```',
@@ -258,6 +302,13 @@
     return m.stats[kind] ? m.stats[kind].tries : 0;
   }
 
+  // A blocked action waits 24 hours, then 48, 96 and so on, capped at 7 days.
+  function cooldownFor(failures) {
+    const n = Math.max(BLOCKED_AFTER, toInt(failures));
+    const steps = Math.min(n - BLOCKED_AFTER, 8);
+    return Math.min(MAX_COOLDOWN_MS, BLOCKED_COOLDOWN_MS * Math.pow(2, steps));
+  }
+
   // Blocked entries whose cooldown is over. The action is retryable again, so
   // the stale block is only memory noise.
   function expiredBlocks(memory, now) {
@@ -267,8 +318,125 @@
     return m.blocked.filter((item) => {
       const since = Date.parse(item.since);
       if (!Number.isFinite(since)) return false;
-      return at - since >= BLOCKED_COOLDOWN_MS;
+      return at - since >= cooldownFor(item.failures);
     });
+  }
+
+  // Recent outcomes for a list of history entries, oldest first. The trend
+  // compares the newer half with the older half of the window.
+  function recentFromEntries(entries, size) {
+    const limit = Math.max(2, toInt(size) || RECENT_WINDOW);
+    const rows = Array.isArray(entries) ? entries.slice(-limit) : [];
+    const wins = rows.filter((entry) => entry.ok).length;
+    const losses = rows.length - wins;
+    const half = Math.ceil(rows.length / 2);
+    const newer = rows.slice(rows.length - half);
+    const older = rows.slice(0, rows.length - half);
+    const rateOf = (list) => (list.length ? list.filter((entry) => entry.ok).length / list.length : 0);
+    let trend = 'flat';
+    if (rows.length >= 2 && older.length) {
+      const delta = rateOf(newer) - rateOf(older);
+      if (delta > TREND_MARGIN) trend = 'up';
+      else if (delta < -TREND_MARGIN) trend = 'down';
+    }
+    return {
+      window: limit,
+      tries: rows.length,
+      wins,
+      losses,
+      hit_rate: rows.length ? wins / rows.length : 0,
+      trend,
+    };
+  }
+
+  function recentStats(memory, size) {
+    return recentFromEntries(normalizeMemory(memory).history, size);
+  }
+
+  // The saved stats must agree with the history: tries equal wins + losses,
+  // no history kind is missing from stats, and a block matches the trailing
+  // failures when the history is complete.
+  function memoryConsistency(memory) {
+    const m = normalizeMemory(memory);
+    const issues = [];
+    const historyCounts = {};
+    for (const entry of m.history) {
+      const row = historyCounts[entry.kind] || { wins: 0, losses: 0 };
+      if (entry.ok) row.wins += 1;
+      else row.losses += 1;
+      historyCounts[entry.kind] = row;
+    }
+    for (const kind of Object.keys(m.stats).sort()) {
+      const stat = m.stats[kind];
+      if (stat.wins + stat.losses !== stat.tries) issues.push(kind + ': tries do not match wins + losses');
+      const row = historyCounts[kind];
+      if (row) {
+        if (stat.wins < row.wins) issues.push(kind + ': wins are lower than history');
+        if (stat.losses < row.losses) issues.push(kind + ': losses are lower than history');
+      }
+    }
+    for (const kind of Object.keys(historyCounts).sort()) {
+      if (!m.stats[kind]) issues.push(kind + ': history has entries but stats are missing');
+    }
+    if (m.history.length < HISTORY_MAX) {
+      for (const item of m.blocked) {
+        const hasRows = m.history.some((entry) => entry.kind === item.kind && entry.context === item.context);
+        if (!hasRows) continue;
+        const live = streak(m, item.kind, item.context);
+        if (live < BLOCKED_AFTER) issues.push(item.kind + '/' + item.context + ': block has no failure streak');
+        else if (item.failures !== live) issues.push(item.kind + '/' + item.context + ': block failures do not match history');
+      }
+    }
+    return {
+      ok: issues.length === 0,
+      issues,
+      detail: issues.length ? issues.length + ' memory issue(s): ' + issues[0] : 'Memory stats and history match.',
+    };
+  }
+
+  // Rebuild stats from the history when they disagree, and drop blocks that
+  // the history no longer supports. Safe to run twice.
+  function repairMemoryData(memory) {
+    const m = normalizeMemory(memory);
+    const historyCounts = {};
+    for (const entry of m.history) {
+      const row = historyCounts[entry.kind] || { wins: 0, losses: 0, last: '' };
+      if (entry.ok) row.wins += 1;
+      else row.losses += 1;
+      if (entry.ts && entry.ts > row.last) row.last = entry.ts;
+      historyCounts[entry.kind] = row;
+    }
+    const kinds = {};
+    for (const kind of Object.keys(m.stats)) kinds[kind] = true;
+    for (const kind of Object.keys(historyCounts)) kinds[kind] = true;
+    const stats = {};
+    for (const kind of Object.keys(kinds).sort()) {
+      const stat = m.stats[kind] || { wins: 0, losses: 0, tries: 0, last: '' };
+      const row = historyCounts[kind] || { wins: 0, losses: 0, last: '' };
+      const wins = Math.max(stat.wins, row.wins);
+      let losses = Math.max(stat.losses, row.losses);
+      let tries = Math.max(stat.tries, wins + losses);
+      if (tries > wins + losses) losses = tries - wins;
+      tries = Math.max(tries, wins + losses);
+      const statAt = Date.parse(stat.last);
+      const last = row.last || (Number.isFinite(statAt) ? stat.last : '');
+      if (tries === 0 && wins === 0 && losses === 0 && !last) continue;
+      stats[kind] = { wins, losses, tries, last };
+    }
+    const blocked = [];
+    for (const item of m.blocked) {
+      if (m.history.length < HISTORY_MAX) {
+        const hasRows = m.history.some((entry) => entry.kind === item.kind && entry.context === item.context);
+        if (hasRows) {
+          const live = streak(m, item.kind, item.context);
+          if (live < BLOCKED_AFTER) continue;
+          blocked.push({ kind: item.kind, context: item.context, failures: live, since: item.since });
+          continue;
+        }
+      }
+      blocked.push({ kind: item.kind, context: item.context, failures: item.failures, since: item.since });
+    }
+    return { version: MEMORY_VERSION, stats, blocked, history: m.history };
   }
 
   // Wins, losses and streak for each context a kind ran in, built from history.
@@ -295,6 +463,7 @@
         confidence: conf.value,
         confidence_label: conf.label,
         streak: streak(m, kind, ctx),
+        trend: recentFromEntries(rows).trend,
         last: rows.length ? rows[rows.length - 1].ts : '',
       };
     }
@@ -327,17 +496,18 @@
     const m = normalizeMemory(memory);
     const item = m.blocked.find((entry) => entry.kind === kind && entry.context === context);
     if (!item) return 0;
-    if (!now) return BLOCKED_COOLDOWN_MS;
+    const wait = cooldownFor(item.failures);
+    if (!now) return wait;
     const since = Date.parse(item.since);
     const at = Date.parse(now);
-    if (!Number.isFinite(since) || !Number.isFinite(at)) return BLOCKED_COOLDOWN_MS;
-    return Math.max(0, BLOCKED_COOLDOWN_MS - (at - since));
+    if (!Number.isFinite(since) || !Number.isFinite(at)) return wait;
+    return Math.max(0, wait - (at - since));
   }
 
   function retryAt(item) {
     const since = Date.parse(item && item.since);
     if (!Number.isFinite(since)) return '';
-    return new Date(since + BLOCKED_COOLDOWN_MS).toISOString();
+    return new Date(since + cooldownFor(item && item.failures)).toISOString();
   }
 
   function titleFor(kind) {
@@ -360,6 +530,7 @@
     for (const kind of Object.keys(m.stats).sort()) {
       const stat = m.stats[kind];
       const conf = confidence(stat.tries);
+      const kindEntries = m.history.filter((entry) => entry.kind === kind);
       perKind[kind] = {
         wins: stat.wins,
         losses: stat.losses,
@@ -369,6 +540,7 @@
         confidence: conf.value,
         confidence_label: conf.label,
         streak: streak(m, kind),
+        trend: recentFromEntries(kindEntries).trend,
         contexts: contextStats(m, kind),
         last: stat.last || '',
       };
@@ -380,8 +552,17 @@
       wins,
       tries,
       per_kind: perKind,
-      blocked: m.blocked.map((item) => ({ kind: item.kind, context: item.context, failures: item.failures, since: item.since, retry_at: retryAt(item) })),
+      blocked: m.blocked.map((item) => ({
+        kind: item.kind,
+        context: item.context,
+        failures: item.failures,
+        since: item.since,
+        cooldown_ms: cooldownFor(item.failures),
+        retry_at: retryAt(item),
+      })),
       cooldown_ms: BLOCKED_COOLDOWN_MS,
+      max_cooldown_ms: MAX_COOLDOWN_MS,
+      recent: recentStats(m),
       recency_alpha: RECENCY_ALPHA,
       recency_half_life_ms: RECENCY_HALF_LIFE_MS,
       streak_penalty: STREAK_PENALTY,
@@ -399,6 +580,18 @@
     if (!item) return false;
     if (!now) return true;
     return cooldownLeft(m, kind, context, now) > 0;
+  }
+
+  // A saved CI result stays good while the local git head is the same and the
+  // run is no longer in flight, so repeated cycles skip the gh call.
+  function cachedCi(savedObservation, git) {
+    const saved = savedObservation && savedObservation.ci;
+    if (!saved || typeof saved !== 'object' || !saved.workflow) return null;
+    const head = String(git && git.head || '');
+    if (!head || saved.local_head !== head) return null;
+    const status = String(saved.status || '');
+    if (!status || status === 'unknown' || status === 'in_progress' || status === 'queued' || status === 'waiting' || status === 'pending') return null;
+    return Object.assign({}, saved);
   }
 
   function resolveMemory(options) {
@@ -422,8 +615,18 @@
     }
     const raw = [];
     function add(kind, context, reason, base, expected) {
+      const id = kind + ':' + context;
+      const existing = raw.find((item) => item.id === id);
+      if (existing) {
+        if (base > existing.base) {
+          existing.base = base;
+          existing.reason = String(reason || '');
+          existing.expected = expected;
+        }
+        return;
+      }
       raw.push({
-        id: kind + ':' + context,
+        id,
         kind,
         context,
         title: titleFor(kind),
@@ -437,6 +640,9 @@
     }
     if (checks.memory_valid && !checks.memory_valid.ok) {
       add('repair_memory', 'memory', checks.memory_valid.detail, 0.9, '.agent/memory.json matches the schema');
+    }
+    if (checks.memory_consistent && !checks.memory_consistent.ok) {
+      add('repair_memory', 'memory', checks.memory_consistent.detail, 0.86, '.agent/memory.json stats and history match');
     }
     if (checks.bundle_current && !checks.bundle_current.ok) {
       add('rebuild_bundle', 'bundle', checks.bundle_current.detail, 0.88, 'discord-spammer.user.js, discord-spammer.meta.js and SHA256SUMS.txt are current');
@@ -461,6 +667,12 @@
     }
     if (checks.research_note && !checks.research_note.ok) {
       add('create_research_note', 'docs', checks.research_note.detail, 0.7, 'docs/research/round-<version>.md exists with real notes');
+    }
+    if (checks.round_note && !checks.round_note.ok) {
+      add('create_round_note', 'docs', checks.round_note.detail, 0.66, 'docs/ROUND<N>.md exists for the current version');
+    }
+    if (checks.ci_workflow && !checks.ci_workflow.ok) {
+      add('create_ci_workflow', 'workflow', checks.ci_workflow.detail, 0.58, '.github/workflows/check.yml runs npm run check');
     }
     if (checks.agent_clean && !checks.agent_clean.ok) {
       add('clean_temp_files', 'agent', checks.agent_clean.detail, 0.5, 'no leftover .agent/*.tmp-* files');
@@ -939,16 +1151,32 @@
       return { ok: true, detail: 'Observation matches ' + version + '.' };
     }
 
-    function roundForVersion(version) {
+    function roundForVersion(version, reader) {
+      const scan = typeof reader === 'function' ? reader : read;
       const files = list('docs').filter((name) => /^ROUND\d+\.md$/.test(name));
       let max = 0;
+      let maxText = '';
       for (const name of files) {
         const n = Number((name.match(/ROUND(\d+)/) || [])[1] || 0);
-        if (n > max) max = n;
-        const text = read('docs/' + name) || '';
+        const text = scan('docs/' + name) || '';
+        if (n > max) {
+          max = n;
+          maxText = text;
+        }
         if (text.indexOf('(' + version + ')') !== -1) return n;
       }
+      if (max > 0 && !/\(\d+\.\d+(?:\.\d+)?\)/.test(maxText)) return max;
       return max + 1;
+    }
+
+    function roundNoteCheck(version, reader) {
+      const scan = typeof reader === 'function' ? reader : read;
+      const round = roundForVersion(version, scan);
+      const rel = 'docs/ROUND' + round + '.md';
+      const text = scan(rel);
+      if (text == null) return { ok: false, round, rel, detail: rel + ' is missing.' };
+      if (text.trim().length < 40) return { ok: false, round, rel, detail: rel + ' is too short.' };
+      return { ok: true, round, rel, detail: rel + ' is present.' };
     }
 
     function markObservationCurrent(observation) {
@@ -1103,7 +1331,7 @@
       };
     }
 
-    function readCi(workflowFiles) {
+    function readCi(workflowFiles, git, savedObservation) {
       const base = {
         workflow: workflowFiles.length > 0,
         workflowFiles,
@@ -1112,10 +1340,13 @@
         runId: null,
         headSha: '',
         url: '',
+        local_head: String(git && git.head || ''),
         detail: 'No CI run checked.',
       };
       if (opts.ci === false || process.env.NODE_TEST_CONTEXT || process.env.DS_AGENT_CI === '0') return base;
-      const result = runTool('gh', ['run', 'list', '--repo', REPO, '--limit', '1', '--json', 'status,conclusion,headSha,databaseId,url'], { timeout: 5000 });
+      const cached = cachedCi(savedObservation, git);
+      if (cached) return cached;
+      const result = runTool('gh', ['run', 'list', '--repo', REPO, '--limit', '1', '--json', 'status,conclusion,headSha,databaseId,url'], { timeout: 2500 });
       if (result.error || result.status !== 0) {
         base.detail = result.error ? result.error.message : ((String(result.stderr || '').trim() || 'gh is not available.'));
         return base;
@@ -1227,14 +1458,21 @@
       const english = englishCheck(readOnce);
       const docsVersion = docsVersionCheck(readme, changelog, verify, version, exists('docs/research/round-' + version + '.md'));
       const research = researchNoteCheck(version, readOnce);
+      const roundNote = roundNoteCheck(version, readOnce);
       const observationCurrent = observationCurrentCheck(savedObservation, version, fingerprint);
       const tempFiles = listTempFiles();
       const memState = memoryState();
+      const consistency = !memState.exists
+        ? { ok: true, detail: 'Memory stats and history match.' }
+        : memState.valid
+          ? memoryConsistency(memState.memory)
+          : { ok: false, detail: 'Memory is not valid, so it cannot match the history.' };
       const now = o.now || new Date().toISOString();
       const expired = expiredBlocks(memState.exists && memState.valid ? memState.memory : null, now);
       const workflowFiles = list('.github/workflows').filter((name) => /\.ya?ml$/.test(name)).map((name) => '.github/workflows/' + name);
-      const ci = readCi(workflowFiles);
+      const workflowReady = workflowFiles.filter((rel) => String(readOnce(rel) || '').indexOf('npm run check') !== -1);
       const git = readGit(o);
+      const ci = readCi(workflowFiles, git, savedObservation);
 
       const checks = [
         { name: 'version_sync', ok: versionOk, detail: versionDetail },
@@ -1248,10 +1486,12 @@
         { name: 'english', ok: english.ok, detail: english.detail },
         { name: 'docs_version', ok: docsVersion.ok, detail: docsVersion.detail },
         { name: 'research_note', ok: research.ok, detail: research.detail },
+        { name: 'round_note', ok: roundNote.ok, detail: roundNote.detail },
         { name: 'observation_current', ok: observationCurrent.ok, detail: observationCurrent.detail },
         { name: 'agent_clean', ok: tempFiles.length === 0, detail: tempFiles.length ? tempFiles.length + ' temp file(s) left in .agent.' : 'No temp files in .agent.' },
         { name: 'blocks_fresh', ok: expired.length === 0, detail: expired.length ? expired.length + ' expired block(s) in memory.' : 'No expired blocks in memory.' },
         { name: 'memory_valid', ok: !memState.exists || memState.valid, detail: (!memState.exists || memState.valid) ? 'Memory matches the schema.' : memState.detail },
+        { name: 'memory_consistent', ok: consistency.ok, detail: consistency.detail },
         {
           name: 'unit_tests',
           ok: tests.failed === 0,
@@ -1259,7 +1499,13 @@
             ? tests.passed + '/' + tests.total + ' passed' + (tests.failed ? ', ' + tests.failed + ' failed' : '') + (tests.skipped ? ', ' + tests.skipped + ' skipped' : '')
             : 'No test result yet.',
         },
-        { name: 'ci_workflow', ok: workflowFiles.length > 0, detail: workflowFiles.length ? workflowFiles.join(', ') : 'No workflow file.' },
+        {
+          name: 'ci_workflow',
+          ok: workflowReady.length > 0,
+          detail: workflowReady.length
+            ? workflowReady.join(', ') + ' runs npm run check.'
+            : (workflowFiles.length ? workflowFiles.join(', ') + ' does not run npm run check.' : 'No workflow file.'),
+        },
       ];
 
       const errors = [];
@@ -1292,6 +1538,35 @@
         timestamp: new Date().toISOString(),
         tests_signature: fingerprint,
       };
+    }
+
+    function snapshotNoteLines(rel, heading, version, observation) {
+      const obs = observation || {};
+      const tests = obs.tests ? obs.tests : {};
+      const testLine = tests.total ? (tests.passed || 0) + '/' + tests.total + ' passed' : 'not recorded yet';
+      const checks = Array.isArray(obs.checks) ? obs.checks : [];
+      const okCount = checks.filter((check) => check && check.ok).length;
+      const date = String(obs.timestamp || new Date().toISOString()).slice(0, 10);
+      return [
+        heading,
+        '',
+        'Date: ' + date + '.',
+        '',
+        'This note was created by the repo agent because `' + rel + '` was missing or too short.',
+        '',
+        '## Repo snapshot',
+        '',
+        '- Version: ' + version,
+        '- Unit tests: ' + testLine,
+        '- Checks passing: ' + okCount + '/' + checks.length,
+        '- Observation: ' + (obs.timestamp || 'unknown'),
+        '',
+        '## Sources',
+        '',
+        '- Repository files and checks observed by the repo agent.',
+        '- Shared repo agent spec (`agent_spec.md`, 2026-12-29).',
+        '',
+      ];
     }
 
     function docDescription(rel) {
@@ -1411,8 +1686,10 @@
         if (kind === 'repair_memory') {
           const state = memoryState();
           if (!state.exists) return { ok: true, changed: false, detail: 'No memory file yet.' };
-          if (state.valid) return { ok: true, changed: false, detail: 'Memory already matches the schema.' };
-          const next = normalizeMemory(state.raw || makeMemory());
+          if (state.valid && memoryConsistency(state.memory).ok) {
+            return { ok: true, changed: false, detail: 'Memory already matches the schema.' };
+          }
+          const next = repairMemoryData(state.raw || makeMemory());
           if (dryRun) return { ok: true, changed: true, detail: 'Would repair ' + MEMORY_FILE + '.' };
           const ok = saveMemory(next);
           return ok
@@ -1567,32 +1844,35 @@
           if (dryRun) return { ok: true, changed: true, detail: 'Would create ' + rel + '.' };
           const round = roundForVersion(version);
           const observation = o.observation || observe(o);
-          const tests = observation && observation.tests ? observation.tests : {};
-          const testLine = tests.total ? (tests.passed || 0) + '/' + tests.total + ' passed' : 'not recorded yet';
-          const checks = Array.isArray(observation && observation.checks) ? observation.checks : [];
-          const okCount = checks.filter((check) => check && check.ok).length;
-          const date = String(observation && observation.timestamp || new Date().toISOString()).slice(0, 10);
-          const lines = [
-            '# Round ' + round + ' research - ' + version,
-            '',
-            'Date: ' + date + '.',
-            '',
-            'This note was created by the repo agent because `' + rel + '` was missing.',
-            '',
-            '## Repo snapshot',
-            '',
-            '- Version: ' + version,
-            '- Unit tests: ' + testLine,
-            '- Checks passing: ' + okCount + '/' + checks.length,
-            '- Observation: ' + (observation && observation.timestamp || 'unknown'),
-            '',
-            '## Sources',
-            '',
-            '- Repository files and checks observed by the repo agent.',
-            '- Shared repo agent spec (`agent_spec.md`, 2026-12-29).',
-            '',
-          ];
+          const lines = snapshotNoteLines(rel, '# Round ' + round + ' research - ' + version, version, observation);
           const ok = writeAtomic(rel, lines.join('\n'));
+          return ok
+            ? { ok: true, changed: true, detail: 'Created ' + rel + '.' }
+            : { ok: false, changed: false, detail: 'Could not write ' + rel + '.' };
+        }
+        if (kind === 'create_round_note') {
+          const pkg = readJson('package.json') || {};
+          const version = String(pkg.version || '');
+          if (!version) return { ok: false, changed: false, detail: 'package.json has no version.' };
+          const round = roundForVersion(version);
+          const rel = 'docs/ROUND' + round + '.md';
+          const current = read(rel);
+          if (current != null && current.trim().length >= 40) return { ok: true, changed: false, detail: rel + ' already exists.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would create ' + rel + '.' };
+          const observation = o.observation || observe(o);
+          const lines = snapshotNoteLines(rel, '# Round ' + round + ' - repo agent update (' + version + ')', version, observation);
+          const ok = writeAtomic(rel, lines.join('\n'));
+          return ok
+            ? { ok: true, changed: true, detail: 'Created ' + rel + '.' }
+            : { ok: false, changed: false, detail: 'Could not write ' + rel + '.' };
+        }
+        if (kind === 'create_ci_workflow') {
+          const workflowFiles = list('.github/workflows').filter((name) => /\.ya?ml$/.test(name)).map((name) => '.github/workflows/' + name);
+          const ready = workflowFiles.some((rel) => String(read(rel) || '').indexOf('npm run check') !== -1);
+          if (ready) return { ok: true, changed: false, detail: 'A CI workflow already runs npm run check.' };
+          const rel = '.github/workflows/check.yml';
+          if (dryRun) return { ok: true, changed: true, detail: 'Would create ' + rel + '.' };
+          const ok = writeAtomic(rel, CI_WORKFLOW_YAML);
           return ok
             ? { ok: true, changed: true, detail: 'Created ' + rel + '.' }
             : { ok: false, changed: false, detail: 'Could not write ' + rel + '.' };
@@ -1694,10 +1974,16 @@
       const text = host ? String(host.textContent || '') : '';
       const versionShown = Boolean(host && version && text.indexOf('v' + version) !== -1);
       const panelHits = host ? englishHits(text, true) : [];
+      const consistency = !state.exists
+        ? { ok: true, detail: 'Memory stats and history match.' }
+        : state.valid
+          ? memoryConsistency(state.memory)
+          : { ok: false, detail: 'Browser memory is not valid, so it cannot match the history.' };
       const checks = [
         { name: 'panel_mount', ok: Boolean(host), detail: host ? 'Panel shell is mounted.' : 'Panel shell is not mounted.' },
         { name: 'storage_ready', ok: storageOk, detail: storageOk ? 'Browser storage works.' : 'Browser storage is not available.' },
         { name: 'memory_valid', ok: !state.exists || state.valid, detail: (!state.exists || state.valid) ? 'Memory matches the schema.' : state.detail },
+        { name: 'memory_consistent', ok: consistency.ok, detail: consistency.detail },
         { name: 'version_shown', ok: versionShown, detail: versionShown ? 'Panel header shows v' + version + '.' : 'Panel header does not show v' + version + '.' },
         { name: 'english_panel', ok: panelHits.length === 0, detail: panelHits.length ? panelHits[0] : 'Panel text is clean.' },
       ];
@@ -1728,8 +2014,10 @@
         if (kind === 'repair_memory') {
           const state = memoryState();
           if (!state.exists) return { ok: true, changed: false, detail: 'No browser memory yet.' };
-          if (state.valid) return { ok: true, changed: false, detail: 'Browser memory already matches the schema.' };
-          const next = normalizeMemory(state.raw || makeMemory());
+          if (state.valid && memoryConsistency(state.memory).ok) {
+            return { ok: true, changed: false, detail: 'Browser memory already matches the schema.' };
+          }
+          const next = repairMemoryData(state.raw || makeMemory());
           if (dryRun) return { ok: true, changed: true, detail: 'Would repair the browser agent memory.' };
           const ok = saveMemory(next);
           return ok
@@ -1820,7 +2108,13 @@
     contextStats,
     streak,
     confidence,
+    cooldownFor,
     cooldownLeft,
+    recentFromEntries,
+    recentStats,
+    memoryConsistency,
+    repairMemoryData,
+    cachedCi,
     reportLine,
     summary,
     makeMemory,
@@ -1838,11 +2132,15 @@
     HISTORY_MAX,
     BLOCKED_AFTER,
     BLOCKED_COOLDOWN_MS,
+    MAX_COOLDOWN_MS,
     RECENCY_ALPHA,
     RECENCY_HALF_LIFE_MS,
     STREAK_PENALTY,
     EXPLORE_AFTER_TRIES,
     CONFIDENCE_PRIOR,
+    RECENT_WINDOW,
+    TREND_MARGIN,
+    CI_WORKFLOW_YAML,
     REQUIRED_SCRIPTS,
     MEMORY_FILE,
     OBSERVATION_FILE,

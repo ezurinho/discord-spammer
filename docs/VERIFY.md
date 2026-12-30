@@ -1283,3 +1283,16 @@ Pass: no page errors, the CLI shows confidence and cooldown, the new checks and 
 7. Renders: `docs/renders/panel-round149-1440x900.png`, `docs/renders/panel-round149-1920x1080.png` and `docs/renders/panel-round149-390x844.png`.
 
 Pass: no page errors, the CLI shows context stats, the three new checks and actions work and stay idempotent, expired blocks are pruned only when they are not needed, untried exploration marks the report, and the panel line keeps the shared format. Run `node --test tests/round149.test.js` and `node tools/round149-check.js` (needs Playwright).
+
+## 104. Better repo agent (1.92.0)
+
+1. Run `node tools/agent-cli.mjs status`: the top shows the report line, wins, tries and the recent window (`recent 10: ... · trend up|down|flat`). Each kind and context shows confidence, recent rate, streak and trend, and blocked entries show the cooldown in hours and the retry time. The `--json` status adds `recent`, `max_cooldown_ms` and per-kind and per-context `trend`.
+2. Run `node tools/agent-cli.mjs run --dry-run --json`: the observation includes the new checks `round_note` and `memory_consistent`, and `ci_workflow` now reports that the workflow runs `npm run check`. The `ci` object adds `local_head`.
+3. Delete `docs/ROUND150.md` and run `node tools/agent-cli.mjs run`: the agent picks `Create the round note` and writes a real note from the observation; the next run sees `round_note` and `docs_stale` pass. Write a short `docs/ROUND150.md` (`todo`) and run again: the agent replaces it with the real note.
+4. Delete `.github/workflows/check.yml` (or remove its `npm run check` step) and run the CLI: it picks `Create the CI workflow` and writes the real workflow file. A second run sees `ci_workflow` pass.
+5. Put inconsistent stats in `.agent/memory.json` (for example `tries: 5` with `wins: 1, losses: 0`, or a history kind missing from stats) and run the CLI: `memory_consistent` fails, the agent picks `Repair the agent memory`, rebuilds the stats from the history and drops blocks the history does not support. A second run changes nothing.
+6. Force three failures of the same kind and context: the block waits 48 hours instead of 24; a failed retry after the wait doubles the cooldown again up to 7 days. The recent window and trend follow the newest outcomes.
+7. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. Press `run agent`: the line and notice update, and `DS_AGENT.status()` shows `recent`, `max_cooldown_ms` and the trends.
+8. Write a test result JSON file and run `node tools/agent-cli.mjs run --tests-json result.json`: the observation uses that test count and the agent saves the snapshot without running the suite. A missing or broken file stops with a clear error.
+
+Pass: no page errors, the CLI shows the recent window, confidence and trend, the new checks and actions work and stay idempotent, the cooldown doubles on failed retries, and the panel line keeps the shared format. Run `node --test tests/round150.test.js` and `node tools/round150-check.js` (needs Playwright).

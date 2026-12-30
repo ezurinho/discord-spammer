@@ -15,6 +15,24 @@ const args = process.argv.slice(2);
 const command = args.find((arg) => !arg.startsWith('-')) || 'run';
 const dryRun = args.includes('--dry-run');
 const asJson = args.includes('--json');
+const testsIndex = args.indexOf('--tests-json');
+const testsFile = testsIndex !== -1 ? args[testsIndex + 1] : '';
+
+function readTestsFile() {
+  if (!testsFile) return null;
+  const file = path.resolve(root, testsFile);
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    throw new Error('could not read the tests file ' + testsFile + ': ' + (error && error.message ? error.message : String(error)));
+  }
+  try {
+    return JSON.parse(text);
+  } catch (_) {
+    throw new Error('the tests file ' + testsFile + ' is not valid JSON.');
+  }
+}
 
 function env() {
   return agent.nodeEnv({ root });
@@ -23,24 +41,29 @@ function env() {
 function printStatus(summary) {
   console.log(summary.report_line);
   console.log('wins ' + summary.wins + ' · tries ' + summary.tries + ' · hit rate ' + Math.round(summary.hit_rate * 100) + '%');
+  const recent = summary.recent || { window: 0, tries: 0, wins: 0, losses: 0, hit_rate: 0, trend: 'flat' };
+  console.log('recent ' + recent.window + ': ' + Math.round((recent.hit_rate || 0) * 100) + '% (' + recent.wins + '/' + recent.tries + ') · trend ' + (recent.trend || 'flat'));
   const kinds = Object.keys(summary.per_kind || {});
   if (!kinds.length) console.log('no actions learned yet');
   for (const kind of kinds) {
     const stat = summary.per_kind[kind];
     const conf = stat.confidence_label || 'none';
     const confPct = Math.round((stat.confidence || 0) * 100);
-    const recent = Math.round((stat.weighted_rate != null ? stat.weighted_rate : stat.rate) * 100);
-    console.log('  ' + kind + ': ' + stat.wins + ' wins / ' + stat.losses + ' losses (' + Math.round(stat.rate * 100) + '%) · confidence ' + conf + ' (' + confPct + '%) · recent ' + recent + '% · streak ' + (stat.streak || 0) + (stat.last ? ' · last ' + stat.last : ''));
+    const recentRate = Math.round((stat.weighted_rate != null ? stat.weighted_rate : stat.rate) * 100);
+    console.log('  ' + kind + ': ' + stat.wins + ' wins / ' + stat.losses + ' losses (' + Math.round(stat.rate * 100) + '%) · confidence ' + conf + ' (' + confPct + '%) · recent ' + recentRate + '% · streak ' + (stat.streak || 0) + ' · trend ' + (stat.trend || 'flat') + (stat.last ? ' · last ' + stat.last : ''));
     const contexts = stat.contexts || {};
     for (const ctx of Object.keys(contexts)) {
       const row = contexts[ctx];
       const ctxRecent = Math.round((row.weighted_rate != null ? row.weighted_rate : row.rate) * 100);
-      console.log('    context ' + ctx + ': ' + row.wins + ' wins / ' + row.losses + ' losses · recent ' + ctxRecent + '% · streak ' + (row.streak || 0) + (row.last ? ' · last ' + row.last : ''));
+      const ctxConf = row.confidence_label || 'none';
+      const ctxConfPct = Math.round((row.confidence || 0) * 100);
+      console.log('    context ' + ctx + ': ' + row.wins + ' wins / ' + row.losses + ' losses · recent ' + ctxRecent + '% · streak ' + (row.streak || 0) + ' · confidence ' + ctxConf + ' (' + ctxConfPct + '%) · trend ' + (row.trend || 'flat') + (row.last ? ' · last ' + row.last : ''));
     }
   }
   if (summary.blocked && summary.blocked.length) {
     for (const item of summary.blocked) {
-      console.log('  blocked: ' + item.kind + ' (' + item.context + ') after ' + item.failures + ' failures since ' + (item.since || '?') + (item.retry_at ? ' · retry after ' + item.retry_at : ''));
+      const hours = Math.round((item.cooldown_ms || summary.cooldown_ms || 0) / (60 * 60 * 1000));
+      console.log('  blocked: ' + item.kind + ' (' + item.context + ') after ' + item.failures + ' failures since ' + (item.since || '?') + (item.retry_at ? ' · retry after ' + item.retry_at : '') + (hours ? ' · ' + hours + 'h cooldown' : ''));
     }
   } else {
     console.log('blocked: none');
@@ -66,7 +89,10 @@ function resetMemory() {
 
 function main() {
   if (command === 'run') {
-    const report = agent.run_cycle({ env: env(), dryRun, root });
+    const opts = { env: env(), dryRun, root };
+    const tests = readTestsFile();
+    if (tests) opts.tests = tests;
+    const report = agent.run_cycle(opts);
     if (asJson) console.log(JSON.stringify(report, null, 2));
     else console.log(report.report_line);
     return;
