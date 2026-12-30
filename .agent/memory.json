@@ -20,10 +20,10 @@
       "last": "2026-12-29T20:48:51.116Z"
     },
     "save_observation": {
-      "wins": 7,
+      "wins": 13,
       "losses": 0,
-      "tries": 7,
-      "last": "2026-12-29T23:10:12.517Z"
+      "tries": 13,
+      "last": "2026-12-30T00:21:48.167Z"
     }
   },
   "blocked": [],
@@ -107,6 +107,54 @@
       "score": 0.2915,
       "ok": true,
       "detail": "The observation snapshot is already current."
+    },
+    {
+      "ts": "2026-12-29T23:53:15.227Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.2943,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-30T00:00:28.530Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.2963,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-30T00:05:23.515Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.2976,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-30T00:09:41.021Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.2984,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-30T00:17:06.763Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.299,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-30T00:21:48.167Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.2993,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
     }
   ]
 }

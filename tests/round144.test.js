@@ -195,16 +195,16 @@ test('the panel carries the channel info card and its actions', () => {
 });
 
 test('the docs describe the channel info extras round in simple English', () => {
-  assert.equal(pkg.version, '1.90.0');
-  assert.match(built, /\/\/ @version\s+1\.90\.0\b/);
-  assert.match(meta, /\/\/ @version\s+1\.90\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.90.0';"));
-  assert.match(changelog, /^## 1\.90\.0 /m);
+  assert.equal(pkg.version, '1.91.0');
+  assert.match(built, /\/\/ @version\s+1\.91\.0\b/);
+  assert.match(meta, /\/\/ @version\s+1\.91\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.91.0';"));
+  assert.match(changelog, /^## 1\.91\.0 /m);
   assert.ok(changelog.includes('channel info'));
-  assert.ok(readme.includes('1.90.0'));
+  assert.ok(readme.includes('1.91.0'));
   assert.ok(readme.includes('channel info'));
   assert.ok(verify.includes('## 98. Channel info extras (1.86.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND144.md')));
-  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.90.0.md')));
+  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.91.0.md')));
   assert.equal(pkg.scripts['test:round144'], 'node tools/round144-check.js');
 });

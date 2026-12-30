@@ -1271,3 +1271,15 @@ Pass: no page errors, the CLI commands and the panel line show the same report f
 7. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. Press `run agent`: the line and notice update, and `DS_AGENT.status().per_kind` shows confidence, weighted rate and streak.
 
 Pass: no page errors, the CLI shows confidence and cooldown, the new checks and actions work and stay idempotent, blocked actions wait for the cooldown, and the panel line keeps the shared format. Run `node --test tests/round148.test.js` and `node tools/round148-check.js` (needs Playwright).
+
+## 103. Sharper repo agent (1.91.0)
+
+1. Run `node tools/agent-cli.mjs status`: each action kind still shows wins, losses, the plain rate, confidence, recent rate and streak, and now adds one `context <name>:` line per context with wins, losses, recent rate, streak and last time. The `--json` status adds `contexts` for each kind plus `recency_half_life_ms`, `streak_penalty` and `explore_after_tries`.
+2. Run `node tools/agent-cli.mjs run --dry-run --json`: the observation includes the new checks `docs_stale`, `package_scripts` and `blocks_fresh` plus a `git` object (head, branch, dirty, ahead, behind). Every candidate has a `streak` field; the report adds `explore_reason`.
+3. Add a stale line like `- \`docs/ROUND999.md\`: old.` to the README docs list and run `node tools/agent-cli.mjs run`: the agent picks `Prune stale README docs entries` and removes the line. Delete a core npm script such as `agent:status` from `package.json` and run the CLI: it picks `Sync the npm scripts` and puts the script back. A second run sees both checks pass.
+4. Put an expired blocked entry (older than 24 hours) in `.agent/memory.json` whose check passes and run the CLI: it picks `Prune expired agent blocks` and removes the entry from memory. An expired block whose check still fails is retried instead of pruned.
+5. Let one action kind win 5 or more times in memory while another failing check has an untried action: the next cycle tries the untried action once, the report has `explored: true` and `explore_reason: "untried_action"`, and the cycle after that goes back to the top action. Old history fades with a 7 day half-life and a failure streak lowers the score.
+6. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. Press `run agent`: the line and notice update, and `DS_AGENT.status().per_kind` shows `contexts` with per-context wins, losses, recent rate and streak.
+7. Renders: `docs/renders/panel-round149-1440x900.png`, `docs/renders/panel-round149-1920x1080.png` and `docs/renders/panel-round149-390x844.png`.
+
+Pass: no page errors, the CLI shows context stats, the three new checks and actions work and stay idempotent, expired blocks are pruned only when they are not needed, untried exploration marks the report, and the panel line keeps the shared format. Run `node --test tests/round149.test.js` and `node tools/round149-check.js` (needs Playwright).

@@ -12,6 +12,9 @@
   const BLOCKED_AFTER = 2;
   const BLOCKED_COOLDOWN_MS = 24 * 60 * 60 * 1000;
   const RECENCY_ALPHA = 0.35;
+  const RECENCY_HALF_LIFE_MS = 7 * 24 * 60 * 60 * 1000;
+  const STREAK_PENALTY = 0.2;
+  const EXPLORE_AFTER_TRIES = 5;
   const CONFIDENCE_PRIOR = 4;
   const MEMORY_FILE = '.agent/memory.json';
   const OBSERVATION_FILE = '.agent/observation.json';
@@ -20,16 +23,29 @@
   const TEST_COMMAND = 'node --test tests/*.test.js';
   const REPO = 'ezurinho/discord-spammer';
 
+  // The npm scripts every checkout needs. The agent adds any that are missing
+  // or that point at the wrong command.
+  const REQUIRED_SCRIPTS = {
+    build: 'node tools/build.js',
+    agent: 'node tools/agent-cli.mjs run',
+    'agent:status': 'node tools/agent-cli.mjs status',
+    test: 'node --test tests/*.test.js',
+    check: 'node tools/build.js --check && node --check discord-spammer.user.js && node --test tests/*.test.js',
+  };
+
   const TITLES = {
     sync_versions: 'Sync the version files',
     repair_memory: 'Repair the agent memory',
     rebuild_bundle: 'Rebuild the userscript bundle',
     refresh_checksums: 'Refresh the SHA-256 checksums',
     fix_docs_index: 'Fix the README docs list',
+    prune_docs_index: 'Prune stale README docs entries',
     fix_readme_agent_section: 'Add the Repo agent section to the README',
     sync_readme_test_count: 'Sync the README test count',
+    sync_package_scripts: 'Sync the npm scripts',
     create_research_note: 'Create the round research note',
     clean_temp_files: 'Clean leftover agent temp files',
+    prune_blocks: 'Prune expired agent blocks',
     save_observation: 'Save the latest observation snapshot',
   };
 
@@ -53,10 +69,10 @@
     '',
     'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
     '',
-    '1. **Observe**: read the version, build state, checksums, docs list, README truth, English check, memory file, observation snapshot, research note, leftover temp files, unit tests and the last CI state. Repeated observations reuse the saved test result when the files did not change.',
-    '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Blocked actions (two failures in a row) are skipped during a 24 hour cooldown; when the top action is blocked the agent tries the next one.',
-    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, creating a missing research note, cleaning leftover temp files or saving the latest observation snapshot. Actions are safe and idempotent.',
-    '4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak and clears a block. `status` shows the confidence for each kind.',
+    '1. **Observe**: read the version, build state, checksums, docs list, stale docs entries, npm scripts, README truth, English check, memory file, observation snapshot, research note, leftover temp files, expired blocks, unit tests, the last CI state and the git state. Each file is read once per observation, and repeated observations reuse the saved test result when the files did not change.',
+    '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) are skipped during a 24 hour cooldown; when the top action is blocked the agent tries the next one. When the top action was already tried 5 or more times, the agent tries an untried lower action once.',
+    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, pruning stale docs entries, syncing the npm scripts, creating a missing research note, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
+    '4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak and clears a block. `status` shows the confidence, the context stats and the streak for each kind.',
     '',
     'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
     '',
@@ -201,28 +217,88 @@
     return tries > 0 ? totalWins(memory) / tries : 0;
   }
 
+  // An outcome older than the half-life moves the rate less. When no clock is
+  // given the plain alpha is used, so saved reports stay the same.
+  function decayAlpha(entry, now, alpha) {
+    if (!now) return alpha;
+    const at = Date.parse(now);
+    const ts = Date.parse(entry && entry.ts);
+    if (!Number.isFinite(at) || !Number.isFinite(ts)) return alpha;
+    const age = Math.max(0, at - ts);
+    return alpha * Math.pow(0.5, age / RECENCY_HALF_LIFE_MS);
+  }
+
   // Exponential moving average over the saved outcomes, oldest first. It
   // starts at the 0.5 prior and reacts faster than the plain Laplace rate.
-  function emaRate(entries) {
+  function emaRate(entries, now) {
     let value = 0.5;
     for (const entry of entries) {
-      value += RECENCY_ALPHA * ((entry.ok ? 1 : 0) - value);
+      value += decayAlpha(entry, now, RECENCY_ALPHA) * ((entry.ok ? 1 : 0) - value);
     }
     return value;
   }
 
   // Context-aware recency-weighted rate used to rank candidates. It falls back
-  // to the Laplace rate when a kind has stats but no history yet.
-  function learnedRate(memory, kind, context) {
+  // to the Laplace rate when a kind has stats but no history yet. When a clock
+  // is passed, old outcomes fade with a 7 day half-life.
+  function learnedRate(memory, kind, context, now) {
     const m = normalizeMemory(memory);
     const kindEntries = m.history.filter((entry) => entry.kind === kind);
-    const base = kindEntries.length ? emaRate(kindEntries) : rate(m, kind);
+    const base = kindEntries.length ? emaRate(kindEntries, now) : rate(m, kind);
     if (context == null || context === '') return base;
     const ctxEntries = kindEntries.filter((entry) => entry.context === context);
     if (!ctxEntries.length) return base;
-    const ctx = emaRate(ctxEntries);
+    const ctx = emaRate(ctxEntries, now);
     const weight = ctxEntries.length / (ctxEntries.length + 2);
     return weight * ctx + (1 - weight) * base;
+  }
+
+  function kindTries(memory, kind) {
+    const m = normalizeMemory(memory);
+    return m.stats[kind] ? m.stats[kind].tries : 0;
+  }
+
+  // Blocked entries whose cooldown is over. The action is retryable again, so
+  // the stale block is only memory noise.
+  function expiredBlocks(memory, now) {
+    const m = normalizeMemory(memory);
+    const at = Date.parse(now || new Date().toISOString());
+    if (!Number.isFinite(at)) return [];
+    return m.blocked.filter((item) => {
+      const since = Date.parse(item.since);
+      if (!Number.isFinite(since)) return false;
+      return at - since >= BLOCKED_COOLDOWN_MS;
+    });
+  }
+
+  // Wins, losses and streak for each context a kind ran in, built from history.
+  function contextStats(memory, kind) {
+    const m = normalizeMemory(memory);
+    const entries = m.history.filter((entry) => entry.kind === kind);
+    const names = [];
+    for (const entry of entries) {
+      if (entry.context && names.indexOf(entry.context) === -1) names.push(entry.context);
+    }
+    names.sort();
+    const out = {};
+    for (const ctx of names) {
+      const rows = entries.filter((entry) => entry.context === ctx);
+      const wins = rows.filter((entry) => entry.ok).length;
+      const losses = rows.length - wins;
+      const conf = confidence(rows.length);
+      out[ctx] = {
+        wins,
+        losses,
+        tries: rows.length,
+        rate: (wins + 1) / (wins + losses + 2),
+        weighted_rate: emaRate(rows),
+        confidence: conf.value,
+        confidence_label: conf.label,
+        streak: streak(m, kind, ctx),
+        last: rows.length ? rows[rows.length - 1].ts : '',
+      };
+    }
+    return out;
   }
 
   // Consecutive failures at the end of the history for a kind (and context).
@@ -293,6 +369,7 @@
         confidence: conf.value,
         confidence_label: conf.label,
         streak: streak(m, kind),
+        contexts: contextStats(m, kind),
         last: stat.last || '',
       };
     }
@@ -306,6 +383,9 @@
       blocked: m.blocked.map((item) => ({ kind: item.kind, context: item.context, failures: item.failures, since: item.since, retry_at: retryAt(item) })),
       cooldown_ms: BLOCKED_COOLDOWN_MS,
       recency_alpha: RECENCY_ALPHA,
+      recency_half_life_ms: RECENCY_HALF_LIFE_MS,
+      streak_penalty: STREAK_PENALTY,
+      explore_after_tries: EXPLORE_AFTER_TRIES,
       last: last ? Object.assign({}, last) : null,
       history_count: m.history.length,
     };
@@ -367,11 +447,17 @@
     if (checks.docs_index && !checks.docs_index.ok) {
       add('fix_docs_index', 'readme', checks.docs_index.detail, 0.72, 'every docs/ROUND*.md and docs/research/round-*.md file is listed in README.md');
     }
+    if (checks.docs_stale && !checks.docs_stale.ok) {
+      add('prune_docs_index', 'readme', checks.docs_stale.detail, 0.6, 'every docs list line in README.md points to a real file');
+    }
     if (checks.readme_agent && !checks.readme_agent.ok) {
       add('fix_readme_agent_section', 'readme', checks.readme_agent.detail, 0.68, 'README.md has the Repo agent section with the loop, CLI commands and memory path');
     }
     if (checks.readme_test_count && !checks.readme_test_count.ok) {
       add('sync_readme_test_count', 'readme', checks.readme_test_count.detail, 0.64, 'README.md shows the real unit test count');
+    }
+    if (checks.package_scripts && !checks.package_scripts.ok) {
+      add('sync_package_scripts', 'package', checks.package_scripts.detail, 0.56, 'package.json has the core npm scripts');
     }
     if (checks.research_note && !checks.research_note.ok) {
       add('create_research_note', 'docs', checks.research_note.detail, 0.7, 'docs/research/round-<version>.md exists with real notes');
@@ -379,16 +465,23 @@
     if (checks.agent_clean && !checks.agent_clean.ok) {
       add('clean_temp_files', 'agent', checks.agent_clean.detail, 0.5, 'no leftover .agent/*.tmp-* files');
     }
+    if (checks.blocks_fresh && !checks.blocks_fresh.ok) {
+      const expired = expiredBlocks(memory, now || new Date().toISOString());
+      const needed = raw.some((candidate) => expired.some((item) => item.kind === candidate.kind && item.context === candidate.context));
+      if (expired.length && !needed) add('prune_blocks', 'memory', checks.blocks_fresh.detail, 0.42, 'no expired blocks in .agent/memory.json');
+    }
     const observationReason = checks.observation_current && !checks.observation_current.ok
       ? checks.observation_current.detail
       : 'Keep the latest real repo observation for the next cycle.';
     add('save_observation', 'observation', observationReason, 0.3, OBSERVATION_FILE + ' matches the current observation');
     const candidates = raw.map((candidate) => {
-      const learned = learnedRate(memory, candidate.kind, candidate.context);
+      const learned = learnedRate(memory, candidate.kind, candidate.context, now || null);
       const left = cooldownLeft(memory, candidate.kind, candidate.context, now || null);
+      const fails = streak(memory, candidate.kind, candidate.context);
       return Object.assign({}, candidate, {
-        score: candidate.base * (0.25 + 0.75 * learned),
+        score: candidate.base * (0.25 + 0.75 * learned) / (1 + STREAK_PENALTY * fails),
         learned_rate: learned,
+        streak: fails,
         blocked: left > 0,
         cooldown_left_ms: left,
       });
@@ -463,10 +556,26 @@
     const skippedBlocked = candidates
       .filter((candidate) => isBlocked(memory, candidate.kind, candidate.context, now))
       .map((candidate) => candidate.id);
-    const chosenIndex = candidates.findIndex((candidate) => !isBlocked(memory, candidate.kind, candidate.context, now));
-    const chosen = chosenIndex >= 0
-      ? Object.assign({}, candidates[chosenIndex], { explored: chosenIndex > 0 })
-      : null;
+    let chosenIndex = candidates.findIndex((candidate) => !isBlocked(memory, candidate.kind, candidate.context, now));
+    let chosen = chosenIndex >= 0 ? Object.assign({}, candidates[chosenIndex]) : null;
+    let explored = false;
+    let exploreReason = '';
+    if (chosen && chosenIndex > 0) {
+      explored = true;
+      exploreReason = 'blocked_top';
+    }
+    if (chosen && !explored && kindTries(memory, chosen.kind) >= EXPLORE_AFTER_TRIES) {
+      const untriedIndex = candidates.findIndex((candidate, i) => i > chosenIndex
+        && !isBlocked(memory, candidate.kind, candidate.context, now)
+        && kindTries(memory, candidate.kind) === 0);
+      if (untriedIndex > chosenIndex) {
+        chosenIndex = untriedIndex;
+        chosen = Object.assign({}, candidates[untriedIndex]);
+        explored = true;
+        exploreReason = 'untried_action';
+      }
+    }
+    if (chosen) chosen = Object.assign(chosen, { explored, explore_reason: exploreReason });
     const memoryPart = (mem) => ({
       hit_rate: mem.hit_rate,
       wins: mem.wins,
@@ -484,13 +593,15 @@
         memory: memoryPart(mem),
         report_line: reportLine(chosen ? chosen.title : 'nothing to do', memory),
         dry_run: true,
-        explored: Boolean(chosen && chosen.explored),
+        explored,
+        explore_reason: exploreReason,
         skipped_blocked: skippedBlocked,
       };
     }
     let result = null;
     if (chosen) {
       result = act(chosen, Object.assign({}, opts, { observation }));
+      memory = normalizeMemory(env.loadMemory() || memory);
       learn(chosen, result, { env, memory, now: opts.now, persist: true });
       memory = normalizeMemory(env.loadMemory() || memory);
     }
@@ -502,7 +613,8 @@
       result,
       memory: memoryPart(mem),
       report_line: reportLine(chosen ? chosen.title : 'nothing to do', memory),
-      explored: Boolean(chosen && chosen.explored),
+      explored,
+      explore_reason: exploreReason,
       skipped_blocked: skippedBlocked,
     };
   }
@@ -718,7 +830,8 @@
       return writeAtomic(OBSERVATION_FILE, JSON.stringify(observation, null, 2) + '\n');
     }
 
-    function testsFingerprint() {
+    function testsFingerprint(reader) {
+      const scan = typeof reader === 'function' ? reader : read;
       const files = [];
       for (const name of list('tests')) {
         if (/\.test\.js$/.test(name)) files.push('tests/' + name);
@@ -743,7 +856,7 @@
         'docs/VERIFY.md', 'discord-spammer.user.js', 'discord-spammer.meta.js', 'SHA256SUMS.txt',
       ]) files.push(name);
       const parts = files.sort().map((rel) => {
-        const text = read(rel);
+        const text = scan(rel);
         return rel + ':' + sha256(text == null ? '<missing>' : text);
       });
       return sha256(parts.join('\n'));
@@ -753,12 +866,66 @@
       return list('.agent').filter((name) => /\.tmp-/.test(name)).sort();
     }
 
-    function researchNoteCheck(version) {
+    function researchNoteCheck(version, reader) {
+      const scan = typeof reader === 'function' ? reader : read;
       const rel = 'docs/research/round-' + version + '.md';
-      const text = read(rel);
+      const text = scan(rel);
       if (text == null) return { ok: false, detail: rel + ' is missing.' };
       if (text.trim().length < 40) return { ok: false, detail: rel + ' is too short.' };
       return { ok: true, detail: rel + ' is present.' };
+    }
+
+    function docsStaleCheck(readme) {
+      const stale = [];
+      for (const line of String(readme || '').split('\n')) {
+        const match = /^- `(docs\/ROUND\d+\.md|docs\/research\/round-.*\.md)`:/ .exec(line);
+        if (match && !exists(match[1])) stale.push(match[1]);
+      }
+      return {
+        ok: stale.length === 0,
+        stale,
+        detail: stale.length
+          ? stale.length + ' stale docs listed: ' + stale.slice(0, 4).join(', ') + (stale.length > 4 ? '...' : '')
+          : 'No stale docs listed.',
+      };
+    }
+
+    function packageScriptsCheck(pkg) {
+      const scripts = pkg && pkg.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : {};
+      const missing = Object.keys(REQUIRED_SCRIPTS).filter((name) => scripts[name] !== REQUIRED_SCRIPTS[name]);
+      return {
+        ok: missing.length === 0,
+        missing,
+        detail: missing.length ? 'package.json scripts need: ' + missing.join(', ') + '.' : 'All core npm scripts are set.',
+      };
+    }
+
+    function readGit(o) {
+      const base = { head: '', branch: '', dirty: false, ahead: 0, behind: 0, detail: 'No git checkout.' };
+      if ((o && o.git === false) || !exists('.git')) return base;
+      const status = runTool('git', ['status', '--porcelain=v1', '--branch'], { timeout: 15000 });
+      if (status.error || status.status !== 0) {
+        base.detail = 'Git status is not available.';
+        return base;
+      }
+      const lines = String(status.stdout || '').split('\n').filter((line) => line.trim() !== '');
+      const headLine = lines[0] || '';
+      const match = /^## ([^\s]+?)(?:\.\.\.|\s|$)/.exec(headLine);
+      base.branch = match ? match[1] : '';
+      const info = /\[(.+)\]/.exec(headLine);
+      const ahead = info ? /ahead (\d+)/.exec(info[1]) : null;
+      const behind = info ? /behind (\d+)/.exec(info[1]) : null;
+      base.ahead = ahead ? Number(ahead[1]) : 0;
+      base.behind = behind ? Number(behind[1]) : 0;
+      base.dirty = lines.length > 1;
+      const rev = runTool('git', ['rev-parse', '--short', 'HEAD'], { timeout: 15000 });
+      if (!rev.error && rev.status === 0) base.head = String(rev.stdout || '').trim();
+      base.detail = (base.branch || 'detached')
+        + (base.head ? ' at ' + base.head : '')
+        + (base.dirty ? ' · dirty' : ' · clean')
+        + (base.ahead ? ' · ahead ' + base.ahead : '')
+        + (base.behind ? ' · behind ' + base.behind : '');
+      return base;
     }
 
     function observationCurrentCheck(saved, version, fingerprint) {
@@ -890,7 +1057,8 @@
       };
     }
 
-    function englishCheck() {
+    function englishCheck(reader) {
+      const scan = typeof reader === 'function' ? reader : read;
       const prose = ['README.md', 'CHANGELOG.md', 'SECURITY.md'];
       const walkDocs = (dir) => {
         for (const entry of list(dir)) {
@@ -918,14 +1086,16 @@
       const hits = [];
       let scanned = 0;
       for (const rel of prose) {
-        if (!exists(rel)) continue;
+        const text = scan(rel);
+        if (text == null) continue;
         scanned += 1;
-        for (const hit of englishHits(read(rel) || '', true)) hits.push(rel + ': ' + hit);
+        for (const hit of englishHits(text, true)) hits.push(rel + ': ' + hit);
       }
       for (const rel of code) {
-        if (!exists(rel)) continue;
+        const text = scan(rel);
+        if (text == null) continue;
         scanned += 1;
-        for (const hit of englishHits(read(rel) || '', false)) hits.push(rel + ': ' + hit);
+        for (const hit of englishHits(text, false)) hits.push(rel + ': ' + hit);
       }
       return {
         ok: hits.length === 0,
@@ -969,19 +1139,24 @@
 
     function observe(observeOpts) {
       const o = observeOpts || {};
+      const cache = new Map();
+      const readOnce = (rel) => {
+        if (!cache.has(rel)) cache.set(rel, read(rel));
+        return cache.get(rel);
+      };
       const pkg = readJson('package.json') || {};
       const lock = readJson('package-lock.json');
       const version = String(pkg.version || '');
-      const uiText = read('src/ui.js') || '';
+      const uiText = readOnce('src/ui.js') || '';
       const uiVer = uiVersion(uiText);
-      const metaText = read('discord-spammer.meta.js');
-      const builtText = read('discord-spammer.user.js');
-      const sumsText = read('SHA256SUMS.txt');
-      const readme = read('README.md') || '';
-      const changelog = read('CHANGELOG.md') || '';
-      const verify = read('docs/VERIFY.md') || '';
+      const metaText = readOnce('discord-spammer.meta.js');
+      const builtText = readOnce('discord-spammer.user.js');
+      const sumsText = readOnce('SHA256SUMS.txt');
+      const readme = readOnce('README.md') || '';
+      const changelog = readOnce('CHANGELOG.md') || '';
+      const verify = readOnce('docs/VERIFY.md') || '';
       const savedObservation = loadObservation();
-      const fingerprint = testsFingerprint();
+      const fingerprint = testsFingerprint(readOnce);
 
       let tests;
       let testFailures = [];
@@ -1045,29 +1220,37 @@
       }
 
       const index = docsIndex(readme);
+      const stale = docsStaleCheck(readme);
       const agentSection = readmeAgentCheck(readme);
       const testCount = readmeTestCountCheck(readme, tests);
-      const english = englishCheck();
+      const scripts = packageScriptsCheck(pkg);
+      const english = englishCheck(readOnce);
       const docsVersion = docsVersionCheck(readme, changelog, verify, version, exists('docs/research/round-' + version + '.md'));
-      const research = researchNoteCheck(version);
+      const research = researchNoteCheck(version, readOnce);
       const observationCurrent = observationCurrentCheck(savedObservation, version, fingerprint);
       const tempFiles = listTempFiles();
       const memState = memoryState();
+      const now = o.now || new Date().toISOString();
+      const expired = expiredBlocks(memState.exists && memState.valid ? memState.memory : null, now);
       const workflowFiles = list('.github/workflows').filter((name) => /\.ya?ml$/.test(name)).map((name) => '.github/workflows/' + name);
       const ci = readCi(workflowFiles);
+      const git = readGit(o);
 
       const checks = [
         { name: 'version_sync', ok: versionOk, detail: versionDetail },
         { name: 'bundle_current', ok: buildOk, detail: buildDetail },
         { name: 'checksums', ok: checksums.ok, detail: checksums.detail },
         { name: 'docs_index', ok: index.ok, detail: index.detail },
+        { name: 'docs_stale', ok: stale.ok, detail: stale.detail },
         { name: 'readme_agent', ok: agentSection.ok, detail: agentSection.detail },
         { name: 'readme_test_count', ok: testCount.ok, detail: testCount.detail },
+        { name: 'package_scripts', ok: scripts.ok, detail: scripts.detail },
         { name: 'english', ok: english.ok, detail: english.detail },
         { name: 'docs_version', ok: docsVersion.ok, detail: docsVersion.detail },
         { name: 'research_note', ok: research.ok, detail: research.detail },
         { name: 'observation_current', ok: observationCurrent.ok, detail: observationCurrent.detail },
         { name: 'agent_clean', ok: tempFiles.length === 0, detail: tempFiles.length ? tempFiles.length + ' temp file(s) left in .agent.' : 'No temp files in .agent.' },
+        { name: 'blocks_fresh', ok: expired.length === 0, detail: expired.length ? expired.length + ' expired block(s) in memory.' : 'No expired blocks in memory.' },
         { name: 'memory_valid', ok: !memState.exists || memState.valid, detail: (!memState.exists || memState.valid) ? 'Memory matches the schema.' : memState.detail },
         {
           name: 'unit_tests',
@@ -1103,6 +1286,7 @@
         tests,
         checks,
         ci,
+        git,
         errors: errors.slice(0, 10),
         deps,
         timestamp: new Date().toISOString(),
@@ -1289,6 +1473,21 @@
             ? { ok: true, changed: true, detail: 'Added ' + index.missing.length + ' docs to the README list.' }
             : { ok: false, changed: false, detail: 'Could not write README.md.' };
         }
+        if (kind === 'prune_docs_index') {
+          const readme = read('README.md');
+          if (readme == null) return { ok: false, changed: false, detail: 'README.md is missing.' };
+          const stale = docsStaleCheck(readme);
+          if (stale.ok) return { ok: true, changed: false, detail: 'The README docs list has no stale entries.' };
+          const next = readme.split('\n').filter((line) => {
+            const match = /^- `(docs\/ROUND\d+\.md|docs\/research\/round-.*\.md)`:/ .exec(line);
+            return !(match && stale.stale.indexOf(match[1]) !== -1);
+          }).join('\n');
+          if (dryRun) return { ok: true, changed: true, detail: 'Would remove ' + stale.stale.length + ' stale docs from the README list.' };
+          const ok = writeAtomic('README.md', next);
+          return ok
+            ? { ok: true, changed: true, detail: 'Removed ' + stale.stale.length + ' stale docs from the README list.' }
+            : { ok: false, changed: false, detail: 'Could not write README.md.' };
+        }
         if (kind === 'fix_readme_agent_section') {
           const readme = read('README.md');
           if (readme == null) return { ok: false, changed: false, detail: 'README.md is missing.' };
@@ -1316,6 +1515,19 @@
             ? { ok: true, changed: true, detail: 'Updated the README test count to ' + total + '.' }
             : { ok: false, changed: false, detail: 'Could not write README.md.' };
         }
+        if (kind === 'sync_package_scripts') {
+          const pkg = readJson('package.json');
+          if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) return { ok: false, changed: false, detail: 'package.json is not valid JSON.' };
+          const check = packageScriptsCheck(pkg);
+          if (check.ok) return { ok: true, changed: false, detail: 'All core npm scripts are set.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would sync ' + check.missing.length + ' npm script(s) in package.json.' };
+          if (!pkg.scripts || typeof pkg.scripts !== 'object' || Array.isArray(pkg.scripts)) pkg.scripts = {};
+          for (const name of check.missing) pkg.scripts[name] = REQUIRED_SCRIPTS[name];
+          const ok = writeAtomic('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          return ok
+            ? { ok: true, changed: true, detail: 'Synced ' + check.missing.length + ' npm script(s) in package.json.' }
+            : { ok: false, changed: false, detail: 'Could not write package.json.' };
+        }
         if (kind === 'clean_temp_files') {
           const files = listTempFiles();
           if (!files.length) return { ok: true, changed: false, detail: 'No temp files in .agent.' };
@@ -1331,6 +1543,20 @@
             return { ok: false, changed: removed > 0, detail: 'Removed ' + removed + ' of ' + files.length + ' temp files.' };
           }
           return { ok: true, changed: true, detail: 'Removed ' + removed + ' temp file(s) from .agent.' };
+        }
+        if (kind === 'prune_blocks') {
+          const state = memoryState();
+          if (!state.exists || !state.memory) return { ok: true, changed: false, detail: 'No memory file to prune.' };
+          const now = o.now || new Date().toISOString();
+          const expired = expiredBlocks(state.memory, now);
+          if (!expired.length) return { ok: true, changed: false, detail: 'No expired blocks in memory.' };
+          const next = normalizeMemory(state.memory);
+          next.blocked = next.blocked.filter((item) => !expired.some((e) => e.kind === item.kind && e.context === item.context));
+          if (dryRun) return { ok: true, changed: true, detail: 'Would remove ' + expired.length + ' expired block(s) from memory.' };
+          const ok = saveMemory(next);
+          return ok
+            ? { ok: true, changed: true, detail: 'Removed ' + expired.length + ' expired block(s) from memory.' }
+            : { ok: false, changed: false, detail: 'Could not write ' + MEMORY_FILE + '.' };
         }
         if (kind === 'create_research_note') {
           const pkg = readJson('package.json') || {};
@@ -1589,6 +1815,9 @@
     rate,
     hitRate,
     learnedRate,
+    kindTries,
+    expiredBlocks,
+    contextStats,
     streak,
     confidence,
     cooldownLeft,
@@ -1610,7 +1839,11 @@
     BLOCKED_AFTER,
     BLOCKED_COOLDOWN_MS,
     RECENCY_ALPHA,
+    RECENCY_HALF_LIFE_MS,
+    STREAK_PENALTY,
+    EXPLORE_AFTER_TRIES,
     CONFIDENCE_PRIOR,
+    REQUIRED_SCRIPTS,
     MEMORY_FILE,
     OBSERVATION_FILE,
     BROWSER_MEMORY_KEY,

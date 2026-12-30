@@ -31,6 +31,12 @@ function printStatus(summary) {
     const confPct = Math.round((stat.confidence || 0) * 100);
     const recent = Math.round((stat.weighted_rate != null ? stat.weighted_rate : stat.rate) * 100);
     console.log('  ' + kind + ': ' + stat.wins + ' wins / ' + stat.losses + ' losses (' + Math.round(stat.rate * 100) + '%) · confidence ' + conf + ' (' + confPct + '%) · recent ' + recent + '% · streak ' + (stat.streak || 0) + (stat.last ? ' · last ' + stat.last : ''));
+    const contexts = stat.contexts || {};
+    for (const ctx of Object.keys(contexts)) {
+      const row = contexts[ctx];
+      const ctxRecent = Math.round((row.weighted_rate != null ? row.weighted_rate : row.rate) * 100);
+      console.log('    context ' + ctx + ': ' + row.wins + ' wins / ' + row.losses + ' losses · recent ' + ctxRecent + '% · streak ' + (row.streak || 0) + (row.last ? ' · last ' + row.last : ''));
+    }
   }
   if (summary.blocked && summary.blocked.length) {
     for (const item of summary.blocked) {
