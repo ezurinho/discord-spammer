@@ -20,10 +20,10 @@
       "last": "2026-12-29T20:48:51.116Z"
     },
     "save_observation": {
-      "wins": 26,
+      "wins": 28,
       "losses": 0,
-      "tries": 26,
-      "last": "2026-12-30T18:21:33.145Z"
+      "tries": 28,
+      "last": "2026-12-30T21:09:01.210Z"
     }
   },
   "blocked": [],
@@ -254,6 +254,22 @@
     },
     {
       "ts": "2026-12-30T18:21:33.145Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.3,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-30T21:08:31.459Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.3,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-30T21:09:01.210Z",
       "kind": "save_observation",
       "context": "observation",
       "score": 0.3,

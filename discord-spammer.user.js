@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.95.0
+// @version      1.96.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.95.0
+* Discord Spammer 1.96.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -3734,6 +3734,8 @@ create_round_note: 'Create the round note',
 create_changelog_entry: 'Create the changelog entry',
 create_security_policy: 'Create the security policy',
 create_license: 'Create the license file',
+create_contributing: 'Create the contributing guide',
+fix_gitignore: 'Fix the .gitignore file',
 create_ci_workflow: 'Create the CI workflow',
 clean_temp_files: 'Clean leftover agent temp files',
 prune_blocks: 'Prune expired agent blocks',
@@ -3840,6 +3842,55 @@ const LICENSE_MD = [
 'SOFTWARE.',
 '',
 ].join('\n');
+// The contributing guide the agent writes when CONTRIBUTING.md is missing or weak.
+const CONTRIBUTING_MARKERS = ['## Setup', '## Tests', '## Pull requests', 'npm test', 'node tools/agent-cli.mjs run', 'npm run build'];
+const CONTRIBUTING_MD = [
+'# Contributing',
+'',
+'Thanks for helping improve Discord Spammer. Small, focused changes are best.',
+'',
+'## Setup',
+'',
+'1. Install Node.js 22 or newer.',
+'2. Clone the repo and open its folder.',
+'3. Run `npm test` to check the current state.',
+'',
+'There are no npm dependencies to install.',
+'',
+'## Tests',
+'',
+'- `npm test` runs the full test suite.',
+'- `npm run build` rebuilds `discord-spammer.user.js`, `discord-spammer.meta.js` and `SHA256SUMS.txt`.',
+'- `node tools/agent-cli.mjs run` runs one repo agent cycle.',
+'- `node tools/agent-cli.mjs status` shows the repo agent memory summary.',
+'- Keep tests, docs, comments and UI text in simple English.',
+'',
+'## Pull requests',
+'',
+'1. Keep one change per pull request and say what it fixes.',
+'2. Run `npm test` and `npm run build` before you push.',
+'3. Do not commit logs, temp files, `node_modules` or built files you did not rebuild.',
+'4. Never paste a live Discord token or a private channel ID in an issue or a pull request.',
+'',
+].join('\n');
+// Lines every .gitignore needs so agent temp files and logs stay out of git.
+const GITIGNORE_LINES = ['node_modules/', '.agent/*.tmp-*', '*.log'];
+function contributingCheck(text) {
+if (text == null) return { ok: false, detail: 'CONTRIBUTING.md is missing.' };
+if (String(text).trim().length < 40) return { ok: false, detail: 'CONTRIBUTING.md is too short.' };
+const missing = CONTRIBUTING_MARKERS.filter((marker) => String(text).indexOf(marker) === -1);
+return missing.length
+? { ok: false, detail: 'CONTRIBUTING.md is missing: ' + missing.join(', ') + '.' }
+: { ok: true, detail: 'CONTRIBUTING.md has the contributor guide.' };
+}
+function gitignoreCheck(text) {
+if (text == null) return { ok: false, missing: GITIGNORE_LINES.slice(), detail: '.gitignore is missing.' };
+const lines = String(text).split('\n').map((line) => line.trim());
+const missing = GITIGNORE_LINES.filter((line) => lines.indexOf(line) === -1);
+return missing.length
+? { ok: false, missing, detail: '.gitignore is missing: ' + missing.join(', ') + '.' }
+: { ok: true, missing: [], detail: '.gitignore ignores node_modules/, agent temp files and logs.' };
+}
 // Words that are Spanish and not English. The list is used on the copy a
 // user or a contributor reads. Short words that English shares stay out.
 const SPANISH_WORDS = [
@@ -3859,10 +3910,10 @@ const README_AGENT_SECTION = [
 '',
 'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
 '',
-'1. **Observe**: read the version, build state, checksums, docs list with descriptions, stale docs entries, npm scripts, README truth, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, license file, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
-'2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action has a recent failure and another unblocked action with a base of 0.6 or more has a better learned rate, the agent tries the healthier action first. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once.',
-'3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or a missing description, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry, security policy or license file, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
-'4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak, clears a block and grows the win streak. `status` shows the confidence, the context stats, the recent window, the loss and win streaks, the best win streak and the trend for each kind, plus the last error for each blocked entry.',
+'1. **Observe**: read the version, build state, checksums, docs list with descriptions, stale docs entries, npm scripts, README truth, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, license file, contributing guide, .gitignore lines, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
+'2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action has a recent failure or a falling trend and another unblocked action with a base of 0.6 or more has a better learned rate, the agent tries the healthier action first. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once.',
+'3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or a missing description, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry, security policy, license file or contributing guide, fixing the .gitignore file, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
+'4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak, clears a block and grows the win streak. `status` shows the confidence, the context stats, the recent window, the loss and win streaks, the best win streak and the trend for each kind, plus the last error for each blocked entry. Ties break by confidence, win streak and best win streak.',
 '',
 'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
 '',
@@ -4498,6 +4549,12 @@ add('create_security_policy', 'security', checks.security_policy.detail, 0.74, '
 if (checks.license_file && !checks.license_file.ok) {
 add('create_license', 'license', checks.license_file.detail, 0.76, 'LICENSE has the MIT license');
 }
+if (checks.contributing_guide && !checks.contributing_guide.ok) {
+add('create_contributing', 'contributing', checks.contributing_guide.detail, 0.7, 'CONTRIBUTING.md has setup steps, test commands and pull request notes');
+}
+if (checks.gitignore && !checks.gitignore.ok) {
+add('fix_gitignore', 'gitignore', checks.gitignore.detail, 0.62, '.gitignore ignores node_modules/, agent temp files and logs');
+}
 if (checks.ci_workflow && !checks.ci_workflow.ok) {
 add('create_ci_workflow', 'workflow', checks.ci_workflow.detail, 0.58, '.github/workflows/check.yml runs npm run check');
 }
@@ -4525,6 +4582,7 @@ confidence: conf.value,
 confidence_label: conf.label,
 streak: fails,
 win_streak: winStreak(memory, candidate.kind, candidate.context),
+best_win_streak: longestWinStreak(memory, candidate.kind, candidate.context),
 blocked: left > 0,
 cooldown_left_ms: left,
 });
@@ -4534,6 +4592,7 @@ if (b.score !== a.score) return b.score - a.score;
 if (b.base !== a.base) return b.base - a.base;
 if (b.confidence !== a.confidence) return b.confidence - a.confidence;
 if (b.win_streak !== a.win_streak) return b.win_streak - a.win_streak;
+if (b.best_win_streak !== a.best_win_streak) return b.best_win_streak - a.best_win_streak;
 if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
 return a.context < b.context ? -1 : a.context > b.context ? 1 : 0;
 });
@@ -4606,7 +4665,9 @@ if (chosen && chosenIndex > 0) {
 explored = true;
 exploreReason = 'blocked_top';
 }
-if (chosen && !explored && streak(memory, chosen.kind, chosen.context) >= 1) {
+const chosenEntries = chosen ? memory.history.filter((entry) => entry.kind === chosen.kind) : [];
+const falling = chosenEntries.length > 0 && recentFromEntries(chosenEntries).trend === 'down';
+if (chosen && !explored && (streak(memory, chosen.kind, chosen.context) >= 1 || falling)) {
 const healthierIndex = candidates.findIndex((candidate, i) => i !== chosenIndex
 && !isBlocked(memory, candidate.kind, candidate.context, now)
 && candidate.base >= 0.6
@@ -5154,7 +5215,7 @@ return { ok: true, missing, blank, detail: all.length + ' docs listed' };
 }
 function englishCheck(reader) {
 const scan = typeof reader === 'function' ? reader : read;
-const prose = ['README.md', 'CHANGELOG.md', 'SECURITY.md'];
+const prose = ['README.md', 'CHANGELOG.md', 'SECURITY.md', 'CONTRIBUTING.md'];
 const walkDocs = (dir) => {
 for (const entry of list(dir)) {
 const rel = dir + '/' + entry;
@@ -5345,6 +5406,8 @@ license = missingLicense.length
 ? { ok: false, detail: 'LICENSE is missing: ' + missingLicense.join(', ') + '.' }
 : { ok: true, detail: 'LICENSE has the MIT license.' };
 }
+const contributing = contributingCheck(readOnce('CONTRIBUTING.md'));
+const gitignore = gitignoreCheck(readOnce('.gitignore'));
 const observationCurrent = observationCurrentCheck(savedObservation, version, fingerprint);
 const tempFiles = listTempFiles();
 const memState = memoryState();
@@ -5376,6 +5439,8 @@ const checks = [
 { name: 'round_note', ok: roundNote.ok, detail: roundNote.detail },
 { name: 'security_policy', ok: security.ok, detail: security.detail },
 { name: 'license_file', ok: license.ok, detail: license.detail },
+{ name: 'contributing_guide', ok: contributing.ok, detail: contributing.detail },
+{ name: 'gitignore', ok: gitignore.ok, detail: gitignore.detail },
 { name: 'observation_current', ok: observationCurrent.ok, detail: observationCurrent.detail },
 { name: 'agent_clean', ok: tempFiles.length === 0, detail: tempFiles.length ? tempFiles.length + ' temp file(s) left in .agent.' : 'No temp files in .agent.' },
 { name: 'blocks_fresh', ok: expired.length === 0, detail: expired.length ? expired.length + ' expired block(s) in memory.' : 'No expired blocks in memory.' },
@@ -5856,6 +5921,31 @@ return ok
 ? { ok: true, changed: true, detail: (current == null ? 'Created ' : 'Updated ') + 'LICENSE.' }
 : { ok: false, changed: false, detail: 'Could not write LICENSE.' };
 }
+if (kind === 'create_contributing') {
+const current = read('CONTRIBUTING.md');
+if (contributingCheck(current).ok) return { ok: true, changed: false, detail: 'CONTRIBUTING.md already has the contributor guide.' };
+if (dryRun) return { ok: true, changed: true, detail: (current == null ? 'Would create ' : 'Would update ') + 'CONTRIBUTING.md.' };
+const ok = writeAtomic('CONTRIBUTING.md', CONTRIBUTING_MD);
+return ok
+? { ok: true, changed: true, detail: (current == null ? 'Created ' : 'Updated ') + 'CONTRIBUTING.md.' }
+: { ok: false, changed: false, detail: 'Could not write CONTRIBUTING.md.' };
+}
+if (kind === 'fix_gitignore') {
+const current = read('.gitignore');
+const check = gitignoreCheck(current);
+if (check.ok) return { ok: true, changed: false, detail: '.gitignore already ignores node_modules/, agent temp files and logs.' };
+const missing = check.missing;
+const lines = missing.length === 1 ? '1 line' : missing.length + ' lines';
+if (dryRun) {
+return { ok: true, changed: true, detail: current == null ? 'Would create .gitignore.' : 'Would add ' + lines + ' to .gitignore.' };
+}
+const base = current == null ? '' : current;
+const sep = base === '' || base.endsWith('\n') ? '' : '\n';
+const ok = writeAtomic('.gitignore', base + sep + missing.join('\n') + '\n');
+return ok
+? { ok: true, changed: true, detail: current == null ? 'Created .gitignore.' : 'Added ' + lines + ' to .gitignore.' }
+: { ok: false, changed: false, detail: 'Could not write .gitignore.' };
+}
 if (kind === 'create_security_policy') {
 const current = read('SECURITY.md');
 const complete = current != null && current.trim().length >= 40
@@ -6143,6 +6233,11 @@ SECURITY_POLICY_MD,
 SECURITY_POLICY_MARKERS,
 LICENSE_MD,
 LICENSE_MARKERS,
+CONTRIBUTING_MD,
+CONTRIBUTING_MARKERS,
+GITIGNORE_LINES,
+contributingCheck,
+gitignoreCheck,
 REQUIRED_SCRIPTS,
 MEMORY_FILE,
 OBSERVATION_FILE,
@@ -21323,7 +21418,7 @@ const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
 const AGENT = globalThis.DS_AGENT;
-const VERSION = '1.95.0';
+const VERSION = '1.96.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';

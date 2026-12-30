@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.96.0 - 2026-12-30
+
+- **New repo agent checks and actions**: `contributing_guide` checks that `CONTRIBUTING.md` has setup steps, test commands, build steps and pull request notes, and `create_contributing` writes the real guide when the file is missing or weak; `gitignore` checks that `.gitignore` ignores `node_modules/`, agent temp files and logs, and `fix_gitignore` creates the file or adds only the missing lines.
+- **Sharper checks and rules**: the healthier action rule now also runs when the top action has a falling recent trend, not only after a recent failure; candidates add `best_win_streak` and ties break by confidence, win streak and best win streak; the English check also scans `CONTRIBUTING.md`.
+- **Better observation and repo files**: observation adds `contributing_guide` and `gitignore` (24 checks in total); the repo adds a real `CONTRIBUTING.md` and adds `.agent/*.tmp-*` and `*.log` to `.gitignore`.
+- **Tests and docs**: `tests/round154.test.js` covers the contributing guide check and action, the `.gitignore` check and action, the falling trend healthier rule, the `best_win_streak` candidate field, the CLI output, the real cycle, the browser line and the real repo checks; `tools/round154-check.js` runs the offline Chromium check; docs in `docs/ROUND154.md`, `docs/research/round-1.96.0.md` and `docs/VERIFY.md` section 108.
+- Version 1.96.0.
+
 ## 1.95.0 - 2026-12-30
 
 - **New repo agent check and action**: `license_file` checks that `LICENSE` has the MIT license text, and `create_license` writes the real license when the file is missing or weak.

@@ -1,8 +1,8 @@
 {
-  "version": "1.95.0",
+  "version": "1.96.0",
   "tests": {
-    "total": 1212,
-    "passed": 1212,
+    "total": 1224,
+    "passed": 1224,
     "failed": 0,
     "skipped": 0,
     "command": "node --test tests/*.test.js"
@@ -11,12 +11,12 @@
     {
       "name": "version_sync",
       "ok": true,
-      "detail": "package.json 1.95.0 · ui.js 1.95.0 · package-lock.json 1.95.0"
+      "detail": "package.json 1.96.0 · ui.js 1.96.0 · package-lock.json 1.96.0"
     },
     {
       "name": "bundle_current",
       "ok": true,
-      "detail": "build: discord-spammer.user.js is current at 1.95.0."
+      "detail": "build: discord-spammer.user.js is current at 1.96.0."
     },
     {
       "name": "checksums",
@@ -26,7 +26,7 @@
     {
       "name": "docs_index",
       "ok": true,
-      "detail": "125 docs listed"
+      "detail": "127 docs listed"
     },
     {
       "name": "docs_stale",
@@ -41,7 +41,7 @@
     {
       "name": "readme_test_count",
       "ok": true,
-      "detail": "README.md shows 1212 tests."
+      "detail": "README.md shows 1224 tests."
     },
     {
       "name": "package_scripts",
@@ -51,27 +51,27 @@
     {
       "name": "english",
       "ok": true,
-      "detail": "236 files clean"
+      "detail": "240 files clean"
     },
     {
       "name": "docs_version",
       "ok": true,
-      "detail": "Docs agree on 1.95.0."
+      "detail": "Docs agree on 1.96.0."
     },
     {
       "name": "changelog_entry",
       "ok": true,
-      "detail": "CHANGELOG.md has the 1.95.0 entry."
+      "detail": "CHANGELOG.md has the 1.96.0 entry."
     },
     {
       "name": "research_note",
       "ok": true,
-      "detail": "docs/research/round-1.95.0.md is present."
+      "detail": "docs/research/round-1.96.0.md is present."
     },
     {
       "name": "round_note",
       "ok": true,
-      "detail": "docs/ROUND153.md is present."
+      "detail": "docs/ROUND154.md is present."
     },
     {
       "name": "security_policy",
@@ -84,9 +84,19 @@
       "detail": "LICENSE has the MIT license."
     },
     {
+      "name": "contributing_guide",
+      "ok": true,
+      "detail": "CONTRIBUTING.md has the contributor guide."
+    },
+    {
+      "name": "gitignore",
+      "ok": true,
+      "detail": ".gitignore ignores node_modules/, agent temp files and logs."
+    },
+    {
       "name": "observation_current",
       "ok": true,
-      "detail": "Observation matches 1.95.0."
+      "detail": "Observation matches 1.96.0."
     },
     {
       "name": "agent_clean",
@@ -111,7 +121,7 @@
     {
       "name": "unit_tests",
       "ok": true,
-      "detail": "1212/1212 passed"
+      "detail": "1224/1224 passed"
     },
     {
       "name": "ci_workflow",
@@ -119,7 +129,7 @@
       "detail": ".github/workflows/check.yml runs npm run check."
     }
   ],
-  "checks_ok": 22,
+  "checks_ok": 24,
   "checks_failed": 0,
   "ci": {
     "workflow": true,
@@ -128,20 +138,20 @@
     ],
     "status": "success",
     "conclusion": "success",
-    "runId": 52717728507,
-    "headSha": "cabc33b3a3104472ce5f557db8896f5dcb806537",
-    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52717728507",
-    "local_head": "cabc33b",
-    "detail": "Last run: success at cabc33b."
+    "runId": 52812323619,
+    "headSha": "aa412de2550fd2b1288423aa9ecad0cbe053f424",
+    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52812323619",
+    "local_head": "aa412de",
+    "detail": "Last run: success at aa412de."
   },
   "git": {
-    "head": "cabc33b",
+    "head": "aa412de",
     "branch": "HEAD",
     "dirty": true,
-    "dirty_files": 94,
+    "dirty_files": 96,
     "ahead": 0,
     "behind": 0,
-    "detail": "HEAD at cabc33b · dirty"
+    "detail": "HEAD at aa412de · dirty"
   },
   "errors": [],
   "deps": {
@@ -150,6 +160,6 @@
     "outdated": 0,
     "pinned": 0
   },
-  "timestamp": "2026-12-30T18:21:33.036Z",
-  "tests_signature": "0c2c96e1990f2c6131e3da081d767bf0828a996090e701fbfc995328b3214eb0"
+  "timestamp": "2026-12-30T21:09:01.118Z",
+  "tests_signature": "b09116997a4feaccf460e4fd94079448b98f3ee4c96af062672c6cfec918571c"
 }

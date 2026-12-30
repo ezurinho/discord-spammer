@@ -1330,3 +1330,13 @@ Pass: no page errors, the changelog check and action work and stay idempotent, t
 6. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows `best_win_streak` for each kind and context.
 
 Pass: no page errors, the license check and action work and stay idempotent, empty docs descriptions are repaired, the healthier action rule switches away from a recent failure, and the panel line keeps the shared format. Run `node --test tests/round153.test.js` and `node tools/round153-check.js` (needs Playwright).
+
+## 108. Sturdier repo agent (1.96.0)
+
+1. Run `node tools/agent-cli.mjs status`: each kind and context shows confidence, recent rate, streaks, `best win streak` and trend. `run --dry-run --json` adds `contributing_guide` and `gitignore` to the observation (24 checks) and `best_win_streak` to each candidate.
+2. Delete `CONTRIBUTING.md` (or remove its `## Tests` section) and run `node tools/agent-cli.mjs run`: the agent picks `Create the contributing guide` and writes the real guide; a second run sees `contributing_guide` pass.
+3. Remove `.agent/*.tmp-*` or `*.log` from `.gitignore` and run the CLI: `gitignore` fails and `Fix the .gitignore file` adds only the missing lines. A second run changes nothing.
+4. Give the top action a falling recent trend while another failing check has a healthier action (base 0.6 or more, higher learned rate, no block): the next cycle tries the healthier action and reports `explore_reason: "healthier_action"`.
+5. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows the same fields. Renders: `docs/renders/panel-round154-1440x900.png`, `docs/renders/panel-round154-1920x1080.png`, `docs/renders/panel-round154-390x844.png` and `docs/renders/panel-round154-paper-1440x900.png`.
+
+Pass: no page errors, the contributing guide and `.gitignore` checks and actions work and stay idempotent, the healthier action rule reacts to a falling trend, candidate ties use the best win streak, and the panel line keeps the shared format. Run `node --test tests/round154.test.js` and `node tools/round154-check.js` (needs Playwright).
