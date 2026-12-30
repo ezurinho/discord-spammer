@@ -50,14 +50,14 @@ function printStatus(summary) {
     const conf = stat.confidence_label || 'none';
     const confPct = Math.round((stat.confidence || 0) * 100);
     const recentRate = Math.round((stat.weighted_rate != null ? stat.weighted_rate : stat.rate) * 100);
-    console.log('  ' + kind + ': ' + stat.wins + ' wins / ' + stat.losses + ' losses (' + Math.round(stat.rate * 100) + '%) · confidence ' + conf + ' (' + confPct + '%) · recent ' + recentRate + '% · streak ' + (stat.streak || 0) + ' · trend ' + (stat.trend || 'flat') + (stat.last ? ' · last ' + stat.last : ''));
+    console.log('  ' + kind + ': ' + stat.wins + ' wins / ' + stat.losses + ' losses (' + Math.round(stat.rate * 100) + '%) · confidence ' + conf + ' (' + confPct + '%) · recent ' + recentRate + '% · streak ' + (stat.streak || 0) + ' · win streak ' + (stat.win_streak || 0) + ' · trend ' + (stat.trend || 'flat') + (stat.last ? ' · last ' + stat.last : ''));
     const contexts = stat.contexts || {};
     for (const ctx of Object.keys(contexts)) {
       const row = contexts[ctx];
       const ctxRecent = Math.round((row.weighted_rate != null ? row.weighted_rate : row.rate) * 100);
       const ctxConf = row.confidence_label || 'none';
       const ctxConfPct = Math.round((row.confidence || 0) * 100);
-      console.log('    context ' + ctx + ': ' + row.wins + ' wins / ' + row.losses + ' losses · recent ' + ctxRecent + '% · streak ' + (row.streak || 0) + ' · confidence ' + ctxConf + ' (' + ctxConfPct + '%) · trend ' + (row.trend || 'flat') + (row.last ? ' · last ' + row.last : ''));
+      console.log('    context ' + ctx + ': ' + row.wins + ' wins / ' + row.losses + ' losses · recent ' + ctxRecent + '% · streak ' + (row.streak || 0) + ' · confidence ' + ctxConf + ' (' + ctxConfPct + '%) · trend ' + (row.trend || 'flat') + ' · win streak ' + (row.win_streak || 0) + (row.last ? ' · last ' + row.last : ''));
     }
   }
   if (summary.blocked && summary.blocked.length) {

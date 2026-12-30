@@ -1,8 +1,8 @@
 {
-  "version": "1.93.0",
+  "version": "1.94.0",
   "tests": {
-    "total": 1191,
-    "passed": 1191,
+    "total": 1201,
+    "passed": 1201,
     "failed": 0,
     "skipped": 0,
     "command": "node --test tests/*.test.js"
@@ -11,12 +11,12 @@
     {
       "name": "version_sync",
       "ok": true,
-      "detail": "package.json 1.93.0 · ui.js 1.93.0 · package-lock.json 1.93.0"
+      "detail": "package.json 1.94.0 · ui.js 1.94.0 · package-lock.json 1.94.0"
     },
     {
       "name": "bundle_current",
       "ok": true,
-      "detail": "build: discord-spammer.user.js is current at 1.93.0."
+      "detail": "build: discord-spammer.user.js is current at 1.94.0."
     },
     {
       "name": "checksums",
@@ -26,7 +26,7 @@
     {
       "name": "docs_index",
       "ok": true,
-      "detail": "121 docs listed"
+      "detail": "123 docs listed"
     },
     {
       "name": "docs_stale",
@@ -41,7 +41,7 @@
     {
       "name": "readme_test_count",
       "ok": true,
-      "detail": "README.md shows 1191 tests."
+      "detail": "README.md shows 1201 tests."
     },
     {
       "name": "package_scripts",
@@ -51,22 +51,27 @@
     {
       "name": "english",
       "ok": true,
-      "detail": "230 files clean"
+      "detail": "233 files clean"
     },
     {
       "name": "docs_version",
       "ok": true,
-      "detail": "Docs agree on 1.93.0."
+      "detail": "Docs agree on 1.94.0."
+    },
+    {
+      "name": "changelog_entry",
+      "ok": true,
+      "detail": "CHANGELOG.md has the 1.94.0 entry."
     },
     {
       "name": "research_note",
       "ok": true,
-      "detail": "docs/research/round-1.93.0.md is present."
+      "detail": "docs/research/round-1.94.0.md is present."
     },
     {
       "name": "round_note",
       "ok": true,
-      "detail": "docs/ROUND151.md is present."
+      "detail": "docs/ROUND152.md is present."
     },
     {
       "name": "security_policy",
@@ -76,7 +81,7 @@
     {
       "name": "observation_current",
       "ok": true,
-      "detail": "Observation matches 1.93.0."
+      "detail": "Observation matches 1.94.0."
     },
     {
       "name": "agent_clean",
@@ -101,7 +106,7 @@
     {
       "name": "unit_tests",
       "ok": true,
-      "detail": "1191/1191 passed"
+      "detail": "1201/1201 passed"
     },
     {
       "name": "ci_workflow",
@@ -116,20 +121,20 @@
     ],
     "status": "success",
     "conclusion": "success",
-    "runId": 52682697821,
-    "headSha": "e4f850f41a0c57a273257b33bdd8bbef8a25dc03",
-    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52682697821",
-    "local_head": "e4f850f",
-    "detail": "Last run: success at e4f850f."
+    "runId": 52703038218,
+    "headSha": "c603a70d2a94e39418ddbe4f47a10c2791b0665e",
+    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52703038218",
+    "local_head": "c603a70",
+    "detail": "Last run: success at c603a70."
   },
   "git": {
-    "head": "e4f850f",
+    "head": "c603a70",
     "branch": "HEAD",
     "dirty": true,
-    "dirty_files": 92,
+    "dirty_files": 93,
     "ahead": 0,
     "behind": 0,
-    "detail": "HEAD at e4f850f · dirty"
+    "detail": "HEAD at c603a70 · dirty"
   },
   "errors": [],
   "deps": {
@@ -138,6 +143,6 @@
     "outdated": 0,
     "pinned": 0
   },
-  "timestamp": "2026-12-30T07:25:27.644Z",
-  "tests_signature": "f309b89d44aa75892cba9cb12df867a89c590731bd27d9e8e392d7174d9f4e41"
+  "timestamp": "2026-12-30T09:04:33.114Z",
+  "tests_signature": "ca4af3c4d08ba857710624a918a779be9f6230be027807c6f6b4788ab7dbb137"
 }

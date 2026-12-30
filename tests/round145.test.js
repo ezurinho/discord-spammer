@@ -486,18 +486,18 @@ test('the built bundle carries the card extras, group DM tools and shuffle queue
 // --- Docs, version and release flow ----------------------------------------
 
 test('the docs describe the round in simple English', () => {
-  assert.equal(pkg.version, '1.93.0');
-  assert.match(built, /\/\/ @version\s+1\.93\.0\b/);
-  assert.match(meta, /\/\/ @version\s+1\.93\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.93.0';"));
-  assert.match(changelog, /^## 1\.93\.0 /m);
+  assert.equal(pkg.version, '1.94.0');
+  assert.match(built, /\/\/ @version\s+1\.94\.0\b/);
+  assert.match(meta, /\/\/ @version\s+1\.94\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.94.0';"));
+  assert.match(changelog, /^## 1\.94\.0 /m);
   assert.ok(changelog.includes('collapsible'));
   assert.ok(changelog.includes('group DM'));
-  assert.ok(readme.includes('1.93.0'));
+  assert.ok(readme.includes('1.94.0'));
   assert.ok(readme.includes('collapsible'));
   assert.ok(readme.includes('docs/research/round-1.85.0.md'));
   assert.ok(verify.includes('## 99. Card collapsibles, overflow menus, thumbnails, group DM recipients and shuffle queue (1.87.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND145.md')));
-  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.93.0.md')));
+  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.94.0.md')));
   assert.equal(pkg.scripts['test:round145'], 'node tools/round145-check.js');
 });

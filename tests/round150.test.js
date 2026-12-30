@@ -51,7 +51,7 @@ function makeObservation(overrides) {
     if (row) { row.ok = false; row.detail = name + ' failed'; }
   }
   return {
-    version: '1.93.0',
+    version: '1.94.0',
     tests: FAKE_TESTS,
     checks,
     ci: { workflow: true, workflowFiles: ['.github/workflows/check.yml'], status: 'unknown', detail: 'test' },
@@ -295,12 +295,12 @@ test('round_note finds a missing or short round note and create_round_note write
   try {
     makeHealthy(tmp, FAKE_TESTS.total);
     const env = agent.nodeEnv({ root: tmp });
-    const note = path.join(tmp, 'docs', 'ROUND151.md');
+    const note = path.join(tmp, 'docs', 'ROUND152.md');
     fs.unlinkSync(note);
     const before = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false, now: '2026-12-29T21:00:00Z' });
     const check = before.checks.find((c) => c.name === 'round_note');
     assert.equal(check.ok, false);
-    assert.equal(check.detail, 'docs/ROUND151.md is missing.');
+    assert.equal(check.detail, 'docs/ROUND152.md is missing.');
     assert.equal(before.checks.find((c) => c.name === 'docs_stale').ok, false, 'the README line now points at a missing file');
     const candidates = agent.decide(before, { memory: agent.makeMemory() });
     const row = candidates.find((c) => c.kind === 'create_round_note');
@@ -311,15 +311,15 @@ test('round_note finds a missing or short round note and create_round_note write
     const dry = agent.act(row, { env, dryRun: true, observation: before });
     assert.equal(dry.ok, true);
     assert.equal(dry.changed, true);
-    assert.equal(dry.detail, 'Would create docs/ROUND151.md.');
+    assert.equal(dry.detail, 'Would create docs/ROUND152.md.');
     assert.equal(fs.existsSync(note), false, 'dry-run writes nothing');
     const done = agent.act(row, { env, observation: before });
     assert.equal(done.ok, true);
     assert.equal(done.changed, true);
-    assert.equal(done.detail, 'Created docs/ROUND151.md.');
+    assert.equal(done.detail, 'Created docs/ROUND152.md.');
     const text = fs.readFileSync(note, 'utf8');
-    assert.ok(text.includes('# Round 151 - repo agent update (1.93.0)'));
-    assert.ok(text.includes('Version: 1.93.0'));
+    assert.ok(text.includes('# Round 152 - repo agent update (1.94.0)'));
+    assert.ok(text.includes('Version: 1.94.0'));
     assert.ok(text.includes('Unit tests: 1200/1200 passed'));
     assert.ok(text.includes('Shared repo agent spec'));
     assert.equal(agent.act(row, { env }).changed, false, 'a second run changes nothing');
@@ -329,11 +329,11 @@ test('round_note finds a missing or short round note and create_round_note write
 
     fs.writeFileSync(note, 'todo', 'utf8');
     const short = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false });
-    assert.equal(short.checks.find((c) => c.name === 'round_note').detail, 'docs/ROUND151.md is too short.');
+    assert.equal(short.checks.find((c) => c.name === 'round_note').detail, 'docs/ROUND152.md is too short.');
     const rewritten = agent.act(row, { env, observation: short });
     assert.equal(rewritten.ok, true);
     assert.equal(rewritten.changed, true);
-    assert.ok(fs.readFileSync(note, 'utf8').includes('Version: 1.93.0'));
+    assert.ok(fs.readFileSync(note, 'utf8').includes('Version: 1.94.0'));
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -426,7 +426,7 @@ test('the real cycle repairs memory, creates the round note and the CI workflow 
   const tmp = copyRepo();
   try {
     makeHealthy(tmp, FAKE_TESTS.total);
-    fs.unlinkSync(path.join(tmp, 'docs', 'ROUND151.md'));
+    fs.unlinkSync(path.join(tmp, 'docs', 'ROUND152.md'));
     fs.unlinkSync(path.join(tmp, '.github', 'workflows', 'check.yml'));
     const memory = {
       version: 1,
@@ -450,7 +450,7 @@ test('the real cycle repairs memory, creates the round note and the CI workflow 
     assert.equal(second.chosen.kind, 'create_round_note');
     assert.equal(second.result.ok, true);
     assert.equal(second.result.changed, true);
-    assert.equal(fs.existsSync(path.join(tmp, 'docs', 'ROUND151.md')), true);
+    assert.equal(fs.existsSync(path.join(tmp, 'docs', 'ROUND152.md')), true);
     assert.equal(second.report_line, 'agent: Create the round note · hit rate 43% (3/7) · 0 blocked');
 
     const third = agent.run_cycle({ env, tests: FAKE_TESTS, ci: false, now: '2026-12-29T21:02:00Z' });
@@ -510,7 +510,7 @@ test('the CLI status prints the recent trend and context confidence', () => {
     assert.equal(status.per_kind.fix_docs_index.contexts.readme.confidence_label, 'medium');
     assert.equal(status.per_kind.fix_docs_index.contexts.readme.trend, 'up');
 
-    fs.unlinkSync(path.join(tmp, 'docs', 'ROUND151.md'));
+    fs.unlinkSync(path.join(tmp, 'docs', 'ROUND152.md'));
     const dry = spawnSync(process.execPath, [cli, 'run', '--dry-run', '--json'], { cwd: tmp, encoding: 'utf8', env, windowsHide: true, timeout: 90000 });
     assert.equal(dry.status, 0, dry.stderr);
     const dryReport = JSON.parse(dry.stdout);
@@ -524,7 +524,7 @@ test('the CLI status prints the recent trend and context confidence', () => {
     const run = spawnSync(process.execPath, [cli, 'run'], { cwd: tmp, encoding: 'utf8', env, windowsHide: true, timeout: 120000 });
     assert.equal(run.status, 0, run.stderr);
     assert.ok(run.stdout.includes('agent: Create the round note · hit rate 75% (3/4) · 0 blocked'), run.stdout);
-    assert.ok(fs.existsSync(path.join(tmp, 'docs', 'ROUND151.md')));
+    assert.ok(fs.existsSync(path.join(tmp, 'docs', 'ROUND152.md')));
 
     fs.writeFileSync(path.join(tmp, 'tests-result.json'), JSON.stringify({ total: 1200, passed: 1200, failed: 0, skipped: 0, command: 'from-file' }), 'utf8');
     const reuse = spawnSync(process.execPath, [cli, 'run', '--tests-json', 'tests-result.json'], { cwd: tmp, encoding: 'utf8', env, windowsHide: true, timeout: 120000 });
@@ -551,12 +551,12 @@ test('the browser environment repairs inconsistent memory and keeps the shared l
   };
   const doc = {
     querySelector(selector) {
-      if (selector === '#discord-spammer-host .shell .sub') return { textContent: 'v1.93.0 · made by ezur' };
-      if (selector === '#discord-spammer-host .shell') return { textContent: 'DISCORD SPAMMER v1.93.0 REPO AGENT run agent agent: ready' };
+      if (selector === '#discord-spammer-host .shell .sub') return { textContent: 'v1.94.0 · made by ezur' };
+      if (selector === '#discord-spammer-host .shell') return { textContent: 'DISCORD SPAMMER v1.94.0 REPO AGENT run agent agent: ready' };
       return null;
     },
   };
-  const env = agent.browserEnv({ version: '1.93.0', storage, document: doc });
+  const env = agent.browserEnv({ version: '1.94.0', storage, document: doc });
   const broken = {
     version: 1,
     stats: { save_observation: { wins: 0, losses: 0, tries: 4, last: '2026-12-29T20:00:00Z' } },
@@ -564,7 +564,7 @@ test('the browser environment repairs inconsistent memory and keeps the shared l
     history: [],
   };
   storage.setItem('ds.agent.v1', JSON.stringify(broken));
-  const report = agent.run_cycle({ env, version: '1.93.0', now: '2026-12-29T21:00:00Z' });
+  const report = agent.run_cycle({ env, version: '1.94.0', now: '2026-12-29T21:00:00Z' });
   assert.equal(report.observation.checks.find((c) => c.name === 'memory_consistent').ok, false);
   assert.equal(report.chosen.kind, 'repair_memory');
   assert.equal(report.result.ok, true);
@@ -577,32 +577,32 @@ test('the browser environment repairs inconsistent memory and keeps the shared l
   assert.equal(status.recent.tries, 1);
   assert.equal(status.recent.trend, 'flat');
   assert.equal(status.per_kind.repair_memory.contexts.memory.tries, 1);
-  const second = agent.run_cycle({ env, version: '1.93.0', now: '2026-12-29T21:01:00Z' });
+  const second = agent.run_cycle({ env, version: '1.94.0', now: '2026-12-29T21:01:00Z' });
   assert.equal(second.chosen.kind, 'save_observation');
   assert.equal(second.report_line, 'agent: Save the latest observation snapshot · hit rate 33% (2/6) · 0 blocked');
 });
 
-test('the docs, package, lockfile and built bundle agree on 1.93.0', () => {
-  assert.equal(pkg.version, '1.93.0');
-  assert.equal(lock.version, '1.93.0');
-  assert.equal(lock.packages[''].version, '1.93.0');
-  assert.match(built, /\/\/ @version\s+1\.93\.0\b/);
-  assert.match(meta, /\/\/ @version\s+1\.93\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.93.0';"));
-  assert.match(changelog, /^## 1\.93\.0 /m);
+test('the docs, package, lockfile and built bundle agree on 1.94.0', () => {
+  assert.equal(pkg.version, '1.94.0');
+  assert.equal(lock.version, '1.94.0');
+  assert.equal(lock.packages[''].version, '1.94.0');
+  assert.match(built, /\/\/ @version\s+1\.94\.0\b/);
+  assert.match(meta, /\/\/ @version\s+1\.94\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.94.0';"));
+  assert.match(changelog, /^## 1\.94\.0 /m);
   for (const word of ['round_note', 'memory_consistent', 'create_round_note', 'create_ci_workflow', 'cooldown', 'recent']) {
     assert.ok(changelog.includes(word), 'the changelog mentions ' + word);
   }
-  assert.ok(readme.includes('1.93.0'));
+  assert.ok(readme.includes('1.94.0'));
   for (const word of ['round_note', 'memory_consistent', 'create_round_note', 'create_ci_workflow']) {
     assert.ok(readme.includes(word), 'the README mentions ' + word);
   }
   assert.ok(readme.includes('docs/ROUND150.md'));
-  assert.ok(readme.includes('docs/research/round-1.93.0.md'));
+  assert.ok(readme.includes('docs/research/round-1.94.0.md'));
   assert.ok(verify.includes('## 104. '));
-  assert.ok(verify.includes('(1.93.0)'));
+  assert.ok(verify.includes('(1.94.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND150.md')));
-  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.93.0.md')));
+  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.94.0.md')));
   assert.equal(pkg.scripts['test:round150'], 'node tools/round150-check.js');
   const pins = [
     'function cooldownFor(',
@@ -622,7 +622,7 @@ test('the real repo passes every agent check including the new checks', () => {
   const count = Number((/npm test\s+#\s+(\d+) tests, no dependencies/.exec(readme) || [])[1] || 0);
   assert.ok(count > 1100, 'README.md shows the real test count');
   const obs = env.observe({ runTests: false, ci: false, tests: { total: count, passed: count, failed: 0, skipped: 0, command: agent.TEST_COMMAND } });
-  assert.equal(obs.version, '1.93.0');
+  assert.equal(obs.version, '1.94.0');
   assert.ok(Array.isArray(obs.checks) && obs.checks.length >= 19);
   const failed = obs.checks.filter((check) => !check.ok);
   assert.deepEqual(failed, [], 'all repo checks pass: ' + JSON.stringify(failed));
@@ -632,7 +632,7 @@ test('the real repo passes every agent check including the new checks', () => {
   assert.match(obs.tests_signature, /^[0-9a-f]{64}$/);
   assert.equal(typeof obs.git, 'object');
   const observation = JSON.parse(fs.readFileSync(path.join(root, '.agent', 'observation.json'), 'utf8'));
-  assert.equal(observation.version, '1.93.0');
+  assert.equal(observation.version, '1.94.0');
   assert.equal(observation.tests_signature, obs.tests_signature);
   assert.equal(observation.checks.find((check) => check.name === 'observation_current').ok, true);
   for (const name of ['round_note', 'memory_consistent', 'ci_workflow']) {

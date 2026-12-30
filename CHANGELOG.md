@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.94.0 - 2026-12-30
+
+- **New repo agent check and action**: `changelog_entry` checks that `CHANGELOG.md` has a heading for the current version with a date and at least one bullet, and `create_changelog_entry` adds or repairs that entry.
+- **Sharper checks and rules**: `research_note` now requires the current version and `create_research_note` rewrites a note that does not name it; candidates add `confidence`, `confidence_label` and `win_streak`, and ties break by confidence and win streak.
+- **Better learning and faster observation**: `winStreak` counts the successes at the end of the history; `status()` adds `win_streak` for each kind and context and the CLI prints it. Observation reads `package.json` and `package-lock.json` through the per-cycle read cache.
+- **Tests and docs**: `tests/round152.test.js` covers the changelog check and action, the research note version rule, the win streak and candidate fields, the CLI output, the real cycle, the browser line and the real repo checks; `tools/round152-check.js` runs the offline Chromium check; docs in `docs/ROUND152.md`, `docs/research/round-1.94.0.md` and `docs/VERIFY.md` section 106.
+- Version 1.94.0.
+
 ## 1.93.0 - 2026-12-30
 
 - **New repo agent check and action**: `security_policy` checks that `SECURITY.md` has the supported versions, the private reporting steps and the script data notes; `create_security_policy` writes the real policy when it is missing or weak.

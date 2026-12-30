@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.93.0
+// @version      1.94.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.93.0
+* Discord Spammer 1.94.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -3731,6 +3731,7 @@ sync_readme_test_count: 'Sync the README test count',
 sync_package_scripts: 'Sync the npm scripts',
 create_research_note: 'Create the round research note',
 create_round_note: 'Create the round note',
+create_changelog_entry: 'Create the changelog entry',
 create_security_policy: 'Create the security policy',
 create_ci_workflow: 'Create the CI workflow',
 clean_temp_files: 'Clean leftover agent temp files',
@@ -3831,10 +3832,10 @@ const README_AGENT_SECTION = [
 '',
 'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
 '',
-'1. **Observe**: read the version, build state, checksums, docs list, stale docs entries, npm scripts, README truth, English check, memory file and memory history match, observation snapshot, research note, round note, security policy, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
+'1. **Observe**: read the version, build state, checksums, docs list, stale docs entries, npm scripts, README truth, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
 '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once.',
-'3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note or security policy, creating a missing or insecure CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
-'4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak and clears a block. `status` shows the confidence, the context stats, the recent window, the streak and the recent trend for each kind, plus the last error for each blocked entry.',
+'3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry or security policy, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
+'4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak, clears a block and grows the win streak. `status` shows the confidence, the context stats, the recent window, the loss and win streaks and the recent trend for each kind, plus the last error for each blocked entry.',
 '',
 'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
 '',
@@ -4172,6 +4173,7 @@ weighted_rate: emaRate(rows),
 confidence: conf.value,
 confidence_label: conf.label,
 streak: streak(m, kind, ctx),
+win_streak: winStreak(m, kind, ctx),
 trend: recentFromEntries(rows).trend,
 recent: recentFromEntries(rows),
 last: rows.length ? rows[rows.length - 1].ts : '',
@@ -4189,6 +4191,19 @@ const entry = m.history[i];
 if (entry.kind !== kind) continue;
 if (context != null && context !== '' && entry.context !== context) continue;
 if (entry.ok) break;
+count += 1;
+}
+return count;
+}
+// Consecutive successes at the end of the history for a kind (and context).
+function winStreak(memory, kind, context) {
+const m = normalizeMemory(memory);
+let count = 0;
+for (let i = m.history.length - 1; i >= 0; i -= 1) {
+const entry = m.history[i];
+if (entry.kind !== kind) continue;
+if (context != null && context !== '' && entry.context !== context) continue;
+if (!entry.ok) break;
 count += 1;
 }
 return count;
@@ -4251,6 +4266,7 @@ weighted_rate: learnedRate(m, kind),
 confidence: conf.value,
 confidence_label: conf.label,
 streak: streak(m, kind),
+win_streak: winStreak(m, kind),
 trend: recentFromEntries(kindEntries).trend,
 recent: recentFromEntries(kindEntries),
 contexts: contextStats(m, kind),
@@ -4427,6 +4443,9 @@ add('create_research_note', 'docs', checks.research_note.detail, 0.7, 'docs/rese
 if (checks.round_note && !checks.round_note.ok) {
 add('create_round_note', 'docs', checks.round_note.detail, 0.66, 'docs/ROUND<N>.md exists for the current version');
 }
+if (checks.changelog_entry && !checks.changelog_entry.ok) {
+add('create_changelog_entry', 'changelog', checks.changelog_entry.detail, 0.64, 'CHANGELOG.md has a dated entry with a bullet for the current version');
+}
 if (checks.security_policy && !checks.security_policy.ok) {
 add('create_security_policy', 'security', checks.security_policy.detail, 0.74, 'SECURITY.md has the security policy');
 }
@@ -4449,10 +4468,14 @@ const candidates = raw.map((candidate) => {
 const learned = learnedRate(memory, candidate.kind, candidate.context, now || null);
 const left = cooldownLeft(memory, candidate.kind, candidate.context, now || null);
 const fails = streak(memory, candidate.kind, candidate.context);
+const conf = confidence(kindTries(memory, candidate.kind));
 return Object.assign({}, candidate, {
 score: candidate.base * (0.25 + 0.75 * learned) / (1 + STREAK_PENALTY * fails),
 learned_rate: learned,
+confidence: conf.value,
+confidence_label: conf.label,
 streak: fails,
+win_streak: winStreak(memory, candidate.kind, candidate.context),
 blocked: left > 0,
 cooldown_left_ms: left,
 });
@@ -4460,6 +4483,8 @@ cooldown_left_ms: left,
 candidates.sort((a, b) => {
 if (b.score !== a.score) return b.score - a.score;
 if (b.base !== a.base) return b.base - a.base;
+if (b.confidence !== a.confidence) return b.confidence - a.confidence;
+if (b.win_streak !== a.win_streak) return b.win_streak - a.win_streak;
 if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
 return a.context < b.context ? -1 : a.context > b.context ? 1 : 0;
 });
@@ -4666,6 +4691,37 @@ ok,
 detail: ok ? 'README.md shows ' + total + ' tests.' : 'README.md says ' + match[1] + ' tests, real count is ' + total + '.',
 };
 }
+// The current CHANGELOG entry needs a dated heading and at least one bullet.
+function changelogEntryCheck(changelog, version) {
+const v = String(version || '');
+const text = String(changelog || '');
+if (!v) return { ok: false, detail: 'No version to check in CHANGELOG.md.' };
+const esc = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const lines = text.split('\n');
+const headingRe = new RegExp('^## ' + esc + '(?:\\s+-\\s+(\\d{4}-\\d{2}-\\d{2}))?\\s*$');
+let idx = -1;
+let date = '';
+for (let i = 0; i < lines.length; i += 1) {
+const match = headingRe.exec(lines[i]);
+if (match) {
+idx = i;
+date = match[1] || '';
+break;
+}
+}
+if (idx === -1) return { ok: false, detail: 'CHANGELOG.md has no ' + v + ' entry.' };
+if (!date || !Number.isFinite(Date.parse(date))) return { ok: false, detail: 'CHANGELOG.md ' + v + ' entry needs a date.' };
+let hasBullet = false;
+for (let i = idx + 1; i < lines.length; i += 1) {
+if (/^## /.test(lines[i])) break;
+if (/^- \S/.test(lines[i])) {
+hasBullet = true;
+break;
+}
+}
+if (!hasBullet) return { ok: false, detail: 'CHANGELOG.md ' + v + ' entry has no bullet.' };
+return { ok: true, detail: 'CHANGELOG.md has the ' + v + ' entry.' };
+}
 function docsVersionCheck(readme, changelog, verify, version, researchExists) {
 const v = String(version || '');
 const missing = [];
@@ -4831,6 +4887,7 @@ if (text.trim().length < 40) return { ok: false, detail: rel + ' is too short.' 
 for (const marker of ['## Sources', '## Notes']) {
 if (text.indexOf(marker) === -1) return { ok: false, detail: rel + ' is missing ' + marker + '.' };
 }
+if (text.indexOf(version) === -1) return { ok: false, detail: rel + ' does not mention ' + version + '.' };
 return { ok: true, detail: rel + ' is present.' };
 }
 function docsStaleCheck(readme) {
@@ -5103,8 +5160,13 @@ const readOnce = (rel) => {
 if (!cache.has(rel)) cache.set(rel, read(rel));
 return cache.get(rel);
 };
-const pkg = readJson('package.json') || {};
-const lock = readJson('package-lock.json');
+const readJsonOnce = (rel) => {
+const text = readOnce(rel);
+if (text == null) return null;
+try { return JSON.parse(text); } catch (_) { return null; }
+};
+const pkg = readJsonOnce('package.json') || {};
+const lock = readJsonOnce('package-lock.json');
 const version = String(pkg.version || '');
 const uiText = readOnce('src/ui.js') || '';
 const uiVer = uiVersion(uiText);
@@ -5180,6 +5242,7 @@ const testCount = readmeTestCountCheck(readme, tests);
 const scripts = packageScriptsCheck(pkg);
 const english = englishCheck(readOnce);
 const docsVersion = docsVersionCheck(readme, changelog, verify, version, exists('docs/research/round-' + version + '.md'));
+const changelogEntry = changelogEntryCheck(changelog, version);
 const research = researchNoteCheck(version, readOnce);
 const roundNote = roundNoteCheck(version, readOnce);
 const securityText = readOnce('SECURITY.md');
@@ -5218,6 +5281,7 @@ const checks = [
 { name: 'package_scripts', ok: scripts.ok, detail: scripts.detail },
 { name: 'english', ok: english.ok, detail: english.detail },
 { name: 'docs_version', ok: docsVersion.ok, detail: docsVersion.detail },
+{ name: 'changelog_entry', ok: changelogEntry.ok, detail: changelogEntry.detail },
 { name: 'research_note', ok: research.ok, detail: research.detail },
 { name: 'round_note', ok: roundNote.ok, detail: roundNote.detail },
 { name: 'security_policy', ok: security.ok, detail: security.detail },
@@ -5592,7 +5656,8 @@ if (!version) return { ok: false, changed: false, detail: 'package.json has no v
 const rel = 'docs/research/round-' + version + '.md';
 const current = read(rel);
 const complete = current != null && current.trim().length >= 40
-&& current.indexOf('## Sources') !== -1 && current.indexOf('## Notes') !== -1;
+&& current.indexOf('## Sources') !== -1 && current.indexOf('## Notes') !== -1
+&& current.indexOf(version) !== -1;
 if (complete) return { ok: true, changed: false, detail: rel + ' already exists.' };
 if (dryRun) return { ok: true, changed: true, detail: (current == null ? 'Would create ' : 'Would update ') + rel + '.' };
 const round = roundForVersion(version);
@@ -5619,6 +5684,62 @@ const ok = writeAtomic(rel, lines.join('\n'));
 return ok
 ? { ok: true, changed: true, detail: (current == null ? 'Created ' : 'Updated ') + rel + '.' }
 : { ok: false, changed: false, detail: 'Could not write ' + rel + '.' };
+}
+if (kind === 'create_changelog_entry') {
+const pkg = readJson('package.json') || {};
+const version = String(pkg.version || '');
+if (!version) return { ok: false, changed: false, detail: 'package.json has no version.' };
+const text = read('CHANGELOG.md');
+if (text == null) return { ok: false, changed: false, detail: 'CHANGELOG.md is missing.' };
+const check = changelogEntryCheck(text, version);
+if (check.ok) return { ok: true, changed: false, detail: 'CHANGELOG.md already has the ' + version + ' entry.' };
+const esc = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const headingRe = new RegExp('^## ' + esc + '(?:\\s+-\\s+.*)?\\s*$');
+const lines = text.split('\n');
+const hasHeading = lines.some((line) => headingRe.test(line));
+if (dryRun) {
+return {
+ok: true,
+changed: true,
+detail: (hasHeading ? 'Would fix the ' : 'Would add the ') + version + ' changelog entry.',
+};
+}
+const date = new Date().toISOString().slice(0, 10);
+const idx = lines.findIndex((line) => headingRe.test(line));
+if (idx === -1) {
+const firstHeading = lines.findIndex((line) => /^## /.test(line));
+const entry = ['## ' + version + ' - ' + date, '', '- Version ' + version + '.', ''];
+if (firstHeading === -1) {
+while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+lines.push('', ...entry);
+} else {
+lines.splice(firstHeading, 0, ...entry);
+}
+} else {
+if (!/^## .+ - \d{4}-\d{2}-\d{2}\s*$/.test(lines[idx])) {
+lines[idx] = '## ' + version + ' - ' + date;
+}
+let hasBullet = false;
+for (let i = idx + 1; i < lines.length; i += 1) {
+if (/^## /.test(lines[i])) break;
+if (/^- \S/.test(lines[i])) {
+hasBullet = true;
+break;
+}
+}
+if (!hasBullet) {
+let at = idx + 1;
+while (at < lines.length && lines[at].trim() === '') at += 1;
+lines.splice(at, 0, '- Version ' + version + '.');
+if (at + 1 < lines.length && lines[at + 1].trim() !== '' && !/^## /.test(lines[at + 1])) {
+lines.splice(at + 1, 0, '');
+}
+}
+}
+const ok = writeAtomic('CHANGELOG.md', lines.join('\n'));
+return ok
+? { ok: true, changed: true, detail: (hasHeading ? 'Fixed the ' : 'Added the ') + version + ' changelog entry.' }
+: { ok: false, changed: false, detail: 'Could not write CHANGELOG.md.' };
 }
 if (kind === 'create_security_policy') {
 const current = read('SECURITY.md');
@@ -5862,6 +5983,7 @@ exploreThreshold,
 expiredBlocks,
 contextStats,
 streak,
+winStreak,
 confidence,
 cooldownFor,
 cooldownLeft,
@@ -5886,6 +6008,7 @@ browserEnv,
 memoryEnv,
 uiVersion,
 compareVersions,
+changelogEntryCheck,
 MEMORY_VERSION,
 HISTORY_MAX,
 BLOCKED_AFTER,
@@ -21082,7 +21205,7 @@ const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
 const AGENT = globalThis.DS_AGENT;
-const VERSION = '1.93.0';
+const VERSION = '1.94.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';

@@ -1308,3 +1308,14 @@ Pass: no page errors, the CLI shows the recent window, confidence and trend, the
 7. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows the per-kind and per-context `recent` windows.
 
 Pass: no page errors, the security policy check and action work and stay idempotent, the hardened workflow check replaces weak workflows, incomplete notes and README sections are repaired, exploration starts after 3 tries on a recent failure, and the panel line keeps the shared format. Run `node --test tests/round151.test.js` and `node tools/round151-check.js` (needs Playwright).
+
+## 106. Calmer repo agent (1.94.0)
+
+1. Run `node tools/agent-cli.mjs status`: each kind and context shows `win streak N`, and `--json` adds `win_streak` to each kind and context. Each candidate in `run --dry-run --json` adds `confidence`, `confidence_label` and `win_streak`.
+2. Run `node tools/agent-cli.mjs run --dry-run --json`: the observation includes the new `changelog_entry` check and reads package files through the read cache.
+3. Remove the `## <version>` entry from the top of `CHANGELOG.md` and run `node tools/agent-cli.mjs run`: the agent picks `Create the changelog entry` and adds a dated entry with a bullet at the top. Remove only the date or the bullet: the same action repairs it. A second run changes nothing.
+4. Write a research note for the current version without the version string (or without `## Notes`): `research_note` fails and `create_research_note` rewrites the note.
+5. Win a few cycles in a row: `status` shows a growing `win_streak` for that kind and context; a failure resets it to zero.
+6. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows `win_streak` for each kind and context.
+
+Pass: no page errors, the changelog check and action work and stay idempotent, the research note version rule holds, the win streak follows the newest outcomes, and the panel line keeps the shared format. Run `node --test tests/round152.test.js` and `node tools/round152-check.js` (needs Playwright).
