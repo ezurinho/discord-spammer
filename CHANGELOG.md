@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.97.0 - 2026-12-31
+
+- **New repo agent checks and actions**: `readme_license` checks that the README has a `## License` section that names MIT and links `LICENSE`, and `fix_readme_license` adds the real section when it is missing or weak; `package_engines` checks that `package.json` asks for Node 22 or newer in `engines.node`, and `fix_package_engines` sets `engines.node` to `>=22` and keeps the rest of the file.
+- **Sharper rules and learning**: when the top action was already tried 5 or more times and another unblocked action with a base of 0.6 or more has 2 tries and a score of at least 60% of the top score, the agent gives it one try and reports `explore_reason: 'low_confidence_action'`; untried actions still use `untried_action` first and blocked actions stay out.
+- **Better observation and repo files**: observation adds `readme_license` and `package_engines` (26 checks in total) and runs test files with `--test-concurrency=2` to keep CPU use lower; `package.json` adds `"engines": { "node": ">=22" }`.
+- **Tests and docs**: `tests/round155.test.js` covers the README license check and action, the Node engine check and action, the low-confidence exploration rule, the CLI output, the real cycle, the browser line and the real repo checks; `tools/round155-check.js` runs the offline Chromium check; docs in `docs/ROUND155.md`, `docs/research/round-1.97.0.md` and `docs/VERIFY.md` section 109.
+- Version 1.97.0.
+
 ## 1.96.0 - 2026-12-30
 
 - **New repo agent checks and actions**: `contributing_guide` checks that `CONTRIBUTING.md` has setup steps, test commands, build steps and pull request notes, and `create_contributing` writes the real guide when the file is missing or weak; `gitignore` checks that `.gitignore` ignores `node_modules/`, agent temp files and logs, and `fix_gitignore` creates the file or adds only the missing lines.

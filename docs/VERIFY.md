@@ -1340,3 +1340,13 @@ Pass: no page errors, the license check and action work and stay idempotent, emp
 5. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows the same fields. Renders: `docs/renders/panel-round154-1440x900.png`, `docs/renders/panel-round154-1920x1080.png`, `docs/renders/panel-round154-390x844.png` and `docs/renders/panel-round154-paper-1440x900.png`.
 
 Pass: no page errors, the contributing guide and `.gitignore` checks and actions work and stay idempotent, the healthier action rule reacts to a falling trend, candidate ties use the best win streak, and the panel line keeps the shared format. Run `node --test tests/round154.test.js` and `node tools/round154-check.js` (needs Playwright).
+
+## 109. Wiser repo agent (1.97.0)
+
+1. Run `node tools/agent-cli.mjs status`: each kind and context shows confidence, recent rate, streaks, `best win streak` and trend. `run --dry-run --json` adds `readme_license` and `package_engines` to the observation (26 checks) and keeps `best_win_streak` on each candidate; the agent test runner uses `--test-concurrency=2` to run at most two test files at once.
+2. Remove the `## License` section from `README.md` (or write `## License` with no MIT or LICENSE text) and run `node tools/agent-cli.mjs run`: the agent picks `Fix the README license section` and writes the real section; a second run sees `readme_license` pass.
+3. Remove `engines` from `package.json` (or set `engines.node` to `>=18`) and run the CLI: `package_engines` fails and `Set the Node engine in package.json` sets `engines.node` to `>=22` while keeping every other key. A second run changes nothing.
+4. Give the top action 5 or more tries and another failing check a low-confidence action (2 tries, base 0.6 or more, score at least 60% of the top score, not blocked): the next cycle tries it and reports `explore_reason: "low_confidence_action"`. Untried actions still report `untried_action`.
+5. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows the same fields. Renders: `docs/renders/panel-round155-1440x900.png`, `docs/renders/panel-round155-1920x1080.png`, `docs/renders/panel-round155-390x844.png` and `docs/renders/panel-round155-paper-1440x900.png`.
+
+Pass: no page errors, the README license and Node engine checks and actions work and stay idempotent, the low-confidence rule explores after a well tried top action without overriding untried exploration, and the panel line keeps the shared format. Run `node --test tests/round155.test.js` and `node tools/round155-check.js` (needs Playwright).

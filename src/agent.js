@@ -17,6 +17,7 @@
   const STREAK_PENALTY = 0.2;
   const EXPLORE_AFTER_TRIES = 5;
   const EXPLORE_AFTER_FAILURE_TRIES = 3;
+  const LOW_CONFIDENCE_TRIES = 3;
   const CONFIDENCE_PRIOR = 4;
   const RECENT_WINDOW = 10;
   const TREND_MARGIN = 0.05;
@@ -25,6 +26,7 @@
   const BROWSER_MEMORY_KEY = 'ds.agent.v1';
   const BROWSER_OBSERVATION_KEY = 'ds.agent.obs.v1';
   const TEST_COMMAND = 'node --test tests/*.test.js';
+  const TEST_CONCURRENCY = 2;
   const REPO = 'ezurinho/discord-spammer';
 
   // The npm scripts every checkout needs. The agent adds any that are missing
@@ -54,6 +56,8 @@
     create_license: 'Create the license file',
     create_contributing: 'Create the contributing guide',
     fix_gitignore: 'Fix the .gitignore file',
+    fix_readme_license: 'Fix the README license section',
+    fix_package_engines: 'Set the Node engine in package.json',
     create_ci_workflow: 'Create the CI workflow',
     clean_temp_files: 'Clean leftover agent temp files',
     prune_blocks: 'Prune expired agent blocks',
@@ -199,6 +203,45 @@
   // Lines every .gitignore needs so agent temp files and logs stay out of git.
   const GITIGNORE_LINES = ['node_modules/', '.agent/*.tmp-*', '*.log'];
 
+  // The README license section the agent writes when the section is missing or weak.
+  const README_LICENSE_MD = [
+    '## License',
+    '',
+    'MIT. See [LICENSE](LICENSE).',
+    '',
+    'Made by [ezurinho](https://github.com/ezurinho).',
+    '',
+  ].join('\n');
+
+  function readmeLicenseSection(readme) {
+    const text = String(readme || '');
+    const match = /^## License\s*$/m.exec(text);
+    if (!match) return '';
+    const rest = text.slice(match.index + match[0].length);
+    const next = rest.search(/\n## /);
+    return text.slice(match.index, next === -1 ? text.length : match.index + match[0].length + next);
+  }
+
+  function readmeLicenseCheck(readme) {
+    const text = String(readme || '');
+    if (!/^## License\s*$/m.test(text)) return { ok: false, detail: 'README.md is missing: ## License' };
+    const section = readmeLicenseSection(text);
+    const missing = ['MIT', 'LICENSE'].filter((part) => section.indexOf(part) === -1);
+    return missing.length
+      ? { ok: false, detail: 'README.md license section is missing: ' + missing.join(', ') + '.' }
+      : { ok: true, detail: 'README.md has the MIT license section.' };
+  }
+
+  function packageEnginesCheck(pkg) {
+    const node = pkg && pkg.engines && typeof pkg.engines === 'object' ? String(pkg.engines.node || '') : '';
+    if (!node) return { ok: false, detail: 'package.json has no engines.node.' };
+    const match = /(\d+)/.exec(node);
+    const major = match ? Number(match[1]) : 0;
+    return major >= 22
+      ? { ok: true, detail: 'package.json asks for Node 22 or newer.' }
+      : { ok: false, detail: 'package.json engines.node must be 22 or newer.' };
+  }
+
   function contributingCheck(text) {
     if (text == null) return { ok: false, detail: 'CONTRIBUTING.md is missing.' };
     if (String(text).trim().length < 40) return { ok: false, detail: 'CONTRIBUTING.md is too short.' };
@@ -237,9 +280,9 @@
     '',
     'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
     '',
-    '1. **Observe**: read the version, build state, checksums, docs list with descriptions, stale docs entries, npm scripts, README truth, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, license file, contributing guide, .gitignore lines, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
-    '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action has a recent failure or a falling trend and another unblocked action with a base of 0.6 or more has a better learned rate, the agent tries the healthier action first. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once.',
-    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or a missing description, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry, security policy, license file or contributing guide, fixing the .gitignore file, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
+    '1. **Observe**: read the version, build state, checksums, docs list with descriptions, stale docs entries, npm scripts, README truth, README license section, Node engine, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, license file, contributing guide, .gitignore lines, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, tests run with at most two files at a time to keep CPU use lower, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
+    '2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action has a recent failure or a falling trend and another unblocked action with a base of 0.6 or more has a better learned rate, the agent tries the healthier action first. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once; after 5 tries on the top action it also gives a low-confidence action (2 tries) one try when its score is close enough.',
+    '3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or a missing description, fixing the README license section, setting the Node engine, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry, security policy, license file or contributing guide, fixing the .gitignore file, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
     '4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak, clears a block and grows the win streak. `status` shows the confidence, the context stats, the recent window, the loss and win streaks, the best win streak and the trend for each kind, plus the last error for each blocked entry. Ties break by confidence, win streak and best win streak.',
     '',
     'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
@@ -918,6 +961,12 @@
     if (checks.gitignore && !checks.gitignore.ok) {
       add('fix_gitignore', 'gitignore', checks.gitignore.detail, 0.62, '.gitignore ignores node_modules/, agent temp files and logs');
     }
+    if (checks.readme_license && !checks.readme_license.ok) {
+      add('fix_readme_license', 'license', checks.readme_license.detail, 0.66, 'README.md has a License section that names MIT and links LICENSE');
+    }
+    if (checks.package_engines && !checks.package_engines.ok) {
+      add('fix_package_engines', 'package', checks.package_engines.detail, 0.6, 'package.json asks for Node 22 or newer');
+    }
     if (checks.ci_workflow && !checks.ci_workflow.ok) {
       add('create_ci_workflow', 'workflow', checks.ci_workflow.detail, 0.58, '.github/workflows/check.yml runs npm run check');
     }
@@ -1055,6 +1104,20 @@
         chosen = Object.assign({}, candidates[untriedIndex]);
         explored = true;
         exploreReason = 'untried_action';
+      }
+    }
+    if (chosen && !explored && kindTries(memory, chosen.kind) >= EXPLORE_AFTER_TRIES) {
+      const lowIndex = candidates.findIndex((candidate, i) => i !== chosenIndex
+        && !isBlocked(memory, candidate.kind, candidate.context, now)
+        && candidate.base >= 0.6
+        && kindTries(memory, candidate.kind) >= 2
+        && kindTries(memory, candidate.kind) < LOW_CONFIDENCE_TRIES
+        && candidate.score >= chosen.score * 0.6);
+      if (lowIndex >= 0) {
+        chosenIndex = lowIndex;
+        chosen = Object.assign({}, candidates[lowIndex]);
+        explored = true;
+        exploreReason = 'low_confidence_action';
       }
     }
     if (chosen) chosen = Object.assign(chosen, { explored, explore_reason: exploreReason, explore_threshold: exploreThresholdValue });
@@ -1553,7 +1616,7 @@
       if (!files.length) {
         return { total: 0, passed: 0, failed: 1, skipped: 0, command: TEST_COMMAND, error: 'No test files found.', failures: [] };
       }
-      const result = runNode(['--test', ...files], { timeout: 180000, env: { NODE_OPTIONS: '' } });
+      const result = runNode(['--test', '--test-concurrency=' + TEST_CONCURRENCY, ...files], { timeout: 180000, env: { NODE_OPTIONS: '' } });
       const out = String(result.stdout || '') + '\n' + String(result.stderr || '');
       const pick = (name) => {
         const match = new RegExp('(?:ℹ|#)\\s*' + name + '\\s+(\\d+)').exec(out);
@@ -1821,6 +1884,8 @@
       }
       const contributing = contributingCheck(readOnce('CONTRIBUTING.md'));
       const gitignore = gitignoreCheck(readOnce('.gitignore'));
+      const readmeLicense = readmeLicenseCheck(readme);
+      const packageEngines = packageEnginesCheck(pkg);
       const observationCurrent = observationCurrentCheck(savedObservation, version, fingerprint);
       const tempFiles = listTempFiles();
       const memState = memoryState();
@@ -1855,6 +1920,8 @@
         { name: 'license_file', ok: license.ok, detail: license.detail },
         { name: 'contributing_guide', ok: contributing.ok, detail: contributing.detail },
         { name: 'gitignore', ok: gitignore.ok, detail: gitignore.detail },
+        { name: 'readme_license', ok: readmeLicense.ok, detail: readmeLicense.detail },
+        { name: 'package_engines', ok: packageEngines.ok, detail: packageEngines.detail },
         { name: 'observation_current', ok: observationCurrent.ok, detail: observationCurrent.detail },
         { name: 'agent_clean', ok: tempFiles.length === 0, detail: tempFiles.length ? tempFiles.length + ' temp file(s) left in .agent.' : 'No temp files in .agent.' },
         { name: 'blocks_fresh', ok: expired.length === 0, detail: expired.length ? expired.length + ' expired block(s) in memory.' : 'No expired blocks in memory.' },
@@ -2353,6 +2420,42 @@
             ? { ok: true, changed: true, detail: (current == null ? 'Created ' : 'Updated ') + 'CONTRIBUTING.md.' }
             : { ok: false, changed: false, detail: 'Could not write CONTRIBUTING.md.' };
         }
+        if (kind === 'fix_readme_license') {
+          const current = read('README.md');
+          if (current == null) return { ok: false, changed: false, detail: 'README.md is missing.' };
+          if (readmeLicenseCheck(current).ok) return { ok: true, changed: false, detail: 'README.md already has the MIT license section.' };
+          const match = /^## License\s*$/m.exec(current);
+          const hasSection = Boolean(match);
+          if (dryRun) return { ok: true, changed: true, detail: hasSection ? 'Would fix the README license section.' : 'Would add the README license section.' };
+          let next;
+          if (hasSection) {
+            const start = match.index;
+            const rest = current.slice(start + match[0].length);
+            const nextIdx = rest.search(/\n## /);
+            const end = nextIdx === -1 ? current.length : start + match[0].length + nextIdx;
+            const before = current.slice(0, start);
+            const after = current.slice(end);
+            const tail = after === '' ? '\n' : (after.startsWith('\n') ? after : '\n' + after);
+            next = before + README_LICENSE_MD.replace(/\n$/, '') + tail;
+          } else {
+            next = current.replace(/\s+$/, '') + '\n\n' + README_LICENSE_MD;
+          }
+          const ok = writeAtomic('README.md', next);
+          return ok
+            ? { ok: true, changed: true, detail: hasSection ? 'Fixed the README license section.' : 'Added the README license section.' }
+            : { ok: false, changed: false, detail: 'Could not write README.md.' };
+        }
+        if (kind === 'fix_package_engines') {
+          const current = readJson('package.json');
+          if (!current || typeof current !== 'object') return { ok: false, changed: false, detail: 'package.json is missing or bad.' };
+          if (packageEnginesCheck(current).ok) return { ok: true, changed: false, detail: 'package.json already asks for Node 22 or newer.' };
+          if (dryRun) return { ok: true, changed: true, detail: 'Would set engines.node to >=22.' };
+          const next = Object.assign({}, current, { engines: Object.assign({}, current.engines || {}, { node: '>=22' }) });
+          const ok = writeAtomic('package.json', JSON.stringify(next, null, 2) + '\n');
+          return ok
+            ? { ok: true, changed: true, detail: 'Set engines.node to >=22.' }
+            : { ok: false, changed: false, detail: 'Could not write package.json.' };
+        }
         if (kind === 'fix_gitignore') {
           const current = read('.gitignore');
           const check = gitignoreCheck(current);
@@ -2673,14 +2776,19 @@
     CONTRIBUTING_MD,
     CONTRIBUTING_MARKERS,
     GITIGNORE_LINES,
+    README_LICENSE_MD,
+    LOW_CONFIDENCE_TRIES,
     contributingCheck,
     gitignoreCheck,
+    readmeLicenseCheck,
+    packageEnginesCheck,
     REQUIRED_SCRIPTS,
     MEMORY_FILE,
     OBSERVATION_FILE,
     BROWSER_MEMORY_KEY,
     BROWSER_OBSERVATION_KEY,
     TEST_COMMAND,
+    TEST_CONCURRENCY,
     REPO,
     README_AGENT_SECTION,
   };
