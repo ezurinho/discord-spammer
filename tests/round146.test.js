@@ -402,16 +402,16 @@ test('the built bundle carries the new tools', () => {
 // --- Docs, version and release flow ----------------------------------------
 
 test('the docs describe the round in simple English', () => {
-  assert.equal(pkg.version, '1.98.0');
-  assert.match(built, /\/\/ @version\s+1\.98\.0\b/);
-  assert.match(meta, /\/\/ @version\s+1\.98\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.98.0';"));
-  assert.match(changelog, /^## 1\.98\.0 /m);
+  assert.equal(pkg.version, '1.99.0');
+  assert.match(built, /\/\/ @version\s+1\.99\.0\b/);
+  assert.match(meta, /\/\/ @version\s+1\.99\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.99.0';"));
+  assert.match(changelog, /^## 1\.99\.0 /m);
   assert.ok(changelog.includes('group DM'));
   assert.ok(changelog.includes('connections'));
   assert.ok(changelog.includes('delete server'));
   assert.ok(changelog.includes('{random:1-6}'));
-  assert.ok(readme.includes('1.98.0'));
+  assert.ok(readme.includes('1.99.0'));
   assert.ok(readme.includes('create group DM'));
   assert.ok(readme.includes('user connections'));
   assert.ok(readme.includes('add member'));
@@ -419,6 +419,6 @@ test('the docs describe the round in simple English', () => {
   assert.ok(readme.includes('{random:min-max}'));
   assert.ok(verify.includes('## 100. Create group DM, user connections, add member, delete server and random range (1.88.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND146.md')));
-  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.98.0.md')));
+  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.99.0.md')));
   assert.equal(pkg.scripts['test:round146'], 'node tools/round146-check.js');
 });

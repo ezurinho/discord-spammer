@@ -734,13 +734,13 @@ test('the panel wires moderation, role management, invite upgrades and search fi
 
 // --- Docs, package and built bundle --------------------------------------
 
-test('docs, package and built bundle agree on 1.98.0', () => {
-  assert.equal(pkg.version, '1.98.0');
-  assert.match(built, /\/\/ @version\s+1.98.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.98.0';"));
-  assert.match(meta, /\/\/ @version\s+1.98.0\b/);
-  assert.match(changelog, /^## 1\.98\.0 /m);
-  assert.match(readme, /1\.98\.0/);
+test('docs, package and built bundle agree on 1.99.0', () => {
+  assert.equal(pkg.version, '1.99.0');
+  assert.match(built, /\/\/ @version\s+1.99.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.99.0';"));
+  assert.match(meta, /\/\/ @version\s+1.99.0\b/);
+  assert.match(changelog, /^## 1\.99\.0 /m);
+  assert.match(readme, /1\.99\.0/);
   assert.ok(verify.includes('## 86. Moderation, role management, invite upgrades and search filters (1.74.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND132.md')));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.74.0.md')));

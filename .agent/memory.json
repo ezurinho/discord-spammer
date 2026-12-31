@@ -20,10 +20,10 @@
       "last": "2026-12-31T01:21:30.000Z"
     },
     "save_observation": {
-      "wins": 38,
+      "wins": 41,
       "losses": 0,
-      "tries": 38,
-      "last": "2026-12-31T03:19:14.052Z"
+      "tries": 41,
+      "last": "2026-12-31T05:24:41.064Z"
     }
   },
   "blocked": [],
@@ -382,6 +382,30 @@
     },
     {
       "ts": "2026-12-31T03:19:14.052Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.3,
+      "ok": true,
+      "detail": "The observation snapshot is already current."
+    },
+    {
+      "ts": "2026-12-31T05:06:29.062Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.3,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-31T05:24:40.430Z",
+      "kind": "save_observation",
+      "context": "observation",
+      "score": 0.3,
+      "ok": true,
+      "detail": "Saved .agent/observation.json."
+    },
+    {
+      "ts": "2026-12-31T05:24:41.064Z",
       "kind": "save_observation",
       "context": "observation",
       "score": 0.3,

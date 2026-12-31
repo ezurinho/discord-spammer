@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.99.0 - 2026-12-31
+
+- **New repo agent check and action**: `readme_install` checks that `README.md` has a `## Install` section with steps for Tampermonkey and `discord-spammer.user.js`, and `fix_readme_install` adds or repairs it before `## Updates` (or `## License`) while keeping the rest of the README.
+- **Sharper rules and learning**: after 12 tries on the top action, an unblocked medium-confidence action (3 to 7 tries, base 0.6 or more, fast rate 0.75 or more, score at least 50% of the top score) gets one try and reports `explore_reason: 'medium_confidence_action'`; `status` takes an optional `now` clock so the learned, fast and context rates fade with the 7 day half-life and `time_aware` is true.
+- **Better observation and repo files**: observation adds `readme_install` (29 checks in total); the README install section is checked on the real repo.
+- **Tests and docs**: `tests/round157.test.js` covers the README install check and action, the medium-confidence rule, the time-aware status, the CLI output, the real cycle, the browser line and the real repo checks; docs in `docs/ROUND157.md`, `docs/research/round-1.99.0.md` and `docs/VERIFY.md` section 111.
+- Version 1.99.0.
+
 ## 1.98.0 - 2026-12-31
 
 - **New repo agent checks and actions**: `package_metadata` checks that `package.json` has the MIT license and `"private": true`, and `fix_package_metadata` sets them while keeping every other key; `dependabot_config` checks that `.github/dependabot.yml` asks Dependabot for weekly npm updates, and `create_dependabot_config` writes the real config when it is missing or weak.

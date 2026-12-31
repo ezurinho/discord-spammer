@@ -1,8 +1,8 @@
 {
-  "version": "1.98.0",
+  "version": "1.99.0",
   "tests": {
-    "total": 1248,
-    "passed": 1248,
+    "total": 1260,
+    "passed": 1260,
     "failed": 0,
     "skipped": 0,
     "command": "node --test tests/*.test.js"
@@ -11,12 +11,12 @@
     {
       "name": "version_sync",
       "ok": true,
-      "detail": "package.json 1.98.0 · ui.js 1.98.0 · package-lock.json 1.98.0"
+      "detail": "package.json 1.99.0 · ui.js 1.99.0 · package-lock.json 1.99.0"
     },
     {
       "name": "bundle_current",
       "ok": true,
-      "detail": "build: discord-spammer.user.js is current at 1.98.0."
+      "detail": "build: discord-spammer.user.js is current at 1.99.0."
     },
     {
       "name": "checksums",
@@ -26,7 +26,7 @@
     {
       "name": "docs_index",
       "ok": true,
-      "detail": "131 docs listed"
+      "detail": "133 docs listed"
     },
     {
       "name": "docs_stale",
@@ -41,7 +41,7 @@
     {
       "name": "readme_test_count",
       "ok": true,
-      "detail": "README.md shows 1248 tests."
+      "detail": "README.md shows 1260 tests."
     },
     {
       "name": "package_scripts",
@@ -51,27 +51,27 @@
     {
       "name": "english",
       "ok": true,
-      "detail": "247 files clean"
+      "detail": "249 files clean"
     },
     {
       "name": "docs_version",
       "ok": true,
-      "detail": "Docs agree on 1.98.0."
+      "detail": "Docs agree on 1.99.0."
     },
     {
       "name": "changelog_entry",
       "ok": true,
-      "detail": "CHANGELOG.md has the 1.98.0 entry."
+      "detail": "CHANGELOG.md has the 1.99.0 entry."
     },
     {
       "name": "research_note",
       "ok": true,
-      "detail": "docs/research/round-1.98.0.md is present."
+      "detail": "docs/research/round-1.99.0.md is present."
     },
     {
       "name": "round_note",
       "ok": true,
-      "detail": "docs/ROUND156.md is present."
+      "detail": "docs/ROUND157.md is present."
     },
     {
       "name": "security_policy",
@@ -99,6 +99,11 @@
       "detail": "README.md has the MIT license section."
     },
     {
+      "name": "readme_install",
+      "ok": true,
+      "detail": "README.md has the install steps."
+    },
+    {
       "name": "package_engines",
       "ok": true,
       "detail": "package.json asks for Node 22 or newer."
@@ -111,7 +116,7 @@
     {
       "name": "observation_current",
       "ok": true,
-      "detail": "Observation matches 1.98.0."
+      "detail": "Observation matches 1.99.0."
     },
     {
       "name": "agent_clean",
@@ -136,7 +141,7 @@
     {
       "name": "unit_tests",
       "ok": true,
-      "detail": "1248/1248 passed"
+      "detail": "1260/1260 passed"
     },
     {
       "name": "ci_workflow",
@@ -149,29 +154,29 @@
       "detail": ".github/dependabot.yml checks npm weekly."
     }
   ],
-  "checks_ok": 28,
+  "checks_ok": 29,
   "checks_failed": 0,
   "ci": {
     "workflow": true,
     "workflowFiles": [
       ".github/workflows/check.yml"
     ],
-    "status": "unknown",
-    "conclusion": "",
-    "runId": null,
-    "headSha": "",
-    "url": "",
-    "local_head": "9c0a209",
-    "detail": "spawnSync gh ETIMEDOUT"
+    "status": "success",
+    "conclusion": "success",
+    "runId": 52893758836,
+    "headSha": "b29e8586740e234a52928ca2e8a53e8f80dc5221",
+    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52893758836",
+    "local_head": "b29e858",
+    "detail": "Last run: success at b29e858."
   },
   "git": {
-    "head": "9c0a209",
+    "head": "b29e858",
     "branch": "HEAD",
     "dirty": true,
-    "dirty_files": 98,
+    "dirty_files": 96,
     "ahead": 0,
     "behind": 0,
-    "detail": "HEAD at 9c0a209 · dirty"
+    "detail": "HEAD at b29e858 · dirty"
   },
   "errors": [],
   "deps": {
@@ -180,6 +185,6 @@
     "outdated": 0,
     "pinned": 0
   },
-  "timestamp": "2026-12-31T03:19:03.106Z",
-  "tests_signature": "2acd6731b37395bb8c12830f105d0a2f37afa91149a84e653cd8ef540e7fd7fb"
+  "timestamp": "2026-12-31T05:24:40.314Z",
+  "tests_signature": "fb7cf5d38441200147a84e449b82f74210eafec103debf3c08fb304c8db41ed7"
 }

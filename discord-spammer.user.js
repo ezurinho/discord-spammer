@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.98.0
+// @version      1.99.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.98.0
+* Discord Spammer 1.99.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -3705,6 +3705,11 @@ const LOW_CONFIDENCE_TRIES = 3;
 const FAST_RECENCY_ALPHA = 0.6;
 const FAST_RECENT_WINDOW = 5;
 const SINGLE_TRY_AFTER_TRIES = 8;
+const MEDIUM_TRY_AFTER_TRIES = 12;
+const MEDIUM_CONFIDENCE_MIN_TRIES = 3;
+const MEDIUM_CONFIDENCE_MAX_TRIES = 8;
+const MEDIUM_FAST_MIN = 0.75;
+const MEDIUM_SCORE_RATIO = 0.5;
 const CONFIDENCE_PRIOR = 4;
 const RECENT_WINDOW = 10;
 const TREND_MARGIN = 0.05;
@@ -3742,6 +3747,7 @@ create_license: 'Create the license file',
 create_contributing: 'Create the contributing guide',
 fix_gitignore: 'Fix the .gitignore file',
 fix_readme_license: 'Fix the README license section',
+fix_readme_install: 'Fix the README install steps',
 fix_package_engines: 'Set the Node engine in package.json',
 fix_package_metadata: 'Fix the package metadata',
 create_dependabot_config: 'Create the Dependabot config',
@@ -3904,6 +3910,16 @@ const README_LICENSE_MD = [
 'Made by [ezurinho](https://github.com/ezurinho).',
 '',
 ].join('\n');
+// The README install steps the agent writes when the section is missing or weak.
+const README_INSTALL_MD = [
+'## Install',
+'',
+'1. Install [Tampermonkey](https://www.tampermonkey.net/) in Chrome, Edge, Firefox, or another browser that supports userscripts.',
+'2. Open the [raw userscript](https://raw.githubusercontent.com/ezurinho/discord-spammer/main/discord-spammer.user.js). Tampermonkey opens the install page.',
+'3. Open `https://discord.com/channels/` in the same browser. Any Discord page works; the target channel can stay closed.',
+'4. The panel sits at the bottom right. Press `Alt+Shift+S` if it is hidden.',
+'',
+].join('\n');
 function readmeLicenseSection(readme) {
 const text = String(readme || '');
 const match = /^## License\s*$/m.exec(text);
@@ -3920,6 +3936,23 @@ const missing = ['MIT', 'LICENSE'].filter((part) => section.indexOf(part) === -1
 return missing.length
 ? { ok: false, detail: 'README.md license section is missing: ' + missing.join(', ') + '.' }
 : { ok: true, detail: 'README.md has the MIT license section.' };
+}
+function readmeInstallSection(readme) {
+const text = String(readme || '');
+const match = /^## Install\s*$/m.exec(text);
+if (!match) return '';
+const rest = text.slice(match.index + match[0].length);
+const next = rest.search(/\n## /);
+return text.slice(match.index, next === -1 ? text.length : match.index + match[0].length + next);
+}
+function readmeInstallCheck(readme) {
+const text = String(readme || '');
+if (!/^## Install\s*$/m.test(text)) return { ok: false, detail: 'README.md is missing: ## Install' };
+const section = readmeInstallSection(text);
+const missing = ['Tampermonkey', 'discord-spammer.user.js'].filter((part) => section.indexOf(part) === -1);
+return missing.length
+? { ok: false, detail: 'README.md install section is missing: ' + missing.join(', ') + '.' }
+: { ok: true, detail: 'README.md has the install steps.' };
 }
 function packageEnginesCheck(pkg) {
 const node = pkg && pkg.engines && typeof pkg.engines === 'object' ? String(pkg.engines.node || '') : '';
@@ -3986,10 +4019,10 @@ const README_AGENT_SECTION = [
 '',
 'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
 '',
-'1. **Observe**: read the version, build state, checksums, docs list with descriptions, stale docs entries, npm scripts, README truth, README license section, Node engine, package metadata, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, license file, contributing guide, .gitignore lines, Dependabot config, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, tests run with at most two files at a time to keep CPU use lower, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
-'2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action has a recent failure or a falling trend and another unblocked action with a base of 0.6 or more has a better learned rate, the agent tries the healthier action first. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once; after 5 tries on the top action it also gives a low-confidence action (2 tries) one try when its score is close enough; after 8 tries on the top action it gives a one-try action with a past success and a base of 0.55 or more one more try (`single_try_action`).',
-'3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or a missing description, fixing the README license section, setting the Node engine, fixing the package metadata, creating the Dependabot config, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry, security policy, license file or contributing guide, fixing the .gitignore file, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
-'4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak, clears a block and grows the win streak. `status` shows the confidence, the context stats, the recent window, the fast rate (alpha 0.6 over the newest 5 outcomes), the loss and win streaks, the best win streak and the trend for each kind, plus the last error for each blocked entry. Ties break by confidence, win streak and best win streak.',
+'1. **Observe**: read the version, build state, checksums, docs list with descriptions, stale docs entries, npm scripts, README truth, README license section, README install steps, Node engine, package metadata, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, license file, contributing guide, .gitignore lines, Dependabot config, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, tests run with at most two files at a time to keep CPU use lower, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
+'2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action has a recent failure or a falling trend and another unblocked action with a base of 0.6 or more has a better learned rate, the agent tries the healthier action first. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once; after 5 tries on the top action it also gives a low-confidence action (2 tries) one try when its score is close enough; after 8 tries on the top action it gives a one-try action with a past success and a base of 0.55 or more one more try (`single_try_action`). After 12 tries on the top action it gives a medium-confidence action (3 to 7 tries, base 0.6 or more, fast rate 0.75 or more, and score at least 50% of the top score) one try when it is not blocked (`medium_confidence_action`).',
+'3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or a missing description, fixing the README license section, fixing the README install steps, setting the Node engine, fixing the package metadata, creating the Dependabot config, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry, security policy, license file or contributing guide, fixing the .gitignore file, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
+'4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak, clears a block and grows the win streak. `status` shows the confidence, the context stats, the recent window, the fast rate (alpha 0.6 over the newest 5 outcomes), the loss and win streaks, the best win streak and the trend for each kind, plus the last error for each blocked entry. Ties break by confidence, win streak and best win streak. When `status` gets a `now` clock, its recent and fast rates fade with the same 7 day half-life as the decision score.',
 '',
 'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
 '',
@@ -4320,8 +4353,9 @@ blocked.push({ kind: item.kind, context: item.context, failures: item.failures, 
 return { version: MEMORY_VERSION, stats, blocked, history: m.history };
 }
 // Wins, losses and streak for each context a kind ran in, built from history.
-function contextStats(memory, kind) {
+function contextStats(memory, kind, now) {
 const m = normalizeMemory(memory);
+const at = now ? String(now) : '';
 const entries = m.history.filter((entry) => entry.kind === kind);
 const names = [];
 for (const entry of entries) {
@@ -4339,8 +4373,8 @@ wins,
 losses,
 tries: rows.length,
 rate: (wins + 1) / (wins + losses + 2),
-weighted_rate: emaRate(rows),
-fast_rate: fastRate(m, kind, ctx),
+weighted_rate: emaRate(rows, at),
+fast_rate: fastRate(m, kind, ctx, at),
 confidence: conf.value,
 confidence_label: conf.label,
 streak: streak(m, kind, ctx),
@@ -4437,8 +4471,9 @@ const tries = totalTries(m);
 const pct = tries > 0 ? Math.round((wins / tries) * 100) : 0;
 return 'agent: ' + (title || 'nothing to do') + ' · hit rate ' + pct + '% (' + wins + '/' + tries + ') · ' + m.blocked.length + ' blocked';
 }
-function summary(memory) {
+function summary(memory, options) {
 const m = normalizeMemory(memory);
+const now = options && options.now ? String(options.now) : '';
 const wins = totalWins(m);
 const tries = totalTries(m);
 const perKind = {};
@@ -4451,8 +4486,8 @@ wins: stat.wins,
 losses: stat.losses,
 tries: stat.tries,
 rate: rate(m, kind),
-weighted_rate: learnedRate(m, kind),
-fast_rate: fastRate(m, kind),
+weighted_rate: learnedRate(m, kind, null, now),
+fast_rate: fastRate(m, kind, null, now),
 confidence: conf.value,
 confidence_label: conf.label,
 streak: streak(m, kind),
@@ -4460,7 +4495,7 @@ win_streak: winStreak(m, kind),
 best_win_streak: longestWinStreak(m, kind),
 trend: recentFromEntries(kindEntries).trend,
 recent: recentFromEntries(kindEntries),
-contexts: contextStats(m, kind),
+contexts: contextStats(m, kind, now),
 last: stat.last || '',
 };
 }
@@ -4494,6 +4529,12 @@ fast_recent_window: FAST_RECENT_WINDOW,
 streak_penalty: STREAK_PENALTY,
 explore_after_tries: EXPLORE_AFTER_TRIES,
 single_try_after_tries: SINGLE_TRY_AFTER_TRIES,
+medium_try_after_tries: MEDIUM_TRY_AFTER_TRIES,
+medium_confidence_min_tries: MEDIUM_CONFIDENCE_MIN_TRIES,
+medium_confidence_max_tries: MEDIUM_CONFIDENCE_MAX_TRIES,
+medium_fast_min: MEDIUM_FAST_MIN,
+medium_score_ratio: MEDIUM_SCORE_RATIO,
+time_aware: Boolean(now),
 last: last ? Object.assign({}, last) : null,
 history_count: m.history.length,
 };
@@ -4654,6 +4695,9 @@ add('fix_gitignore', 'gitignore', checks.gitignore.detail, 0.62, '.gitignore ign
 }
 if (checks.readme_license && !checks.readme_license.ok) {
 add('fix_readme_license', 'license', checks.readme_license.detail, 0.66, 'README.md has a License section that names MIT and links LICENSE');
+}
+if (checks.readme_install && !checks.readme_install.ok) {
+add('fix_readme_install', 'readme', checks.readme_install.detail, 0.65, 'README.md has install steps for Tampermonkey and the userscript');
 }
 if (checks.package_engines && !checks.package_engines.ok) {
 add('fix_package_engines', 'package', checks.package_engines.detail, 0.6, 'package.json asks for Node 22 or newer');
@@ -4829,6 +4873,21 @@ explored = true;
 exploreReason = 'single_try_action';
 }
 }
+if (chosen && !explored && kindTries(memory, chosen.kind) >= MEDIUM_TRY_AFTER_TRIES) {
+const mediumIndex = candidates.findIndex((candidate, i) => i !== chosenIndex
+&& !isBlocked(memory, candidate.kind, candidate.context, now)
+&& candidate.base >= 0.6
+&& kindTries(memory, candidate.kind) >= MEDIUM_CONFIDENCE_MIN_TRIES
+&& kindTries(memory, candidate.kind) < MEDIUM_CONFIDENCE_MAX_TRIES
+&& candidate.fast_rate >= MEDIUM_FAST_MIN
+&& candidate.score >= chosen.score * MEDIUM_SCORE_RATIO);
+if (mediumIndex >= 0) {
+chosenIndex = mediumIndex;
+chosen = Object.assign({}, candidates[mediumIndex]);
+explored = true;
+exploreReason = 'medium_confidence_action';
+}
+}
 if (chosen) chosen = Object.assign(chosen, { explored, explore_reason: exploreReason, explore_threshold: exploreThresholdValue });
 const memoryPart = (mem) => ({
 hit_rate: mem.hit_rate,
@@ -4884,7 +4943,7 @@ function status(options) {
 const opts = options || {};
 const env = getEnv(opts);
 const memory = normalizeMemory(opts.memory || env.loadMemory() || makeMemory());
-return summary(memory);
+return summary(memory, { now: opts.now });
 }
 // --- shared checks -------------------------------------------------------
 function uiVersion(text) {
@@ -5548,6 +5607,7 @@ license = missingLicense.length
 const contributing = contributingCheck(readOnce('CONTRIBUTING.md'));
 const gitignore = gitignoreCheck(readOnce('.gitignore'));
 const readmeLicense = readmeLicenseCheck(readme);
+const readmeInstall = readmeInstallCheck(readme);
 const packageEngines = packageEnginesCheck(pkg);
 const packageMetadata = packageMetadataCheck(pkg);
 const dependabot = dependabotCheck(readOnce('.github/dependabot.yml'));
@@ -5585,6 +5645,7 @@ const checks = [
 { name: 'contributing_guide', ok: contributing.ok, detail: contributing.detail },
 { name: 'gitignore', ok: gitignore.ok, detail: gitignore.detail },
 { name: 'readme_license', ok: readmeLicense.ok, detail: readmeLicense.detail },
+{ name: 'readme_install', ok: readmeInstall.ok, detail: readmeInstall.detail },
 { name: 'package_engines', ok: packageEngines.ok, detail: packageEngines.detail },
 { name: 'package_metadata', ok: packageMetadata.ok, detail: packageMetadata.detail },
 { name: 'observation_current', ok: observationCurrent.ok, detail: observationCurrent.detail },
@@ -6102,6 +6163,38 @@ return ok
 ? { ok: true, changed: true, detail: hasSection ? 'Fixed the README license section.' : 'Added the README license section.' }
 : { ok: false, changed: false, detail: 'Could not write README.md.' };
 }
+if (kind === 'fix_readme_install') {
+const current = read('README.md');
+if (current == null) return { ok: false, changed: false, detail: 'README.md is missing.' };
+if (readmeInstallCheck(current).ok) return { ok: true, changed: false, detail: 'README.md already has the install steps.' };
+const match = /^## Install\s*$/m.exec(current);
+const hasSection = Boolean(match);
+if (dryRun) return { ok: true, changed: true, detail: hasSection ? 'Would fix the README install steps.' : 'Would add the README install steps.' };
+let next;
+if (hasSection) {
+const start = match.index;
+const rest = current.slice(start + match[0].length);
+const nextIdx = rest.search(/\n## /);
+const end = nextIdx === -1 ? current.length : start + match[0].length + nextIdx;
+const before = current.slice(0, start).replace(/\s+$/, '');
+const after = current.slice(end).replace(/^\n+/, '');
+next = before + '\n\n' + README_INSTALL_MD.replace(/\n$/, '') + (after ? '\n\n' + after : '\n');
+} else {
+const anchors = ['## Updates', '## License'];
+let at = -1;
+for (const anchor of anchors) {
+const idx = current.indexOf('\n' + anchor + '\n');
+if (idx !== -1) { at = idx + 1; break; }
+}
+next = at !== -1
+? current.slice(0, at).replace(/\s+$/, '') + '\n\n' + README_INSTALL_MD + '\n' + current.slice(at)
+: current.replace(/\s+$/, '') + '\n\n' + README_INSTALL_MD;
+}
+const ok = writeAtomic('README.md', next);
+return ok
+? { ok: true, changed: true, detail: hasSection ? 'Fixed the README install steps.' : 'Added the README install steps.' }
+: { ok: false, changed: false, detail: 'Could not write README.md.' };
+}
 if (kind === 'fix_package_engines') {
 const current = readJson('package.json');
 if (!current || typeof current !== 'object') return { ok: false, changed: false, detail: 'package.json is missing or bad.' };
@@ -6440,14 +6533,22 @@ CONTRIBUTING_MD,
 CONTRIBUTING_MARKERS,
 GITIGNORE_LINES,
 README_LICENSE_MD,
+README_INSTALL_MD,
 DEPENDABOT_YAML,
 LOW_CONFIDENCE_TRIES,
 FAST_RECENCY_ALPHA,
 FAST_RECENT_WINDOW,
 SINGLE_TRY_AFTER_TRIES,
+MEDIUM_TRY_AFTER_TRIES,
+MEDIUM_CONFIDENCE_MIN_TRIES,
+MEDIUM_CONFIDENCE_MAX_TRIES,
+MEDIUM_FAST_MIN,
+MEDIUM_SCORE_RATIO,
 contributingCheck,
 gitignoreCheck,
 readmeLicenseCheck,
+readmeInstallSection,
+readmeInstallCheck,
 packageEnginesCheck,
 packageMetadataCheck,
 dependabotCheck,
@@ -21633,7 +21734,7 @@ const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
 const AGENT = globalThis.DS_AGENT;
-const VERSION = '1.98.0';
+const VERSION = '1.99.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';

@@ -1360,3 +1360,13 @@ Pass: no page errors, the README license and Node engine checks and actions work
 5. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows the fast rate for each kind and context. Renders: `docs/renders/panel-round156-1440x900.png`, `docs/renders/panel-round156-1920x1080.png`, `docs/renders/panel-round156-390x844.png` and `docs/renders/panel-round156-paper-1440x900.png`.
 
 Pass: no page errors, the package metadata and Dependabot config checks and actions work and stay idempotent, the fast rate and single-try rule work, and the panel line keeps the shared format. Run `node --test tests/round156.test.js` and `node tools/round156-check.js` (needs Playwright).
+
+## 111. Time-aware repo agent (1.99.0)
+
+1. Run `node tools/agent-cli.mjs status`: each kind and context shows confidence, recent rate, fast rate, streaks, `best win streak` and trend; `--json` keeps the same fields and adds `time_aware` (false without a clock). `run --dry-run --json` adds `readme_install` to the observation (29 checks).
+2. Remove the `## Install` section from `README.md` (or remove `Tampermonkey` or `discord-spammer.user.js` from it) and run `node tools/agent-cli.mjs run`: the agent picks `Fix the README install steps` and adds or repairs the section before `## Updates` (or `## License`); a second run sees `readme_install` pass and changes nothing.
+3. Give the top action 12 or more tries and another unblocked action 3 to 7 tries with a base of 0.6 or more, a fast rate of 0.75 or more and a score at least 50% of the top score: the next cycle tries it and reports `explore_reason: "medium_confidence_action"`. Untried, low-confidence, single-try and blocked actions keep their old order.
+4. Call `status` with a `now` clock (or pass `now` in a test) and compare the learned, fast and context rates with the same memory without a clock: old results fade with the 7 day half-life and `time_aware` is true. Without a clock the saved numbers stay the same.
+5. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows the same fields. The panel line and renders are unchanged from round 156.
+
+Pass: no page errors, the README install check and action work and stay idempotent, the medium-confidence rule explores after a well tried top action, time-aware status fades old results, and the panel line keeps the shared format. Run `node --test tests/round157.test.js` (no new browser check runs in this round).

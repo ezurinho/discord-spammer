@@ -493,16 +493,16 @@ test('the panel wires the card, attachment editing, member flags and server info
 
 // --- Version, docs and built bundle ----------------------------------------
 
-test('the version, changelog, readme and verify docs match 1.98.0', () => {
-  assert.equal(pkg.version, '1.98.0');
-  assert.match(built, /@version\s+1\.98\.0/);
-  assert.ok(ui.includes("const VERSION = '1.98.0';"));
-  assert.match(meta, /@version\s+1\.98\.0/);
-  assert.ok(changelog.includes('## 1.98.0'));
-  assert.ok(readme.includes('1.98.0'));
+test('the version, changelog, readme and verify docs match 1.99.0', () => {
+  assert.equal(pkg.version, '1.99.0');
+  assert.match(built, /@version\s+1\.99\.0/);
+  assert.ok(ui.includes("const VERSION = '1.99.0';"));
+  assert.match(meta, /@version\s+1\.99\.0/);
+  assert.ok(changelog.includes('## 1.99.0'));
+  assert.ok(readme.includes('1.99.0'));
   assert.ok(verify.includes('## 96.'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND142.md')));
-  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.98.0.md')));
+  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.99.0.md')));
   assert.equal(pkg.scripts['test:round142'], 'node tools/round142-check.js');
 });
 

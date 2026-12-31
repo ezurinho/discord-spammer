@@ -60,7 +60,7 @@ function makeObservation(overrides) {
     if (row) { row.ok = false; row.detail = name + ' failed'; }
   }
   return {
-    version: '1.98.0',
+    version: '1.99.0',
     tests: FAKE_TESTS,
     checks,
     checks_ok: checks.filter((c) => c.ok).length,
@@ -201,7 +201,7 @@ test('package_metadata finds bad metadata and fix_package_metadata repairs it', 
     const updated = JSON.parse(fs.readFileSync(path.join(tmp, 'package.json'), 'utf8'));
     assert.equal(updated.license, 'MIT');
     assert.equal(updated.private, true);
-    assert.equal(updated.version, '1.98.0');
+    assert.equal(updated.version, '1.99.0');
     assert.equal(updated.engines.node, '>=22');
     assert.equal(updated.scripts.test, 'node --test tests/*.test.js');
     assert.equal(agent.act(row, { env }).changed, false);
@@ -473,12 +473,12 @@ test('the browser environment keeps the shared line and exposes the fast rate', 
   };
   const doc = {
     querySelector(selector) {
-      if (selector === '#discord-spammer-host .shell .sub') return { textContent: 'v1.98.0 · made by ezur' };
-      if (selector === '#discord-spammer-host .shell') return { textContent: 'DISCORD SPAMMER v1.98.0 REPO AGENT run agent agent: ready' };
+      if (selector === '#discord-spammer-host .shell .sub') return { textContent: 'v1.99.0 · made by ezur' };
+      if (selector === '#discord-spammer-host .shell') return { textContent: 'DISCORD SPAMMER v1.99.0 REPO AGENT run agent agent: ready' };
       return null;
     },
   };
-  const env = agent.browserEnv({ version: '1.98.0', storage, document: doc });
+  const env = agent.browserEnv({ version: '1.99.0', storage, document: doc });
   const broken = {
     version: 1,
     stats: { save_observation: { wins: 0, losses: 0, tries: 4, last: '2026-12-30T20:00:00Z' } },
@@ -486,17 +486,17 @@ test('the browser environment keeps the shared line and exposes the fast rate', 
     history: [],
   };
   storage.setItem('ds.agent.v1', JSON.stringify(broken));
-  const report = agent.run_cycle({ env, version: '1.98.0', now: '2026-12-31T03:00:00Z' });
+  const report = agent.run_cycle({ env, version: '1.99.0', now: '2026-12-31T03:00:00Z' });
   assert.equal(report.chosen.kind, 'repair_memory');
   assert.equal(report.report_line, 'agent: Repair the agent memory · hit rate 20% (1/5) · 0 blocked');
   const status = agent.status({ env });
   assert.equal(typeof status.per_kind.repair_memory.fast_rate, 'number');
   assert.equal(typeof status.per_kind.repair_memory.contexts.memory.fast_rate, 'number');
   assert.equal(status.per_kind.repair_memory.best_win_streak, 1);
-  const second = agent.run_cycle({ env, version: '1.98.0', now: '2026-12-31T03:01:00Z' });
+  const second = agent.run_cycle({ env, version: '1.99.0', now: '2026-12-31T03:01:00Z' });
   assert.equal(second.chosen.kind, 'save_observation');
   assert.equal(second.report_line, 'agent: Save the latest observation snapshot · hit rate 33% (2/6) · 0 blocked');
-  const third = agent.run_cycle({ env, version: '1.98.0', now: '2026-12-31T03:02:00Z' });
+  const third = agent.run_cycle({ env, version: '1.99.0', now: '2026-12-31T03:02:00Z' });
   assert.equal(third.chosen.kind, 'save_observation');
   assert.equal(third.report_line, 'agent: Save the latest observation snapshot · hit rate 43% (3/7) · 0 blocked');
   const status3 = agent.status({ env });
@@ -523,29 +523,29 @@ test('the real repo package metadata and Dependabot config are observed', () => 
   assert.equal(dependabot.detail, '.github/dependabot.yml checks npm weekly.');
 });
 
-test('the docs, package, lockfile and built bundle agree on 1.98.0', () => {
-  assert.equal(pkg.version, '1.98.0');
+test('the docs, package, lockfile and built bundle agree on 1.99.0', () => {
+  assert.equal(pkg.version, '1.99.0');
   assert.equal(pkg.license, 'MIT');
   assert.equal(pkg.private, true);
-  assert.equal(lock.version, '1.98.0');
-  assert.equal(lock.packages[''].version, '1.98.0');
-  assert.match(built, /\/\/ @version\s+1\.98\.0\b/);
-  assert.match(meta, /\/\/ @version\s+1\.98\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.98.0';"));
-  assert.match(changelog, /^## 1\.98\.0 - \d{4}-\d{2}-\d{2}$/m);
+  assert.equal(lock.version, '1.99.0');
+  assert.equal(lock.packages[''].version, '1.99.0');
+  assert.match(built, /\/\/ @version\s+1\.99\.0\b/);
+  assert.match(meta, /\/\/ @version\s+1\.99\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.99.0';"));
+  assert.match(changelog, /^## 1\.99\.0 - \d{4}-\d{2}-\d{2}$/m);
   for (const word of ['package_metadata', 'fix_package_metadata', 'dependabot_config', 'create_dependabot_config', 'single_try_action', 'fast_rate']) {
     assert.ok(changelog.includes(word), 'the changelog mentions ' + word);
   }
-  assert.ok(readme.includes('1.98.0'));
+  assert.ok(readme.includes('1.99.0'));
   for (const word of ['package_metadata', 'fix_package_metadata', 'dependabot_config', 'create_dependabot_config', 'single_try_action', 'fast_rate']) {
     assert.ok(readme.includes(word), 'the README mentions ' + word);
   }
   assert.ok(readme.includes('docs/ROUND156.md'));
-  assert.ok(readme.includes('docs/research/round-1.98.0.md'));
+  assert.ok(readme.includes('docs/research/round-1.99.0.md'));
   assert.ok(verify.includes('## 110. '));
-  assert.ok(verify.includes('(1.98.0)'));
+  assert.ok(verify.includes('(1.99.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND156.md')));
-  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.98.0.md')));
+  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.99.0.md')));
   assert.ok(fs.existsSync(path.join(root, '.github', 'dependabot.yml')));
   assert.equal(pkg.scripts['test:round156'], 'node tools/round156-check.js');
   const pins = [
@@ -566,7 +566,7 @@ test('the real repo passes every agent check including the new checks', () => {
   const count = Number((/npm test\s+#\s+(\d+) tests, no dependencies/.exec(readme) || [])[1] || 0);
   assert.ok(count > 1150, 'README.md shows the real test count');
   const obs = env.observe({ runTests: false, ci: false, tests: { total: count, passed: count, failed: 0, skipped: 0, command: agent.TEST_COMMAND } });
-  assert.equal(obs.version, '1.98.0');
+  assert.equal(obs.version, '1.99.0');
   assert.ok(Array.isArray(obs.checks) && obs.checks.length >= 28);
   const failed = obs.checks.filter((check) => !check.ok);
   assert.deepEqual(failed, [], 'all repo checks pass: ' + JSON.stringify(failed));
@@ -575,7 +575,7 @@ test('the real repo passes every agent check including the new checks', () => {
   }
   assert.match(obs.tests_signature, /^[0-9a-f]{64}$/);
   const observation = JSON.parse(fs.readFileSync(path.join(root, '.agent', 'observation.json'), 'utf8'));
-  assert.equal(observation.version, '1.98.0');
+  assert.equal(observation.version, '1.99.0');
   assert.equal(observation.tests_signature, obs.tests_signature);
   assert.equal(observation.checks.find((check) => check.name === 'observation_current').ok, true);
   assert.equal(observation.checks.find((check) => check.name === 'package_metadata').ok, true);
