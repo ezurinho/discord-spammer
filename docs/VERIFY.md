@@ -1350,3 +1350,13 @@ Pass: no page errors, the contributing guide and `.gitignore` checks and actions
 5. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows the same fields. Renders: `docs/renders/panel-round155-1440x900.png`, `docs/renders/panel-round155-1920x1080.png`, `docs/renders/panel-round155-390x844.png` and `docs/renders/panel-round155-paper-1440x900.png`.
 
 Pass: no page errors, the README license and Node engine checks and actions work and stay idempotent, the low-confidence rule explores after a well tried top action without overriding untried exploration, and the panel line keeps the shared format. Run `node --test tests/round155.test.js` and `node tools/round155-check.js` (needs Playwright).
+
+## 110. Smarter repo agent (1.98.0)
+
+1. Run `node tools/agent-cli.mjs status`: each kind and context shows confidence, recent rate, fast rate, streaks, `best win streak` and trend. `run --dry-run --json` adds `package_metadata` and `dependabot_config` to the observation (28 checks) and keeps `fast_rate` on each candidate.
+2. Change `"license"` in `package.json` to `"Apache-2.0"` (or set `"private"` to `false`) and run `node tools/agent-cli.mjs run`: the agent picks `Fix the package metadata` and sets the MIT license and `"private": true` while keeping every other key; a second run changes nothing.
+3. Remove `.github/dependabot.yml` (or remove its weekly schedule) and run the CLI: `dependabot_config` fails and `Create the Dependabot config` writes the real weekly npm config; a second run changes nothing.
+4. Give the top action 8 or more tries and another unblocked action one try with a past success, a base of 0.55 or more and a score at least 50% of the top score: the next cycle tries it and reports `explore_reason: "single_try_action"`. Untried and low-confidence actions still run first.
+5. Open the panel CHECK tab: the REPO AGENT strip keeps the one-line report `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`; `DS_AGENT.status()` shows the fast rate for each kind and context. Renders: `docs/renders/panel-round156-1440x900.png`, `docs/renders/panel-round156-1920x1080.png`, `docs/renders/panel-round156-390x844.png` and `docs/renders/panel-round156-paper-1440x900.png`.
+
+Pass: no page errors, the package metadata and Dependabot config checks and actions work and stay idempotent, the fast rate and single-try rule work, and the panel line keeps the shared format. Run `node --test tests/round156.test.js` and `node tools/round156-check.js` (needs Playwright).

@@ -53,7 +53,7 @@ function makeObservation(overrides) {
     if (row) { row.ok = false; row.detail = name + ' failed'; }
   }
   return {
-    version: '1.97.0',
+    version: '1.98.0',
     tests: FAKE_TESTS,
     checks,
     ci: { workflow: true, workflowFiles: ['.github/workflows/check.yml'], status: 'unknown', detail: 'test' },
@@ -75,7 +75,7 @@ function copyRepo() {
   for (const rel of [
     'package.json', 'package-lock.json', 'README.md', 'CHANGELOG.md', 'SECURITY.md', 'LICENSE', 'CONTRIBUTING.md', '.gitignore',
     'discord-spammer.user.js', 'discord-spammer.meta.js', 'SHA256SUMS.txt',
-    'tools/build.js', 'tools/agent-cli.mjs', '.github/workflows/check.yml',
+    'tools/build.js', 'tools/agent-cli.mjs', '.github/workflows/check.yml', '.github/dependabot.yml',
   ]) copy(rel);
   for (const name of fs.readdirSync(path.join(root, 'src'))) {
     if (name.endsWith('.js')) copy(path.join('src', name));
@@ -108,12 +108,12 @@ function writeMemory(tmp, memory) {
 // --- Helpers and learning ---------------------------------------------------
 
 test('the new helpers are exported and old memory stays valid', () => {
-  assert.equal(agent.changelogEntryCheck('## 1.97.0 - 2026-12-30\n\n- Real note.\n', '1.97.0').ok, true);
-  assert.equal(agent.changelogEntryCheck('# Changelog\n\n## 1.93.0 - 2026-12-30\n\n- Old.\n', '1.97.0').detail, 'CHANGELOG.md has no 1.97.0 entry.');
-  assert.equal(agent.changelogEntryCheck('## 1.97.0\n\n- Real note.\n', '1.97.0').detail, 'CHANGELOG.md 1.97.0 entry needs a date.');
-  assert.equal(agent.changelogEntryCheck('## 1.97.0 - 2026-12-30\n\nNo bullet.\n', '1.97.0').detail, 'CHANGELOG.md 1.97.0 entry has no bullet.');
-  assert.equal(agent.changelogEntryCheck('## 1.97.0 - 2026-13-99\n\n- Real note.\n', '1.97.0').detail, 'CHANGELOG.md 1.97.0 entry needs a date.');
-  assert.equal(agent.changelogEntryCheck('## 1.97.0 - 2026-12-30\n\n- Real note.\n', '').ok, false);
+  assert.equal(agent.changelogEntryCheck('## 1.98.0 - 2026-12-30\n\n- Real note.\n', '1.98.0').ok, true);
+  assert.equal(agent.changelogEntryCheck('# Changelog\n\n## 1.93.0 - 2026-12-30\n\n- Old.\n', '1.98.0').detail, 'CHANGELOG.md has no 1.98.0 entry.');
+  assert.equal(agent.changelogEntryCheck('## 1.98.0\n\n- Real note.\n', '1.98.0').detail, 'CHANGELOG.md 1.98.0 entry needs a date.');
+  assert.equal(agent.changelogEntryCheck('## 1.98.0 - 2026-12-30\n\nNo bullet.\n', '1.98.0').detail, 'CHANGELOG.md 1.98.0 entry has no bullet.');
+  assert.equal(agent.changelogEntryCheck('## 1.98.0 - 2026-13-99\n\n- Real note.\n', '1.98.0').detail, 'CHANGELOG.md 1.98.0 entry needs a date.');
+  assert.equal(agent.changelogEntryCheck('## 1.98.0 - 2026-12-30\n\n- Real note.\n', '').ok, false);
 
   const history = [
     { ts: '2026-12-30T10:00:00Z', kind: 'fix_docs_index', context: 'readme', score: 0.5, ok: true, detail: 'ok' },
@@ -149,14 +149,14 @@ test('changelog_entry finds a missing or weak entry and create_changelog_entry w
     const env = agent.nodeEnv({ root: tmp });
     const file = path.join(tmp, 'CHANGELOG.md');
     const full = fs.readFileSync(file, 'utf8');
-    const start = full.indexOf('## 1.97.0');
+    const start = full.indexOf('## 1.98.0');
     const end = full.indexOf('\n## 1.93.0');
     assert.ok(start !== -1 && end > start);
     fs.writeFileSync(file, full.slice(0, start) + full.slice(end + 1), 'utf8');
     const before = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false });
     const check = before.checks.find((c) => c.name === 'changelog_entry');
     assert.equal(check.ok, false);
-    assert.equal(check.detail, 'CHANGELOG.md has no 1.97.0 entry.');
+    assert.equal(check.detail, 'CHANGELOG.md has no 1.98.0 entry.');
     assert.equal(before.checks.find((c) => c.name === 'docs_version').ok, false, 'the docs version check also sees it');
     const row = agent.decide(before, { memory: agent.makeMemory() }).find((c) => c.kind === 'create_changelog_entry');
     assert.ok(row, 'the changelog action is a candidate');
@@ -166,38 +166,38 @@ test('changelog_entry finds a missing or weak entry and create_changelog_entry w
     const dry = agent.act(row, { env, dryRun: true, observation: before });
     assert.equal(dry.ok, true);
     assert.equal(dry.changed, true);
-    assert.equal(dry.detail, 'Would add the 1.97.0 changelog entry.');
+    assert.equal(dry.detail, 'Would add the 1.98.0 changelog entry.');
     assert.equal(fs.readFileSync(file, 'utf8'), full.slice(0, start) + full.slice(end + 1), 'dry-run writes nothing');
     const done = agent.act(row, { env, observation: before });
     assert.equal(done.ok, true);
     assert.equal(done.changed, true);
-    assert.equal(done.detail, 'Added the 1.97.0 changelog entry.');
+    assert.equal(done.detail, 'Added the 1.98.0 changelog entry.');
     const added = fs.readFileSync(file, 'utf8');
-    assert.match(added, /^# Changelog\n\n## 1\.97\.0 - \d{4}-\d{2}-\d{2}\n\n- Version 1\.97\.0\./);
+    assert.match(added, /^# Changelog\n\n## 1\.98\.0 - \d{4}-\d{2}-\d{2}\n\n- Version 1\.98\.0\./);
     assert.ok(added.includes('## 1.93.0 - 2026-12-30'), 'the older entries stay');
     assert.equal(agent.act(row, { env }).changed, false);
     const after = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false });
     assert.equal(after.checks.find((c) => c.name === 'changelog_entry').ok, true);
-    assert.equal(after.checks.find((c) => c.name === 'changelog_entry').detail, 'CHANGELOG.md has the 1.97.0 entry.');
+    assert.equal(after.checks.find((c) => c.name === 'changelog_entry').detail, 'CHANGELOG.md has the 1.98.0 entry.');
     assert.equal(after.checks.find((c) => c.name === 'docs_version').ok, true);
 
-    fs.writeFileSync(file, '# Changelog\n\n## 1.97.0\n\n- Version 1.97.0.\n\n## 1.93.0 - 2026-12-30\n\n- Old.\n', 'utf8');
+    fs.writeFileSync(file, '# Changelog\n\n## 1.98.0\n\n- Version 1.98.0.\n\n## 1.93.0 - 2026-12-30\n\n- Old.\n', 'utf8');
     const noDate = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false });
-    assert.equal(noDate.checks.find((c) => c.name === 'changelog_entry').detail, 'CHANGELOG.md 1.97.0 entry needs a date.');
+    assert.equal(noDate.checks.find((c) => c.name === 'changelog_entry').detail, 'CHANGELOG.md 1.98.0 entry needs a date.');
     const fixedDate = agent.act(row, { env, observation: noDate });
     assert.equal(fixedDate.ok, true);
     assert.equal(fixedDate.changed, true);
-    assert.equal(fixedDate.detail, 'Fixed the 1.97.0 changelog entry.');
-    assert.match(fs.readFileSync(file, 'utf8'), /^# Changelog\n\n## 1\.97\.0 - \d{4}-\d{2}-\d{2}\n\n- Version 1\.97\.0\./);
+    assert.equal(fixedDate.detail, 'Fixed the 1.98.0 changelog entry.');
+    assert.match(fs.readFileSync(file, 'utf8'), /^# Changelog\n\n## 1\.98\.0 - \d{4}-\d{2}-\d{2}\n\n- Version 1\.98\.0\./);
 
-    fs.writeFileSync(file, '# Changelog\n\n## 1.97.0 - 2026-12-30\n\n## 1.93.0 - 2026-12-30\n\n- Old.\n', 'utf8');
+    fs.writeFileSync(file, '# Changelog\n\n## 1.98.0 - 2026-12-30\n\n## 1.93.0 - 2026-12-30\n\n- Old.\n', 'utf8');
     const noBullet = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false });
-    assert.equal(noBullet.checks.find((c) => c.name === 'changelog_entry').detail, 'CHANGELOG.md 1.97.0 entry has no bullet.');
+    assert.equal(noBullet.checks.find((c) => c.name === 'changelog_entry').detail, 'CHANGELOG.md 1.98.0 entry has no bullet.');
     const fixedBullet = agent.act(row, { env, observation: noBullet });
     assert.equal(fixedBullet.ok, true);
     assert.equal(fixedBullet.changed, true);
-    assert.equal(fixedBullet.detail, 'Fixed the 1.97.0 changelog entry.');
-    assert.ok(fs.readFileSync(file, 'utf8').includes('- Version 1.97.0.'));
+    assert.equal(fixedBullet.detail, 'Fixed the 1.98.0 changelog entry.');
+    assert.ok(fs.readFileSync(file, 'utf8').includes('- Version 1.98.0.'));
     assert.equal(agent.act(row, { env }).changed, false);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -214,16 +214,16 @@ test('changelog_entry treats a clean entry as done and handles a file with no ve
     const clean = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false });
     assert.equal(clean.checks.find((c) => c.name === 'changelog_entry').ok, true);
     assert.equal(agent.act(row, { env }).changed, false);
-    assert.equal(agent.act(row, { env }).detail, 'CHANGELOG.md already has the 1.97.0 entry.');
+    assert.equal(agent.act(row, { env }).detail, 'CHANGELOG.md already has the 1.98.0 entry.');
 
     fs.writeFileSync(file, '# Changelog\n', 'utf8');
     const empty = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false });
-    assert.equal(empty.checks.find((c) => c.name === 'changelog_entry').detail, 'CHANGELOG.md has no 1.97.0 entry.');
+    assert.equal(empty.checks.find((c) => c.name === 'changelog_entry').detail, 'CHANGELOG.md has no 1.98.0 entry.');
     const added = agent.act(row, { env, observation: empty });
     assert.equal(added.ok, true);
     assert.equal(added.changed, true);
-    assert.equal(added.detail, 'Added the 1.97.0 changelog entry.');
-    assert.match(fs.readFileSync(file, 'utf8'), /^# Changelog\n\n## 1\.97\.0 - \d{4}-\d{2}-\d{2}\n\n- Version 1\.97\.0\./);
+    assert.equal(added.detail, 'Added the 1.98.0 changelog entry.');
+    assert.match(fs.readFileSync(file, 'utf8'), /^# Changelog\n\n## 1\.98\.0 - \d{4}-\d{2}-\d{2}\n\n- Version 1\.98\.0\./);
     assert.equal(env.observe({ tests: FAKE_TESTS, ci: false, runTests: false }).checks.find((c) => c.name === 'changelog_entry').ok, true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -235,20 +235,20 @@ test('research_note requires the current version', () => {
   try {
     makeHealthy(tmp, FAKE_TESTS.total);
     const env = agent.nodeEnv({ root: tmp });
-    const note = path.join(tmp, 'docs', 'research', 'round-1.97.0.md');
+    const note = path.join(tmp, 'docs', 'research', 'round-1.98.0.md');
     fs.writeFileSync(note, '# Round 152 research\n\n## Sources\n\n- A real source line that is long enough to pass.\n\n## Notes\n\n- Notes that do not name the version at all.\n', 'utf8');
     const before = env.observe({ tests: FAKE_TESTS, ci: false, runTests: false });
     const check = before.checks.find((c) => c.name === 'research_note');
     assert.equal(check.ok, false);
-    assert.equal(check.detail, 'docs/research/round-1.97.0.md does not mention 1.97.0.');
+    assert.equal(check.detail, 'docs/research/round-1.98.0.md does not mention 1.98.0.');
     const row = agent.decide(before, { memory: agent.makeMemory() }).find((c) => c.kind === 'create_research_note');
     assert.ok(row);
     const done = agent.act(row, { env, observation: before });
     assert.equal(done.ok, true);
     assert.equal(done.changed, true);
-    assert.equal(done.detail, 'Updated docs/research/round-1.97.0.md.');
+    assert.equal(done.detail, 'Updated docs/research/round-1.98.0.md.');
     const text = fs.readFileSync(note, 'utf8');
-    assert.ok(text.includes('1.97.0'));
+    assert.ok(text.includes('1.98.0'));
     assert.ok(text.includes('## Sources'));
     assert.ok(text.includes('## Notes'));
     assert.equal(agent.act(row, { env }).changed, false);
@@ -308,7 +308,7 @@ test('the real cycle creates the changelog entry and saves the observation', () 
     makeHealthy(tmp, FAKE_TESTS.total);
     const file = path.join(tmp, 'CHANGELOG.md');
     const full = fs.readFileSync(file, 'utf8');
-    const start = full.indexOf('## 1.97.0');
+    const start = full.indexOf('## 1.98.0');
     const end = full.indexOf('\n## 1.93.0');
     fs.writeFileSync(file, full.slice(0, start) + full.slice(end + 1), 'utf8');
     const env = agent.nodeEnv({ root: tmp });
@@ -316,9 +316,9 @@ test('the real cycle creates the changelog entry and saves the observation', () 
     assert.equal(first.chosen.kind, 'create_changelog_entry');
     assert.equal(first.result.ok, true);
     assert.equal(first.result.changed, true);
-    assert.equal(first.result.detail, 'Added the 1.97.0 changelog entry.');
+    assert.equal(first.result.detail, 'Added the 1.98.0 changelog entry.');
     assert.equal(first.report_line, 'agent: Create the changelog entry · hit rate 100% (1/1) · 0 blocked');
-    assert.match(fs.readFileSync(file, 'utf8'), /^# Changelog\n\n## 1\.97\.0 - \d{4}-\d{2}-\d{2}\n\n- Version 1\.97\.0\./);
+    assert.match(fs.readFileSync(file, 'utf8'), /^# Changelog\n\n## 1\.98\.0 - \d{4}-\d{2}-\d{2}\n\n- Version 1\.98\.0\./);
     const second = agent.run_cycle({ env, tests: FAKE_TESTS, ci: false, now: '2026-12-30T11:01:00Z' });
     assert.equal(second.chosen.kind, 'save_observation');
     assert.equal(second.result.ok, true);
@@ -345,12 +345,12 @@ test('the browser environment keeps the shared line and exposes the win streaks'
   };
   const doc = {
     querySelector(selector) {
-      if (selector === '#discord-spammer-host .shell .sub') return { textContent: 'v1.97.0 · made by ezur' };
-      if (selector === '#discord-spammer-host .shell') return { textContent: 'DISCORD SPAMMER v1.97.0 REPO AGENT run agent agent: ready' };
+      if (selector === '#discord-spammer-host .shell .sub') return { textContent: 'v1.98.0 · made by ezur' };
+      if (selector === '#discord-spammer-host .shell') return { textContent: 'DISCORD SPAMMER v1.98.0 REPO AGENT run agent agent: ready' };
       return null;
     },
   };
-  const env = agent.browserEnv({ version: '1.97.0', storage, document: doc });
+  const env = agent.browserEnv({ version: '1.98.0', storage, document: doc });
   const broken = {
     version: 1,
     stats: { save_observation: { wins: 0, losses: 0, tries: 4, last: '2026-12-29T20:00:00Z' } },
@@ -358,13 +358,13 @@ test('the browser environment keeps the shared line and exposes the win streaks'
     history: [],
   };
   storage.setItem('ds.agent.v1', JSON.stringify(broken));
-  const report = agent.run_cycle({ env, version: '1.97.0', now: '2026-12-30T12:00:00Z' });
+  const report = agent.run_cycle({ env, version: '1.98.0', now: '2026-12-30T12:00:00Z' });
   assert.equal(report.chosen.kind, 'repair_memory');
   assert.equal(report.report_line, 'agent: Repair the agent memory · hit rate 20% (1/5) · 0 blocked');
   const status = agent.status({ env });
   assert.equal(status.per_kind.repair_memory.win_streak, 1);
   assert.equal(status.per_kind.repair_memory.contexts.memory.win_streak, 1);
-  const second = agent.run_cycle({ env, version: '1.97.0', now: '2026-12-30T12:01:00Z' });
+  const second = agent.run_cycle({ env, version: '1.98.0', now: '2026-12-30T12:01:00Z' });
   assert.equal(second.chosen.kind, 'save_observation');
   assert.equal(second.report_line, 'agent: Save the latest observation snapshot · hit rate 33% (2/6) · 0 blocked');
   const status2 = agent.status({ env });
@@ -383,7 +383,7 @@ test('the real repo git state and the new checks are observed', () => {
   assert.ok(obs.checks.length >= 21);
   const entry = obs.checks.find((c) => c.name === 'changelog_entry');
   assert.ok(entry && entry.ok, 'the repo changelog entry passes');
-  assert.equal(entry.detail, 'CHANGELOG.md has the 1.97.0 entry.');
+  assert.equal(entry.detail, 'CHANGELOG.md has the 1.98.0 entry.');
   const note = obs.checks.find((c) => c.name === 'research_note');
   assert.ok(note && note.ok, 'the repo research note names the version');
   const status = agent.status({ env });
@@ -392,27 +392,27 @@ test('the real repo git state and the new checks are observed', () => {
   }
 });
 
-test('the docs, package, lockfile and built bundle agree on 1.97.0', () => {
-  assert.equal(pkg.version, '1.97.0');
-  assert.equal(lock.version, '1.97.0');
-  assert.equal(lock.packages[''].version, '1.97.0');
-  assert.match(built, /\/\/ @version\s+1\.97\.0\b/);
-  assert.match(meta, /\/\/ @version\s+1\.97\.0\b/);
-  assert.ok(ui.includes("const VERSION = '1.97.0';"));
-  assert.match(changelog, /^## 1\.97\.0 - \d{4}-\d{2}-\d{2}$/m);
+test('the docs, package, lockfile and built bundle agree on 1.98.0', () => {
+  assert.equal(pkg.version, '1.98.0');
+  assert.equal(lock.version, '1.98.0');
+  assert.equal(lock.packages[''].version, '1.98.0');
+  assert.match(built, /\/\/ @version\s+1\.98\.0\b/);
+  assert.match(meta, /\/\/ @version\s+1\.98\.0\b/);
+  assert.ok(ui.includes("const VERSION = '1.98.0';"));
+  assert.match(changelog, /^## 1\.98\.0 - \d{4}-\d{2}-\d{2}$/m);
   for (const word of ['changelog_entry', 'create_changelog_entry', 'winStreak', 'win_streak', 'confidence_label']) {
     assert.ok(changelog.includes(word), 'the changelog mentions ' + word);
   }
-  assert.ok(readme.includes('1.97.0'));
+  assert.ok(readme.includes('1.98.0'));
   for (const word of ['changelog_entry', 'create_changelog_entry', 'winStreak', 'win_streak']) {
     assert.ok(readme.includes(word), 'the README mentions ' + word);
   }
   assert.ok(readme.includes('docs/ROUND152.md'));
-  assert.ok(readme.includes('docs/research/round-1.97.0.md'));
+  assert.ok(readme.includes('docs/research/round-1.98.0.md'));
   assert.ok(verify.includes('## 106. '));
-  assert.ok(verify.includes('(1.97.0)'));
+  assert.ok(verify.includes('(1.98.0)'));
   assert.ok(fs.existsSync(path.join(root, 'docs', 'ROUND152.md')));
-  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.97.0.md')));
+  assert.ok(fs.existsSync(path.join(root, 'docs', 'research', 'round-1.98.0.md')));
   assert.equal(pkg.scripts['test:round152'], 'node tools/round152-check.js');
   const pins = [
     'function changelogEntryCheck(',
@@ -429,7 +429,7 @@ test('the real repo passes every agent check including the new checks', () => {
   const count = Number((/npm test\s+#\s+(\d+) tests, no dependencies/.exec(readme) || [])[1] || 0);
   assert.ok(count > 1150, 'README.md shows the real test count');
   const obs = env.observe({ runTests: false, ci: false, tests: { total: count, passed: count, failed: 0, skipped: 0, command: agent.TEST_COMMAND } });
-  assert.equal(obs.version, '1.97.0');
+  assert.equal(obs.version, '1.98.0');
   assert.ok(Array.isArray(obs.checks) && obs.checks.length >= 21);
   const failed = obs.checks.filter((check) => !check.ok);
   assert.deepEqual(failed, [], 'all repo checks pass: ' + JSON.stringify(failed));
@@ -438,7 +438,7 @@ test('the real repo passes every agent check including the new checks', () => {
   }
   assert.match(obs.tests_signature, /^[0-9a-f]{64}$/);
   const observation = JSON.parse(fs.readFileSync(path.join(root, '.agent', 'observation.json'), 'utf8'));
-  assert.equal(observation.version, '1.97.0');
+  assert.equal(observation.version, '1.98.0');
   assert.equal(observation.tests_signature, obs.tests_signature);
   assert.equal(observation.checks.find((check) => check.name === 'observation_current').ok, true);
   assert.equal(observation.checks.find((check) => check.name === 'changelog_entry').ok, true);

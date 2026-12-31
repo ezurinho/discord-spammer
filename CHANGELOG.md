@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.98.0 - 2026-12-31
+
+- **New repo agent checks and actions**: `package_metadata` checks that `package.json` has the MIT license and `"private": true`, and `fix_package_metadata` sets them while keeping every other key; `dependabot_config` checks that `.github/dependabot.yml` asks Dependabot for weekly npm updates, and `create_dependabot_config` writes the real config when it is missing or weak.
+- **Sharper rules and learning**: `fastRate` adds a faster recency-weighted rate (`fast_rate`, alpha 0.6 over the newest 5 outcomes) for each kind and context in `status`, the CLI and each candidate; after 8 tries on the top action, an unblocked one-try action with a base of 0.55 or more, a past success and a score of at least 50% of the top score gets one more try and reports `explore_reason: 'single_try_action'`.
+- **Better observation and repo files**: observation adds `package_metadata` and `dependabot_config` (28 checks in total), the English check also scans `.github/dependabot.yml`, and the repo adds `.github/dependabot.yml` with weekly npm updates.
+- **Tests and docs**: `tests/round156.test.js` covers the package metadata check and action, the Dependabot config check and action, the fast rate, the single-try rule, the CLI output, the real cycle, the browser line and the real repo checks; `tools/round156-check.js` runs the offline Chromium check; docs in `docs/ROUND156.md`, `docs/research/round-1.98.0.md` and `docs/VERIFY.md` section 110.
+- Version 1.98.0.
+
 ## 1.97.0 - 2026-12-31
 
 - **New repo agent checks and actions**: `readme_license` checks that the README has a `## License` section that names MIT and links `LICENSE`, and `fix_readme_license` adds the real section when it is missing or weak; `package_engines` checks that `package.json` asks for Node 22 or newer in `engines.node`, and `fix_package_engines` sets `engines.node` to `>=22` and keeps the rest of the file.

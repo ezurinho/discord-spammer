@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Discord Spammer
 // @namespace    https://github.com/ezurinho/discord-spammer
-// @version      1.97.0
+// @version      1.98.0
 // @description  Queue and send by channel ID and token. Dry run is on by default.
 // @author       ezurinho
 // @match        https://discord.com/channels/*
@@ -26,7 +26,7 @@
 // @license      MIT
 // ==/UserScript==
 /*
-* Discord Spammer 1.97.0
+* Discord Spammer 1.98.0
 * made by ezur
 * MIT. The token stays in this browser and is never logged.
 */
@@ -3702,6 +3702,9 @@ const STREAK_PENALTY = 0.2;
 const EXPLORE_AFTER_TRIES = 5;
 const EXPLORE_AFTER_FAILURE_TRIES = 3;
 const LOW_CONFIDENCE_TRIES = 3;
+const FAST_RECENCY_ALPHA = 0.6;
+const FAST_RECENT_WINDOW = 5;
+const SINGLE_TRY_AFTER_TRIES = 8;
 const CONFIDENCE_PRIOR = 4;
 const RECENT_WINDOW = 10;
 const TREND_MARGIN = 0.05;
@@ -3740,6 +3743,8 @@ create_contributing: 'Create the contributing guide',
 fix_gitignore: 'Fix the .gitignore file',
 fix_readme_license: 'Fix the README license section',
 fix_package_engines: 'Set the Node engine in package.json',
+fix_package_metadata: 'Fix the package metadata',
+create_dependabot_config: 'Create the Dependabot config',
 create_ci_workflow: 'Create the CI workflow',
 clean_temp_files: 'Clean leftover agent temp files',
 prune_blocks: 'Prune expired agent blocks',
@@ -3879,6 +3884,17 @@ const CONTRIBUTING_MD = [
 ].join('\n');
 // Lines every .gitignore needs so agent temp files and logs stay out of git.
 const GITIGNORE_LINES = ['node_modules/', '.agent/*.tmp-*', '*.log'];
+// The Dependabot config the agent writes when the file is missing or weak.
+const DEPENDABOT_YAML = [
+'version: 2',
+'updates:',
+'  - package-ecosystem: "npm"',
+'    directory: "/"',
+'    schedule:',
+'      interval: "weekly"',
+'    open-pull-requests-limit: 5',
+'',
+].join('\n');
 // The README license section the agent writes when the section is missing or weak.
 const README_LICENSE_MD = [
 '## License',
@@ -3913,6 +3929,27 @@ const major = match ? Number(match[1]) : 0;
 return major >= 22
 ? { ok: true, detail: 'package.json asks for Node 22 or newer.' }
 : { ok: false, detail: 'package.json engines.node must be 22 or newer.' };
+}
+function packageMetadataCheck(pkg) {
+const license = pkg && typeof pkg.license === 'string' ? pkg.license.trim() : '';
+const missing = [];
+if (license !== 'MIT') missing.push('MIT license');
+if (!pkg || pkg.private !== true) missing.push('"private": true');
+return missing.length
+? { ok: false, detail: 'package.json needs: ' + missing.join(', ') + '.' }
+: { ok: true, detail: 'package.json has the MIT license and is private.' };
+}
+function dependabotCheck(text) {
+if (text == null) return { ok: false, detail: '.github/dependabot.yml is missing.' };
+if (String(text).trim().length < 40) return { ok: false, detail: '.github/dependabot.yml is too short.' };
+const issues = [];
+if (!/^\s*version:\s*2\s*$/m.test(text)) issues.push('version 2');
+if (!/package-ecosystem:\s*["']?npm["']?/i.test(text)) issues.push('npm ecosystem');
+if (!/directory:\s*["']?\/["']?/.test(text)) issues.push('root directory');
+if (!/interval:\s*["']?weekly["']?/i.test(text)) issues.push('weekly schedule');
+return issues.length
+? { ok: false, detail: '.github/dependabot.yml is missing: ' + issues.join(', ') + '.' }
+: { ok: true, detail: '.github/dependabot.yml checks npm weekly.' };
 }
 function contributingCheck(text) {
 if (text == null) return { ok: false, detail: 'CONTRIBUTING.md is missing.' };
@@ -3949,10 +3986,10 @@ const README_AGENT_SECTION = [
 '',
 'Discord Spammer has a small repo agent that keeps the repo healthy. It does not use an LLM and it is not a chat bot. It runs the same loop on every repo:',
 '',
-'1. **Observe**: read the version, build state, checksums, docs list with descriptions, stale docs entries, npm scripts, README truth, README license section, Node engine, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, license file, contributing guide, .gitignore lines, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, tests run with at most two files at a time to keep CPU use lower, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
-'2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action has a recent failure or a falling trend and another unblocked action with a base of 0.6 or more has a better learned rate, the agent tries the healthier action first. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once; after 5 tries on the top action it also gives a low-confidence action (2 tries) one try when its score is close enough.',
-'3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or a missing description, fixing the README license section, setting the Node engine, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry, security policy, license file or contributing guide, fixing the .gitignore file, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
-'4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak, clears a block and grows the win streak. `status` shows the confidence, the context stats, the recent window, the loss and win streaks, the best win streak and the trend for each kind, plus the last error for each blocked entry. Ties break by confidence, win streak and best win streak.',
+'1. **Observe**: read the version, build state, checksums, docs list with descriptions, stale docs entries, npm scripts, README truth, README license section, Node engine, package metadata, English check, memory file and memory history match, observation snapshot, research note, round note, changelog entry, security policy, license file, contributing guide, .gitignore lines, Dependabot config, leftover temp files, expired blocks, unit tests, the last CI state and the git state in one command. Each file is read once per observation, tests run with at most two files at a time to keep CPU use lower, repeated observations reuse the saved test result when the files did not change, and a CI result is reused while the git head stays the same.',
+'2. **Decide**: rank safe actions with a context-aware, recency-weighted success rate for each action kind and context. Older results fade with a 7 day half-life, and a failure streak lowers the score. Blocked actions (two failures in a row) wait for a cooldown that doubles on each failed retry, from 24 hours up to 7 days; when the top action is blocked the agent tries the next one. When the top action has a recent failure or a falling trend and another unblocked action with a base of 0.6 or more has a better learned rate, the agent tries the healthier action first. When the top action was already tried 5 or more times, or 3 or more times after a recent failure, the agent tries an untried lower action once; after 5 tries on the top action it also gives a low-confidence action (2 tries) one try when its score is close enough; after 8 tries on the top action it gives a one-try action with a past success and a base of 0.55 or more one more try (`single_try_action`).',
+'3. **Act**: apply one action for real, like syncing the version files, rebuilding the bundle, refreshing the checksums, fixing the README docs list or a missing description, fixing the README license section, setting the Node engine, fixing the package metadata, creating the Dependabot config, pruning stale docs entries, syncing the npm scripts, creating or updating a research note, round note, changelog entry, security policy, license file or contributing guide, fixing the .gitignore file, creating a missing or weak CI workflow, repairing memory stats that do not match the history, cleaning leftover temp files, pruning expired blocks or saving the latest observation snapshot. Actions are safe and idempotent.',
+'4. **Learn**: save every result in `.agent/memory.json`. The plain rate for each kind is `(wins + 1) / (wins + losses + 2)`, and the score also uses a recency-weighted rate with context awareness, so good actions rank higher over time and recent results matter more. A success resets the failure streak, clears a block and grows the win streak. `status` shows the confidence, the context stats, the recent window, the fast rate (alpha 0.6 over the newest 5 outcomes), the loss and win streaks, the best win streak and the trend for each kind, plus the last error for each blocked entry. Ties break by confidence, win streak and best win streak.',
 '',
 'The CHECK tab shows one line: `agent: <last decision> · hit rate NN% (wins/tries) · N blocked`. The panel keeps its own copy in browser storage.',
 '',
@@ -4101,10 +4138,11 @@ return alpha * Math.pow(0.5, age / RECENCY_HALF_LIFE_MS);
 }
 // Exponential moving average over the saved outcomes, oldest first. It
 // starts at the 0.5 prior and reacts faster than the plain Laplace rate.
-function emaRate(entries, now) {
+function emaRate(entries, now, alpha) {
+const step = alpha == null ? RECENCY_ALPHA : alpha;
 let value = 0.5;
 for (const entry of entries) {
-value += decayAlpha(entry, now, RECENCY_ALPHA) * ((entry.ok ? 1 : 0) - value);
+value += decayAlpha(entry, now, step) * ((entry.ok ? 1 : 0) - value);
 }
 return value;
 }
@@ -4120,6 +4158,21 @@ const ctxEntries = kindEntries.filter((entry) => entry.context === context);
 if (!ctxEntries.length) return base;
 const ctx = emaRate(ctxEntries, now);
 const weight = ctxEntries.length / (ctxEntries.length + 2);
+return weight * ctx + (1 - weight) * base;
+}
+// Faster recency rate over the newest outcomes. It reacts faster than the
+// 7 day learned rate and feeds status and the single-try exploration rule.
+function fastRate(memory, kind, context, now) {
+const m = normalizeMemory(memory);
+const kindEntries = m.history.filter((entry) => entry.kind === kind);
+if (!kindEntries.length) return rate(m, kind);
+const recent = kindEntries.slice(-FAST_RECENT_WINDOW);
+const base = emaRate(recent, now, FAST_RECENCY_ALPHA);
+if (context == null || context === '') return base;
+const ctxEntries = recent.filter((entry) => entry.context === context);
+if (!ctxEntries.length) return base;
+const ctx = emaRate(ctxEntries, now, FAST_RECENCY_ALPHA);
+const weight = ctxEntries.length / (ctxEntries.length + 1);
 return weight * ctx + (1 - weight) * base;
 }
 function kindTries(memory, kind) {
@@ -4287,6 +4340,7 @@ losses,
 tries: rows.length,
 rate: (wins + 1) / (wins + losses + 2),
 weighted_rate: emaRate(rows),
+fast_rate: fastRate(m, kind, ctx),
 confidence: conf.value,
 confidence_label: conf.label,
 streak: streak(m, kind, ctx),
@@ -4398,6 +4452,7 @@ losses: stat.losses,
 tries: stat.tries,
 rate: rate(m, kind),
 weighted_rate: learnedRate(m, kind),
+fast_rate: fastRate(m, kind),
 confidence: conf.value,
 confidence_label: conf.label,
 streak: streak(m, kind),
@@ -4434,8 +4489,11 @@ max_cooldown_ms: MAX_COOLDOWN_MS,
 recent: recentStats(m),
 recency_alpha: RECENCY_ALPHA,
 recency_half_life_ms: RECENCY_HALF_LIFE_MS,
+fast_recency_alpha: FAST_RECENCY_ALPHA,
+fast_recent_window: FAST_RECENT_WINDOW,
 streak_penalty: STREAK_PENALTY,
 explore_after_tries: EXPLORE_AFTER_TRIES,
+single_try_after_tries: SINGLE_TRY_AFTER_TRIES,
 last: last ? Object.assign({}, last) : null,
 history_count: m.history.length,
 };
@@ -4600,6 +4658,12 @@ add('fix_readme_license', 'license', checks.readme_license.detail, 0.66, 'README
 if (checks.package_engines && !checks.package_engines.ok) {
 add('fix_package_engines', 'package', checks.package_engines.detail, 0.6, 'package.json asks for Node 22 or newer');
 }
+if (checks.package_metadata && !checks.package_metadata.ok) {
+add('fix_package_metadata', 'package', checks.package_metadata.detail, 0.62, 'package.json has the MIT license and is private');
+}
+if (checks.dependabot_config && !checks.dependabot_config.ok) {
+add('create_dependabot_config', 'dependabot', checks.dependabot_config.detail, 0.57, '.github/dependabot.yml checks npm weekly');
+}
 if (checks.ci_workflow && !checks.ci_workflow.ok) {
 add('create_ci_workflow', 'workflow', checks.ci_workflow.detail, 0.58, '.github/workflows/check.yml runs npm run check');
 }
@@ -4623,6 +4687,7 @@ const conf = confidence(kindTries(memory, candidate.kind));
 return Object.assign({}, candidate, {
 score: candidate.base * (0.25 + 0.75 * learned) / (1 + STREAK_PENALTY * fails),
 learned_rate: learned,
+fast_rate: fastRate(memory, candidate.kind, candidate.context, now || null),
 confidence: conf.value,
 confidence_label: conf.label,
 streak: fails,
@@ -4748,6 +4813,20 @@ chosenIndex = lowIndex;
 chosen = Object.assign({}, candidates[lowIndex]);
 explored = true;
 exploreReason = 'low_confidence_action';
+}
+}
+if (chosen && !explored && kindTries(memory, chosen.kind) >= SINGLE_TRY_AFTER_TRIES) {
+const singleIndex = candidates.findIndex((candidate, i) => i !== chosenIndex
+&& !isBlocked(memory, candidate.kind, candidate.context, now)
+&& candidate.base >= 0.55
+&& kindTries(memory, candidate.kind) === 1
+&& candidate.fast_rate >= 0.5
+&& candidate.score >= chosen.score * 0.5);
+if (singleIndex >= 0) {
+chosenIndex = singleIndex;
+chosen = Object.assign({}, candidates[singleIndex]);
+explored = true;
+exploreReason = 'single_try_action';
 }
 }
 if (chosen) chosen = Object.assign(chosen, { explored, explore_reason: exploreReason, explore_threshold: exploreThresholdValue });
@@ -5288,6 +5367,7 @@ prose.push(rel);
 }
 };
 walkDocs('docs');
+if (exists('.github/dependabot.yml')) prose.push('.github/dependabot.yml');
 for (const name of list('.github/workflows')) {
 if (/\.ya?ml$/.test(name)) prose.push('.github/workflows/' + name);
 }
@@ -5469,6 +5549,8 @@ const contributing = contributingCheck(readOnce('CONTRIBUTING.md'));
 const gitignore = gitignoreCheck(readOnce('.gitignore'));
 const readmeLicense = readmeLicenseCheck(readme);
 const packageEngines = packageEnginesCheck(pkg);
+const packageMetadata = packageMetadataCheck(pkg);
+const dependabot = dependabotCheck(readOnce('.github/dependabot.yml'));
 const observationCurrent = observationCurrentCheck(savedObservation, version, fingerprint);
 const tempFiles = listTempFiles();
 const memState = memoryState();
@@ -5504,6 +5586,7 @@ const checks = [
 { name: 'gitignore', ok: gitignore.ok, detail: gitignore.detail },
 { name: 'readme_license', ok: readmeLicense.ok, detail: readmeLicense.detail },
 { name: 'package_engines', ok: packageEngines.ok, detail: packageEngines.detail },
+{ name: 'package_metadata', ok: packageMetadata.ok, detail: packageMetadata.detail },
 { name: 'observation_current', ok: observationCurrent.ok, detail: observationCurrent.detail },
 { name: 'agent_clean', ok: tempFiles.length === 0, detail: tempFiles.length ? tempFiles.length + ' temp file(s) left in .agent.' : 'No temp files in .agent.' },
 { name: 'blocks_fresh', ok: expired.length === 0, detail: expired.length ? expired.length + ' expired block(s) in memory.' : 'No expired blocks in memory.' },
@@ -5527,6 +5610,7 @@ detail: workflowReady.length
 : workflowFiles.join(', ') + ' does not run npm run check.')
 : 'No workflow file.'),
 },
+{ name: 'dependabot_config', ok: dependabot.ok, detail: dependabot.detail },
 ];
 const errors = [];
 const memory = memState.exists && memState.valid ? memState.memory : makeMemory();
@@ -6029,6 +6113,17 @@ return ok
 ? { ok: true, changed: true, detail: 'Set engines.node to >=22.' }
 : { ok: false, changed: false, detail: 'Could not write package.json.' };
 }
+if (kind === 'fix_package_metadata') {
+const current = readJson('package.json');
+if (!current || typeof current !== 'object') return { ok: false, changed: false, detail: 'package.json is missing or bad.' };
+if (packageMetadataCheck(current).ok) return { ok: true, changed: false, detail: 'package.json already has the MIT license and is private.' };
+if (dryRun) return { ok: true, changed: true, detail: 'Would set the package metadata.' };
+const next = Object.assign({}, current, { license: 'MIT', private: true });
+const ok = writeAtomic('package.json', JSON.stringify(next, null, 2) + '\n');
+return ok
+? { ok: true, changed: true, detail: 'Set the package metadata.' }
+: { ok: false, changed: false, detail: 'Could not write package.json.' };
+}
 if (kind === 'fix_gitignore') {
 const current = read('.gitignore');
 const check = gitignoreCheck(current);
@@ -6069,6 +6164,15 @@ const ok = writeAtomic(rel, CI_WORKFLOW_YAML);
 return ok
 ? { ok: true, changed: true, detail: 'Created ' + rel + '.' }
 : { ok: false, changed: false, detail: 'Could not write ' + rel + '.' };
+}
+if (kind === 'create_dependabot_config') {
+const current = read('.github/dependabot.yml');
+if (dependabotCheck(current).ok) return { ok: true, changed: false, detail: '.github/dependabot.yml already checks npm weekly.' };
+if (dryRun) return { ok: true, changed: true, detail: (current == null ? 'Would create ' : 'Would update ') + '.github/dependabot.yml.' };
+const ok = writeAtomic('.github/dependabot.yml', DEPENDABOT_YAML);
+return ok
+? { ok: true, changed: true, detail: (current == null ? 'Created ' : 'Updated ') + '.github/dependabot.yml.' }
+: { ok: false, changed: false, detail: 'Could not write .github/dependabot.yml.' };
 }
 if (kind === 'save_observation') {
 const observation = markObservationCurrent(o.observation || observe(o));
@@ -6336,11 +6440,18 @@ CONTRIBUTING_MD,
 CONTRIBUTING_MARKERS,
 GITIGNORE_LINES,
 README_LICENSE_MD,
+DEPENDABOT_YAML,
 LOW_CONFIDENCE_TRIES,
+FAST_RECENCY_ALPHA,
+FAST_RECENT_WINDOW,
+SINGLE_TRY_AFTER_TRIES,
 contributingCheck,
 gitignoreCheck,
 readmeLicenseCheck,
 packageEnginesCheck,
+packageMetadataCheck,
+dependabotCheck,
+fastRate,
 REQUIRED_SCRIPTS,
 MEMORY_FILE,
 OBSERVATION_FILE,
@@ -21522,7 +21633,7 @@ const API = globalThis.DS_API;
 const TOKEN = globalThis.DS_TOKEN;
 const PRESETS = globalThis.DS_PRESETS;
 const AGENT = globalThis.DS_AGENT;
-const VERSION = '1.97.0';
+const VERSION = '1.98.0';
 const STORE_CONFIG = 'ds.config.v1';
 const STORE_API = 'ds.api.v1';
 const STORE_WEBHOOK = 'ds.webhook.v1';

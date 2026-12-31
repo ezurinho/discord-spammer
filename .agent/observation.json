@@ -1,8 +1,8 @@
 {
-  "version": "1.97.0",
+  "version": "1.98.0",
   "tests": {
-    "total": 1236,
-    "passed": 1236,
+    "total": 1248,
+    "passed": 1248,
     "failed": 0,
     "skipped": 0,
     "command": "node --test tests/*.test.js"
@@ -11,12 +11,12 @@
     {
       "name": "version_sync",
       "ok": true,
-      "detail": "package.json 1.97.0 · ui.js 1.97.0 · package-lock.json 1.97.0"
+      "detail": "package.json 1.98.0 · ui.js 1.98.0 · package-lock.json 1.98.0"
     },
     {
       "name": "bundle_current",
       "ok": true,
-      "detail": "build: discord-spammer.user.js is current at 1.97.0."
+      "detail": "build: discord-spammer.user.js is current at 1.98.0."
     },
     {
       "name": "checksums",
@@ -26,7 +26,7 @@
     {
       "name": "docs_index",
       "ok": true,
-      "detail": "129 docs listed"
+      "detail": "131 docs listed"
     },
     {
       "name": "docs_stale",
@@ -41,7 +41,7 @@
     {
       "name": "readme_test_count",
       "ok": true,
-      "detail": "README.md shows 1236 tests."
+      "detail": "README.md shows 1248 tests."
     },
     {
       "name": "package_scripts",
@@ -51,27 +51,27 @@
     {
       "name": "english",
       "ok": true,
-      "detail": "243 files clean"
+      "detail": "247 files clean"
     },
     {
       "name": "docs_version",
       "ok": true,
-      "detail": "Docs agree on 1.97.0."
+      "detail": "Docs agree on 1.98.0."
     },
     {
       "name": "changelog_entry",
       "ok": true,
-      "detail": "CHANGELOG.md has the 1.97.0 entry."
+      "detail": "CHANGELOG.md has the 1.98.0 entry."
     },
     {
       "name": "research_note",
       "ok": true,
-      "detail": "docs/research/round-1.97.0.md is present."
+      "detail": "docs/research/round-1.98.0.md is present."
     },
     {
       "name": "round_note",
       "ok": true,
-      "detail": "docs/ROUND155.md is present."
+      "detail": "docs/ROUND156.md is present."
     },
     {
       "name": "security_policy",
@@ -104,9 +104,14 @@
       "detail": "package.json asks for Node 22 or newer."
     },
     {
+      "name": "package_metadata",
+      "ok": true,
+      "detail": "package.json has the MIT license and is private."
+    },
+    {
       "name": "observation_current",
       "ok": true,
-      "detail": "Observation matches 1.97.0."
+      "detail": "Observation matches 1.98.0."
     },
     {
       "name": "agent_clean",
@@ -131,37 +136,42 @@
     {
       "name": "unit_tests",
       "ok": true,
-      "detail": "1236/1236 passed"
+      "detail": "1248/1248 passed"
     },
     {
       "name": "ci_workflow",
       "ok": true,
       "detail": ".github/workflows/check.yml runs npm run check."
+    },
+    {
+      "name": "dependabot_config",
+      "ok": true,
+      "detail": ".github/dependabot.yml checks npm weekly."
     }
   ],
-  "checks_ok": 26,
+  "checks_ok": 28,
   "checks_failed": 0,
   "ci": {
     "workflow": true,
     "workflowFiles": [
       ".github/workflows/check.yml"
     ],
-    "status": "success",
-    "conclusion": "success",
-    "runId": 52840620959,
-    "headSha": "dcab630d1a0976774ab55e260438cf68e7a6c028",
-    "url": "https://github.com/ezurinho/discord-spammer/actions/runs/52840620959",
-    "local_head": "dcab630",
-    "detail": "Last run: success at dcab630."
+    "status": "unknown",
+    "conclusion": "",
+    "runId": null,
+    "headSha": "",
+    "url": "",
+    "local_head": "9c0a209",
+    "detail": "spawnSync gh ETIMEDOUT"
   },
   "git": {
-    "head": "dcab630",
+    "head": "9c0a209",
     "branch": "HEAD",
     "dirty": true,
-    "dirty_files": 99,
+    "dirty_files": 98,
     "ahead": 0,
     "behind": 0,
-    "detail": "HEAD at dcab630 · dirty"
+    "detail": "HEAD at 9c0a209 · dirty"
   },
   "errors": [],
   "deps": {
@@ -170,6 +180,6 @@
     "outdated": 0,
     "pinned": 0
   },
-  "timestamp": "2026-12-31T01:57:43.916Z",
-  "tests_signature": "2cc802e31aea86db9d8efcf055778d16982c73e5e00df106ea2c75327ba2e8e5"
+  "timestamp": "2026-12-31T03:19:03.106Z",
+  "tests_signature": "2acd6731b37395bb8c12830f105d0a2f37afa91149a84e653cd8ef540e7fd7fb"
 }
